@@ -1,0 +1,63 @@
+name: Security Scan (MSDO)
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  schedule:
+    - cron: '0 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  msdo:
+    name: Microsoft Security DevOps (Trivy SCA + Secrets)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Run Microsoft Security DevOps (Trivy SCA)
+        id: msdo
+        uses: microsoft/security-devops-action@cf28f87c67770dbaa208cce3665fafc849f77507 # v1.12.1
+        with:
+          tools: trivy
+      - name: Upload MSDO Trivy SCA SARIF
+        if: steps.msdo.outputs.sarifFile != ''
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        with:
+          sarif_file: ${{ steps.msdo.outputs.sarifFile }}
+          category: /msdo-trivy-vuln
+      - name: Run Trivy secret scan
+        id: secrets
+        run: |
+          TRIVY_BIN=$(find /home/runner/work/_msdo -type f -name trivy 2>/dev/null | head -n 1)
+          if [ -z "$TRIVY_BIN" ]; then
+            echo "Trivy binary not found under MSDO cache" >&2
+            exit 1
+          fi
+          "$TRIVY_BIN" filesystem --scanners secret --format sarif --output trivy-secrets.sarif --exit-code 0 --skip-dirs .git,.gdn .
+          COUNT=$(jq '[.runs[].results[]] | length' trivy-secrets.sarif)
+          echo "secret_count=$COUNT" >> "$GITHUB_OUTPUT"
+          echo "Trivy secret scan findings: $COUNT"
+          if [ "$COUNT" -gt 0 ]; then
+            jq -r '.runs[].results[] | "\(.ruleId): \(.locations[0].physicalLocation.artifactLocation.uri):\(.locations[0].physicalLocation.region.startLine)"' trivy-secrets.sarif
+          fi
+      - name: Upload Trivy Secret Scan SARIF
+        if: always() && hashFiles('trivy-secrets.sarif') != ''
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        with:
+          sarif_file: trivy-secrets.sarif
+          category: /msdo-trivy-secrets

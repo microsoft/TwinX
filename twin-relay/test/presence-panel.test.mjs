@@ -20,7 +20,7 @@ async function fixture(fetch, adminEnabled = true, script = PRESENCE_PANEL_SCRIP
   elements.bell.classList.remove = elements.bell.classList.delete;
   const panel = {
     dataset: { botName: 'Test bot', preferenceUrl: '/preference', historyUrl: '/history', revision: 'r1', canEdit: 'true', adminEnabled: String(adminEnabled) },
-    querySelector: selector => elements[selector.replace('[data-presence-', '').replace(']', '')],
+    querySelector: selector => elements[selector.replace('[data-presence-', '').replaceAll(']', '')],
   };
   if (listOnly) { delete panel.dataset.historyUrl; delete elements.more; }
   elements.availabilityButton = new Element();

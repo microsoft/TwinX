@@ -70,7 +70,7 @@ function tokenContainsRestrictedMarkup(token: RestrictedMarkdownToken): boolean 
 }
 
 function escapeRestrictedMarkup(raw: string): string {
-  return raw.replace(/!/g, '\\!').replace(/</g, '&lt;');
+  return raw.replace(/\\/g, '\\\\').replace(/!/g, '\\!').replace(/</g, '&lt;');
 }
 
 function restrictedMentionSpan(
@@ -175,6 +175,55 @@ export function imageMarkerText(image: ImageSource): string {
  *  fenced / inline code is skipped so a code sample showing a `![](C:\…)` path
  *  stays verbatim. Runs before `autoWrapSpacedImagePaths` so a spaced Windows
  *  path (`C:\my files\x.png`) is first forward-slashed, then `<>`-wrapped. */
+function rewriteMarkdownImageLinks(
+  seg: string,
+  handlers: {
+    onAngle?: (pre: string, dest: string, post: string) => string;
+    onBare?: (pre: string, dest: string, post: string) => string;
+  },
+): string {
+  if (!seg.includes('![')) return seg;
+  let out = '';
+  let i = 0;
+  while (i < seg.length) {
+    const start = seg.indexOf('![', i);
+    if (start < 0) { out += seg.slice(i); break; }
+    out += seg.slice(i, start);
+    const closeBracket = seg.indexOf(']', start + 2);
+    if (closeBracket < 0 || seg[closeBracket + 1] !== '(') {
+      out += '![';
+      i = start + 2;
+      continue;
+    }
+    const openParen = closeBracket + 1;
+    if (handlers.onAngle && seg[openParen + 1] === '<') {
+      const closeAngle = seg.indexOf('>)', openParen + 2);
+      if (closeAngle >= 0) {
+        const dest = seg.slice(openParen + 2, closeAngle);
+        if (!/[<>\n]/.test(dest)) {
+          out += handlers.onAngle(seg.slice(start, openParen + 2), dest, '>)');
+          i = closeAngle + 2;
+          continue;
+        }
+      }
+    }
+    if (handlers.onBare) {
+      const closeParen = seg.indexOf(')', openParen + 1);
+      if (closeParen >= 0) {
+        const dest = seg.slice(openParen + 1, closeParen);
+        if (!/[<>"'()\n]/.test(dest)) {
+          out += handlers.onBare(seg.slice(start, openParen + 1), dest, ')');
+          i = closeParen + 1;
+          continue;
+        }
+      }
+    }
+    out += '![';
+    i = start + 2;
+  }
+  return out;
+}
+
 export function normalizeWindowsImagePaths(md: string): string {
   const fixDest = (dest: string): string =>
     dest.includes('\\') && !/^https?:\/\//i.test(dest.trim()) ? dest.replace(/\\/g, '/') : dest;
@@ -185,11 +234,10 @@ export function normalizeWindowsImagePaths(md: string): string {
     .map((seg, i) =>
       i % 2 === 1
         ? seg
-        : seg
-            // `<>`-wrapped destination: rewrite backslashes between the brackets.
-            .replace(/(!\[[^\]]*\]\(<)([^<>\n]*)(>\))/g, (_m, pre: string, dest: string, post: string) => `${pre}${fixDest(dest)}${post}`)
-            // bare destination (same char class as autoWrapSpacedImagePaths).
-            .replace(/(!\[[^\]]*\]\()([^<>"'()\n]*)(\))/g, (_m, pre: string, dest: string, post: string) => `${pre}${fixDest(dest)}${post}`),
+        : rewriteMarkdownImageLinks(seg, {
+            onAngle: (pre, dest, post) => `${pre}${fixDest(dest)}${post}`,
+            onBare: (pre, dest, post) => `${pre}${fixDest(dest)}${post}`,
+          }),
     )
     .join('');
 }
@@ -211,9 +259,11 @@ export function autoWrapSpacedImagePaths(md: string): string {
     .map((seg, i) =>
       i % 2 === 1
         ? seg
-        : seg.replace(/(!\[[^\]]*\]\()([^<>"'()\n]*)(\))/g, (m, pre: string, dest: string, post: string) => {
-            const d = dest.trim();
-            return d && /\s/.test(d) ? `${pre}<${d}>${post}` : m;
+        : rewriteMarkdownImageLinks(seg, {
+            onBare: (pre, dest, post) => {
+              const d = dest.trim();
+              return d && /\s/.test(d) ? `${pre}<${d}>${post}` : `${pre}${dest}${post}`;
+            },
           }),
     )
     .join('');

@@ -1,4 +1,4 @@
-import { h, fmtTs, formatRelative, renderMarkdown } from './presentation.js';
+import { h, fmtTs, formatRelative, renderMarkdownNodes } from './presentation.js';
 
 export const COMMAND_SUGGESTIONS = [
   ['usage', 'Usage'],
@@ -49,7 +49,7 @@ export function renderCommandRecord(record, copy, { expanded, onExpanded } = {})
   };
   const result = record.result;
   const body = result?.markdown === true
-    ? h('div', { class: 'text', html: renderMarkdown(result.text) })
+    ? h('div', { class: 'text' }, renderMarkdownNodes(result.text))
     : h('pre', { class: `command-output-text${result?.preformatted ? ' preformatted' : ''}` },
         h('code', {}, result?.text ?? (record.status === 'running'
           ? 'Running...' : 'Outcome unavailable after a restart. Check /status before retrying.')));

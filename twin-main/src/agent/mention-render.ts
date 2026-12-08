@@ -363,6 +363,27 @@ function nameCandidates(roster: MentionTarget[]): RosterCandidate[] {
     .sort((a, b) => b.name.length - a.name.length);
 }
 
+function splitAtTags(text: string): string[] {
+  const parts: string[] = [];
+  let cursor = 0;
+  while (cursor < text.length) {
+    const open = text.indexOf('<at>', cursor);
+    if (open < 0) {
+      parts.push(text.slice(cursor));
+      break;
+    }
+    const close = text.indexOf('</at>', open + 4);
+    if (close < 0) {
+      parts.push(text.slice(cursor));
+      break;
+    }
+    if (open > cursor) parts.push(text.slice(cursor, open));
+    parts.push(text.slice(open, close + 5));
+    cursor = close + 5;
+  }
+  return parts;
+}
+
 function resolveBareRosterNames(
   text: string,
   getScopedCandidates: () => RosterCandidate[],
@@ -370,11 +391,11 @@ function resolveBareRosterNames(
   entities: RenderedContent['entities'],
   options: RenderMentionsOptions,
 ): string {
-  if (!text.includes('@')) return text;
+  if (typeof text !== 'string' || !text.includes('@')) return typeof text === 'string' ? text : '';
 
   // Split on OUR `<at>…</at>` markup so Phase-1 mentions are copied verbatim and
-  // never re-scanned. (Delimiters are kept because the split pattern captures.)
-  const parts = text.split(/(<at>[\s\S]*?<\/at>)/g);
+  // never re-scanned.
+  const parts = splitAtTags(text);
   for (let p = 0; p < parts.length; p++) {
     const seg = parts[p]!;
     if (seg.startsWith('<at>') && seg.endsWith('</at>')) continue;
@@ -390,6 +411,7 @@ function scanBareNames(
   entities: RenderedContent['entities'],
   options: RenderMentionsOptions,
 ): string {
+  if (typeof seg !== 'string') return '';
   let out = '';
   let i = 0;
   while (i < seg.length) {

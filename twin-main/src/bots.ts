@@ -15,6 +15,7 @@
 // or unhealthy owner is "stale" and may be stolen.
 
 import { promises as fs } from 'node:fs';
+import { resolveLocalPath, resolveSafeChild } from './safe-path.js';
 import {
   existsSync,
   readFileSync,
@@ -84,7 +85,9 @@ export function resolveDataRoot(rootOverride?: string): string {
 
 function readBotConfig(dir: string): { botAppId: string; displayName: string } | null {
   try {
-    const raw = readFileSync(join(dir, 'config.json'), 'utf8');
+    const configPath = resolveSafeChild(dir, 'config.json');
+    if (!configPath) return null;
+    const raw = readFileSync(configPath, 'utf8');
     const cfg = JSON.parse(raw) as { botAppId?: string; displayName?: string };
     if (cfg && typeof cfg.botAppId === 'string' && cfg.botAppId.length > 0) {
       return { botAppId: cfg.botAppId, displayName: cfg.displayName ?? '' };
@@ -97,9 +100,11 @@ function readBotConfig(dir: string): { botAppId: string; displayName: string } |
 
 /** List every subdir of `root` that holds a `config.json` with a botAppId. */
 export async function scanBots(root: string): Promise<BotEntry[]> {
+  const safeRoot = resolveLocalPath(root);
+  if (!safeRoot) return [];
   let names: string[];
   try {
-    const ents = await fs.readdir(root, { withFileTypes: true });
+    const ents = await fs.readdir(safeRoot, { withFileTypes: true });
     names = ents.filter((d) => d.isDirectory()).map((d) => d.name);
   } catch {
     return [];
@@ -107,7 +112,8 @@ export async function scanBots(root: string): Promise<BotEntry[]> {
   const bots: BotEntry[] = [];
   for (const name of names) {
     if (name.startsWith('.')) continue;
-    const dir = join(root, name);
+    const dir = resolveSafeChild(safeRoot, name);
+    if (!dir) continue;
     const cfg = readBotConfig(dir);
     if (cfg) bots.push({ botAppId: cfg.botAppId, displayName: cfg.displayName, dataDir: dir, dirName: name });
   }

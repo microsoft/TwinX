@@ -434,8 +434,12 @@ export function configurationNote({ scope, applies, source, saved, effective, ru
 }
 
 function settingsIcon(name) {
-  if (!ICON_PATHS[name]) throw new Error(`Unknown settings icon: ${name}`);
-  return h('template', { html: `<svg class="settings-icon" data-icon="${name}" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${ICON_PATHS[name]}</svg>` }).content.firstElementChild;
+  if (!Object.hasOwn(ICON_PATHS, name)) throw new Error(`Unknown settings icon: ${name}`);
+  const svgMarkup = `<svg xmlns="http://www.w3.org/2000/svg" class="settings-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${ICON_PATHS[name]}</svg>`;
+  const doc = new DOMParser().parseFromString(svgMarkup, 'image/svg+xml');
+  const svg = doc.documentElement;
+  svg.setAttribute('data-icon', name);
+  return document.importNode(svg, true);
 }
 
 export function mountSettingsNavigation(page, location = window.location, history = window.history) {

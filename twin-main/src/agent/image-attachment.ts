@@ -10,6 +10,7 @@
 
 import { readFileSync, statSync } from 'node:fs';
 import { getLogger } from '../log.js';
+import { resolveLocalPath } from '../safe-path.js';
 
 const log = getLogger('image-attachment');
 
@@ -60,22 +61,24 @@ export function resolveImageSource(image: ImageSource): { contentType: string; c
     return { contentType: mimeForImagePath(image.url), contentUrl: image.url };
   }
   if (image.path) {
+    const safePath = resolveLocalPath(image.path);
+    if (!safePath) throw new Error('invalid local image path');
     let buf: Buffer;
     try {
-      const st = statSync(image.path);
+      const st = statSync(safePath);
       if (st.isDirectory()) throw new Error('path is a directory');
       if (!st.isFile()) throw new Error('path is not a regular file');
       if (st.size > MAX_IMAGE_INLINE_BYTES) {
         throw new Error(`file too large (${st.size} bytes, max ${MAX_IMAGE_INLINE_BYTES})`);
       }
-      buf = readFileSync(image.path);
+      buf = readFileSync(safePath);
     } catch (err) {
-      throw new Error(toPublicLocalImageError(err, image.path), { cause: err });
+      throw new Error(toPublicLocalImageError(err, safePath), { cause: err });
     }
     if (buf.byteLength > MAX_IMAGE_INLINE_BYTES) {
       throw new Error(`file too large (${buf.byteLength} bytes, max ${MAX_IMAGE_INLINE_BYTES})`);
     }
-    const contentType = mimeForImagePath(image.path);
+    const contentType = mimeForImagePath(safePath);
     return { contentType, contentUrl: `data:${contentType};base64,${buf.toString('base64')}` };
   }
   throw new Error('image has neither path nor url');

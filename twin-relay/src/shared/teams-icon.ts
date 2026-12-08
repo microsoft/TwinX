@@ -1,4 +1,4 @@
-import sharp from 'sharp';
+import sharp, { type Metadata as SharpMetadata } from 'sharp';
 
 export type TeamsIconKind = 'color' | 'outline';
 
@@ -123,7 +123,7 @@ export async function processTeamsIcon(bytes: Buffer, kind: TeamsIconKind): Prom
   }
 
   return withProcessingSlot(async () => {
-    let metadata: sharp.Metadata;
+    let metadata: SharpMetadata;
     try {
       metadata = await sharp(bytes, decodeOptions()).metadata();
     } catch (err) {
@@ -204,7 +204,7 @@ export async function validateTeamsIcon(bytes: Buffer, kind: TeamsIconKind): Pro
   if (!bytes.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)) {
     invalid(kind, 'must be a valid PNG file');
   }
-  let metadata: sharp.Metadata;
+  let metadata: SharpMetadata;
   try {
     metadata = await sharp(bytes, {
       failOn: 'warning',

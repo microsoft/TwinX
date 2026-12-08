@@ -1,7 +1,7 @@
 // Twin Local Console — vanilla JS SPA.
 import { inferRelayEnvFromUrl, portalUrlFromStatus, portalBotUrlFromStatus, updatePortalLink, wireExternalLink } from './external-links.js';
 import { mountSettingsNavigation, configurationNote, updateConfigurationNote, setSettingState, setSettingOverview, conversationSettingState, settingsHash, SETTING_LABELS, SETTINGS_ENTRIES } from './settings-navigation.js';
-import { h, fmtTs, findScrollParent, formatRelative, truncate, renderMarkdown, sortConversationRows, conversationTitle } from './presentation.js';
+import { h, fmtTs, findScrollParent, formatRelative, truncate, renderMarkdownNodes, sortConversationRows, conversationTitle } from './presentation.js';
 import { rawEvent, raiMetadata, isRaiAuxiliaryEvent, raiFooterChip, deliveryFooterChip, openRaiAudit } from './rai-metadata.js';
 import { openModal, confirmDialog, promptDialog } from './dialogs.js';
 import { installNetworkDiagnostics, openNetworkDiagnostics } from './network-diagnostics.js';
@@ -1853,7 +1853,7 @@ async function renderTaskThread(eventId) {
             h('strong', {}, 'Twin'),
             h('span', { class: 'muted small', title: fmtTs(turn.result.occurredAt) },
               formatRelative(turn.result.occurredAt))),
-          h('div', { class: 'task-thread-message', html: renderMarkdown(output) }),
+          h('div', { class: 'task-thread-message' }, renderMarkdownNodes(output)),
         );
       } else if (turn.resultError) {
         reply = h('div', { class: 'task-thread-pending failed' },
@@ -1882,7 +1882,7 @@ async function renderTaskThread(eventId) {
         h('div', { class: 'task-thread-meta' },
           h('strong', {}, turn.actorName || 'You'),
           h('span', { class: 'muted small', title: fmtTs(turn.ts) }, formatRelative(turn.ts))),
-        h('div', { class: 'task-thread-message', html: renderMarkdown(turn.text || '') }),
+        h('div', { class: 'task-thread-message' }, renderMarkdownNodes(turn.text || '')),
         reply,
       ));
     }
@@ -1965,7 +1965,7 @@ async function renderTaskThread(eventId) {
     task.failureReason ? h('div', { class: 'task-thread-alert' }, task.failureReason) : null,
     task.sourceReport ? h('section', { class: 'card task-thread-report' },
       h('h2', {}, 'Current result'),
-      h('div', { html: renderMarkdown(task.sourceReport) })) : null,
+      h('div', {}, renderMarkdownNodes(task.sourceReport))) : null,
     h('section', { class: 'task-thread-section' },
       h('h2', {}, 'Thread'),
       timeline),
@@ -3840,9 +3840,9 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
         h('summary', {},
           h('span', { class: 'collapse-preview' }, firstLine),
           h('span', { class: 'collapse-meta muted' }, ` · ${ev.text.length.toLocaleString()} chars`)),
-        h('div', { class: 'text', html: renderMarkdown(ev.text) }));
+        h('div', { class: 'text' }, renderMarkdownNodes(ev.text)));
     }
-    return h('div', { class: 'text', html: renderMarkdown(ev.text) });
+    return h('div', { class: 'text' }, renderMarkdownNodes(ev.text));
   }
 
   // A botPosted event delivered by the per-chat Guild webhook carries
@@ -3900,7 +3900,7 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
         if (el.weight) cls.push(`ac-weight-${String(el.weight).toLowerCase()}`);
         if (el.isSubtle) cls.push('ac-subtle');
         if (el.separator) cls.push('ac-sep');
-        node = h('div', { class: cls.join(' '), html: renderMarkdown(String(el.text ?? '')) });
+        node = h('div', { class: cls.join(' ') }, renderMarkdownNodes(String(el.text ?? '')));
         break;
       }
       case 'FactSet':
@@ -3923,7 +3923,7 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
         node = el.url ? h('img', { class: 'ac-image', src: el.url, alt: el.altText || '' }) : null;
         break;
       default:
-        node = el.text ? h('div', { class: 'ac-text', html: renderMarkdown(String(el.text)) }) : null;
+        node = el.text ? h('div', { class: 'ac-text' }, renderMarkdownNodes(String(el.text))) : null;
     }
     if (node && typeof node === 'object') {
       if (el.id) node.setAttribute('data-ac-id', String(el.id));
@@ -9369,11 +9369,19 @@ function buildSessionConfigForm({ onSaved, onState, groups = SESSION_CONFIG_GROU
     const titleId = `${instanceId}-title`;
     const descId = `${instanceId}-desc`;
     triggerCount = h('span', { class: 'sc-trigger-count', hidden: true });
+    const gearSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    for (const [k, v] of [['viewBox', '0 0 16 16'], ['width', '15'], ['height', '15'], ['fill', 'none'], ['stroke', 'currentColor'], ['stroke-width', '1.5'], ['stroke-linecap', 'round'], ['stroke-linejoin', 'round']]) {
+      gearSvg.setAttribute(k, v);
+    }
+    const gearCircle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+    gearCircle.setAttribute('cx', '8'); gearCircle.setAttribute('cy', '8'); gearCircle.setAttribute('r', '2.5');
+    const gearPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    gearPath.setAttribute('d', 'M8 1.75v1.5M8 12.75v1.5M1.75 8h1.5M12.75 8h1.5M3.58 3.58l1.06 1.06M11.36 11.36l1.06 1.06M12.42 3.58l-1.06 1.06M4.64 11.36l-1.06 1.06');
+    gearSvg.append(gearCircle, gearPath);
     const gearIcon = h('span', {
       class: 'sc-trigger-icon',
       'aria-hidden': 'true',
-      html: '<svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="2.5"/><path d="M8 1.75v1.5M8 12.75v1.5M1.75 8h1.5M12.75 8h1.5M3.58 3.58l1.06 1.06M11.36 11.36l1.06 1.06M12.42 3.58l-1.06 1.06M4.64 11.36l-1.06 1.06"/></svg>',
-    });
+    }, gearSvg);
     const triggerBtn = h('button', {
       type: 'button',
       class: 'sc-trigger',

@@ -9,7 +9,7 @@ import { renderBotDetail, renderAdminBots, renderUsersList } from '../dist/porta
 
 function renderTimestamp(script, value) {
   const node = { getAttribute: () => value, textContent: 'unchanged' };
-  runInNewContext(script.replace(/^<script>\s*|\s*<\/script>$/g, ''), {
+  runInNewContext(script.replace(/^<script>\s*|\s*<\/script>$/gi, ''), {
     document: { querySelectorAll: selector => {
       assert.equal(selector, 'time[data-local-timestamp]');
       return [node];

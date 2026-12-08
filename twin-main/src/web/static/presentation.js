@@ -1,10 +1,9 @@
-export { h, fmtTs, findScrollParent, formatRelative, truncate, renderMarkdown, sortConversationRows, conversationTitle, escapeHtml };
+export { h, fmtTs, findScrollParent, formatRelative, truncate, renderMarkdown, renderMarkdownNodes, sortConversationRows, conversationTitle, escapeHtml };
 
 function h(tag, attrs = {}, ...children) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
     if (k === 'class') el.className = v;
-    else if (k === 'html') el.innerHTML = v;
     else if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2).toLowerCase(), v);
     else if (k === 'value' && tag === 'select') el._pendingValue = v; // applied after options added
     else if (v === true) el.setAttribute(k, '');
@@ -144,4 +143,83 @@ function renderMarkdown(text) {
     }
     return `<p>${p.replace(/\n/g, '<br>')}</p>`;
   }).join('');
+}
+
+function appendInlineMarkdown(parent, text) {
+  const tokenRe = /`([^`\n]+)`|\*\*([^*\n]+?)\*\*|\*([^*\n]+?)\*|\[([^\]]+)\]\(([^\s)]+)\)|<at>([^<]*?)<\/at>/g;
+  let last = 0;
+  for (const m of text.matchAll(tokenRe)) {
+    if (m.index > last) parent.appendChild(document.createTextNode(text.slice(last, m.index)));
+    if (m[1] !== undefined) {
+      const code = document.createElement('code');
+      code.textContent = m[1];
+      parent.appendChild(code);
+    } else if (m[2] !== undefined) {
+      const strong = document.createElement('strong');
+      strong.textContent = m[2];
+      parent.appendChild(strong);
+    } else if (m[3] !== undefined) {
+      const em = document.createElement('em');
+      em.textContent = m[3];
+      parent.appendChild(em);
+    } else if (m[4] !== undefined && m[5] !== undefined) {
+      if (/^(https?:|mailto:)/i.test(m[5])) {
+        const a = document.createElement('a');
+        a.href = m[5];
+        a.target = '_blank';
+        a.rel = 'noopener';
+        a.textContent = m[4];
+        parent.appendChild(a);
+      } else {
+        parent.appendChild(document.createTextNode(`${m[4]} (${m[5]})`));
+      }
+    } else if (m[6] !== undefined) {
+      const span = document.createElement('span');
+      span.className = 'mention';
+      span.textContent = `@${String(m[6]).split(':')[0].trim() || 'mention'}`;
+      parent.appendChild(span);
+    }
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) parent.appendChild(document.createTextNode(text.slice(last)));
+}
+
+function renderMarkdownNodes(text) {
+  const frag = document.createDocumentFragment();
+  if (!text) return frag;
+  const blocks = [];
+  const placeholdered = String(text).replace(/```([a-zA-Z0-9_-]*)\n?([\s\S]*?)```/g, (_m, _lang, code) => {
+    blocks.push(code.replace(/\n+$/, ''));
+    return `\x00CB${blocks.length - 1}\x00`;
+  });
+  for (const rawPart of placeholdered.split(/\n{2,}/)) {
+    const codeMatch = rawPart.trim().match(/^\x00CB(\d+)\x00$/);
+    if (codeMatch) {
+      const pre = document.createElement('pre');
+      const code = document.createElement('code');
+      code.textContent = blocks[Number(codeMatch[1])] ?? '';
+      pre.appendChild(code);
+      frag.appendChild(pre);
+      continue;
+    }
+    if (/^\s*[-*]\s+/m.test(rawPart)) {
+      const ul = document.createElement('ul');
+      for (const line of rawPart.split('\n').filter((l) => /\S/.test(l))) {
+        const m = line.match(/^\s*[-*]\s+(.*)$/);
+        const li = document.createElement('li');
+        appendInlineMarkdown(li, m ? m[1] : line);
+        ul.appendChild(li);
+      }
+      frag.appendChild(ul);
+      continue;
+    }
+    const p = document.createElement('p');
+    const lines = rawPart.split('\n');
+    lines.forEach((line, idx) => {
+      if (idx > 0) p.appendChild(document.createElement('br'));
+      appendInlineMarkdown(p, line);
+    });
+    frag.appendChild(p);
+  }
+  return frag;
 }

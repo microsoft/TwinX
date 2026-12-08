@@ -21,6 +21,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import yaml from 'js-yaml';
 import { z } from 'zod';
+import { resolveSafeChild } from '../safe-path.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 // Works for both src/agent-files/index.ts (tsx) and dist/agent-files/index.js:
@@ -333,17 +334,28 @@ function expandHome(p: string): string {
 
 // ---- paths ------------------------------------------------------------
 
+const MAIN_AGENTS_DIR = resolve(AGENTS_DIR, 'main');
+const SUB_AGENTS_DIR = resolve(AGENTS_DIR, 'sub');
+const PARTS_DIR = resolve(AGENTS_DIR, 'parts');
+
 export function mainAgentPath(slug = 'default'): string {
-  return join(AGENTS_DIR, 'main', `${slug}.md`);
+  const safe = resolveSafeChild(MAIN_AGENTS_DIR, `${slug}.md`);
+  if (!safe) throw new Error(`unsafe main agent slug: ${slug}`);
+  return safe;
 }
 export function subContractPath(): string {
   return join(AGENTS_DIR, 'sub-contract.md');
 }
 export function subAgentPath(slug: string): string {
-  return join(AGENTS_DIR, 'sub', `${slug}.md`);
+  const safe = resolveSafeChild(SUB_AGENTS_DIR, `${slug}.md`);
+  if (!safe) throw new Error(`unsafe sub agent slug: ${slug}`);
+  return safe;
 }
 export function partPath(name: string): string {
-  return join(AGENTS_DIR, 'parts', `${name}.md`);
+  const canonical = Object.hasOwn(PART_REGISTRY, name) ? PART_REGISTRY[name]!.name : null;
+  const safe = canonical ? resolveSafeChild(PARTS_DIR, `${canonical}.md`) : null;
+  if (!safe) throw new Error(`unknown part: ${name}`);
+  return safe;
 }
 
 // ---- parts registry ---------------------------------------------------

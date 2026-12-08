@@ -68,7 +68,7 @@ async function openChooser(data, ok = true) {
   const elements = Object.fromEntries(['open', 'dialog', 'close', 'status', 'options', 'title']
     .map(id => [`admin-instance-${id}`, node()]));
   const html = shell('Portal', session, '', { isAdmin: true });
-  const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]);
+  const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/gi)].map(m => m[1]);
   const chooserScript = scripts.find(s => s.includes('admin-instance-open'));
   assert.ok(chooserScript);
   runInNewContext(chooserScript, {

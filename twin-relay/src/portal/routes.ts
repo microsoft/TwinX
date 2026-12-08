@@ -103,12 +103,12 @@ import {
   processTeamsIcon,
 } from '../shared/teams-icon.js';
 
-// Busboy emits LIMIT_FILE_SIZE when bytes == fileSize, hence max + 1 here:
+// Busboy (multer 2.x) emits LIMIT_FILE_SIZE when bytes > fileSize:
 // exactly 8 MiB reaches the canonical processor; 8 MiB + 1 does not.
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: {
-    fileSize: TEAMS_ICON_UPLOAD_MAX_BYTES + 1,
+    fileSize: TEAMS_ICON_UPLOAD_MAX_BYTES,
     files: 2,
     fields: 20,
     parts: 22,

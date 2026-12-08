@@ -27,6 +27,7 @@ import { rateLimit } from 'express-rate-limit';
 import multer from 'multer';
 import { promises as fs, readFileSync, existsSync, statSync } from 'node:fs';
 import { resolve as resolvePath, join as joinPath } from 'node:path';
+import { resolveLocalPath, resolveSafeChild } from './safe-path.js';
 import type { Server } from 'node:http';
 import { renderPortal, renderRestarting, type PortalState, type TeamsAppUpdateStatus } from './portal.js';
 import { discoverBots, downloadBundle, BOOTSTRAP_ENV } from './cloud-onboard.js';
@@ -799,17 +800,25 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
   // Import bots from an existing data dir (e.g. migrating dev → installed mode).
   // Copies each discovered bot's config/db/etc into <root>/<botAppId>. When the
   // import yields exactly one bot during onboarding, re-homes + runs it.
-  app.post('/api/import-data-dir', async (req: Request, res: Response) => {
+  const adminActionRateLimit = rateLimit({
+    windowMs: 60_000,
+    limit: 60,
+    standardHeaders: true,
+    legacyHeaders: false,
+  });
+
+  app.post('/api/import-data-dir', adminActionRateLimit, async (req: Request, res: Response) => {
     const respondJson = wantsJson(req);
     const sourcePath = typeof req.body?.sourcePath === 'string' ? req.body.sourcePath.trim() : '';
     const fail = (code: number, msg: string): void => {
       if (respondJson) res.status(code).json({ ok: false, error: msg });
-      else res.status(code).send(msg);
+      else res.status(code).type('text/plain').send(msg);
     };
     try {
       if (!sourcePath) return fail(400, 'missing sourcePath');
       if (!opts.rootDir) return fail(409, 'import is only available during onboarding (empty data root)');
-      const source = resolvePath(sourcePath);
+      const source = resolveLocalPath(sourcePath);
+      if (!source) return fail(400, 'invalid local sourcePath');
       if (!existsSync(source)) return fail(400, `source path not found: ${source}`);
 
       const found = await discoverImportableBots(source);
@@ -1145,7 +1154,7 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
     });
   });
 
-  app.post('/api/reset', async (req: Request, res: Response) => {
+  app.post('/api/reset', adminActionRateLimit, async (req: Request, res: Response) => {
     const respondJson = wantsJson(req);
     restartPending = true;
     try {
@@ -1160,7 +1169,7 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
       const message = `Forget failed: ${(err as Error).message}`;
       blog.error(message);
       if (respondJson) res.status(500).json({ ok: false, error: message });
-      else res.status(500).send(message);
+      else res.status(500).type('text/plain').send(message);
       return;
     }
     const forgottenRelay = state.relay;
@@ -1986,7 +1995,10 @@ const BOT_STATE_FILES = [
 
 function readBotConfigFile(dir: string): { botAppId: string; displayName: string } | null {
   try {
-    const cfg = JSON.parse(readFileSync(resolvePath(dir, 'config.json'), 'utf8')) as {
+    const safeDir = resolveLocalPath(dir);
+    const configPath = safeDir ? resolveSafeChild(safeDir, 'config.json') : null;
+    if (!configPath) return null;
+    const cfg = JSON.parse(readFileSync(configPath, 'utf8')) as {
       botAppId?: string;
       displayName?: string;
     };

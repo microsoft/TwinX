@@ -39,7 +39,8 @@ test('two independent compact tables show a user in both lists with an ordinary 
   assert.match(tables[0], /<td class="nowrap">Instance 0<\/td>/);
   assert.match(tables[0], /<td class="nowrap">Instance 1<\/td>/);
   assert.doesNotMatch(tables[1], /Destination|Instance 0|routing-edit/);
-  const visible = main.replace(/<[^>]*>/g, '');
+  let visible = main;
+  for (let prev = ''; visible !== prev; ) { prev = visible; visible = visible.replace(/<[^>]*>/g, ''); }
   assert.doesNotMatch(visible, /current-user|route-current|route-r1|https:|object ID/i);
 });
 
@@ -120,7 +121,7 @@ test('compact global settings stay available and all emitted JavaScript parses',
   assert.match(html, /id="routing-settings" class="routing-bar" method="POST"/);
   assert.match(html, /name="revision" value="r1"/);
   assert.match(html, /name="defaultInstanceId" required/);
-  for (const match of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
+  for (const match of html.matchAll(/<script>([\s\S]*?)<\/script>/gi)) {
     assert.doesNotThrow(() => new Function(match[1]), 'client script must parse');
   }
 });

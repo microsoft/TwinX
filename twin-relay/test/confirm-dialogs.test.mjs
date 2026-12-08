@@ -13,7 +13,12 @@ import {
 } from '../dist/portal/pages.js';
 
 const session = { oid: 'o1', upn: 'u@x.com', name: 'User', exp: 0 };
-const plain = (s) => s.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').toLowerCase().trim();
+const plain = (s) => {
+  let prev;
+  let cur = s;
+  do { prev = cur; cur = cur.replace(/<[^>]+>/g, ''); } while (cur !== prev);
+  return cur.replace(/\s+/g, ' ').toLowerCase().trim();
+};
 
 test('create-bot consent copy states the mandated facts', () => {
   const s = plain(renderCreateConsentBody());

@@ -72,6 +72,7 @@
 
 import type { Express, RequestHandler } from 'express';
 import type { TeamsAppUpdateStatus } from '../portal.js';
+import { resolveLocalPath, resolveSafeChild } from '../safe-path.js';
 import { currentConversationContext, mockConversationContext } from '../conversation-context.js';
 import express from 'express';
 import { rateLimit } from 'express-rate-limit';
@@ -487,13 +488,15 @@ export function resolveEditorExecutable(envEditor?: string): string {
 }
 
 function computeStaticSnapshotHash(staticDir: string): string {
+  const safeDir = resolveLocalPath(staticDir);
+  if (!safeDir) throw new Error('invalid static directory');
   const hash = createHash('sha256');
-  const files = readdirSync(staticDir, { recursive: true, withFileTypes: true })
+  const files = readdirSync(safeDir, { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isFile())
     .map((entry) => join(entry.parentPath, entry.name))
     .sort();
   for (const file of files) {
-    hash.update(file.slice(staticDir.length + 1).replaceAll('\\', '/'));
+    hash.update(file.slice(safeDir.length + 1).replaceAll('\\', '/'));
     hash.update('\0');
     hash.update(readFileSync(file));
     hash.update('\0');
@@ -553,12 +556,13 @@ export function mountStaticUi(app: Express, log: (line: string) => void = consol
   }
   const { staticDir } = build;
   const verifiedSnapshots = new Set<string>([build.assetHash]);
+  const staticSnapshotRoot = resolvePath(staticDir, '_static');
   app.use(
     '/_static/:assetHash',
     (req, res, next) => {
       const assetHash = req.params.assetHash;
-      const snapshotDir = join(staticDir, '_static', assetHash);
-      if (!STATIC_HASH_RE.test(assetHash) || req.path === '/' || req.path.endsWith('.html')) {
+      const snapshotDir = STATIC_HASH_RE.test(assetHash) ? resolveSafeChild(staticSnapshotRoot, assetHash) : null;
+      if (!snapshotDir || req.path === '/' || req.path.endsWith('.html')) {
         res.sendStatus(404);
         return;
       }
@@ -777,12 +781,19 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
     );
   });
 
-  app.get('/api/twin/conversations/:id', (req, res) => {
+  const localApiRateLimit = rateLimit({
+    windowMs: 60_000,
+    limit: 1200,
+    standardHeaders: true,
+    legacyHeaders: false,
+  });
+
+  app.get('/api/twin/conversations/:id', localApiRateLimit, (req, res) => {
     // getEffective overlays the channel-scope config onto a channel THREAD
     // (identity-preserving) so the detail page shows the inherited values the
     // agent actually runs with. For 1:1 / group / channel-root it's identical
     // to get().
-    const conv = opts.conversations.getEffective(req.params.id);
+    const conv = opts.conversations.getEffective(String(req.params.id));
     if (!conv) {
       res.status(404).json({ error: 'NOT_FOUND' });
       return;
@@ -845,8 +856,8 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
   });
 
   const availableCopilotAgents = async (workspaceDir: string) => {
-    const readDirAgents = (dir: string, source: 'workspace' | 'user') => {
-      if (!existsSync(dir)) return [] as Array<{ name: string; source: 'workspace' | 'user'; toolsSetting: undefined }>;
+    const readDirAgents = (dir: string | null, source: 'workspace' | 'user') => {
+      if (!dir || !existsSync(dir)) return [] as Array<{ name: string; source: 'workspace' | 'user'; toolsSetting: undefined }>;
       try {
         return readdirSync(dir)
           .filter(f => f.endsWith('.md'))
@@ -855,7 +866,9 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
         return [];
       }
     };
-    const workspace = readDirAgents(join(workspaceDir, '.github', 'agents'), 'workspace');
+    const safeWorkspace = resolveLocalPath(workspaceDir);
+    const workspaceAgentsDir = safeWorkspace ? resolveSafeChild(safeWorkspace, join('.github', 'agents')) : null;
+    const workspace = readDirAgents(workspaceAgentsDir, 'workspace');
     const global = readDirAgents(join(homedir(), '.copilot', 'agents'), 'user');
     return [...workspace, ...global.filter(a => !workspace.some(w => w.name === a.name))];
   };
@@ -911,18 +924,18 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
     }
   });
 
-  app.get('/api/twin/folders', async (req, res) => {
+  app.get('/api/twin/folders', localApiRateLimit, async (req, res) => {
     const requested = req.query.path;
     const validLocalPath = typeof requested === 'string' && (
       process.platform === 'win32'
         ? /^[a-z]:[\\/]/i.test(requested)
         : requested.startsWith('/') && !requested.startsWith('//')
     );
-    if (!validLocalPath) {
+    const path = validLocalPath ? resolveLocalPath(requested) : null;
+    if (!path) {
       res.status(400).json({ error: 'INVALID_PATH', message: 'Choose an absolute local path.' });
       return;
     }
-    const path = resolvePath(requested);
     try {
       if (!(await stat(path)).isDirectory()) {
         res.status(400).json({ error: 'NOT_DIRECTORY', message: 'The selected path is not a folder.' });
@@ -1076,8 +1089,8 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
     }
   });
 
-  app.patch('/api/twin/conversations/:id', async (req, res) => {
-    const conv = opts.conversations.get(req.params.id);
+  app.patch('/api/twin/conversations/:id', localApiRateLimit, async (req, res) => {
+    const conv = opts.conversations.get(String(req.params.id));
     if (!conv) {
       res.status(404).json({ error: 'NOT_FOUND' });
       return;
@@ -1198,12 +1211,15 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
       }
     }
     if (body.workspaceDir !== undefined && body.workspaceDir !== null) {
-      if (typeof body.workspaceDir !== 'string' || !isAbsolute(body.workspaceDir)) {
+      const safeWorkspaceDir = typeof body.workspaceDir === 'string' && isAbsolute(body.workspaceDir)
+        ? resolveLocalPath(body.workspaceDir)
+        : null;
+      if (!safeWorkspaceDir) {
         res.status(400).json({ error: 'INVALID_WORKSPACE_DIR', message: 'workspaceDir must be an absolute directory or null' });
         return;
       }
       try {
-        if (!statSync(body.workspaceDir).isDirectory()) {
+        if (!statSync(safeWorkspaceDir).isDirectory()) {
           res.status(400).json({ error: 'INVALID_WORKSPACE_DIR', message: 'workspaceDir must be a directory' });
           return;
         }
@@ -1211,6 +1227,7 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
         res.status(400).json({ error: 'INVALID_WORKSPACE_DIR', message: 'workspaceDir does not exist or is not accessible' });
         return;
       }
+      body.workspaceDir = safeWorkspaceDir;
     }
     const hasModelPatch = body.model !== undefined || body.reasoningEffort !== undefined || body.contextTier !== undefined;
     let normalizedModel: string | null | undefined;
@@ -1723,7 +1740,7 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
 
   const scopeIntentDir = join(homedir(), '.twin', 'scope-intents');
 
-  app.post('/api/twin/scope-intents', (req, res) => {
+  app.post('/api/twin/scope-intents', localApiRateLimit, (req, res) => {
     const body = req.body as {
       conversationId?: string;
       contextPrompt?: string;
@@ -1739,7 +1756,7 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
     res.json({ ok: true, file: fileName });
   });
 
-  app.get('/api/twin/scope-intents', (_req, res) => {
+  app.get('/api/twin/scope-intents', localApiRateLimit, (_req, res) => {
     if (!existsSync(scopeIntentDir)) { res.json([]); return; }
     const intents = readdirSync(scopeIntentDir)
       .filter((f) => f.endsWith('.json'))
@@ -1752,8 +1769,12 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
     res.json(intents);
   });
 
-  app.delete('/api/twin/scope-intents/:file', (req, res) => {
-    const filePath = join(scopeIntentDir, req.params.file);
+  app.delete('/api/twin/scope-intents/:file', localApiRateLimit, (req, res) => {
+    const rawFile = typeof req.params.file === 'string' ? req.params.file : '';
+    const filePath = /^[a-zA-Z0-9._-]+\.json$/.test(rawFile)
+      ? resolveSafeChild(scopeIntentDir, rawFile)
+      : null;
+    if (!filePath) { res.status(400).json({ error: 'INVALID_FILE' }); return; }
     if (!existsSync(filePath)) { res.status(404).json({ error: 'NOT_FOUND' }); return; }
     unlinkSync(filePath);
     res.json({ ok: true });
@@ -2684,10 +2705,11 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
     }
   });
 
-  app.post('/api/twin/agents/main/:slug/preview', (req, res) => {
-    if (!isSafeSlug(req.params.slug)) { res.status(400).json({ error: 'INVALID_SLUG' }); return; }
+  app.post('/api/twin/agents/main/:slug/preview', localApiRateLimit, (req, res) => {
+    const slug = typeof req.params.slug === 'string' ? req.params.slug : '';
+    if (!isSafeSlug(slug)) { res.status(400).json({ error: 'INVALID_SLUG' }); return; }
     try {
-      const mainDef = loadMainAgent(req.params.slug);
+      const mainDef = loadMainAgent(slug);
       const twinCtxPart = loadPart('twin-ctx');
       const accessControlPart = loadPart('access-control');
       const riskDetectionPart = opts.orchestrator.getRiskProtectionConfig().enabled

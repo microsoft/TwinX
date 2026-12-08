@@ -66,7 +66,7 @@ test('filter popover fits narrow viewport and Escape cancels searched checkbox d
       : selector.includes('search') ? search : selector === '[data-filter-cancel]' ? cancel : empty,
     querySelectorAll: () => options,
   });
-  runInNewContext(COLUMN_FILTER_SCRIPT.replace(/^<script>|<\/script>$/g, ''), {
+  runInNewContext(COLUMN_FILTER_SCRIPT.replace(/^<script>|<\/script>$/gi, ''), {
     document: { querySelectorAll: () => [button], getElementById: () => dialog },
     innerWidth: 390, innerHeight: 844, Math,
   });

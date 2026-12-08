@@ -119,7 +119,7 @@ test('sign-out return opens outside Teams frames but keeps top-level navigation 
     const html = signOutPage(state);
     const anchor = html.match(/<a id="portal-return"([^>]*)>([^<]*)<\/a>/);
     assert.ok(anchor);
-    const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].at(-1)[1];
+    const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/gi)].at(-1)[1];
     for (const embedded of [false, true]) {
       const attributes = Object.fromEntries([...anchor[1].matchAll(/([\w-]+)="([^"]*)"/g)]
         .map(([, name, value]) => [name, value]));
@@ -338,7 +338,7 @@ test('Table missing-table, permissions and malformed state fail closed; local st
 
 test('sign-out cleanup executes storage, CacheStorage, workers and IndexedDB cleanup and surfaces blocked deletion', async () => {
   const html = signOutPage('complete');
-  const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+  const script = html.match(/<script>([\s\S]*?)<\/script>/i)[1];
   for (const blocked of [false, true]) {
     const calls = [], status = { textContent: '' };
     const context = {

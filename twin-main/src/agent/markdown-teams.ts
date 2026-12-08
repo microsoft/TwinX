@@ -18,7 +18,14 @@
 
 // A GFM table delimiter row: pipes, dashes, optional alignment colons, spaces.
 // Requires at least one run of dashes. e.g. `|---|---|`, `| :--- | ---: |`.
-const DELIMITER_RE = /^\s*\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)*\|?\s*$/;
+function isTableDelimiterRow(line: string): boolean {
+  const trimmed = line.trim();
+  if (!trimmed || !trimmed.includes('-')) return false;
+  const withoutLeading = trimmed.startsWith('|') ? trimmed.slice(1) : trimmed;
+  const body = withoutLeading.endsWith('|') ? withoutLeading.slice(0, -1) : withoutLeading;
+  if (!body) return false;
+  return body.split('|').every((cell) => /^:?-+:?$/.test(cell.trim()));
+}
 
 function looksLikeTableRow(line: string): boolean {
   return line.includes('|');
@@ -31,6 +38,7 @@ function looksLikeTableRow(line: string): boolean {
  * (``` / ~~~) are never modified.
  */
 export function normalizeTeamsMarkdown(text: string): string {
+  if (typeof text !== 'string') return '';
   return normalizeTableSpacing(normalizeBoldPunctuation(text));
 }
 
@@ -62,6 +70,7 @@ function normalizeBoldPunctuation(text: string): string {
 }
 
 function normalizeTableSpacing(text: string): string {
+  if (typeof text !== 'string') return '';
   // Fast path: a table requires a delimiter row, which always contains a pipe.
   if (!text.includes('|')) return text;
 
@@ -79,7 +88,7 @@ function normalizeTableSpacing(text: string): string {
     // a table row, the table is "glued" to preceding prose — insert a blank.
     if (!inFence && !isFenceToggle && looksLikeTableRow(line)) {
       const next = lines[i + 1];
-      if (next !== undefined && looksLikeTableRow(next) && DELIMITER_RE.test(next)) {
+      if (next !== undefined && looksLikeTableRow(next) && isTableDelimiterRow(next)) {
         const prevEmitted = out.length > 0 ? out[out.length - 1]! : undefined;
         if (
           prevEmitted !== undefined &&

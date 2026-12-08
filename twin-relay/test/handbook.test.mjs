@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import express from 'express';
+import { rateLimit } from 'express-rate-limit';
 import { promoteHandbook } from '../scripts/promote-handbook.cjs';
 import {
   parseHandbook, handbookRevision, handbookBody, handbookToc, loadHandbook,
@@ -219,8 +220,8 @@ test('Peer has a separate channel-first guide, real pilot contacts and qualified
   for (const text of ['A group chat is fine for a first try', 'Teams standard channel', 'a new post for each task',
     'SharePoint site', 'OneDrive', 'it is not instant, and it gives nobody new access']) assert.ok(peer.html.includes(text), text);
   assert.match(peer.html, /href="https:\/\/aka\.ms\/join-twin-peer"/, 'self-service join link');
-  assert.match(peer.html, /https:\/\/learn.microsoft.com\/en-us\/sharepoint\/teams-connected-sites/);
-  assert.match(peer.html, /https:\/\/support.microsoft.com\/en-us\/sharepoint\/sync\//);
+  assert.match(peer.html, /https:\/\/learn\.microsoft\.com\/en-us\/sharepoint\/teams-connected-sites/);
+  assert.match(peer.html, /https:\/\/support\.microsoft\.com\/en-us\/sharepoint\/sync\//);
   assert.doesNotMatch(peer.html, /microsoft\.sharepoint-df\.com|kaixun_microsoft\/dotfiles|OCV/, 'no internal case payload or draft KB sources in the website');
   const figure = peer.html.match(/<figure class="hb-peer"[\s\S]*?<\/figure>/)?.[0];
   assert.ok(figure);
@@ -369,6 +370,7 @@ test('stage, atomic promotion, first-publish baseline, hot reload, asset retenti
   writeFileSync(join(root, 'releases', `${a}.json`), bundled);
 
   const app = express();
+  app.use(rateLimit({ windowMs: 60_000, limit: 1000 }));
   app.get('/', serveHandbookHome);
   app.get('/favicon.svg', serveHandbookFavicon);
   app.get(['/guides', '/guides/:slug'], serveHandbookJson, (req, res) => {

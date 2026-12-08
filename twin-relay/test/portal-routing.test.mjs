@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import express from 'express';
+import { rateLimit } from 'express-rate-limit';
 import { get as httpGet } from 'node:http';
 import { createPortalRouting, safePortalPath, forcesRouting } from '../dist/portal/routing.js';
 import { buildAuth } from '../dist/portal/auth.js';
@@ -184,6 +185,7 @@ test('forceRouting survives explicit login and signed OAuth return target withou
   const base = await server(t, app => {
     const auth = buildAuth(cfg);
     const router = express.Router();
+    router.use(rateLimit({ windowMs: 60_000, limit: 1000 }));
     auth.mountAuthRoutes(router);
     router.use(auth.requireSession);
     router.get('/', (_req, res) => res.send('signed in'));

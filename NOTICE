@@ -1,0 +1,27 @@
+THIRD-PARTY SOFTWARE NOTICES AND INFORMATION
+
+TwinX incorporates or adapts components from the third-party open-source projects
+listed below. The original copyright notices and licenses are provided for
+informational purposes.
+
+------------------------------------------------------------------------
+
+1. Microsoft Fluent Emoji (MIT License)
+   https://github.com/microsoft/fluentui-system-icons / https://github.com/microsoft/fluentui-emoji
+   Copyright (c) Microsoft Corporation.
+   Used for the curated preset bot icons under twin-relay/public/preset-icons/
+   and fetched on demand by twin-relay/scripts/fetch-preset-icons.mjs.
+
+2. GitHub Octicons (MIT License)
+   https://github.com/primer/octicons
+   Copyright (c) GitHub, Inc.
+   License text included in twin-main/src/web/static/vendor/octicons-LICENSE.txt.
+
+3. Vercel AI Elements (Apache License 2.0)
+   https://github.com/vercel/ai-elements
+   License text included in twin-main/src/web/static/licenses/ai-elements-Apache-2.0.txt.
+
+4. Runtime npm Dependencies
+   All runtime and build dependencies are declared in each package's
+   package.json and package-lock.json and are resolved exclusively from the
+   public npm registry (https://registry.npmjs.org/).

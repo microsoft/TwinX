@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "servers": [
+    {
+      "id": "workiq",
+      "displayName": "WorkIQ",
+      "description": "Microsoft WorkIQ MCP server — surfaces your work signals (meetings, docs, people) to the agent.",
+      "mcp": {
+        "type": "stdio",
+        "command": "npx",
+        "args": ["-y", "@microsoft/workiq@1.0.1", "mcp"]
+      }
+    }
+  ]
+}

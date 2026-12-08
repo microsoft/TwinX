@@ -1,0 +1,86 @@
+Commands let you, the owner, check and steer Twin without starting a new request. Some only report, some change or restart a session, and some start visible new work.
+
+## Where to run commands
+
+**In Teams:**
+
+- In your 1:1 chat, type the command. In a shared chat or channel, mention your bot, then type the command.
+- Everyone in the conversation can see what you type. Ordinary command replies are private to you, but `/fork` and `/diagnose` deliberately create visible posts or threads. Commands entered through Teams' native slash input stay private.
+
+**In the Console:**
+
+1. Go to Console > Conversations and choose the live conversation.
+2. In the composer, switch from **Text** to **Command**.
+3. Select **Browse commands**, choose one and run it.
+
+Console commands are live operations on your bot, not a test. Their output stays private in the command view and is saved in command history; a `/btw` answer isn't added to the main model history. `/fork` and `/diagnose` can still create visible Teams posts or threads.
+
+Commands are owner-only; typing one gives other participants no control. Commands marked (Copilot) need an active Copilot session and depend on what it supports. Send `/help` to see what's available now.
+
+## Ask alongside work
+
+`/btw <question>` or `/ask <question>` asks the current Copilot session a side question. You get a short text-only answer, no tools run, and the main task carries on. It can't fetch fresh files or data or start a separate task. The other commands aren't side questions: each has its own effect, below.
+
+## Inspect
+
+These show the session and what Twin recorded locally. They don't fetch new business data.
+
+- `/status`: this chat's status.
+- `/todos`: the session's to-do list.
+- `/usage` (Copilot): usage.
+- `/context` (Copilot): context window use.
+- `/session [info|files|plan|checkpoints [n]]` (Copilot): session details; `n` picks checkpoints.
+- `/env` (Copilot): environment.
+- `/mcp list` (Copilot): MCP servers.
+- `/skills [list|info <name>]` (Copilot): skills, or one skill's details.
+
+## Change the session
+
+These can interrupt, reset or reload work.
+
+- `/model [id] [effort=…] [tier=default|long_context]` (Copilot): shows or changes this conversation's model choices. See [Models and runtime](/portal/guides/models-and-runtime).
+- `/autopilot` (Copilot): switches this idle conversation between Interactive and Autopilot.
+- `/plan` (Copilot): switches this idle conversation to Plan mode so you can discuss an approach before making changes.
+- `/compact [focus]` (Copilot): compacts the context, optionally around a focus.
+- `/stop`: stops the current turn (also available as a **Stop** button on running owner-only main-agent work cards).
+- `/restart`: restarts this conversation's worker only.
+- `/new-session confirm`: clears the model context. Stored history is kept.
+- `/restart-copilot confirm`: restarts this bot's whole Copilot runtime and interrupts its active work. It doesn't restart Twin's process.
+
+To restart Twin's process, use the Console header; see [Restart Copilot or Twin](/portal/guides/updates-and-maintenance).
+
+### Plan a change in Teams
+
+1. As the bot owner, send `/plan` in your 1:1, or send `@YourBot /plan` in the shared chat or channel thread where you want to plan. Wait for `Current mode: plan.`
+2. Describe the task in a separate ordinary message. Plan discussion follows the conversation's normal visibility. In a shared thread, participants can see the planning messages and replies. Use `/stop` to interrupt a planning turn.
+3. Send `/plan` again when the conversation is idle. Twin restores the previous Interactive or Autopilot mode. If the worker was already in Plan mode and has no recorded previous mode, it returns to Interactive. Send a separate implementation request when ready.
+
+The switch applies to this conversation while its worker is running. Reloading the worker restores its configured mode.
+
+## Start separate work
+
+- `/fork [title | body]`: starts a separate topic in a visible post or thread. See [Chat threads](/portal/guides/chat-threads).
+- `/diagnose [instruction]`: starts a separate, visible investigation that can use tools. See [Diagnosis](/portal/guides/diagnosis-and-feedback).
+
+## Settings and sign-in
+
+- `/setting list`: lists bot-wide and chat/channel-scoped Console settings you can manage from Teams (such as built-in MCP servers, message processing, Peer Network, working hours, default agent mode and update channel). Use `--scope ID` from your 1:1 chat to target another chat or channel.
+- `/login` (Twin `0.8.40+`): lists signed-in GitHub Copilot CLI accounts in your Owner 1:1 chat (separate from Azure Relay `az login` / `twin auth login`). Use `/login switch <number|login>` to switch accounts, `/login github` or `/login <host.ghe.com>` to sign in with a GitHub OAuth device code, `/login logout` to sign out, or `/login cancel` to stop a pending sign-in. In shared chats or channels, `/login` redirects you to your Owner 1:1 or `twin login` on your computer.
+
+## Change a setting from Teams
+
+1. Ask Twin to show a setting or propose a change.
+2. Twin replies with an exact confirmation command.
+3. To save, send that exact command in the same conversation.
+
+If the settings tool doesn't support your request, Twin can use a supported Console control instead, with its usual owner confirmation, or you can change it in the Console. If Twin says a saved change needs a restart, restart when safe.
+
+## Console appearance
+
+In Console > Settings > Appearance > Theme, choose Light (default) or Dark and an accent color. Without a saved custom accent, the Console uses Teams purple. When your bot has an avatar, you can select **Use bot avatar color** (shown with the bot's avatar) while keeping Light or Dark. Changes apply immediately, only to that Console in that browser.
+
+## Console home page
+
+You can pin any Console tab as your default landing page when opening the Console root URL. Select the home icon on the active navigation tab—or next to any page inside the compact page menu—to save it; select the filled home icon again to reset to the default (**Conversations**).
+
+The choice is unset by default, is saved locally in this bot's configuration (`local-overrides.json`, not browser cache) so it applies across browsers and devices opening this bot's Console, and takes effect immediately on the next Console home visit without restarting Twin. Explicit page links still open their requested page, unconfigured bots still open **Settings**, and if a saved conditional page is currently unavailable, the Console falls back to **Conversations**.

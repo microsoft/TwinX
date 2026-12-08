@@ -1,0 +1,1162 @@
+// socket.io-client to the shared-relay /twin namespace.
+//
+// Speaks the 5-event protocol (twin-relay/src/relay/types.ts):
+//   relay -> agent: activity / kick / pong / sendResult
+//   agent -> relay: sendActivity / updateActivity / deleteActivity / reactActivity / ping
+//
+// Auth: `auth.token` on the handshake = AAD access_token / WAM session token.
+
+import { io, type Socket } from 'socket.io-client';
+import { randomUUID } from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import { log } from '../log.js';
+import { twinMainVersion } from '../version.js';
+import { agentCapabilities } from '../capabilities.js';
+import type {
+  ActivityPayload,
+  ChannelMetadataResult,
+  CommandPayload,
+  CommandResultPayload,
+  DeleteActivityPayload,
+  HandshakeAuth,
+  MembersResultPayload,
+  PingPayload,
+  ReactActivityPayload,
+  ReadChannelMetadataPayload,
+  ReadMembersPayload,
+  SendActivityPayload,
+  SendOperationResult,
+  UpdateActivityPayload,
+} from '../../../protocol/relay.js';
+export type { ChannelMetadataResult, HandshakeAuth } from '../../../protocol/relay.js';
+import type {
+  CancelPeerTaskRequest,
+  GetPeerTaskRequest,
+  ListPeersRequest,
+  ListPeerTasksRequest,
+  PeerAckResult,
+  PeerDeliveryAcceptedEvent,
+  PeerDeliveryAcceptedItem,
+  PeerDeliveryFailedEvent,
+  PeerDeliveryFailureItem,
+  PeerMessageEvent,
+  PeerResult,
+  PeerTaskCancelResult,
+  PeerTaskEvent,
+  PeerTaskProbeResult,
+  PeerTaskSnapshot,
+  PeerTaskUpdateRequest,
+  SendPeerMessageRequest,
+  StartPeerTaskRequest,
+} from '../../../protocol/peer.js';
+export type {
+  PeerDeliveryAcceptedEvent,
+  PeerDeliveryAcceptedItem,
+  PeerDeliveryFailedEvent,
+  PeerDeliveryFailureItem,
+  PeerMessageEvent,
+  PeerResult,
+  PeerTaskEvent,
+  PeerTaskSnapshot,
+} from '../../../protocol/peer.js';
+import { resolveHostingMachineName } from '../hosting-machine.js';
+import { InteractiveSignInRequired, type TokenSource } from '../auth/az-cli-source.js';
+
+const MAX_RETRY_WINDOW_MS = 3 * 24 * 60 * 60 * 1000;
+const DEFAULT_NOTES_CACHE_TTL_MS = 5 * 60 * 1000;
+
+function isCacheableNotesPayload(data: unknown): boolean {
+  if (!data || typeof data !== 'object') return false;
+  const { ok, notes } = data as { ok?: unknown; notes?: unknown };
+  if (ok !== true || !Array.isArray(notes)) return false;
+  return notes.every(n => !!n && typeof n === 'object'
+    && typeof (n as Record<string, unknown>).slug === 'string'
+    && typeof (n as Record<string, unknown>).category === 'string'
+    && typeof (n as Record<string, unknown>).title === 'string'
+    && typeof (n as Record<string, unknown>).body === 'string'
+    && typeof (n as Record<string, unknown>).status === 'string'
+    && typeof (n as Record<string, unknown>).createdAt === 'number'
+    && typeof (n as Record<string, unknown>).updatedAt === 'number');
+}
+
+export interface RelayClientOptions {
+  relayUrl: string; // e.g. wss://my-twin-relay.azurewebsites.net
+  botAppId: string; // required by the relay's per-bot handshake
+  pkce: TokenSource;
+  /** If set, attached to each new socket to register extra event handlers (e.g. teamsCommand, feedbackView). */
+  onSocketReady?: (socket: Socket) => void;
+  /** In-memory TTL for readNotes() before revalidating via If-None-Match (default 5 min). */
+  notesCacheTtlMs?: number;
+  /** Clock override for deterministic tests. */
+  now?: () => number;
+}
+
+export type ActivityEvent = Omit<ActivityPayload<Record<string, unknown>>, 'type'>;
+
+export type SendOpts = Omit<SendActivityPayload, 'type' | 'requestId'>;
+
+export interface OwnerTargetedCardOpts {
+  conversationId: string;
+  card: Record<string, unknown>;
+  /** False sends quietly without a public reminder or another owner mention. */
+  notifyOwner?: boolean;
+  /** Selects Relay-owned public reminder wording when notifyOwner is true. */
+  reminderKind?: 'proposal' | 'guardrail-setup';
+  chatThread?: { chatId: string; rootMessageId: string };
+}
+
+export type UpdateOpts = Omit<UpdateActivityPayload, 'type' | 'requestId'>;
+
+export type DeleteOpts = Omit<DeleteActivityPayload, 'type' | 'requestId'>;
+
+export type ReactOpts = Omit<ReactActivityPayload, 'type' | 'requestId'>;
+
+export type SendResult = SendOperationResult;
+
+export type ReadMembersOpts = Omit<ReadMembersPayload, 'type' | 'requestId'>;
+
+export type MembersResult = Omit<MembersResultPayload, 'type' | 'requestId'>;
+
+/**
+ * An out-of-band control command the relay pushed down to this agent (portal
+ * "Update" button). Distinct from `activity` (Teams traffic). Only `update`
+ * exists today; unknown commands are acked with an error and dropped.
+ */
+export type CommandEvent = Omit<CommandPayload, 'type'>;
+
+export interface BotProfileEvent {
+  displayName: string;
+  iconColor?: Buffer;
+  teamsAppVersion?: string;
+  teamsAppUpdateReason?: 'branding' | 'manifest';
+  updatedAt?: number;
+}
+
+export interface RelayClientEvents {
+  connected: () => void;
+  disconnected: (reason: string) => void;
+  activity: (a: ActivityEvent) => void;
+  ownerTargetedCardAction: (a: ActivityEvent) => void;
+  kicked: (reason: string) => void;
+  'signin-required': (reason: string) => void;
+  command: (c: CommandEvent) => void;
+  botProfile: (profile: BotProfileEvent) => void;
+  peerMessage: (
+    message: PeerMessageEvent,
+    acknowledge: (result: PeerAckResult) => void,
+  ) => void;
+  peerTask: (
+    task: PeerTaskEvent,
+    acknowledge: (result: PeerAckResult) => void,
+  ) => void;
+  peerTaskProbe: (
+    input: { taskId?: unknown },
+    acknowledge: (result: PeerTaskProbeResult) => void,
+  ) => void;
+  peerTaskCancel: (
+    input: { taskId?: unknown; conversationId?: unknown },
+    acknowledge: (result: PeerTaskCancelResult) => void,
+  ) => void;
+  peerDeliveryAccepted: (event: PeerDeliveryAcceptedEvent) => void;
+  peerDeliveryFailed: (event: PeerDeliveryFailedEvent) => void;
+}
+
+/**
+ * Build the handshake `auth` for the relay connection. Centralized so the
+ * initial connect and the token-refresh reconnect can NEVER drift: both always
+ * carry `version` AND `caps`. (Regression 2026-07: the refresh path rebuilt the
+ * auth object without `caps`, so once a relay restart tripped a token refresh —
+ * `connect_error INVALID_TOKEN` → `refreshTokenForNextAttempt` — the mutated
+ * socket.auth dropped the agent's capabilities on that and every later
+ * reconnect. The portal then showed "update unsupported" for a fully-capable
+ * agent until a full process restart re-ran the initial connect.)
+ */
+export function buildHandshakeAuth(params: {
+  token: string;
+  tokenType?: 'oidc' | 'wam-session';
+  botAppId: string;
+  machineName?: string;
+}): HandshakeAuth {
+  return {
+    token: params.token,
+    ...(params.tokenType ? { tokenType: params.tokenType } : {}),
+    botAppId: params.botAppId,
+    version: twinMainVersion(),
+    caps: [...agentCapabilities()],
+    ...(params.machineName ? { machineName: params.machineName } : {}),
+  };
+}
+
+/**
+ * Owns the long-lived socket.io connection to the shared relay.
+ *
+ * Reconnection is handled internally: socket.io has its own backoff, but we
+ * intercept failed auth (handshake rejected) and re-fetch the AAD token before
+ * the next attempt. If the cached refresh_token has expired we emit
+ * `signin-required` and stop attempting until the UI calls `signIn()`.
+ */
+export class RelayClient extends EventEmitter {
+  private socket: Socket | null = null;
+  private connected = false;
+  private intentionalShutdown = false;
+  private retryDeadline: number | null = null;
+  private retryWindowTimer: ReturnType<typeof setTimeout> | null = null;
+  private authRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  private authRetryDelayMs = 2000;
+  private refreshingSocket: Socket | null = null;
+  private pingInterval: ReturnType<typeof setInterval> | null = null;
+  private pendingSends = new Map<string, (r: SendResult) => void>();
+  private pendingMemberReads = new Map<string, (r: MembersResult) => void>();
+  private relayCapabilities = new Set<string>();
+  private machineName: Promise<string | undefined> | null = null;
+  private notesCache: { data: unknown; sourceUrl: string; etag?: string; fetchedAt: number } | null = null;
+  private notesReadInFlight: Promise<{ data: unknown; sourceUrl: string }> | null = null;
+
+  constructor(private readonly opts: RelayClientOptions) {
+    super();
+  }
+
+  on<E extends keyof RelayClientEvents>(event: E, fn: RelayClientEvents[E]): this {
+    return super.on(event, fn as (...args: unknown[]) => void);
+  }
+
+  isConnected(): boolean { return this.connected; }
+
+  readNotes(): Promise<{ data: unknown; sourceUrl: string }> {
+    const now = this.opts.now ?? Date.now;
+    const ttlMs = Math.max(0, this.opts.notesCacheTtlMs ?? DEFAULT_NOTES_CACHE_TTL_MS);
+    if (ttlMs > 0 && this.notesCache && now() - this.notesCache.fetchedAt < ttlMs) {
+      return Promise.resolve({ data: this.notesCache.data, sourceUrl: this.notesCache.sourceUrl });
+    }
+    if (this.notesReadInFlight) return this.notesReadInFlight;
+    const req = this.fetchNotes(now).finally(() => {
+      if (this.notesReadInFlight === req) this.notesReadInFlight = null;
+    });
+    this.notesReadInFlight = req;
+    return req;
+  }
+
+  private async fetchNotes(now: () => number): Promise<{ data: unknown; sourceUrl: string }> {
+    const url = new URL('/portal/notes',
+      this.opts.relayUrl.replace(/^wss:/i, 'https:').replace(/^ws:/i, 'http:'));
+    url.searchParams.set('format', 'json');
+    const cached = this.notesCache;
+    const { accessToken } = await this.opts.pkce.ensureToken();
+    const response = await fetch(url, {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        Accept: 'application/json',
+        ...(cached?.etag ? { 'If-None-Match': cached.etag } : {}),
+      },
+      signal: AbortSignal.timeout(20_000),
+      redirect: 'error',
+    });
+    if (response.status === 304 && cached) {
+      const etag = response.headers.get('etag')?.trim() || cached.etag;
+      this.notesCache = { ...cached, etag, fetchedAt: now() };
+      return { data: cached.data, sourceUrl: cached.sourceUrl };
+    }
+    if (!response.ok) {
+      if (response.status === 401 || response.status === 403) this.notesCache = null;
+      throw new Error(`Notes API returned HTTP ${response.status}.`);
+    }
+    const data: unknown = await response.json();
+    url.search = '';
+    if (isCacheableNotesPayload(data)) {
+      const etag = response.headers.get('etag')?.trim() || undefined;
+      this.notesCache = { data, sourceUrl: url.href, etag, fetchedAt: now() };
+    } else {
+      this.notesCache = null;
+    }
+    return { data, sourceUrl: url.href };
+  }
+
+  readHandbook(slug?: string): Promise<{ data: unknown; sourceUrl: string }> {
+    return this.readProductContent(`/portal/guides${slug ? `/${encodeURIComponent(slug)}` : ''}`, 'Handbook');
+  }
+
+  private async readProductContent(path: string, label: string): Promise<{ data: unknown; sourceUrl: string }> {
+    const url = new URL(path,
+      this.opts.relayUrl.replace(/^wss:/i, 'https:').replace(/^ws:/i, 'http:'));
+    url.searchParams.set('format', 'json');
+    const { accessToken } = await this.opts.pkce.ensureToken();
+    const response = await fetch(url, {
+      headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' },
+      signal: AbortSignal.timeout(20_000),
+      redirect: 'error',
+    });
+    if (!response.ok) throw new Error(`${label} API returned HTTP ${response.status}.`);
+    const data: unknown = await response.json();
+    url.search = '';
+    return { data, sourceUrl: url.href };
+  }
+
+  hasRelayCapability(cap: string): boolean {
+    return this.relayCapabilities.has(cap);
+  }
+
+  async sendOwnerTargetedCard(opts: OwnerTargetedCardOpts): Promise<SendResult> {
+    return this.ownerTargetedCard('sendOwnerTargetedCard', opts);
+  }
+
+  async updateOwnerTargetedCard(opts: OwnerTargetedCardOpts & { messageId: string }): Promise<SendResult> {
+    return this.ownerTargetedCard('updateOwnerTargetedCard', opts);
+  }
+
+  async deleteOwnerTargetedCard(opts: {
+    conversationId: string;
+    messageId: string;
+    chatThread?: OwnerTargetedCardOpts['chatThread'];
+  }): Promise<SendResult> {
+    const fail = (code: string) => ({ error: { code, message: 'Private card deletion was not confirmed.' } });
+    if (!this.socket || !this.connected) return fail('NOT_CONNECTED');
+    if (!this.relayCapabilities.has('owner-targeted-card-delete-v1')) {
+      return fail('RELAY_UPGRADE_REQUIRED');
+    }
+    try {
+      const ack = await this.socket.volatile.timeout(20_000).emitWithAck('deleteOwnerTargetedCard', {
+        conversationId: opts.conversationId,
+        messageId: opts.messageId,
+        ...(opts.chatThread ? { chatThread: opts.chatThread } : {}),
+      });
+      if (typeof ack?.messageId === 'string' && /^[^\s\x00-\x1f\x7f]{1,512}$/.test(ack.messageId) && !ack.error)
+        return { messageId: ack.messageId };
+      return fail(['INVALID_REQUEST', 'NO_THREAD_REF', 'FORBIDDEN', 'AUTH_UNAVAILABLE'].includes(ack?.error?.code)
+        ? ack.error.code : 'DELIVERY_UNCERTAIN');
+    } catch { return fail('DELIVERY_UNCERTAIN'); }
+  }
+
+  private async ownerTargetedCard(event: 'sendOwnerTargetedCard' | 'updateOwnerTargetedCard',
+    opts: OwnerTargetedCardOpts & { messageId?: string }): Promise<SendResult> {
+    const fail = (code: string) => ({ error: { code, message: 'Private card delivery was not confirmed.' } });
+    if (!this.socket || !this.connected) return fail('NOT_CONNECTED');
+    if ((opts.notifyOwner === false || opts.chatThread) && !this.relayCapabilities.has('owner-targeted-cards-v1')) {
+      return fail('RELAY_UPGRADE_REQUIRED');
+    }
+    if (opts.reminderKind === 'guardrail-setup' && !this.relayCapabilities.has('guardrail-setup-cards-v1')) {
+      return fail('RELAY_UPGRADE_REQUIRED');
+    }
+    try {
+      // Separate event: older relays must time out, never interpret this as an ordinary send.
+      const ack = await this.socket.volatile.timeout(20_000).emitWithAck(event, {
+        conversationId: opts.conversationId, card: opts.card,
+        ...(opts.notifyOwner === undefined ? {} : { notifyOwner: opts.notifyOwner }),
+        ...(event === 'sendOwnerTargetedCard' && opts.reminderKind ? { reminderKind: opts.reminderKind } : {}),
+        ...(opts.chatThread ? { chatThread: opts.chatThread } : {}),
+        ...(event === 'updateOwnerTargetedCard' ? { messageId: opts.messageId } : {}),
+      });
+      if (typeof ack?.messageId === 'string' && /^[^\s\x00-\x1f\x7f]{1,512}$/.test(ack.messageId) && !ack.error)
+        return { messageId: ack.messageId };
+      if (ack?.error?.code === 'RATE_LIMITED') {
+        const retryAfterMs = typeof ack.error.retryAfterMs === 'number'
+          && Number.isFinite(ack.error.retryAfterMs) && ack.error.retryAfterMs > 0
+          ? Math.min(120_000, Math.round(ack.error.retryAfterMs)) : undefined;
+        return { error: { code: 'RATE_LIMITED', message: 'Private card delivery was rate-limited.',
+          ...(retryAfterMs !== undefined ? { retryAfterMs } : {}) } };
+      }
+      return fail(['INVALID_REQUEST', 'NO_THREAD_REF', 'FORBIDDEN', 'AUTH_UNAVAILABLE'].includes(ack?.error?.code)
+        ? ack.error.code : 'DELIVERY_UNCERTAIN');
+    } catch { return fail('DELIVERY_UNCERTAIN'); }
+  }
+
+  async readChannelMetadata(conversationId: string): Promise<ChannelMetadataResult> {
+    if (!this.socket || !this.connected) {
+      return { error: { code: 'NOT_CONNECTED', message: 'Relay is disconnected' } };
+    }
+    try {
+      return await this.socket.timeout(20_000).emitWithAck('readChannelMetadata', {
+        conversationId,
+      } satisfies ReadChannelMetadataPayload);
+    } catch {
+      return { error: { code: 'TIMEOUT', message: 'Metadata read timed out; the relay may need an update' } };
+    }
+  }
+
+  readMembers(opts: ReadMembersOpts): Promise<MembersResult> {
+    if (!this.socket || !this.connected) {
+      return Promise.resolve({ error: { code: 'NOT_CONNECTED', message: 'Relay is disconnected' } });
+    }
+    const requestId = randomUUID();
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.pendingMemberReads.delete(requestId);
+        resolve({ error: { code: 'TIMEOUT', message: 'Member read timed out; the relay may not support it yet' } });
+      }, 20_000);
+      this.pendingMemberReads.set(requestId, (result) => {
+        clearTimeout(timer);
+        resolve(result);
+      });
+      this.socket!.emit('readMembers', { type: 'readMembers', requestId, ...opts } satisfies ReadMembersPayload);
+    });
+  }
+
+  /** Best-effort ack for a relay `command`. Fire-and-forget — never throws. */
+  private emitCommandResult(requestId: string, ok: boolean, error?: { code: string; message: string }): void {
+    try {
+      this.socket?.emit('commandResult', {
+        type: 'commandResult',
+        requestId,
+        ok,
+        ...(error ? { error } : {}),
+      } satisfies CommandResultPayload);
+      log.info('[relay] commandResult sent', { requestId, ok });
+    } catch (err) {
+      log.warn('[relay] commandResult failed', { err: (err as Error).message });
+    }
+  }
+
+  async connect(): Promise<void> {
+    this.intentionalShutdown = false;
+    const machineName = await (this.machineName ??= resolveHostingMachineName());
+    let token: string;
+    let tokenType: 'oidc' | 'wam-session' | undefined;
+    try {
+      const t = await this.opts.pkce.ensureToken();
+      token = t.accessToken;
+      tokenType = t.tokenType;
+    } catch (err) {
+      if (err instanceof InteractiveSignInRequired) {
+        log.warn('[relay] sign-in required before connect', { reason: err.message });
+        this.emit('signin-required', err.message);
+        return;
+      }
+      throw err;
+    }
+
+    if (this.intentionalShutdown) return;
+    const url = this.opts.relayUrl;
+    this.relayCapabilities.clear();
+    log.info('[relay] connecting', { url, botAppId: this.opts.botAppId, tokenLen: token.length });
+    this.socket = io(`${url}/twin`, {
+      transports: ['websocket'],
+      // `version` + `caps` ride on the handshake so the relay portal can show
+      // this agent's running version and feature-detect optional behaviors
+      // (e.g. `caps:['update']` gates the remote Update button). Both are built
+      // via buildHandshakeAuth so the token-refresh reconnect can't drop them.
+      // Additive + ignored by older relays — see src/capabilities.ts.
+      auth: buildHandshakeAuth({ token, tokenType, botAppId: this.opts.botAppId, machineName }),
+      reconnection: true,
+      reconnectionDelay: 2000,
+      reconnectionDelayMax: 30_000,
+      reconnectionAttempts: Infinity,
+    });
+    this.opts.onSocketReady?.(this.socket);
+    this.startRetryWindow();
+
+    this.socket.on('connect', () => {
+      if (this.stopIfRetryWindowExpired()) return;
+      this.connected = true;
+      if (this.retryWindowTimer) clearTimeout(this.retryWindowTimer);
+      this.retryWindowTimer = null;
+      this.retryDeadline = null;
+      if (this.authRetryTimer) clearTimeout(this.authRetryTimer);
+      this.authRetryTimer = null;
+      this.authRetryDelayMs = 2000;
+      log.info('[relay] connected', { socketId: this.socket?.id });
+      this.emit('connected');
+    });
+
+    this.socket.on('disconnect', (reason) => {
+      this.connected = false;
+      this.relayCapabilities.clear();
+      this.failMemberReads();
+      log.warn('[relay] disconnected', { reason, intentional: this.intentionalShutdown });
+      this.emit('disconnected', reason);
+      if (reason === 'io server disconnect') this.shutdown();
+      else this.startRetryWindow();
+    });
+
+    this.socket.on('connect_error', (err) => {
+      if (this.stopIfRetryWindowExpired()) return;
+      const msg = (err as Error).message ?? String(err);
+      log.warn('[relay] connect_error', { err: msg });
+      const oidc = this.socket && typeof this.socket.auth === 'object'
+        && ['oidc', 'wam-session'].includes(this.socket.auth.tokenType);
+      if (msg === 'OIDC_DISABLED' || msg === 'OIDC_POLICY_REJECTED' || (oidc && msg === 'MISSING_SCOPE')) {
+        this.shutdown();
+        this.emit('signin-required', msg === 'OIDC_DISABLED' || msg === 'MISSING_SCOPE'
+          ? 'This relay does not enable WAM OIDC authentication. Use Azure CLI or contact the relay owner.'
+          : 'The relay authentication policy rejected the WAM ID token. Contact the relay owner.');
+        return;
+      }
+      if (msg === 'INVALID_TOKEN') {
+        this.opts.pkce.invalidateRejectedToken?.();
+        this.scheduleAuthRefresh();
+      } else if (msg !== 'AUTH_UNAVAILABLE' && msg !== 'AUTH_POLICY_CHANGED' && !this.socket?.active) {
+        // Other namespace rejections are terminal; transport failures retain Socket.IO's retry loop.
+        this.shutdown();
+        if (msg === 'NOT_OWNER') {
+          this.opts.pkce.invalidateRejectedToken?.();
+          this.emit('signin-required', msg);
+        } else this.emit('kicked', msg);
+      }
+    });
+
+    // socket.io reconnect lifecycle. Helps tell apart "App Service cold-start"
+    // from "we're giving up". Manager events fire alongside connect/connect_error.
+    const mgr = this.socket.io;
+    mgr.on('reconnect_attempt', (n: number) => {
+      if (this.stopIfRetryWindowExpired()) return;
+      log.info('[relay] reconnect_attempt', { n });
+    });
+    mgr.on('reconnect', (n: number) => {
+      log.info('[relay] reconnect_succeeded', { afterAttempts: n });
+    });
+    mgr.on('reconnect_error', (err: Error) => {
+      log.warn('[relay] reconnect_error', { err: err.message });
+    });
+    mgr.on('reconnect_failed', () => {
+      log.error('[relay] reconnect_failed — giving up', {});
+    });
+    mgr.on('ping', () => {
+      // engine.io heartbeat from server. Logged at debug level via info-with-tag
+      // (we want it in the file so we can prove "server is alive" during silent stalls).
+      log.info('[relay] engineio_ping', {});
+    });
+
+    // Older clients ignore this event instead of rendering a public card-action result.
+    this.socket.on('ownerTargetedCardAction', (a: ActivityEvent) => this.emit('ownerTargetedCardAction', a));
+    this.socket.on('activity', (a: ActivityEvent) => {
+      const act = a.activity as { type?: string; id?: string } | undefined;
+      log.info('[relay] activity_in', { id: a.id, type: act?.type, activityId: act?.id });
+      this.emit('activity', a);
+    });
+
+    this.socket.on('peerMessage', (
+      message: PeerMessageEvent,
+      acknowledge: (result: { ok: boolean; error?: string }) => void,
+    ) => {
+      log.info('[relay] peer_message_in', {
+        messageId: message?.messageId,
+        peerMessageId: message?.messageId,
+        requestId: message?.requestId ?? message?.messageId,
+        correlationId: message?.contextId,
+        replyTo: message?.replyTo,
+        senderBotId: message?.senderBotId,
+        targetBotId: message?.targetBotId,
+        conversationId: message?.conversationId,
+        event: 'peer.runtime.socket.received',
+        backendState: 'received',
+      });
+      this.emit('peerMessage', message, acknowledge);
+    });
+
+    this.socket.on('peerTask', (
+      task: PeerTaskEvent,
+      acknowledge: (result: { ok: boolean; error?: string }) => void,
+    ) => {
+      log.info('[relay] peer_task_in', {
+        event: 'peer.task.socket.received',
+        taskId: task?.taskId,
+        centralTaskId: task?.centralTaskId,
+        messageId: task?.messageId,
+        requestId: task?.requestId,
+        correlationId: task?.contextId,
+        senderBotId: task?.senderBotId,
+        targetBotId: task?.targetBotId,
+        conversationId: task?.conversationId,
+      });
+      this.emit('peerTask', task, acknowledge);
+    });
+
+    this.socket.on('peerTaskProbe', (
+      input: { taskId?: unknown },
+      acknowledge: (result: { known: boolean }) => void,
+    ) => {
+      this.emit('peerTaskProbe', input, acknowledge);
+    });
+
+    this.socket.on('peerTaskCancel', (
+      input: { taskId?: unknown; conversationId?: unknown },
+      acknowledge: (result: { stopped: boolean; reason?: string }) => void,
+    ) => {
+      this.emit('peerTaskCancel', input, acknowledge);
+    });
+
+    this.socket.on('peerDeliveryAccepted', (raw: unknown) => {
+      if (!raw || typeof raw !== 'object') return;
+      const obj = raw as Record<string, unknown>;
+      const messageId = typeof obj.messageId === 'string' ? obj.messageId : '';
+      const conversationId = typeof obj.conversationId === 'string' ? obj.conversationId : '';
+      const rawAccepted = Array.isArray(obj.accepted) ? obj.accepted : [];
+      const accepted: PeerDeliveryAcceptedItem[] = [];
+      for (const item of rawAccepted) {
+        if (!item || typeof item !== 'object') continue;
+        const a = item as Record<string, unknown>;
+        if (
+          typeof a.targetBotId !== 'string' || !a.targetBotId
+          || typeof a.peerRequestId !== 'string' || !a.peerRequestId
+          || typeof a.peerMessageId !== 'string' || !a.peerMessageId
+          || typeof a.contextId !== 'string' || !a.contextId
+        ) continue;
+        accepted.push({
+          targetBotId: a.targetBotId,
+          peerRequestId: a.peerRequestId,
+          peerMessageId: a.peerMessageId,
+          contextId: a.contextId,
+        });
+      }
+      if (!messageId || !conversationId || !accepted.length) return;
+      const payload: PeerDeliveryAcceptedEvent = {
+        type: 'peerDeliveryAccepted',
+        requestId: typeof obj.requestId === 'string' ? obj.requestId : '',
+        clientMessageId: typeof obj.clientMessageId === 'string' ? obj.clientMessageId : '',
+        messageId,
+        conversationId,
+        accepted,
+      };
+      log.info('[relay] peer delivery accepted after Teams post', {
+        event: 'peer.outbound.delivery.accepted',
+        requestId: payload.requestId,
+        clientMessageId: payload.clientMessageId,
+        messageId: payload.messageId,
+        conversationId: payload.conversationId,
+        targetBotIds: payload.accepted.map((a) => a.targetBotId),
+        peerMessageIds: payload.accepted.map((a) => a.peerMessageId),
+        displayState: 'posted',
+        backendState: 'accepted',
+      });
+      this.emit('peerDeliveryAccepted', payload);
+    });
+
+    this.socket.on('peerDeliveryFailed', (raw: unknown) => {
+      if (!raw || typeof raw !== 'object') return;
+      const obj = raw as Record<string, unknown>;
+      const messageId = typeof obj.messageId === 'string' ? obj.messageId : '';
+      const conversationId = typeof obj.conversationId === 'string' ? obj.conversationId : '';
+      const rawFailures = Array.isArray(obj.failures) ? obj.failures : [];
+      const failures: PeerDeliveryFailureItem[] = [];
+      for (const item of rawFailures) {
+        if (!item || typeof item !== 'object') continue;
+        const f = item as Record<string, unknown>;
+        if (typeof f.targetBotId !== 'string' || !f.targetBotId) continue;
+        failures.push({
+          targetBotId: f.targetBotId,
+          peerRequestId: typeof f.peerRequestId === 'string' ? f.peerRequestId : '',
+          code: typeof f.code === 'string' ? f.code : 'SEND_FAILED',
+          message: typeof f.message === 'string' ? f.message : 'Peer delivery failed',
+        });
+      }
+      if (!messageId || !conversationId || !failures.length) return;
+      const payload: PeerDeliveryFailedEvent = {
+        type: 'peerDeliveryFailed',
+        requestId: typeof obj.requestId === 'string' ? obj.requestId : '',
+        clientMessageId: typeof obj.clientMessageId === 'string' ? obj.clientMessageId : '',
+        messageId,
+        conversationId,
+        reason: obj.reason === 'rate-limited' ? 'rate-limited' : 'failed',
+        failures,
+        acceptedTargetBotIds: Array.isArray(obj.acceptedTargetBotIds)
+          ? obj.acceptedTargetBotIds.filter((id): id is string => typeof id === 'string' && id.length > 0)
+          : [],
+      };
+      log.error('[relay] peer delivery failed after Teams post', {
+        event: 'peer.outbound.delivery.failed',
+        requestId: payload.requestId,
+        clientMessageId: payload.clientMessageId,
+        messageId: payload.messageId,
+        conversationId: payload.conversationId,
+        reason: payload.reason,
+        targetBotIds: payload.failures.map((f) => f.targetBotId),
+        acceptedTargetBotIds: payload.acceptedTargetBotIds,
+        failures: payload.failures,
+        displayState: 'posted',
+        backendState: payload.reason === 'rate-limited' ? 'rate-limited' : 'failed',
+      });
+      this.emit('peerDeliveryFailed', payload);
+    });
+
+    this.socket.on('kick', (k: { reason: string }) => {
+      log.warn('[relay] kicked', { reason: k.reason });
+      this.shutdown();
+      this.emit('kicked', k.reason);
+      if (k.reason === 'INVALID_TOKEN' || k.reason === 'NOT_OWNER') {
+        this.opts.pkce.invalidateRejectedToken?.();
+        this.emit('signin-required', k.reason);
+      }
+    });
+
+    this.socket.on('pong', () => {
+      log.info('[relay] app_pong', {});
+    });
+
+    // Out-of-band control command from the relay (portal "Update" button). Only
+    // `update` is understood; anything else is acked with an error and dropped.
+    // We ack receipt BEFORE emitting the event, because the handler wired to it
+    // (server.ts onCommand) runs `twin update` + restart, which tears this
+    // socket down — a post-hand-off ack would never leave the process.
+    this.socket.on('command', (c: { type?: string; requestId?: string; command?: string }) => {
+      const requestId = typeof c?.requestId === 'string' ? c.requestId : '';
+      const command = c?.command;
+      log.info('[relay] command_in', { requestId, command: String(command) });
+      if (command !== 'update') {
+        log.warn('[relay] command unrecognized — ignoring', { command: String(command) });
+        this.emitCommandResult(requestId, false, { code: 'UNKNOWN_COMMAND', message: `unknown command: ${String(command)}` });
+        return;
+      }
+      this.emitCommandResult(requestId, true);
+      this.emit('command', { requestId, command });
+    });
+
+    this.socket.on('relayCapabilities', (caps: unknown) => {
+      this.relayCapabilities = new Set(Array.isArray(caps) ? caps.filter((cap): cap is string => typeof cap === 'string') : []);
+    });
+
+    this.socket.on('botProfile', (raw: unknown) => {
+      if (!raw || typeof raw !== 'object') return;
+      const obj = raw as {
+        displayName?: unknown;
+        iconColorBase64?: unknown;
+        teamsAppVersion?: unknown;
+        teamsAppUpdateReason?: unknown;
+        updatedAt?: unknown;
+      };
+      const displayName = typeof obj.displayName === 'string' ? obj.displayName.trim() : '';
+      if (!displayName || displayName.length > 30 || /[\u0000-\u001f\u007f]/.test(displayName)) {
+        log.warn('[relay] botProfile ignored: invalid displayName', {});
+        return;
+      }
+      let iconColor: Buffer | undefined;
+      if (typeof obj.iconColorBase64 === 'string' && obj.iconColorBase64.length > 0 && obj.iconColorBase64.length <= 100_000) {
+        const decoded = Buffer.from(obj.iconColorBase64, 'base64');
+        const pngSig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+        if (decoded.length >= 24 && decoded.length <= 65_536 && decoded.subarray(0, 8).equals(pngSig)) {
+          iconColor = decoded;
+        }
+      }
+      const teamsAppVersion = typeof obj.teamsAppVersion === 'string' && /^\d+\.\d+\.\d+$/.test(obj.teamsAppVersion.trim())
+        ? obj.teamsAppVersion.trim()
+        : undefined;
+      const teamsAppUpdateReason = obj.teamsAppUpdateReason === 'branding' || obj.teamsAppUpdateReason === 'manifest'
+        ? obj.teamsAppUpdateReason
+        : undefined;
+      const updatedAt = typeof obj.updatedAt === 'number' && Number.isFinite(obj.updatedAt) ? obj.updatedAt : undefined;
+      this.emit('botProfile', {
+        displayName,
+        ...(iconColor ? { iconColor } : {}),
+        ...(teamsAppVersion ? { teamsAppVersion } : {}),
+        ...(teamsAppUpdateReason ? { teamsAppUpdateReason } : {}),
+        ...(updatedAt !== undefined ? { updatedAt } : {}),
+      });
+    });
+
+    this.socket.on('sendResult', (r: { requestId: string } & SendResult) => {
+      const cb = this.pendingSends.get(r.requestId);
+      if (cb) {
+        this.pendingSends.delete(r.requestId);
+        cb({ messageId: r.messageId, error: r.error,
+          ...(r.upstreamStatus === undefined ? {} : { upstreamStatus: r.upstreamStatus }) });
+      } else {
+        log.warn('[relay] sendResult for unknown requestId', { requestId: r.requestId });
+      }
+    });
+
+    this.socket.on('membersResult', (result: { requestId: string } & MembersResult) => {
+      const callback = this.pendingMemberReads.get(result?.requestId);
+      if (!callback) return;
+      this.pendingMemberReads.delete(result.requestId);
+      callback(result);
+    });
+
+    // Periodic ping for liveness.
+    this.pingInterval = setInterval(() => {
+      if (this.socket?.connected) {
+        this.socket.emit('ping', { type: 'ping', ts: Date.now() } satisfies PingPayload);
+      }
+    }, 30_000);
+    this.socket.on('disconnect', () => {
+      if (this.pingInterval) clearInterval(this.pingInterval);
+      this.pingInterval = null;
+    });
+  }
+
+  private startRetryWindow(): void {
+    if (!this.socket || this.intentionalShutdown || this.retryDeadline !== null) return;
+    this.retryDeadline = Date.now() + MAX_RETRY_WINDOW_MS;
+    this.retryWindowTimer = setTimeout(() => this.expireRetryWindow(), MAX_RETRY_WINDOW_MS);
+    this.retryWindowTimer.unref();
+  }
+
+  private stopIfRetryWindowExpired(): boolean {
+    if (this.retryDeadline === null || Date.now() < this.retryDeadline) return false;
+    this.expireRetryWindow();
+    return true;
+  }
+
+  private expireRetryWindow(): void {
+    const reason = 'Automatic reconnect stopped after 72 hours; reconnect manually';
+    log.error('[relay] retry window expired', { reason });
+    this.shutdown();
+    this.emit('disconnected', reason);
+  }
+
+  private scheduleAuthRefresh(): void {
+    if (this.stopIfRetryWindowExpired()) return;
+    const socket = this.socket;
+    if (!socket || this.intentionalShutdown || this.connected
+      || this.authRetryTimer || this.refreshingSocket === socket) return;
+    const delayMs = Math.min(30_000, Math.round(this.authRetryDelayMs * (1 + Math.random() * 0.5)));
+    this.authRetryDelayMs = Math.min(30_000, this.authRetryDelayMs * 2);
+    log.info('[relay] auth retry scheduled', { delayMs });
+    this.authRetryTimer = setTimeout(() => {
+      this.authRetryTimer = null;
+      void this.refreshTokenForNextAttempt();
+    }, delayMs);
+    this.authRetryTimer.unref();
+  }
+
+  /** Refresh AAD access token and update socket.auth for next reconnect attempt. */
+  private async refreshTokenForNextAttempt(): Promise<void> {
+    if (this.stopIfRetryWindowExpired()) return;
+    const socket = this.socket;
+    if (!socket || this.intentionalShutdown || this.connected || this.refreshingSocket === socket) return;
+    this.refreshingSocket = socket;
+    let retry = false;
+    try {
+      const t = await this.opts.pkce.ensureToken();
+      const machineName = await this.machineName;
+      if (this.socket === socket && !this.intentionalShutdown && !this.connected && !this.stopIfRetryWindowExpired()) {
+        // Rebuild via buildHandshakeAuth so `caps` (and `version`) are ALWAYS
+        // re-sent — omitting them here is exactly what silently dropped the
+        // agent's Update capability after a relay restart.
+        socket.auth = buildHandshakeAuth({
+          token: t.accessToken,
+          tokenType: t.tokenType,
+          botAppId: this.opts.botAppId,
+          machineName: machineName ?? undefined,
+        });
+        // BUG-fix 2026-06-01: socket.io does NOT auto-retry a namespace-level
+        // auth rejection (`io.use(...next(new Error('INVALID_TOKEN')))`) once
+        // the underlying engine.io transport has settled — the manager's
+        // reconnect loop only fires on transport-level disconnects. Without
+        // an explicit .connect() here, the agent observes connect_error
+        // INVALID_TOKEN, refreshes the token (silently — auth is updated on
+        // the socket object), then sits idle forever because nothing kicks
+        // the next attempt. Symptom: after a relay restart, both local agents
+        // stayed offline until /api/reconnect was POSTed.
+        log.info('[relay] auth refreshed; forcing reconnect', {
+          tokenLen: t.accessToken.length,
+        });
+        socket.connect();
+      }
+    } catch (err) {
+      if (this.socket !== socket || this.intentionalShutdown || this.connected || this.stopIfRetryWindowExpired()) return;
+      if (err instanceof InteractiveSignInRequired) {
+        log.warn('[relay] sign-in required during reconnect; stopping', { reason: err.message });
+        this.shutdown();
+        this.emit('signin-required', err.message);
+      } else {
+        log.warn('[relay] refresh failed during reconnect; retrying', {
+          err: err instanceof Error ? err.message : String(err),
+        });
+        retry = true;
+      }
+    } finally {
+      if (this.refreshingSocket === socket) this.refreshingSocket = null;
+      if (retry) this.scheduleAuthRefresh();
+    }
+  }
+
+  shutdown(): void {
+    log.info('[relay] shutdown() called', { wasConnected: this.connected, hadSocket: !!this.socket });
+    this.intentionalShutdown = true;
+    if (this.retryWindowTimer) clearTimeout(this.retryWindowTimer);
+    this.retryWindowTimer = null;
+    this.retryDeadline = null;
+    if (this.authRetryTimer) clearTimeout(this.authRetryTimer);
+    this.authRetryTimer = null;
+    if (this.pingInterval) clearInterval(this.pingInterval);
+    this.pingInterval = null;
+    this.failMemberReads();
+    this.relayCapabilities.clear();
+    if (this.socket) {
+      this.socket.removeAllListeners();
+      this.socket.disconnect();
+      this.socket = null;
+    }
+    this.connected = false;
+  }
+
+  async listPeers(conversationId: string, includePresence = false): Promise<PeerResult> {
+    return this.peerAck('listPeers', { conversationId, includePresence } satisfies ListPeersRequest);
+  }
+
+  async getPeerNetworkEligibility(): Promise<PeerResult> {
+    return this.peerAck('getPeerNetworkEligibility', {});
+  }
+
+  async sendPeerMessage(input: SendPeerMessageRequest): Promise<PeerResult> {
+    return this.peerAck('sendPeerMessage', input);
+  }
+
+  async startPeerTask(input: StartPeerTaskRequest): Promise<PeerResult> {
+    return this.peerAck('startPeerTask', input);
+  }
+
+  async getPeerTask(taskId: string, conversationId: string): Promise<PeerResult> {
+    return this.peerAck('getPeerTask', { taskId, conversationId } satisfies GetPeerTaskRequest);
+  }
+
+  async listPeerTasks(input: ListPeerTasksRequest): Promise<PeerResult> {
+    return this.peerAck('listPeerTasks', input);
+  }
+
+  async cancelPeerTask(taskId: string, conversationId: string): Promise<PeerResult> {
+    return this.peerAck('cancelPeerTask', { taskId, conversationId } satisfies CancelPeerTaskRequest);
+  }
+
+  async updatePeerTask(input: PeerTaskUpdateRequest): Promise<PeerResult> {
+    return this.peerAck('peerTaskUpdate', input);
+  }
+
+  private async peerAck(event: string, input: object): Promise<PeerResult> {
+    if (!this.socket || !this.connected) {
+      return { ok: false, error: { code: 'NOT_CONNECTED', message: 'Relay is disconnected' } };
+    }
+    try {
+      return await this.socket.timeout(30_000).emitWithAck(event, input) as PeerResult;
+    } catch {
+      return { ok: false, error: { code: 'TIMEOUT', message: `${event} timed out` } };
+    }
+  }
+
+  private failMemberReads(): void {
+    for (const callback of this.pendingMemberReads.values()) {
+      callback({ error: { code: 'NOT_CONNECTED', message: 'Relay disconnected during member read' } });
+    }
+    this.pendingMemberReads.clear();
+  }
+
+  /**
+   * Send an outbound activity (the agent's reply). Resolves with the
+   * sendResult from the relay (success or error). Times out at 30s.
+   */
+  send(opts: SendOpts): Promise<SendResult> {
+    if (!this.socket || !this.connected) {
+      log.warn('[relay] send rejected — not connected', {
+        conv: shortConv(opts.conversationId),
+        hadSocket: !!this.socket,
+        connected: this.connected,
+      });
+      return Promise.resolve({ error: { code: 'NOT_CONNECTED', message: 'relay not connected' } });
+    }
+    if (opts.chatThread !== undefined && !this.relayCapabilities.has('chat-threads-v1')) {
+      return Promise.resolve({ error: {
+        code: 'RELAY_UPGRADE_REQUIRED', message: 'Relay does not advertise chat-threads-v1; upgrade Relay before sending chat threads',
+      } });
+    }
+    const requestId = randomUUID();
+    const startedAt = Date.now();
+    const act = opts.activity as { type?: string; text?: string } | undefined;
+    log.info('[relay] send', {
+      requestId,
+      conv: shortConv(opts.conversationId),
+      activityType: act?.type,
+      textLen: act?.text?.length ?? 0,
+    });
+    return new Promise<SendResult>((resolveSend) => {
+      const t = setTimeout(() => {
+        this.pendingSends.delete(requestId);
+        log.warn('[relay] send timeout', { requestId, elapsedMs: Date.now() - startedAt });
+        resolveSend({ error: { code: 'TIMEOUT', message: 'no sendResult within 30s' } });
+      }, 30_000);
+      this.pendingSends.set(requestId, (r) => {
+        clearTimeout(t);
+        log.info('[relay] send result', {
+          requestId,
+          elapsedMs: Date.now() - startedAt,
+          messageId: r.messageId,
+          errCode: r.error?.code,
+          errMessage: r.error?.message,
+        });
+        resolveSend(r);
+      });
+      this.socket!.emit('sendActivity', {
+        type: 'sendActivity',
+        requestId,
+        clientMessageId: opts.clientMessageId,
+        ...(opts.peerReplyTo === undefined ? {} : { peerReplyTo: opts.peerReplyTo }),
+        conversationId: opts.conversationId,
+        serviceUrl: opts.serviceUrl,
+        tenantId: opts.tenantId,
+        recipient: opts.recipient,
+        conversationName: opts.conversationName,
+        ...(opts.chatThread === undefined ? {} : { chatThread: opts.chatThread }),
+        activity: opts.activity,
+      } satisfies SendActivityPayload);
+    });
+  }
+
+  /** Update a previously-posted activity (Teams edit). */
+  update(opts: UpdateOpts): Promise<SendResult> {
+    if (!this.socket || !this.connected) {
+      log.warn('[relay] update rejected — not connected', {
+        conv: shortConv(opts.conversationId),
+        messageId: opts.messageId,
+        hadSocket: !!this.socket,
+        connected: this.connected,
+      });
+      return Promise.resolve({ error: { code: 'NOT_CONNECTED', message: 'relay not connected' } });
+    }
+    if (opts.chatThread !== undefined && !this.relayCapabilities.has('chat-threads-v1')) {
+      return Promise.resolve({ error: {
+        code: 'RELAY_UPGRADE_REQUIRED', message: 'Relay does not advertise chat-threads-v1; upgrade Relay before editing chat threads',
+      } });
+    }
+    const requestId = randomUUID();
+    const startedAt = Date.now();
+    log.info('[relay] update', {
+      requestId,
+      conv: shortConv(opts.conversationId),
+      messageId: opts.messageId,
+    });
+    return new Promise<SendResult>((resolveSend) => {
+      const t = setTimeout(() => {
+        this.pendingSends.delete(requestId);
+        log.warn('[relay] update timeout', { requestId, elapsedMs: Date.now() - startedAt });
+        resolveSend({ error: { code: 'TIMEOUT', message: 'no sendResult within 30s' } });
+      }, 30_000);
+      this.pendingSends.set(requestId, (r) => {
+        clearTimeout(t);
+        log.info('[relay] update result', {
+          requestId,
+          elapsedMs: Date.now() - startedAt,
+          messageId: r.messageId,
+          errCode: r.error?.code,
+        });
+        resolveSend(r);
+      });
+      this.socket!.emit('updateActivity', {
+        type: 'updateActivity',
+        requestId,
+        conversationId: opts.conversationId,
+        messageId: opts.messageId,
+        serviceUrl: opts.serviceUrl,
+        tenantId: opts.tenantId,
+        conversationName: opts.conversationName,
+        ...(opts.chatThread === undefined ? {} : { chatThread: opts.chatThread }),
+        activity: opts.activity,
+      } satisfies UpdateActivityPayload);
+    });
+  }
+
+  /**
+   * Delete a previously posted activity in Teams (the bot's own message).
+   * Resolves with the (echoed) messageId on success, or an error. Times out
+   * at 30s, mirroring send()/update().
+   */
+  deleteActivity(opts: DeleteOpts): Promise<SendResult> {
+    if (!this.socket || !this.connected) {
+      log.warn('[relay] delete rejected — not connected', {
+        conv: shortConv(opts.conversationId),
+        messageId: opts.messageId,
+        hadSocket: !!this.socket,
+        connected: this.connected,
+      });
+      return Promise.resolve({ error: { code: 'NOT_CONNECTED', message: 'relay not connected' } });
+    }
+    if (opts.chatThread !== undefined && !this.relayCapabilities.has('chat-threads-v1')) {
+      return Promise.resolve({ error: {
+        code: 'RELAY_UPGRADE_REQUIRED', message: 'Relay does not advertise chat-threads-v1; upgrade Relay before deleting chat threads',
+      } });
+    }
+    const requestId = randomUUID();
+    const startedAt = Date.now();
+    log.info('[relay] delete', {
+      requestId,
+      conv: shortConv(opts.conversationId),
+      messageId: opts.messageId,
+    });
+    return new Promise<SendResult>((resolveSend) => {
+      const t = setTimeout(() => {
+        this.pendingSends.delete(requestId);
+        log.warn('[relay] delete timeout', { requestId, elapsedMs: Date.now() - startedAt });
+        resolveSend({ error: { code: 'TIMEOUT', message: 'no sendResult within 30s' } });
+      }, 30_000);
+      this.pendingSends.set(requestId, (r) => {
+        clearTimeout(t);
+        log.info('[relay] delete result', {
+          requestId,
+          elapsedMs: Date.now() - startedAt,
+          messageId: r.messageId,
+          errCode: r.error?.code,
+        });
+        resolveSend(r);
+      });
+      this.socket!.emit('deleteActivity', {
+        type: 'deleteActivity',
+        requestId,
+        conversationId: opts.conversationId,
+        messageId: opts.messageId,
+        serviceUrl: opts.serviceUrl,
+        tenantId: opts.tenantId,
+        conversationName: opts.conversationName,
+        ...(opts.chatThread === undefined ? {} : { chatThread: opts.chatThread }),
+      } satisfies DeleteActivityPayload);
+    });
+  }
+
+  /**
+   * Add or remove an emoji reaction on a Teams activity (the reaction-ack
+   * feature). Only the relay holds the bot's app-only identity, so it performs
+   * the raw Bot Connector v3 reactions call; this just ships the instruction
+   * ({conversationId, activityId, reactionType, op}) over the same socket the
+   * send/update/delete ops use. Resolves with the (echoed) activityId on
+   * success, or an error. Times out at 30s, mirroring send()/update()/delete().
+   */
+  react(opts: ReactOpts): Promise<SendResult> {
+    if (!this.socket || !this.connected) {
+      log.warn('[relay] react rejected — not connected', {
+        conv: shortConv(opts.conversationId),
+        activityId: opts.activityId,
+        hadSocket: !!this.socket,
+        connected: this.connected,
+      });
+      return Promise.resolve({ error: { code: 'NOT_CONNECTED', message: 'relay not connected' } });
+    }
+    const requestId = randomUUID();
+    const startedAt = Date.now();
+    const op = opts.op === 'remove' ? 'remove' : 'add';
+    log.info('[relay] react', {
+      requestId,
+      conv: shortConv(opts.conversationId),
+      activityId: opts.activityId,
+      type: opts.reactionType,
+      op,
+    });
+    return new Promise<SendResult>((resolveSend) => {
+      const t = setTimeout(() => {
+        this.pendingSends.delete(requestId);
+        log.warn('[relay] react timeout', { requestId, elapsedMs: Date.now() - startedAt });
+        resolveSend({ error: { code: 'TIMEOUT', message: 'no sendResult within 30s' } });
+      }, 30_000);
+      this.pendingSends.set(requestId, (r) => {
+        clearTimeout(t);
+        log.info('[relay] react result', {
+          requestId,
+          elapsedMs: Date.now() - startedAt,
+          messageId: r.messageId,
+          errCode: r.error?.code,
+        });
+        resolveSend(r);
+      });
+      this.socket!.emit('reactActivity', {
+        type: 'reactActivity',
+        requestId,
+        conversationId: opts.conversationId,
+        activityId: opts.activityId,
+        reactionType: opts.reactionType,
+        op,
+        serviceUrl: opts.serviceUrl,
+        tenantId: opts.tenantId,
+        conversationName: opts.conversationName,
+      } satisfies ReactActivityPayload);
+    });
+  }
+}
+
+/** Truncate a conversation id for tidy log lines without leaking PII. */
+function shortConv(id: string | undefined): string {
+  if (!id) return '<none>';
+  return id.length > 30 ? id.slice(0, 28) + '..' : id;
+}

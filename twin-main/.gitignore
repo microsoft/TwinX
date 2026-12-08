@@ -1,0 +1,10 @@
+node_modules/
+dist/
+data/
+*.log
+deploy.zip
+
+.bundle-stage/
+.bundle-out/
+
+dist.bak-2026-05-28-pre-backport/

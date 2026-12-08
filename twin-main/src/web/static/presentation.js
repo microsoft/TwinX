@@ -1,0 +1,147 @@
+export { h, fmtTs, findScrollParent, formatRelative, truncate, renderMarkdown, sortConversationRows, conversationTitle, escapeHtml };
+
+function h(tag, attrs = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k === 'class') el.className = v;
+    else if (k === 'html') el.innerHTML = v;
+    else if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2).toLowerCase(), v);
+    else if (k === 'value' && tag === 'select') el._pendingValue = v; // applied after options added
+    else if (v === true) el.setAttribute(k, '');
+    else if (v !== false && v !== null && v !== undefined) el.setAttribute(k, String(v));
+  }
+  for (const c of children.flat()) {
+    if (c === null || c === undefined || c === false) continue;
+    el.appendChild(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
+  if (tag === 'select' && '_pendingValue' in el) {
+    try { el.value = el._pendingValue; } catch { /* ignore */ }
+  }
+  return el;
+}
+
+function fmtTs(ts) {
+  if (!ts) return '—';
+  return new Date(ts).toLocaleString();
+}
+
+// Nearest scrollable ancestor (the app scrolls an inner `div.page`, not the
+// window). Used to preserve scroll position across in-place re-renders.
+function findScrollParent(node) {
+  let n = node && node.parentElement;
+  while (n && n !== document.body) {
+    const cs = getComputedStyle(n);
+    if ((n.scrollHeight - n.clientHeight > 4) && /(auto|scroll)/.test(cs.overflowY)) return n;
+    n = n.parentElement;
+  }
+  return document.scrollingElement || document.documentElement;
+}
+
+function formatRelative(ts) {
+  if (!ts) return '—';
+  const diff = Date.now() - ts;
+  const abs = Math.abs(diff);
+  const sec = Math.round(abs / 1000);
+  if (sec < 5) return diff >= 0 ? 'just now' : 'in a moment';
+  if (sec < 60) return `${sec}s${diff >= 0 ? ' ago' : ''}`;
+  const min = Math.round(sec / 60);
+  if (min < 60) return `${min}m${diff >= 0 ? ' ago' : ''}`;
+  const hr = Math.round(min / 60);
+  if (hr < 24) return `${hr}h${diff >= 0 ? ' ago' : ''}`;
+  const d = Math.round(hr / 24);
+  if (d < 14) return `${d}d${diff >= 0 ? ' ago' : ''}`;
+  return new Date(ts).toLocaleDateString();
+}
+
+function truncate(s, n) {
+  if (!s) return '';
+  return s.length <= n ? s : s.slice(0, n) + '…';
+}
+
+function conversationTitle(row) {
+  const name = row.displayName || (row.kind === 'channel' ? row.channelMetadata?.channelName : '') || '';
+  const team = row.kind === 'channel' ? row.channelMetadata?.teamName?.trim() : '';
+  return team ? `${team} / ${name || 'Unknown channel'}` : name;
+}
+
+function sortConversationRows(rows, key = 'lastEventAt', direction = 'desc') {
+  const value = (row) => {
+    switch (key) {
+      case 'index': return row.index;
+      case 'name': return conversationTitle(row);
+      case 'kind': return row.kind;
+      case 'children': return row.childCount;
+      case 'owner': return row.addedByName || '';
+      case 'events': return row.eventCount;
+      case 'members': return row.memberCount > 0 || row.membersFetchedAt != null ? row.memberCount : null;
+      case 'pending': return row.pendingDepth;
+      default: return row.lastEventAt;
+    }
+  };
+  const compare = (a, b) => {
+    const av = value(a);
+    const bv = value(b);
+    if (av == null && bv != null) return 1;
+    if (bv == null && av != null) return -1;
+    let result = typeof av === 'string'
+      ? av.localeCompare(String(bv), undefined, { sensitivity: 'base', numeric: true })
+      : Number(av ?? 0) - Number(bv ?? 0);
+    if (direction === 'desc') result *= -1;
+    return result
+      || String(a.displayName || '').localeCompare(String(b.displayName || ''), undefined, { sensitivity: 'base', numeric: true })
+      || String(a.id).localeCompare(String(b.id));
+  };
+  return [...rows].sort(compare);
+}
+
+// ---- Markdown renderer (deliberately small, covers what Sonnet emits) ----
+
+function escapeHtml(s) {
+  return s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+}
+
+function renderMarkdown(text) {
+  if (!text) return '';
+  // 1) Pull fenced code blocks out first so their content isn't escaped twice
+  //    or processed by inline rules.
+  const blocks = [];
+  let s = text.replace(/```([a-zA-Z0-9_-]*)\n?([\s\S]*?)```/g, (_m, lang, code) => {
+    blocks.push(`<pre><code>${escapeHtml(code.replace(/\n+$/, ''))}</code></pre>`);
+    return `\x00CB${blocks.length - 1}\x00`;
+  });
+  // 2) Escape the rest.
+  s = escapeHtml(s);
+  // 3) Inline rules.
+  s = s.replace(/`([^`\n]+)`/g, '<code>$1</code>');
+  s = s.replace(/\*\*([^*\n]+?)\*\*/g, '<strong>$1</strong>');
+  s = s.replace(/(^|[^*])\*([^*\n]+?)\*(?!\*)/g, '$1<em>$2</em>');
+  s = s.replace(/\[([^\]]+)\]\(([^\s)]+)\)/g, (_match, label, href) =>
+    /^(https?:|mailto:)/i.test(href)
+      ? `<a href="${href}" target="_blank" rel="noopener">${label}</a>`
+      : `${label} (${href})`);
+  // @-mentions: Teams-native <at>Name</at> / <at>Name:handle</at> (the :handle
+  // id is model-only) → a styled pill. Text was HTML-escaped above, so match the
+  // escaped form and drop any :handle suffix, showing just @Name.
+  s = s.replace(/&lt;at&gt;([\s\S]*?)&lt;\/at&gt;/g, (_m, inner) => {
+    const name = String(inner).split(':')[0].trim() || 'mention';
+    return `<span class="mention">@${name}</span>`;
+  });
+  // 4) Lists — very light: leading `- ` or `* ` becomes <li>.
+  //    We do this paragraph-by-paragraph so a non-list paragraph isn't broken.
+  // 5) Restore code blocks before paragraphifying.
+  s = s.replace(/\x00CB(\d+)\x00/g, (_, i) => blocks[Number(i)]);
+  // 6) Paragraphs + line breaks. Treat fenced-code <pre> blocks as their own paragraphs.
+  const parts = s.split(/\n{2,}/);
+  return parts.map((p) => {
+    if (/^<pre>/.test(p.trim())) return p;
+    // Bullet list?
+    if (/^\s*[-*]\s+/m.test(p)) {
+      const items = p.split(/\n/).filter((line) => /\S/.test(line)).map((line) => {
+        const m = line.match(/^\s*[-*]\s+(.*)$/);
+        return m ? `<li>${m[1]}</li>` : line;
+      }).join('');
+      return `<ul>${items}</ul>`;
+    }
+    return `<p>${p.replace(/\n/g, '<br>')}</p>`;
+  }).join('');
+}

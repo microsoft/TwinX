@@ -1,0 +1,65 @@
+## No reply
+
+- First replies may take longer while Copilot starts. Check the portal's **online/offline** badge.
+- Open the URL printed by `twin start`; it may use a port other than 7321.
+- Try **New test chat**. If it works, check the Teams mention and connection.
+- Inspect **Transcript / SDK** before starting duplicate work.
+
+## Offline or restarting
+
+- On the **portal → your bot**, enable **Online/offline notifications** to receive status changes in your personal chat. The service admin must enable this feature.
+- Windows monthly updates may restart the computer and take Twin offline. Start Twin again after the update.
+- **Settings → Keep this machine awake** helps prevent sleep, but cannot wake an offline computer or prevent an OS restart.
+
+## Install or sign in
+
+- **Node/native-module error:** Node 26 LTS is recommended; Node 24 remains supported. Current Twin versions detect a native SQLite ABI mismatch at startup and attempt one repair without changing your bot data. Older versions can be repaired without reinstalling: stop instances using the affected version, run `npm --prefix "<installation directory from the error>" rebuild better-sqlite3`, then start Twin again. Keep npm's error output if repair fails; check network access, file locks and any required C++ build tools. Do not downgrade a company-managed Node installation.
+- **Interrupted SQLite repair:** a `.twin-sqlite-repair.lock` in the affected installation prevents concurrent repairs. Wait for an active repair to finish. If it was interrupted, confirm its npm/compiler processes have exited before removing that exact lock file and retrying.
+- **`twin` not recognized:** open a new terminal.
+- **SHA256 mismatch:** retry; never skip validation.
+- **Azure / Relay sign-in (`INVALID_TOKEN`):** run `az login` (or `twin auth login` while Twin is running). This authenticates Azure Relay only, not GitHub Copilot.
+- **GitHub / Copilot CLI sign-in:** on Twin `0.8.40` or later, send `/login` in your Owner 1:1 chat (to sign in with a device code or switch accounts) or run `twin login` on your computer. On earlier versions (`0.8.39` and older), `twin login` and `/login` are not available — run `copilot login` (or `gh auth login --web` for `github.com`), or upgrade to `0.8.40+` once available on your update channel.
+- **`NOT_OWNER`:** use the registered owner's account.
+- **`BOT_DISABLED`:** ask an admin to re-enable the bot.
+- **Adding a new bot:** run `twin start --onboard` and import its zip.
+
+## Working with another Twin
+
+- **`Channel tracked Tasks are not supported`:** in a channel, @mention the other Twin instead.
+
+## Update on your computer
+
+Check active work first. If prompted, choose the intended bot.
+
+```text
+twin status
+twin update
+twin stop
+twin start
+```
+
+## Get help
+
+- **Ask your Twin to analyze the error first**, if it is reachable.
+- Otherwise, share the time, OS and a cropped Status/error screenshot in **community**.
+- Logs: `~/.twin/data/<botAppId>/logs/`. Share only relevant redacted lines, never tokens or full private logs.
+
+### Sensitive values in diagnostics
+
+Twin filters recognized credential fields and common token forms from its
+structured logs, console echo and SDK/sub-agent diagnostic copies. The same
+filter applies when the Console replays or downloads older diagnostic records;
+the original older files are not rewritten. SDK diagnostic streams and cached
+snapshots use the filtered copy as well. This protection is automatic after
+upgrading and restarting Twin; there is no setting to enable.
+
+The Console transcript's expandable tool details and runtime error notices
+are filtered when read from the native journal too. User, assistant and
+reasoning text in that transcript remains unchanged; filtering tool details
+does not edit the tool's actual input, result or native journal.
+
+Filtering is best-effort, not a guarantee that a file is safe to share. It does
+not block sensitive input, detect arbitrary secrets, change conversation
+messages or tool execution, or rewrite Copilot's own session journals. Review
+diagnostic exports before sharing them. Invalid JSONL records are withheld from
+diagnostic downloads rather than exported without structured filtering.

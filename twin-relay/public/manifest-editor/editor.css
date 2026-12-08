@@ -1,0 +1,56 @@
+.wrap:has(.manifest-studio) { max-width:1600px; }
+.manifest-studio { --studio-line:#d0d7de; --studio-text:#24292f; --studio-muted:#57606a; --studio-accent:#0969da; color:var(--studio-text); margin-top:22px; }
+.studio-heading { display:flex; justify-content:space-between; gap:20px; align-items:center; margin-bottom:18px; background:#fff; }
+.studio-back { font-size:12px; color:var(--studio-muted); text-decoration:none; }
+.studio-heading h2 { margin:6px 0 0; font-size:24px; font-weight:600; }
+.studio-live { display:flex; align-items:center; gap:8px; padding:6px 10px; border:1px solid #b4d7bd; color:#1a6b35; background:#f3fbf5; border-radius:20px; font-size:12px; white-space:nowrap; }
+.live-dot { width:6px; height:6px; border-radius:50%; background:#1a7f37; }
+.studio-workspace { display:grid; grid-template-columns:245px minmax(0,1fr); background:#fff; border:1px solid var(--studio-line); border-radius:6px; overflow:hidden; min-height:620px; }
+.studio-sidebar { padding:16px 12px; border-right:1px solid var(--studio-line); min-width:0; background:#fff; }
+.sidebar-heading { display:flex; justify-content:space-between; align-items:center; margin:0 2px 12px; font-size:13px; }
+.manifest-studio button { cursor:pointer; }
+.manifest-studio button:disabled { opacity:.5; cursor:not-allowed; }
+.manifest-studio button:focus-visible,.manifest-studio input:focus-visible,.manifest-studio select:focus-visible { outline:2px solid var(--studio-accent); outline-offset:2px; }
+.studio-sidebar button,.editor-toolbar button { border:1px solid var(--studio-line); background:#fff; color:var(--studio-text); border-radius:4px; padding:6px 10px; font-size:12px; }
+.studio-sidebar button:hover,.editor-toolbar button:hover { background:#f6f8fa; }
+.manifest-studio input,.manifest-studio select { box-sizing:border-box; border:1px solid var(--studio-line); border-radius:4px; color:var(--studio-text); background:#fff; padding:7px 9px; font-size:12px; margin:0; width:auto; }
+#filter-versions { width:100%; }
+.version-list { margin-top:12px; max-height:500px; overflow:auto; }
+.version-list .version-row { display:block; width:100%; text-align:left; padding:12px 10px; margin:3px 0; border:1px solid transparent; border-radius:4px; }
+.version-list .version-row[aria-current="true"] { background:#eef5ff; border-color:#b6d3fa; }
+.version-row strong { display:block; font-size:13px; font-weight:600; overflow-wrap:anywhere; }
+.version-row small { display:block; margin-top:5px; color:var(--studio-muted); font-size:11px; line-height:1.5; }
+.version-row .active-badge { display:inline-block; margin-top:6px; color:#1a7f37; font-size:11px; }
+.studio-main { min-width:0; display:flex; flex-direction:column; background:#fff; }
+.editor-tabs { display:flex; align-items:center; gap:4px; padding:0 12px; border-bottom:1px solid var(--studio-line); min-height:43px; background:#fff; }
+.editor-tabs button { border:0; border-bottom:2px solid transparent; border-radius:0; height:43px; padding:0 14px; color:var(--studio-muted); background:transparent; font-size:13px; }
+.editor-tabs button[aria-selected="true"] { color:var(--studio-text); border-bottom-color:var(--studio-accent); font-weight:600; }
+#selected-summary { margin-left:auto; padding:8px 2px; font-size:11px; color:var(--studio-muted); }
+#dirty-dot { color:#9a6700; }
+.editor-toolbar { display:flex; align-items:center; gap:10px; padding:10px 14px; border-bottom:1px solid var(--studio-line); flex-wrap:wrap; font-size:12px; background:#fff; }
+.editor-toolbar label { margin:0; font-size:12px; color:var(--studio-muted); }
+#compare-base { max-width:230px; padding:5px 8px; }
+#validation-state { margin-left:auto; font-size:11px; }
+#validation-state.invalid { color:#b42318; }
+#editor-host { flex:1; min-height:440px; height:52vh; max-height:760px; position:relative; background:#fff; }
+.editor-loading { padding:30px; color:var(--studio-muted); font-size:13px; }
+.diff-captions { display:grid; grid-template-columns:1fr 1fr; font-size:11px; color:var(--studio-muted); background:#f6f8fa; }
+.diff-captions span { padding:7px 16px; border-right:1px solid var(--studio-line); }
+.manifest-studio [hidden] { display:none !important; }
+#problems { margin:0; padding:10px 14px; border-top:1px solid #f2b8b5; background:#fff2f1; color:#a21b16; font-size:12px; line-height:1.6; white-space:pre-wrap; }
+.studio-footer { display:flex; align-items:flex-end; gap:10px; padding:14px; border-top:1px solid var(--studio-line); background:#fff; }
+.revision-input { flex:1; min-width:140px; }
+.revision-input label { display:block; color:var(--studio-muted); font-size:12px; margin:0 0 6px; }
+.revision-input input { width:100%; }
+.studio-footer button { min-height:34px; border-radius:4px; padding:8px 13px; font-size:12px; white-space:nowrap; }
+.save-revision { border:1px solid var(--studio-line); color:var(--studio-text); background:#f6f8fa; }
+.enable-revision { border:1px solid var(--studio-accent); color:#fff; background:var(--studio-accent); font-weight:600; }
+.studio-status { display:flex; justify-content:space-between; gap:15px; min-height:16px; padding:6px 14px 10px; background:#fff; color:var(--studio-muted); font-size:11px; }
+#operation-status { overflow-wrap:anywhere; }
+.studio-help { margin-top:14px; color:var(--studio-muted); font-size:12px; line-height:1.8; }
+.studio-help summary { cursor:pointer; }
+.studio-help code { background:#f0f3f6; color:var(--studio-text); }
+.manifest-studio .sr-only { position:absolute; width:1px; height:1px; padding:0; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; }
+.manifest-studio .monaco-editor input,.manifest-studio .monaco-editor textarea { border-radius:0; padding:0; margin:0; }
+@media(max-width:950px) { .studio-workspace { grid-template-columns:210px minmax(0,1fr); } .studio-footer { flex-wrap:wrap; } .revision-input { flex-basis:100%; } }
+@media(max-width:650px) { .studio-heading { align-items:flex-start; flex-direction:column; } .studio-workspace { grid-template-columns:1fr; } .studio-sidebar { border-right:0; border-bottom:1px solid var(--studio-line); } .version-list { max-height:155px; } .editor-tabs button { padding:0 11px; } .studio-status { flex-direction:column; gap:5px; } }

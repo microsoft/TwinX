@@ -1,0 +1,9 @@
+# Shell scripts must keep LF endings — they run on macOS/Linux and via Kudu VFS.
+*.sh text eol=lf
+
+# Frozen evidence receipts depend on exact JSON bytes.
+eval/report-summaries/capabilities-thread/*.json -text
+eval/report-summaries/capabilities-thread-followup/*.json -text
+
+# Applied byte-for-byte to the pinned Copilot proxy source.
+proxy-patches/*.patch -text

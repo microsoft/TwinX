@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Twin — Conversation layout fixture</title>
+  <link rel="stylesheet" href="styles-base.css" />
+  <link rel="stylesheet" href="styles-shell.css" />
+  <link rel="stylesheet" href="styles-pages.css" />
+  <script src="theme.js"></script>
+  <style>
+    /* Fixture-only chrome — not part of the product UI. */
+    html, body { height: 100%; margin: 0; }
+    .fixture-page { height: 100%; display: flex; flex-direction: column; }
+    .fixture-toolbar {
+      display: flex; align-items: center; gap: 12px;
+      padding: 8px 12px; border-bottom: 1px solid var(--border); background: var(--bg-elev);
+    }
+    .fixture-frame { flex: 1 1 auto; min-height: 0; overflow: hidden; }
+  </style>
+</head>
+<body>
+  <div id="twin-fixture-root" style="height:100%"></div>
+  <script type="module" src="conv/fixture.js"></script>
+</body>
+</html>

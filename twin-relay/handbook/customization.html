@@ -1,0 +1,58 @@
+<section class="ct" id="customize" aria-labelledby="ct-title">
+  <div class="section-head ct-heading">
+    <div><p class="eyebrow">Make it yours</p><h2 id="ct-title">Your Twin.<br><em>Unmistakably yours.</em></h2></div>
+    <p>A name you choose. A look you love. A voice that feels right. All business, a little playful, or somewhere in between&mdash;make Twin your own.</p>
+    <div class="ct-actions"><a class="button" href="/portal/register">Build your Twin <svg aria-hidden="true"><use href="#i-arrow"/></svg></a><a class="text-link" href="/portal/guides/context-and-control">How to personalize your Twin <svg aria-hidden="true"><use href="#i-arrow"/></svg></a></div>
+  </div>
+  <div class="ct-studio">
+    <div class="ct-identity">
+      <div class="ct-portrait-frame"><img id="ct-portrait" src="__CT_ROBOT__" alt="Robot avatar"></div>
+      <div class="ct-identity-copy"><p class="eyebrow">A little more you</p><strong data-ct-name>Alex's Twin</strong> <span class="bot-badge">Bot</span><p>The same capable teammate.<br>Your own personal touch.</p></div>
+    </div>
+    <div class="ct-controls" role="group" aria-label="Personalize this preview" aria-describedby="ct-note">
+      <div class="ct-field">
+        <label for="ct-name">Name your Twin</label>
+        <input id="ct-name" value="Alex's Twin" placeholder="Your Twin" maxlength="32" autocomplete="off" spellcheck="false" disabled>
+      </div>
+      <fieldset class="ct-field">
+        <legend>Give it a look</legend>
+        <p class="ct-hint">Pick a character. Or bring an image that feels like you.</p>
+        <div class="ct-choices">
+          <button type="button" data-ct-icon="robot" aria-label="Robot avatar" aria-pressed="true" disabled><img src="__CT_ROBOT__" alt=""><span>Robot</span></button>
+          <button type="button" data-ct-icon="fox" aria-label="Fox avatar" aria-pressed="false" disabled><img src="__CT_FOX__" alt=""><span>Fox</span></button>
+          <button type="button" data-ct-icon="rocket" aria-label="Rocket avatar" aria-pressed="false" disabled><img src="__CT_ROCKET__" alt=""><span>Rocket</span></button>
+          <button type="button" data-ct-icon="owl" aria-label="Owl avatar" aria-pressed="false" disabled><img src="__CT_OWL__" alt=""><span>Owl</span></button>
+          <button type="button" data-ct-icon="unicorn" aria-label="Unicorn avatar" aria-pressed="false" disabled><img src="__CT_UNICORN__" alt=""><span>Unicorn</span></button>
+          <button type="button" id="ct-upload" aria-label="Use your own image" aria-pressed="false" disabled><img id="ct-upload-preview" alt="" hidden><svg class="ct-upload-symbol" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="8" cy="8" r="2"/><path d="m3 17 5-5 4 4 4-6 5 7"/></svg><span>Your image</span></button>
+        </div>
+        <input id="ct-file" type="file" accept="image/png,image/jpeg,image/webp" hidden disabled>
+        <button type="button" id="ct-change-photo" hidden disabled>Choose another image</button>
+        <p class="ct-status" id="ct-status" role="status">Enable JavaScript to try the preview.</p>
+      </fieldset>
+      <fieldset class="ct-field">
+        <legend>Find its voice</legend>
+        <p class="ct-hint">Try an example here. Write your own instructions in Twin.</p>
+        <div class="ct-voices">
+          <label><input class="sr-only" type="radio" name="ct-voice" value="concise" checked disabled><span>Concise</span></label>
+          <label><input class="sr-only" type="radio" name="ct-voice" value="warm" disabled><span>Warm</span></label>
+          <label><input class="sr-only" type="radio" name="ct-voice" value="playful" disabled><span>Playful</span></label>
+        </div>
+      </fieldset>
+      <div class="ct-controls-footer">
+        <button type="button" id="ct-reset" disabled>Reset preview</button>
+        <p class="ct-note" id="ct-note">Preview only. Your image stays on this device. Choices aren&rsquo;t saved or carried into setup.</p>
+      </div>
+    </div>
+    <figure class="demo ct-preview" aria-label="Illustrative Teams conversation with your personalized Twin">
+      <div class="teams-topbar" aria-hidden="true"><svg><use href="#i-teams"/></svg><span>Microsoft Teams</span></div>
+      <div class="teams-chat-head"><span class="teams-chat-icon"><svg aria-hidden="true"><use href="#i-people"/></svg></span><div><strong>Launch team</strong><small>Jamie + <span data-ct-name>Alex's Twin</span></small></div></div>
+      <div class="teams-chat-tabs" aria-hidden="true"><span class="active">Chat</span><span>Shared</span></div>
+      <div class="messages">
+        <div class="teams-date">Thursday&rsquo;s launch</div>
+        <div class="message self"><div><div class="message-name">Jamie Lee <time>9:10 AM</time></div><p>Is Thursday&rsquo;s launch confirmed?</p></div></div>
+        <div class="message"><img id="ct-mini" class="avatar ct-avatar" src="__CT_ROBOT__" alt=""><div><div class="message-name"><span data-ct-name>Alex's Twin</span><span class="bot-badge">Bot</span><time>9:11 AM</time></div><p class="bot-bubble" id="ct-reply" aria-live="polite" aria-atomic="true">Thursday is provisional. Sign-in validation and release approval are still open.</p></div></div>
+      </div>
+      <figcaption class="demo-foot"><span id="ct-voice-label">Concise</span> voice &middot; Illustrative Teams preview. Replies are examples, not generated.</figcaption>
+    </figure>
+  </div>
+</section>

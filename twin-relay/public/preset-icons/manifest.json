@@ -1,0 +1,226 @@
+[
+  {
+    "slug": "robot",
+    "label": "Robot",
+    "emoji": "🤖",
+    "featured": true,
+    "group": "Smileys & Emotion"
+  },
+  {
+    "slug": "brain",
+    "label": "Brain",
+    "emoji": "🧠",
+    "featured": true,
+    "group": "People & Body"
+  },
+  {
+    "slug": "sparkles",
+    "label": "Sparkles",
+    "emoji": "✨",
+    "featured": true,
+    "group": "Activities"
+  },
+  {
+    "slug": "high-voltage",
+    "label": "High voltage",
+    "emoji": "⚡",
+    "featured": true,
+    "group": "Travel & Places"
+  },
+  {
+    "slug": "crystal-ball",
+    "label": "Crystal ball",
+    "emoji": "🔮",
+    "featured": true,
+    "group": "Activities"
+  },
+  {
+    "slug": "rocket",
+    "label": "Rocket",
+    "emoji": "🚀",
+    "featured": true,
+    "group": "Travel & Places"
+  },
+  {
+    "slug": "glowing-star",
+    "label": "Glowing star",
+    "emoji": "🌟",
+    "featured": true,
+    "group": "Travel & Places"
+  },
+  {
+    "slug": "light-bulb",
+    "label": "Light bulb",
+    "emoji": "💡",
+    "featured": true,
+    "group": "Objects"
+  },
+  {
+    "slug": "owl",
+    "label": "Owl",
+    "emoji": "🦉",
+    "featured": true,
+    "group": "Animals & Nature"
+  },
+  {
+    "slug": "fox",
+    "label": "Fox",
+    "emoji": "🦊",
+    "featured": true,
+    "group": "Animals & Nature"
+  },
+  {
+    "slug": "penguin",
+    "label": "Penguin",
+    "emoji": "🐧",
+    "featured": true,
+    "group": "Animals & Nature"
+  },
+  {
+    "slug": "magic-wand",
+    "label": "Magic wand",
+    "emoji": "🪄",
+    "featured": true,
+    "group": "Activities"
+  },
+  {
+    "slug": "ghost",
+    "label": "Ghost",
+    "emoji": "👻",
+    "featured": true,
+    "group": "Smileys & Emotion"
+  },
+  {
+    "slug": "alien",
+    "label": "Alien",
+    "emoji": "👽",
+    "featured": true,
+    "group": "Smileys & Emotion"
+  },
+  {
+    "slug": "crescent-moon",
+    "label": "Crescent moon",
+    "emoji": "🌙",
+    "featured": true,
+    "group": "Travel & Places"
+  },
+  {
+    "slug": "sun",
+    "label": "Sun",
+    "emoji": "☀️",
+    "featured": true,
+    "group": "Travel & Places"
+  },
+  {
+    "slug": "books",
+    "label": "Books",
+    "emoji": "",
+    "featured": false,
+    "group": "Objects"
+  },
+  {
+    "slug": "cat",
+    "label": "Cat",
+    "emoji": "",
+    "featured": false,
+    "group": "Animals & Nature"
+  },
+  {
+    "slug": "compass",
+    "label": "Compass",
+    "emoji": "",
+    "featured": false,
+    "group": "Travel & Places"
+  },
+  {
+    "slug": "dog",
+    "label": "Dog",
+    "emoji": "",
+    "featured": false,
+    "group": "Animals & Nature"
+  },
+  {
+    "slug": "dolphin",
+    "label": "Dolphin",
+    "emoji": "",
+    "featured": false,
+    "group": "Animals & Nature"
+  },
+  {
+    "slug": "fire",
+    "label": "Fire",
+    "emoji": "",
+    "featured": false,
+    "group": "Travel & Places"
+  },
+  {
+    "slug": "gear",
+    "label": "Gear",
+    "emoji": "",
+    "featured": false,
+    "group": "Objects"
+  },
+  {
+    "slug": "globe-showing-americas",
+    "label": "Globe showing americas",
+    "emoji": "",
+    "featured": false,
+    "group": "Travel & Places"
+  },
+  {
+    "slug": "laptop",
+    "label": "Laptop",
+    "emoji": "",
+    "featured": false,
+    "group": "Objects"
+  },
+  {
+    "slug": "magnifying-glass-tilted-left",
+    "label": "Magnifying glass tilted left",
+    "emoji": "",
+    "featured": false,
+    "group": "Objects"
+  },
+  {
+    "slug": "microscope",
+    "label": "Microscope",
+    "emoji": "",
+    "featured": false,
+    "group": "Objects"
+  },
+  {
+    "slug": "octopus",
+    "label": "Octopus",
+    "emoji": "",
+    "featured": false,
+    "group": "Animals & Nature"
+  },
+  {
+    "slug": "shield",
+    "label": "Shield",
+    "emoji": "",
+    "featured": false,
+    "group": "Objects"
+  },
+  {
+    "slug": "telescope",
+    "label": "Telescope",
+    "emoji": "",
+    "featured": false,
+    "group": "Objects"
+  },
+  {
+    "slug": "unicorn",
+    "label": "Unicorn",
+    "emoji": "",
+    "featured": false,
+    "group": "Animals & Nature"
+  },
+  {
+    "slug": "wrench",
+    "label": "Wrench",
+    "emoji": "",
+    "featured": false,
+    "group": "Objects"
+  }
+]

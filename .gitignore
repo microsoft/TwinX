@@ -424,3 +424,11 @@ FodyWeavers.xsd
 
 # Official VS Code C# Dev Kit Extension exclusion
 #*.lscache
+
+# Node / TwinX build artifacts
+node_modules/
+dist/
+dist-deploy/
+twin-relay/public/default-color.png
+twin-relay/public/default-outline.png
+

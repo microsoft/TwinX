@@ -1,0 +1,290 @@
+import { randomUUID } from 'node:crypto';
+import { z } from 'zod';
+import type { EventsRepo, EventRow } from '../repo/events.js';
+import { MessageReviewer, type ReviewSource, type ReviewCacheUsage, type ReviewVerdict } from './message-review.js';
+import type { IncrementalCredits, TurnCreditUsage } from '../repo/user-telemetry.js';
+import { authorizationSnapshot } from './authorization-records.js';
+import { getLogger } from '../log.js';
+import { reviewPeerReplyReceipts } from './peer-receipts.js';
+import { ReviewFault, reviewPublicFailure, type ReviewPublicFailure } from './review-errors.js';
+
+const log = getLogger('message-checks');
+
+export const MessageCheckConfig = z.object({
+  mode: z.enum(['off', 'on', 'per-conv']).default('off'),
+  retryRejectedOutput: z.boolean().optional(),
+  reviewerModel: z.string().trim().min(1).refine(model => model !== 'auto' && model !== 'fusion',
+    'Choose a concrete Reviewer model, or follow the business session.').optional(),
+}).strict();
+export type MessageCheckConfig = z.infer<typeof MessageCheckConfig>;
+export const StoredMessageCheckConfig = MessageCheckConfig.extend({
+  costConsent: z.enum(['full-context-same-model-v2', 'fork-authorization-records-v2', 'fork-authorization-retry-v1', 'selected-reviewer-model-v1']).optional(),
+  legacyConversationId: z.string().optional(),
+});
+export type StoredMessageCheckConfig = z.infer<typeof StoredMessageCheckConfig>;
+const PreviousMessageCheckConfig = StoredMessageCheckConfig.extend({
+  contextMode: z.enum(['full-context', 'authorization-records']).optional(),
+  costConsent: z.enum(['full-context-same-model-v2', 'authorization-records-same-model-v1', 'fork-authorization-records-v2', 'fork-authorization-retry-v1', 'selected-reviewer-model-v1']).optional(),
+});
+export interface MessageCheckOutcome {
+  publicFailure?: ReviewPublicFailure;
+  technicalFailure?: boolean;
+  verdict: 'pass' | 'needs_review' | 'check_unknown';
+  code: string;
+  reason?: string;
+  publicReasonCode?: ReviewVerdict['publicReasonCode'];
+  authorizationVersion?: string;
+  cache?: ReviewCacheUsage;
+  billingAttemptId?: string;
+}
+
+interface MessageCheckInput {
+  conversationId: string; eventId: string; text: string; context: string;
+  businessSessionId?: string; model?: string; timeoutMs?: number; deadlineAt?: number; recheckOf?: string;
+  ownerAadId?: string;
+  getAuthorizationSnapshot?: () => ReturnType<typeof authorizationSnapshot>;
+  legacySession?: boolean;
+  source?: ReviewSource;
+  onUpdated?: (event: EventRow) => void;
+  identityId?: string | null;
+  captureDecision?: boolean;
+  ownerTargeted?: boolean;
+}
+
+/** Each review has its own audit; publication owns bounded freshness recovery. */
+export class MessageChecks {
+  private config: StoredMessageCheckConfig;
+  private requiresAuthorizationConsent = false;
+  private followsDefault: boolean;
+  private writes = Promise.resolve();
+  private readonly pendingChecks = new Set<Promise<MessageCheckOutcome>>();
+  private closing = false;
+
+  constructor(
+    private readonly events: EventsRepo,
+    config: unknown = {},
+    private readonly reviewer = new MessageReviewer(),
+    private readonly persist: (config: StoredMessageCheckConfig) => Promise<void> = async () => {
+      throw new Error('Message check settings storage is unavailable.');
+    },
+    private readonly recordCredits?: (usage: TurnCreditUsage) => void,
+    private readonly defaultEnabled: () => boolean = () => false,
+  ) {
+    this.followsDefault = typeof config === 'object' && config !== null && Object.keys(config).length === 0;
+    const legacy = z.object({ outbound: z.boolean(), conversationId: z.string().optional() }).passthrough().safeParse(config);
+    // Old consent was for one conversation and a dedicated model, not global review.
+    if (legacy.success) {
+      this.config = { mode: 'off', ...(legacy.data.outbound ? { legacyConversationId: legacy.data.conversationId ?? '' } : {}) };
+    } else {
+      const { contextMode, costConsent, ...scope } = PreviousMessageCheckConfig.parse(config);
+      this.config = { ...scope, ...((costConsent === 'full-context-same-model-v2'
+        && (contextMode === undefined || contextMode === 'full-context')
+        || costConsent === 'fork-authorization-records-v2'
+        && (contextMode === undefined || contextMode === 'authorization-records')
+        || costConsent === 'fork-authorization-retry-v1' && contextMode === undefined
+        || costConsent === 'selected-reviewer-model-v1' && scope.reviewerModel && contextMode === undefined)
+        ? { costConsent } : {}) };
+      if (this.config.reviewerModel && costConsent !== 'selected-reviewer-model-v1'
+        || this.config.retryRejectedOutput
+          && costConsent !== 'fork-authorization-retry-v1' && costConsent !== 'selected-reviewer-model-v1') {
+        delete this.config.costConsent;
+      }
+      if (this.config.mode !== 'off' && !this.config.costConsent) {
+        this.requiresAuthorizationConsent = true;
+        log.warn('Message checks lack a supported prior processing and cost approval',
+          { previousMode: this.config.mode });
+        this.config.mode = 'off';
+      }
+    }
+  }
+
+  async shutdown(): Promise<void> {
+    this.closing = true;
+    await this.reviewer.shutdown();
+    while (this.pendingChecks.size) await Promise.all(this.pendingChecks);
+  }
+
+  status(): StoredMessageCheckConfig & { requiresAuthorizationConsent?: true; defaultedFromDogfood?: true } {
+    if (this.followsDefault && this.defaultEnabled()) {
+      return { mode: 'on', retryRejectedOutput: true, defaultedFromDogfood: true };
+    }
+    return { ...this.config, ...(this.requiresAuthorizationConsent ? { requiresAuthorizationConsent: true as const } : {}) };
+  }
+
+  enabled(_conversationId: string, conversationEnabled = false): boolean {
+    const { mode } = this.status();
+    return mode === 'on' || (mode === 'per-conv' && conversationEnabled);
+  }
+
+  authorizationVersion(conversationId: string, ownerAadId: string): string {
+    return authorizationSnapshot(this.events, conversationId, ownerAadId).version;
+  }
+
+  async configure(value: unknown, acknowledgeCost: boolean): Promise<void> {
+    const config = MessageCheckConfig.parse(value);
+    const write = this.writes.then(async () => {
+      const approvedScope = this.config.costConsent && (this.config.mode === 'on'
+        || this.config.mode === 'per-conv' && config.mode === 'per-conv')
+        && config.reviewerModel === this.config.reviewerModel
+        && (!config.retryRejectedOutput || this.config.retryRejectedOutput === true
+          && (this.config.costConsent === 'fork-authorization-retry-v1'
+            || this.config.costConsent === 'selected-reviewer-model-v1'));
+      if (config.mode !== 'off' && !acknowledgeCost && !approvedScope) {
+        throw new Error('Approve authorization records, full-history fork processing and additional Copilot costs.');
+      }
+      const stored: StoredMessageCheckConfig = {
+        ...config, ...(config.mode !== 'off' ? {
+          costConsent: acknowledgeCost
+            ? config.reviewerModel ? 'selected-reviewer-model-v1' as const
+              : config.retryRejectedOutput ? 'fork-authorization-retry-v1' as const : 'fork-authorization-records-v2' as const
+            : this.config.costConsent,
+        } : {}),
+      };
+      await this.persist(stored);
+      this.config = stored;
+      this.followsDefault = false;
+      this.requiresAuthorizationConsent = false;
+    });
+    this.writes = write.catch(() => {});
+    await write;
+  }
+
+  check(input: MessageCheckInput): Promise<MessageCheckOutcome> {
+    if (this.closing) {
+      log.warn('message check rejected during shutdown', { conversationId: input.conversationId });
+      return Promise.resolve({ verdict: 'check_unknown', code: 'provider_error', reason: 'Message checks are shutting down.' });
+    }
+    const pending = this.checkOne(input);
+    this.pendingChecks.add(pending);
+    void pending.then(
+      () => { this.pendingChecks.delete(pending); },
+      error => {
+        this.pendingChecks.delete(pending);
+        log.error('message check finalization failed', { conversationId: input.conversationId, error: String(error) });
+      },
+    );
+    return pending;
+  }
+
+  private async checkOne(input: MessageCheckInput): Promise<MessageCheckOutcome> {
+    const id = `check_${randomUUID()}`;
+    const startedAt = Date.now();
+    const businessSessionId = input.businessSessionId;
+    const reviewerModel = this.status().reviewerModel;
+    const model = reviewerModel ?? input.model;
+    const identityId = input.identityId ?? null;
+    const decisionInput = input.captureDecision ? {
+      businessSessionId: input.businessSessionId ?? null,
+      candidate: input.text,
+      context: input.context,
+    } : undefined;
+    const attribution = { identityId, status: identityId ? 'attributed' : 'unattributed' };
+    const legacySession = input.legacySession === true;
+    const snapshot = !legacySession && input.ownerAadId
+      ? input.getAuthorizationSnapshot?.() ?? authorizationSnapshot(this.events, input.conversationId, input.ownerAadId) : undefined;
+    const notify = (row: EventRow | undefined): void => {
+      if (row) { try { input.onUpdated?.(row); } catch { /* subscribers do not control publication */ } }
+    };
+    const audit = this.events.append({
+      id, conversationId: input.conversationId, source: 'system', actorKind: 'system',
+      kind: 'messageCheck', fedToModel: input.ownerTargeted ? 0 : 1,
+      raw: { messageCheck: { eventId: input.eventId, model: model ?? null,
+        businessModel: input.model ?? null, legacySession,
+        ...(input.recheckOf ? { recheckOf: input.recheckOf } : {}),
+        ...(snapshot ? { authorizationVersion: snapshot.version, authorizationRecordIds: snapshot.records.map(row => row.id) } : {}),
+        verdict: 'check_unknown', code: 'checking', credits: { status: 'unknown' }, attribution } },
+    });
+    const updateCandidate = (patch: Record<string, unknown>): void => {
+      const row = this.events.updateCandidateRai(input.eventId, id, patch, input.recheckOf);
+      notify(row);
+    };
+    updateCandidate({ state: 'checking', code: 'checking', credits: { status: 'unknown' }, cache: undefined, attribution });
+    notify(audit);
+    let result: MessageCheckOutcome & { credits: IncrementalCredits; attemptId?: string } = !businessSessionId || !model || !input.source
+      || input.source.sessionId !== businessSessionId
+      || !legacySession && !snapshot
+      ? { verdict: 'check_unknown' as const, code: 'source_session_unavailable',
+        publicFailure: reviewPublicFailure(new ReviewFault('REVIEW_SOURCE_UNAVAILABLE'), {
+          stage: 'review_admission', model, businessModel: input.model,
+        }),
+        reason: [
+          !businessSessionId && 'No business SDK session ID is available.',
+          !model && 'No concrete Reviewer model is available.',
+          !input.source && 'The business review source is unavailable.',
+          input.source && input.source.sessionId !== businessSessionId && 'The source and business session IDs differ.',
+          !legacySession && !snapshot && 'A verified Owner authorization snapshot is unavailable.',
+        ].filter(Boolean).join('\n'),
+        credits: { status: 'unknown' as const } }
+      : await this.reviewer.check({ direction: 'outbound', text: input.text, context: input.context,
+        ...(snapshot ? { authorizationRecords: snapshot.records } : {}) },
+        { model, businessModel: input.model, businessSessionId, source: { ...input.source,
+          peerReceipts: async () => {
+            const receipts = reviewPeerReplyReceipts(this.events, input.conversationId, businessSessionId);
+            if (receipts.length) {
+              const raw = JSON.parse(this.events.get(id)!.rawJson);
+              this.events.updateRaw(id, { ...raw, messageCheck: { ...raw.messageCheck,
+                peerReceiptEventIds: [...new Set(receipts.map(receipt => receipt.receiptEventId))] } });
+            }
+            return receipts;
+          },
+        }, legacySession, independentModel: reviewerModel !== undefined, timeoutMs: input.timeoutMs, deadlineAt: input.deadlineAt,
+          onCredits: credits => {
+            this.events.updateMessageCheckCredits(id, credits);
+            updateCandidate({ credits });
+          },
+          onUsageComplete: (credits, cache) => {
+            this.events.updateMessageCheckCredits(id, credits);
+            updateCandidate({ credits });
+            if (cache) {
+              const current = this.events.get(id)!;
+              const raw = JSON.parse(current.rawJson);
+              this.events.updateRaw(id, { ...raw, messageCheck: { ...raw.messageCheck, cache } });
+              updateCandidate({ cache });
+            }
+            if (credits.status === 'complete' && identityId) this.recordCredits?.({
+              conversationId: input.conversationId, turnId: id, startedAt,
+              finishedAt: Date.now(), creditNano: credits.creditNano, identityId,
+            });
+          },
+        });
+    if (result.billingAttemptId) {
+      const current = this.events.get(id)!;
+      const raw = JSON.parse(current.rawJson);
+      this.events.updateRaw(id, { ...raw, messageCheck: { ...raw.messageCheck,
+        attemptId: result.attemptId ?? null, billingAttemptId: result.billingAttemptId } });
+    }
+    if (decisionInput) {
+      const current = this.events.get(id)!;
+      const raw = JSON.parse(current.rawJson);
+      this.events.updateRaw(id, { ...raw, messageCheck: { ...raw.messageCheck, decision: {
+        attemptId: result.attemptId ?? null,
+        ...decisionInput,
+        verdict: result.verdict,
+        code: result.code,
+        reason: result.reason ?? null,
+      } } });
+    }
+    if (result.code === 'completed' && snapshot && input.ownerAadId
+      && (input.getAuthorizationSnapshot?.().version
+        ?? this.authorizationVersion(input.conversationId, input.ownerAadId)) !== snapshot.version) {
+      result = { ...result, verdict: 'check_unknown', code: 'authorization_records_changed',
+        publicFailure: reviewPublicFailure(new ReviewFault('REVIEW_AUTHORIZATION_CHANGED'),
+          { stage: 'publication_guard', model, businessModel: input.model }),
+        reason: 'Owner authorization records changed during review. The previous review result was discarded and the draft was not sent.' };
+    }
+    this.events.finishMessageCheck(id, input.ownerTargeted
+      ? { verdict: result.verdict, code: result.code } : result);
+    this.events.updateMessageCheckCredits(id, result.credits);
+    updateCandidate({ state: result.verdict, code: result.code, credits: result.credits, cache: result.cache });
+    const finishedAudit = this.events.get(id);
+    notify(finishedAudit);
+    return { verdict: result.verdict, code: result.code, cache: result.cache,
+      ...(result.technicalFailure && ['provider_error', 'deadline', 'invalid_result'].includes(result.code)
+        ? { technicalFailure: true } : {}),
+      ...(result.publicFailure ? { publicFailure: result.publicFailure } : {}),
+      ...(result.billingAttemptId ? { billingAttemptId: result.billingAttemptId } : {}),
+      ...(result.reason ? { reason: result.reason } : {}),
+      ...(result.code === 'completed' && result.publicReasonCode ? { publicReasonCode: result.publicReasonCode } : {}),
+      ...(snapshot ? { authorizationVersion: snapshot.version } : {}) };
+  }
+}

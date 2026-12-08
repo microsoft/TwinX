@@ -1,0 +1,192 @@
+:root {
+  color-scheme: dark;
+  /* Fluent teamsDarkTheme aliases: canvas = Background3, surface = Background1,
+   * chrome = Background2. Links, filled actions and selections have distinct roles. */
+  --bg: #1f1f1f;
+  --bg-elev: #292929;
+  --bg-elev2: #242424;
+  --bg-hover: #3d3d3d;
+  --bg-pressed: #1f1f1f;
+  --border: #525252;
+  --border-strong: #666666;
+  --border-accessible: #adadad;
+  --text: #ffffff;
+  --text-secondary: #d6d6d6;
+  --text-muted: #adadad;
+  --text-dim: #adadad;
+  --text-disabled: #5c5c5c;
+  --accent: #7f85f5;
+  --accent-hover: #9299f7;
+  --accent-bg: #2f2f4a;
+  --accent-ring: rgba(127, 133, 245, 0.35);
+  --accent-fg: #aab1fa;
+  --accent-on: #ffffff;
+  --brand-bg: #4f52b2;
+  --brand-bg-hover: #5b5fc7;
+  --brand-bg-pressed: #383966;
+  --brand-fg: #7f85f5;
+  --brand-border: #3d3e78;
+  --focus: #ffffff;
+  --user: var(--text-secondary);
+  --bot: var(--text);
+  --schedule: #c6b1de;
+  --subagent: #9bd9db;
+  --system: var(--text-muted);
+  --warn: #faa06b;
+  --danger: #dc626d;
+  --danger-bg: #c50f1f;
+  --danger-ring: rgba(220, 98, 109, 0.30);
+  --mono: 'SF Mono', 'Cascadia Code', Consolas, 'Liberation Mono', monospace;
+
+  /* Spacing scale (multiples of 4). Use these instead of ad-hoc px. */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 24px;
+
+  /* Type scale. Use these tokens instead of raw px so every label, pill and
+   * caption sits on the same rhythm. --fs-3xs/2xs are the dense metadata sizes
+   * used in the SDK / debug panels. */
+  --fs-3xs: 9px;
+  --fs-2xs: 10px;
+  --fs-xs: 11px;
+  --fs-sm: 12px;
+  --fs-md: 13px;
+  --fs-base: 14px;
+  --fs-lg: 16px;
+
+  /* Radius scale. --radius-1 = chrome (buttons, inputs, code), --radius-2 =
+   * cards/containers, --radius-3 = pills/badges. Don't introduce new raw px
+   * radii — pick the nearest token so corners stay consistent. */
+  --radius-1: 4px;
+  --radius-2: 6px;
+  --radius-3: 10px;
+
+  /* Semantic status colors — single source of truth for ok / bad / warn
+   * surfaces (status pills, run-state cells) and the global scrollbar, so
+   * every accent tracks the theme instead of drifting as hardcoded hex. */
+  --ok-bg: #052505;
+  --ok-fg: #9fd89f;
+  --bad-bg: #3b0509;
+  --bad-fg: #eeacb2;
+  --warn-bg: #4a1e04;
+  --warn-fg: #fdcfb4;
+  --info-bg: #004377;
+  --info-fg: #a9d3f2;
+  --scrollbar: #666666;
+  --scrollbar-hover: #757575;
+
+  /* Elevation — layered shadows give floating surfaces real depth instead of
+   * relying on borders alone. */
+  --shadow-1: 0 0 2px rgba(0,0,0,0.24), 0 1px 2px rgba(0,0,0,0.28);
+  --shadow-2: 0 0 2px rgba(0,0,0,0.24), 0 2px 4px rgba(0,0,0,0.28);
+  --shadow-3: 0 0 2px rgba(0,0,0,0.24), 0 8px 16px rgba(0,0,0,0.28);
+
+  /* One transition curve for every interactive micro-state. */
+  --ease: 150ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* Fluent UI teamsLightTheme neutrals, brand and status colors. */
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f5f5f5;
+  --bg-elev: #ffffff;
+  --bg-elev2: #fafafa;
+  --bg-hover: #f5f5f5;
+  --bg-pressed: #e0e0e0;
+  --border: #e0e0e0;
+  --border-strong: #d1d1d1;
+  --border-accessible: #616161;
+  --text: #242424;
+  --text-secondary: #424242;
+  --text-muted: #616161;
+  --text-dim: #616161;
+  --text-disabled: #bdbdbd;
+  --accent: #4f52b2;
+  --accent-hover: #444791;
+  --accent-bg: #e8ebfa;
+  --accent-ring: rgba(91, 95, 199, 0.35);
+  --accent-fg: #4f52b2;
+  --accent-on: #ffffff;
+  --brand-bg: #5b5fc7;
+  --brand-bg-hover: #4f52b2;
+  --brand-bg-pressed: #383966;
+  --brand-fg: #5b5fc7;
+  --brand-border: #c5cbfa;
+  --focus: #000000;
+  --schedule: #341a51;
+  --subagent: #02494c;
+  --warn: #bc4b09;
+  --danger: #b10e1c;
+  --danger-ring: rgba(177, 14, 28, 0.30);
+  --ok-bg: #f1faf1;
+  --ok-fg: #094509;
+  --bad-bg: #fdf3f4;
+  --bad-fg: #6e0811;
+  --warn-bg: #fff9f5;
+  --warn-fg: #8a3707;
+  --info-bg: #a9d3f2;
+  --info-fg: #004377;
+  --scrollbar: #d1d1d1;
+  --scrollbar-hover: #c7c7c7;
+  --shadow-1: 0 0 2px rgba(0,0,0,0.12), 0 1px 2px rgba(0,0,0,0.14);
+  --shadow-2: 0 0 2px rgba(0,0,0,0.12), 0 2px 4px rgba(0,0,0,0.14);
+  --shadow-3: 0 0 2px rgba(0,0,0,0.12), 0 8px 16px rgba(0,0,0,0.14);
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; height: 100%; background: var(--bg); color: var(--text); font: 14px/1.4 -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei', sans-serif; }
+body { display: flex; flex-direction: column; }
+
+/* Global thin, theme-matched scrollbars (Firefox + WebKit) so every scroll
+ * region in the console looks consistent instead of the OS default chrome. */
+* { scrollbar-width: thin; scrollbar-color: var(--scrollbar) transparent; }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--scrollbar); border-radius: var(--radius-1); border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background: var(--scrollbar-hover); background-clip: padding-box; }
+
+a { color: var(--accent); text-decoration: none; transition: color var(--ease); }
+a:hover { color: var(--accent-hover); text-decoration: underline; }
+button {
+  font: inherit; cursor: pointer;
+  background: var(--bg-elev); border: 1px solid var(--border-strong); color: var(--text);
+  padding: 4px 10px; border-radius: var(--radius-1);
+  transition: background var(--ease), border-color var(--ease), box-shadow var(--ease), transform var(--ease);
+}
+button:hover:not(:disabled) { background: var(--bg-hover); border-color: var(--border-accessible); }
+button:active:not(:disabled) { background: var(--bg-pressed); transform: translateY(1px); }
+button:disabled { opacity: 0.5; cursor: not-allowed; }
+button.primary, button.btn-primary, .primary-link {
+  background: var(--brand-bg); border: 1px solid transparent; color: var(--accent-on);
+  padding: 6px 16px; border-radius: var(--radius-1); text-decoration: none; display: inline-block;
+  transition: background var(--ease), border-color var(--ease), box-shadow var(--ease), transform var(--ease);
+}
+button.primary:hover:not(:disabled), button.btn-primary:hover:not(:disabled), .primary-link:hover { background: var(--brand-bg-hover); border-color: transparent; color: var(--accent-on); text-decoration: none; }
+button.primary:active:not(:disabled), button.btn-primary:active:not(:disabled), .primary-link:active { background: var(--brand-bg-pressed); }
+button.danger { background: transparent; border: 1px solid var(--danger); color: var(--danger); }
+button.danger:hover:not(:disabled) { background: var(--danger-bg); color: white; box-shadow: 0 0 0 3px var(--danger-ring); }
+button.secondary { border-color: var(--border-strong); color: var(--text); }
+input, textarea, select {
+  font: inherit; color: var(--text); background: var(--bg-elev); border: 1px solid var(--border-strong);
+  border-bottom-color: var(--border-accessible);
+  border-radius: var(--radius-1); padding: 6px 8px;
+  transition: border-color var(--ease), box-shadow var(--ease);
+}
+textarea { resize: vertical; font-family: var(--mono); }
+input::placeholder, textarea::placeholder { color: var(--text-muted); opacity: 1; }
+input:focus, textarea:focus, select:focus { outline: 2px solid var(--focus); outline-offset: 1px; border-color: var(--border-accessible); box-shadow: none; }
+
+/* Keyboard-only focus ring on every interactive control (mouse clicks stay
+ * clean). Premium + accessible. */
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+button:focus-visible, a:focus-visible { outline-offset: 2px; }
+
+.muted { color: var(--text-muted); }
+.hidden { display: none !important; }
+.row { display: flex; gap: 8px; align-items: center; }
+.col { display: flex; flex-direction: column; gap: 8px; }
+.small { font-size: var(--fs-sm); }
+.mono { font-family: var(--mono); }

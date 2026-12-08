@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Public lockfiles, build & unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Verify public npm registry lockfiles
+        run: node scripts/public-lockfiles.mjs
+
+      - name: Build and test twin-main
+        working-directory: twin-main
+        run: npm ci && npm run build && npm test
+
+      - name: Build and test twin-relay
+        working-directory: twin-relay
+        run: npm ci && npm run build && npm test
+
+      - name: Build and test twin-peer-service
+        working-directory: twin-peer-service
+        run: npm ci && npm run build && npm test
+
+      - name: Test twin-identity-provider
+        working-directory: twin-identity-provider
+        run: npm ci && npm test

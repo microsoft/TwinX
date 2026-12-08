@@ -20,16 +20,18 @@ function h(tag, attrs = {}, ...children) {
     else if (v === true) el.setAttribute(k, '');
     else if (v !== false && v !== null && v !== undefined) el.setAttribute(k, String(v));
   }
+  const childNodes = [];
   for (const c of children.flat()) {
     if (c === null || c === undefined || c === false) continue;
     if (typeof c === 'string' || typeof c === 'number' || typeof c === 'boolean') {
-      el.appendChild(document.createTextNode(String(c)));
+      childNodes.push(document.createTextNode(String(c)));
     } else if (c instanceof Node) {
-      el.insertBefore(c, null);
+      childNodes.push(c);
     } else {
-      el.appendChild(document.createTextNode(String(c)));
+      childNodes.push(document.createTextNode(String(c)));
     }
   }
+  if (childNodes.length > 0) el.replaceChildren(...childNodes);
   if (safeTag === 'select' && '_pendingValue' in el) {
     try { el.value = el._pendingValue; } catch { /* ignore */ }
   }

@@ -597,10 +597,7 @@ export class ConversationsRepo {
       && input.personalIdentity.userId.toLowerCase() === this.ownerOid;
   }
 
-  private newConversationMcpJson(ownerPersonal = false): string | null {
-    if (ownerPersonal) {
-      return JSON.stringify([...new Set([...this.autoEnabledBuiltinMcp, 'workiq'])]);
-    }
+  private newConversationMcpJson(_ownerPersonal = false): string | null {
     return this.autoEnabledBuiltinMcp.length ? JSON.stringify(this.autoEnabledBuiltinMcp) : null;
   }
 

@@ -48,10 +48,10 @@ export interface BrokerCredentialDeps {
   openUrl?: (url: string) => Promise<void>;
   loadMsal?: () => Promise<{
     PublicClientApplication: typeof import('@azure/msal-node').PublicClientApplication;
-    NativeBrokerPlugin: typeof import('@azure/msal-node-extensions').NativeBrokerPlugin;
-    PersistenceCreator: typeof import('@azure/msal-node-extensions').PersistenceCreator;
-    PersistenceCachePlugin: typeof import('@azure/msal-node-extensions').PersistenceCachePlugin;
-    DataProtectionScope: typeof import('@azure/msal-node-extensions').DataProtectionScope;
+    NativeBrokerPlugin?: typeof import('@azure/msal-node-extensions').NativeBrokerPlugin;
+    PersistenceCreator?: typeof import('@azure/msal-node-extensions').PersistenceCreator;
+    PersistenceCachePlugin?: typeof import('@azure/msal-node-extensions').PersistenceCachePlugin;
+    DataProtectionScope?: typeof import('@azure/msal-node-extensions').DataProtectionScope;
   }>;
 }
 
@@ -67,17 +67,26 @@ async function defaultOpenUrl(url: string): Promise<void> {
 }
 
 async function defaultLoadMsal() {
-  const [msalNode, msalExt] = await Promise.all([
-    import('@azure/msal-node'),
-    import('@azure/msal-node-extensions'),
-  ]);
-  return {
-    PublicClientApplication: msalNode.PublicClientApplication,
-    NativeBrokerPlugin: msalExt.NativeBrokerPlugin,
-    PersistenceCreator: msalExt.PersistenceCreator,
-    PersistenceCachePlugin: msalExt.PersistenceCachePlugin,
-    DataProtectionScope: msalExt.DataProtectionScope,
-  };
+  const msalNode = await import('@azure/msal-node');
+  try {
+    const msalExt = await import('@azure/msal-node-extensions');
+    return {
+      PublicClientApplication: msalNode.PublicClientApplication,
+      NativeBrokerPlugin: msalExt.NativeBrokerPlugin,
+      PersistenceCreator: msalExt.PersistenceCreator,
+      PersistenceCachePlugin: msalExt.PersistenceCachePlugin,
+      DataProtectionScope: msalExt.DataProtectionScope,
+    };
+  } catch (err) {
+    // Headless Linux hosts without libsecret-1.so.0 cannot dlopen keytar via
+    // @azure/msal-node-extensions; degrade gracefully to in-memory cache + PKCE.
+    log.warn('[auth/broker] @azure/msal-node-extensions unavailable; using in-memory cache', {
+      msg: formatAuthFailure(err, 200),
+    });
+    return {
+      PublicClientApplication: msalNode.PublicClientApplication,
+    };
+  }
 }
 
 export async function createBrokerCredential(
@@ -94,8 +103,8 @@ export async function createBrokerCredential(
     DataProtectionScope,
   } = await (deps.loadMsal ?? defaultLoadMsal)();
 
-  let cachePlugin: InstanceType<typeof PersistenceCachePlugin> | undefined;
-  if (cfg.cacheDir) {
+  let cachePlugin: InstanceType<NonNullable<typeof PersistenceCachePlugin>> | undefined;
+  if (cfg.cacheDir && PersistenceCreator && PersistenceCachePlugin && DataProtectionScope) {
     try {
       await mkdir(cfg.cacheDir, { recursive: true });
       const persistence = await PersistenceCreator.createPersistence({
@@ -113,8 +122,8 @@ export async function createBrokerCredential(
     }
   }
 
-  let nativeBrokerPlugin: InstanceType<typeof NativeBrokerPlugin> | undefined;
-  if (platform === 'win32') {
+  let nativeBrokerPlugin: InstanceType<NonNullable<typeof NativeBrokerPlugin>> | undefined;
+  if (platform === 'win32' && NativeBrokerPlugin) {
     try {
       const candidate = new NativeBrokerPlugin();
       if (candidate.isBrokerAvailable) {

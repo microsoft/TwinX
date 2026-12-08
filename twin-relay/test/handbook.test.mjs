@@ -151,11 +151,11 @@ test('Peer setup and help distinguish enablement, reception, authority and avail
   const routesSource = readFileSync(new URL('../src/portal/routes.ts', import.meta.url), 'utf8');
   for (const label of ['Twin Peer Network', 'Mode:', 'On']) assert.ok(consoleSource.includes(label), label);
   assert.ok(networkSource.includes('Accept Peer messages'));
-  // Self-service join page behind aka.ms/join-twin-peer.
+  // Self-service join page at /portal/peer/join.
   assert.match(routesSource, /router\.(?:get|post)\('\/peer\/join'/);
   assert.ok(portalSource.includes('Join Peer Network for my account'), 'the join button exists');
   assert.match(portalSource, /Creator access is required to join/);
-  for (const text of ['https://aka.ms/join-twin-peer', 'Join Peer Network for my account', 'Creator access',
+  for (const text of ['/portal/peer/join', 'Join Peer Network for my account', 'Creator access',
     'on by default', 'Peer 1.0', 'Peer 2.0 remains opt-in',
     'Twin Peer Network', 'Accept Peer messages',
     'context, tools and permissions', 'not proof it reached the other Twin',
@@ -219,7 +219,7 @@ test('Peer has a separate channel-first guide, real pilot contacts and qualified
   assert.match(colleagues, /href="\/portal\/guides\/peer-collaboration"/);
   for (const text of ['A group chat is fine for a first try', 'Teams standard channel', 'a new post for each task',
     'SharePoint site', 'OneDrive', 'it is not instant, and it gives nobody new access']) assert.ok(peer.html.includes(text), text);
-  assert.match(peer.html, /href="https:\/\/aka\.ms\/join-twin-peer"/, 'self-service join link');
+  assert.match(peer.html, /href="\/portal\/peer\/join"/, 'self-service join link');
   assert.match(peer.html, /https:\/\/learn\.microsoft\.com\/en-us\/sharepoint\/teams-connected-sites/);
   assert.match(peer.html, /https:\/\/support\.microsoft\.com\/en-us\/sharepoint\/sync\//);
   assert.doesNotMatch(peer.html, /sharepoint-df|dotfiles|OCV/, 'no internal case payload or draft KB sources in the website');

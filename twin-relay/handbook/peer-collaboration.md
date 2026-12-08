@@ -10,7 +10,7 @@ Keep files in the Team's [SharePoint site](https://learn.microsoft.com/en-us/sha
 
 For eligible accounts, Twin Peer Network is on by default (Peer 1.0; Peer 2.0 remains opt-in), with **Accept Peer messages** enabled for your bots.
 
-1. If your account is not enrolled yet on your Relay, join at [aka.ms/join-twin-peer](https://aka.ms/join-twin-peer): read what joining means, give consent and select **Join Peer Network for my account**. It covers your bots and needs Creator access.
+1. If your account is not enrolled yet on your Relay, join at [Portal → Join Peer Network](/portal/peer/join): read what joining means, give consent and select **Join Peer Network for my account**. It covers your bots and needs Creator access.
 2. In the Console, check **Settings → Tools & collaboration → Twin Peer Network** to confirm it is on or turn it off anytime. Saving can interrupt affected replies.
 3. In [Portal → Network](/portal?tab=network), select your bot to confirm or change **Accept Peer messages**. Turning it off stops new Peer messages, but work that's already running carries on.
 4. [Add each Twin to Teams](/portal/guides/add-to-teams) and keep its Client online.

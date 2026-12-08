@@ -2605,7 +2605,7 @@ function renderSetupCard(opts: { bot: BotRecord; expanded: boolean; publicBaseUr
 
     <ol class="steps" style="padding-left:20px; margin:16px 0 8px;">
       <li style="margin-bottom: 16px;">
-        <b>Build and start the local TwinX client from source</b> (Node.js 24+):
+        <b>Clone and build the local TwinX client from source</b> (Node.js 24+, one-time per machine):
         <div class="os-toggle">
           <input type="radio" name="os" id="os-win" checked>
           <input type="radio" name="os" id="os-mac">
@@ -2614,41 +2614,35 @@ function renderSetupCard(opts: { bot: BotRecord; expanded: boolean; publicBaseUr
             <label for="os-mac">macOS / Linux</label>
           </div>
           <div class="os-pane os-win-pane">
-            <p class="help" style="margin:4px 0;">Run in PowerShell (connects to <code>${esc(relayUrl)}</code> after zip onboarding):</p>
+            <p class="help" style="margin:4px 0;">Run in PowerShell (targets <code>${esc(relayUrl)}</code> after zip onboarding):</p>
 <pre>git clone https://github.com/microsoft/TwinX.git
-cd TwinX\twin-main
+cd TwinX\\twin-main
 npm ci
-npm run build
-node dist/index.js start</pre>
+npm run build</pre>
           </div>
           <div class="os-pane os-mac-pane">
-            <p class="help" style="margin:4px 0;">Run in Terminal (connects to <code>${esc(relayUrl)}</code> after zip onboarding):</p>
+            <p class="help" style="margin:4px 0;">Run in Terminal (targets <code>${esc(relayUrl)}</code> after zip onboarding):</p>
 <pre>git clone https://github.com/microsoft/TwinX.git
 cd TwinX/twin-main
-npm ci &amp;&amp; npm run build
-node dist/index.js start</pre>
+npm ci &amp;&amp; npm run build</pre>
           </div>
         </div>
       </li>
 
       <li style="margin-bottom: 16px;">
-        <b>Start the agent and connect <code>${esc(bot.displayName)}</code></b> — in a NEW terminal:
-<pre>twin start</pre>
+        <b>Start the client and connect <code>${esc(bot.displayName)}</code></b>:
+<pre>node dist/index.js start</pre>
         <p class="help" style="margin-top:8px;">
-          Your console opens at <a href="${esc(localUrl)}" target="_blank" rel="noopener">${esc(localUrl)}</a>
-          and lists the bots registered to you — click <b>Connect</b> on this one.
-          No file to move, no sign-in.
+          Open your local console at <a href="${esc(localUrl)}" target="_blank" rel="noopener">${esc(localUrl)}</a>,
+          import the zip from step 3 on the <b>Settings</b> page, and complete native Microsoft Entra sign-in
+          (Windows WAM or browser loopback PKCE).
         </p>
         <details style="margin-top:8px;">
-          <summary class="muted">Not listed, or no browser on that machine? Set it up by hand (advanced)</summary>
+          <summary class="muted">No browser on that machine? Configure by hand (advanced)</summary>
           <p class="help" style="margin-top:8px;">
-            Download the zip from step 3 and drop it onto the console's Settings
-            page — the same package onboards the agent as well as Teams.
-          </p>
-          <p class="help">
-            Only have the JSON? Save this as <code>config.json</code> in this bot's
-            data dir (<code>%USERPROFILE%\\.twin\\data\\${esc(bot.botAppId)}\\</code>)
-            before <code>twin start</code>.
+            Save this JSON as <code>config.json</code> in this bot's data directory
+            (<code>%USERPROFILE%\\.twin\\data\\${esc(bot.botAppId)}\\</code>) before running
+            <code>node dist/index.js start</code>.
           </p>
           <pre style="margin-top:8px;">${esc(JSON.stringify(localTwinConfig(bot, relayUrl), null, 2))}</pre>
         </details>

@@ -239,19 +239,25 @@ export interface TurnApiUsageSnapshot {
   model?: string;
 }
 
+const REQUEST_TOO_LARGE_RE = /\b(?:HTTP\s+413|(?:Request\s+Entity|Payload|Content)\s+Too\s+Large)\b/i;
+
 /**
- * Append an actionable recovery hint when Copilot CLI surfaces an unretried
- * empty-response `session.error` immediately after a high-context API call
- * ended with `finishReason: "error"` (#1775). Returns '' for all other errors
- * so existing verbatim SDK error text stays unchanged.
+ * Append an actionable recovery hint when Copilot CLI surfaces a known
+ * unauthenticated, HTTP 413 payload-too-large, or high-context
+ * `finishReason: "error"` empty-response `session.error`. Returns ''
+ * for all other errors so existing verbatim SDK error text stays unchanged.
  */
 export function sessionErrorRecoveryHint(
   rawMessage: string,
   lastUsage: TurnApiUsageSnapshot | null | undefined,
   errorCode?: string,
+  statusCode?: number,
 ): string {
   if (errorCode === 'no_account' || /No GitHub OAuth token or Copilot HMAC key provided/i.test(rawMessage)) {
     return '\n\nRecovery hint: Copilot CLI is not signed in. Send `/login` in your Owner 1:1 chat or run `twin login` on this machine.';
+  }
+  if (statusCode === 413 || (statusCode == null && REQUEST_TOO_LARGE_RE.test(rawMessage))) {
+    return '\n\nRecovery hint: The model request payload was too large (HTTP 413). Retrying immediately in the current session may keep failing — try `/restart` to reload the session from disk and drop in-memory bloat, `/compact` to shrink context, or send smaller attachments.';
   }
   if (!lastUsage || lastUsage.finishReason !== 'error') return '';
   if (typeof lastUsage.inputTokens !== 'number'
@@ -4761,14 +4767,16 @@ export class ConversationWorker {
     }
 
     if (type === 'session.error') {
-      const data = (event as { data?: { message?: string; errorType?: string; errorCode?: string } }).data;
+      const data = (event as { data?: { message?: string; errorType?: string; errorCode?: string; statusCode?: number } }).data;
       const raw = data?.message ?? 'Copilot session error';
       const remapped = remapToUserError(raw);
       const lastUsage = this.lastTurnApiUsage;
       this.lastTurnApiUsage = null;
-      const hint = sessionErrorRecoveryHint(raw, lastUsage, data?.errorCode);
+      const hint = sessionErrorRecoveryHint(raw, lastUsage, data?.errorCode, data?.statusCode);
       this.flog.error('session.error', {
-        errorType: data?.errorType, raw, remapped,
+        errorType: data?.errorType,
+        ...(typeof data?.statusCode === 'number' ? { statusCode: data.statusCode } : {}),
+        raw, remapped,
         ...(lastUsage ? {
           lastApiFinishReason: lastUsage.finishReason ?? null,
           lastApiInputTokens: lastUsage.inputTokens ?? null,

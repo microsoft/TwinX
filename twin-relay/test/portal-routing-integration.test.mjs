@@ -631,9 +631,12 @@ test('auto registration returns a job, deduplicates concurrent/replayed creates 
   const { base, state } = await fixture(t);
   let release;
   const binding = new Promise(resolve => { release = resolve; });
+  let onCreated;
+  const createdOnce = new Promise(resolve => { onCreated = resolve; });
   let creates = 0;
   t.mock.method(AzureOps.prototype, 'createUami', async name => {
     creates++;
+    onCreated();
     return { id: '/identity/test', name, clientId: BOT, principalId: USER };
   });
   t.mock.method(AzureOps.prototype, 'assignIdentityToThisWebApp', () => binding);
@@ -660,6 +663,7 @@ test('auto registration returns a job, deduplicates concurrent/replayed creates 
   const otherTab = await submit('22222222-2222-4222-8222-222222222222');
   assert.equal(same.job.id, id);
   assert.equal(otherTab.job.id, id);
+  await createdOnce;
   assert.equal(creates, 1);
   const url = `${base}/portal/register/status/${id}`;
   assert.equal((await fetch(url, { headers: { cookie: cookie(ADMIN) } })).status, 404);

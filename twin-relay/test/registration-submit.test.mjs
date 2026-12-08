@@ -153,7 +153,7 @@ test('register form and bot details render external deployment values without in
       publicBaseUrl: 'https://contoso-twin-relay.azurewebsites.net',
       azureResourceGroup: 'rg-contoso-twin',
     });
-    assert.ok(detailHtml.includes('https://contoso-twin-relay.azurewebsites.net'));
+    assert.ok(detailHtml.includes('<code>https://contoso-twin-relay.azurewebsites.net</code>'));
     assert.ok(detailHtml.includes('node dist/index.js start'));
     assert.ok(!detailHtml.includes('/install.ps1'));
     assert.ok(detailHtml.includes('rg-contoso-twin'));

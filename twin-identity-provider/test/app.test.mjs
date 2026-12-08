@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createApp, CONNECTOR_SCOPE } from '../src/app.mjs';
 
-const botAppId = '76150e26-0c69-42f9-a6dc-375bfd1ee59e';
+const botAppId = '00000000-0000-4000-8000-000000000101';
 const serviceClientId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const tenantId = '11111111-1111-4111-8111-111111111111';
 function token(id = botAppId) {

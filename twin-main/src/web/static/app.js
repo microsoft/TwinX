@@ -1001,7 +1001,7 @@ for (const event of ['visibilitychange', CONSOLE_VISIBILITY_EVENT]) {
 }
 
 // ---- Instance label (distinguish multiple local instances) -----------
-// With more than one local twin-main running (e.g. :7321 "Twin (xiaopluo)" and
+// With more than one local twin-main running (e.g. :7321 "Alice's Twin" and
 // :7331 "Twin-Test-Bot"), the browser tabs are otherwise both "Twin Console"
 // and impossible to tell apart. Put the bot's displayName + port in the tab
 // title AND the header brand. Source: /api/status (always-on; has displayName +
@@ -10675,56 +10675,9 @@ async function renderTestChatDetail(id) {
 function renderTerminusGuide() {
   const details = h('details', { class: 'card', style: 'margin-bottom:14px' });
   details.appendChild(h('summary', { style: 'cursor:pointer;user-select:none;font-weight:600' },
-    'How to set up terminus & connect machines'));
-
-  const inner = h('div', { style: 'margin-top:10px;display:flex;flex-direction:column;gap:14px' });
-
-  // A single copyable command line (mono code + copy button).
-  const cmd = (text) => h('div', { class: 'form-row', style: 'gap:6px;align-items:center' },
-    h('code', { class: 'mono', style: 'flex:1;display:block;padding:6px 8px;background:var(--bg-elev);color:var(--text);border:1px solid var(--border);border-radius:4px;white-space:pre-wrap;word-break:break-all' }, text),
-    h('button', { class: 'small', title: 'Copy', onclick: () => copyToClipboard(text) }, 'copy'));
-
-  const step = (n, title, ...kids) => {
-    const sec = h('div', {});
-    sec.appendChild(h('div', { style: 'font-weight:600;margin-bottom:4px' }, `${n}. ${title}`));
-    for (const k of kids) sec.appendChild(k);
-    return sec;
-  };
-
-  inner.appendChild(step(1, 'Install terminus (optional multi-machine sub-agent hub)',
-    h('div', { class: 'small muted', style: 'margin-bottom:4px' },
-      'Terminus is optional — core Teams chat and local in-process sub-agents work without it. Replace <your-terminus-hub> with your deployment\'s Terminus origin:'),
-    h('div', { class: 'small muted', style: 'margin-bottom:4px' }, 'Windows (PowerShell):'),
-    cmd('irm https://<your-terminus-hub>/install.ps1 | iex'),
-    h('div', { class: 'small muted', style: 'margin:6px 0 4px' }, 'macOS / Linux (needs Node.js 20+):'),
-    cmd('curl -fsSL https://<your-terminus-hub>/install.sh | bash')));
-
-  inner.appendChild(step(2, 'Start the hub on your primary machine',
-    cmd('terminus-agent serve'),
-    h('div', { class: 'small muted', style: 'margin-top:4px' },
-      'Starts the HTTP + Socket.io hub on port 9000 and opens a devtunnel URL. Keep it running — this is the machine other machines connect to.')));
-
-  inner.appendChild(step(3, 'Connect more machines',
-    h('div', { class: 'small muted', style: 'margin-bottom:4px' }, 'On each additional machine, after installing, point it at the hub\'s devtunnel URL:'),
-    cmd('terminus-agent connect https://<your-tunnel>.devtunnels.ms'),
-    h('div', { class: 'small muted', style: 'margin:6px 0 4px' },
-      'Headless box (Codespace / CI / SSH)? Generate a token on the hub with ',
-      h('code', { class: 'mono' }, 'terminus-agent token'), ', then:'),
-    cmd('terminus-agent connect https://<your-tunnel>.devtunnels.ms --token <jwt> --user <username>')));
-
-  inner.appendChild(step(4, 'Point Twin at the hub (optional)',
-    h('div', { class: 'small muted', style: 'margin-bottom:4px' },
-      'Twin connects to a local hub by default — ', h('code', { class: 'mono' }, 'http://localhost:9000'),
-      ', with a userId derived from your OS user. If your hub runs there, you don\'t need to configure anything; just hit ↻ Refresh above.'),
-    h('div', { class: 'small muted', style: 'margin:6px 0 4px' },
-      'Only if your hub is elsewhere, add an override to ',
-      h('code', { class: 'mono' }, 'data/twin-<port>/local-overrides.json'),
-      ' and restart Twin. Any field you omit keeps its default:'),
-    cmd('{\n  "terminus": {\n    "httpBase": "http://other-host:9000"\n  }\n}'),
-    h('div', { class: 'small muted', style: 'margin-top:4px' },
-      'The “hub running / unreachable” pill at the top tells you whether the configured hub is reachable right now.')));
-
-  details.appendChild(inner);
+    'Remote machine agents (not bundled in source-only TwinX)'));
+  details.appendChild(h('p', { class: 'small muted', style: 'margin-top:8px' },
+    'Core Teams chat and Copilot native sub-agents run locally without an external hub.'));
   return details;
 }
 

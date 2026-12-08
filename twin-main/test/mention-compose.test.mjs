@@ -7,8 +7,8 @@ import { buildBotMentionSuggestion } from '../dist/agent/mention-render.js';
 import { Orchestrator } from '../dist/agent/orchestrator.js';
 import { patchLocalOverridesMessageEditing, readLocalOverrides, resolveConfigPaths } from '../dist/config.js';
 
-const BOT_ID = '76150e26-0c69-42f9-a6dc-375bfd1ee59e';
-const MENTION_ID = 339523964;
+const BOT_ID = '00000000-0000-4000-8000-000000000101';
+const MENTION_ID = 385677065;
 const NAME = 'Twin & <Dev>';
 const IDENTITY = { botAppId: BOT_ID, displayName: NAME };
 
@@ -40,7 +40,7 @@ function fixture(mentionCompose = IDENTITY, kind = 'channel', roster = []) {
 // bare `<at>` markup for a bot mention. A mention nested in HTML lost its display
 // name in Teams while a human mention in the same message rendered normally.
 test('buildActivity sends bot and human mentions as bare <at> markup with aligned entities', () => {
-  const peerBot = { mri: '28:f2e51b41-1b30-4f25-a905-9f35d8980a29', displayName: 'Peer Twin' };
+  const peerBot = { mri: '28:00000000-0000-4000-8000-000000000102', displayName: 'Peer Twin' };
   const human = { mri: '29:1AdaLovelaceConversationMri', aadOid: '0a1b2c3d-4e5f-6a7b-8c9d-ef0123456789', displayName: 'Ada Lovelace' };
   const { orchestrator } = fixture(null, 'channel', [peerBot, human]);
   const activity = orchestrator.buildActivity(
@@ -138,7 +138,7 @@ test('fixed button uses each instance identity, independently of who last spoke'
 });
 
 test('bot-scoped Int32 IDs keep distinct draft identities when revisiting shortcuts or AI replies', () => {
-  const botIds = [BOT_ID, '76150e26-0c69-42f9-a6dc-375bfd1ee59f', 'f2e51b41-1b30-4f25-a905-9f35d8980a29'];
+  const botIds = [BOT_ID, '00000000-0000-4000-8000-000000000103', '00000000-0000-4000-8000-000000000102'];
   const drafts = botIds.flatMap(id => buildBotMentionSuggestion(id, NAME, ['Next', 'Explain']).actions);
   const mentionCache = new Map();
   for (const { value: { data } } of drafts) {
@@ -155,8 +155,8 @@ test('bot-scoped Int32 IDs keep distinct draft identities when revisiting shortc
   const repeated = buildBotMentionSuggestion(BOT_ID.toUpperCase(), 'Renamed bot').actions[0];
   assert.equal(repeated.value.data.mentions[0].id, MENTION_ID);
   for (const [id, expected] of [
-    ['e8822f0f-7ae5-4971-9936-e433be9f1de5', 2028058019],
-    ['f2e51b41-1b30-4f25-a905-9f35d8980a29', 1204237712],
+    ['00000000-0000-4000-8000-000000000104', 1910530872],
+    ['00000000-0000-4000-8000-000000000102', 513453887],
   ]) {
     assert.equal(buildBotMentionSuggestion(id, NAME).actions[0].value.data.mentions[0].id, expected);
   }

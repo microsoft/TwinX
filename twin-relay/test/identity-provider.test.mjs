@@ -12,7 +12,7 @@ import { IdentityManager } from '../dist/identity/manager.js';
 import { parseAzureResourceId, SITE_RESOURCE_TYPE, UAMI_RESOURCE_TYPE, BOT_RESOURCE_TYPE, azureResourceId } from '../dist/shared/azure-resource-id.js';
 import { TableClient } from '@azure/data-tables';
 
-const botAppId = '76150e26-0c69-42f9-a6dc-375bfd1ee59e';
+const botAppId = '00000000-0000-4000-8000-000000000101';
 const secondBot = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const tenantId = '11111111-1111-4111-8111-111111111111';
 const cfg = { azureSubscriptionId: 'subscription', azureResourceGroup: 'rg', azureRegion: 'eastus2' };

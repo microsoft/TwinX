@@ -2,23 +2,24 @@
 
 - Open the [portal](/portal) → **Register bot**.
 - Choose **Display name** and an icon. Read the consent notice, then select **Create bot**.
-- On your bot's page, **copy** the install command for your OS.
 - Select **Download zip** and save the bot package.
 
 {{ui}}
 
 ## 2. On your own computer
 
-- Paste and run the copied command in PowerShell on Windows, or Terminal on macOS/Linux.
-- Open a **new terminal on that computer**, then run:
+Clone and build the source-only TwinX client (requires Node.js 24+):
 
 ```text
-twin start
+git clone https://github.com/microsoft/TwinX.git
+cd TwinX/twin-main
+npm ci && npm run build
+node dist/index.js start
 ```
 
-- Open the local URL printed by the command.
+- Open the local URL printed by the command (`http://127.0.0.1:7321`).
 - In the local **Settings** page, import the zip you downloaded from the portal.
-- Complete any sign-in steps and keep Twin running.
+- Complete native Microsoft Entra sign-in (Windows WAM or browser loopback PKCE) and keep Twin running.
 
 ### Stop or restart only when idle
 

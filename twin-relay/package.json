@@ -1,6 +1,11 @@
 {
   "name": "twin-relay",
   "version": "0.2.7",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/microsoft/TwinX.git"
+  },
   "description": "Twin shared relay + management portal. Multi-bot Azure App Service.",
   "private": true,
   "type": "module",

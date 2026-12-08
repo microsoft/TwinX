@@ -31,6 +31,9 @@ jobs:
       - name: Verify public npm registry lockfiles
         run: node scripts/public-lockfiles.mjs
 
+      - name: Run root repository tests
+        run: node --test tests/*.test.mjs
+
       - name: Build and test twin-main
         working-directory: twin-main
         run: npm ci && npm run build && npm test

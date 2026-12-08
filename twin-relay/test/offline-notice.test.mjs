@@ -120,7 +120,7 @@ test('offline default preserves durable copy without internal shortlink unless c
   assert.match(DEFAULT_BOT_OFFLINE_AUTO_REPLY, /auto-retry/i, 'mentions auto-retry');
   assert.match(DEFAULT_BOT_OFFLINE_AUTO_REPLY, /10 minutes/, 'advertises the 10-minute window (default BUFFER_TTL_MS)');
   assert.doesNotMatch(DEFAULT_BOT_OFFLINE_AUTO_REPLY, /aka\.ms\/twinbot/, 'no Microsoft-internal shortlink when unset');
-  assert.match(renderOfflineAutoReply(DEFAULT_BOT_OFFLINE_AUTO_REPLY, 'Twin (xiaopluo)'), /\*\*Twin \(xiaopluo\)\*\*/);
+  assert.match(renderOfflineAutoReply(DEFAULT_BOT_OFFLINE_AUTO_REPLY, "Alice's Twin"), /\*\*Alice's Twin\*\*/);
 
   const branded = defaultBotOfflineAutoReply({ TWIN_PORTAL_SHORTLINK: 'https://twin.contoso.example/' });
   assert.match(branded, /^---$/m, 'has a boundary divider line when shortlink is configured');
@@ -138,11 +138,11 @@ test('notifyOfflineIfMessage: user message + offline bot -> one send with correc
   setOffline(botAppId);
   seedRef(botAppId, convId);
   const record = { calls: [], sent: [] };
-  await notifyOfflineIfMessage(() => fakeLayer(botAppId, record), fakeRepo('Twin (xiaopluo)'), botAppId, messageActivity(convId));
+  await notifyOfflineIfMessage(() => fakeLayer(botAppId, record), fakeRepo("Alice's Twin"), botAppId, messageActivity(convId));
   assert.equal(record.sent.length, 1, 'exactly one reply sent');
   assert.equal(record.calls[0].botAppId, botAppId, 'continueConversation signed with the bot');
   assert.equal(record.sent[0].type, 'message');
-  assert.match(record.sent[0].text, /Twin \(xiaopluo\)/);
+  assert.match(record.sent[0].text, /Alice's Twin/);
   assert.match(record.sent[0].text, /auto-retry/i);
 });
 

@@ -222,7 +222,7 @@ test('Peer has a separate channel-first guide, real pilot contacts and qualified
   assert.match(peer.html, /href="https:\/\/aka\.ms\/join-twin-peer"/, 'self-service join link');
   assert.match(peer.html, /https:\/\/learn\.microsoft\.com\/en-us\/sharepoint\/teams-connected-sites/);
   assert.match(peer.html, /https:\/\/support\.microsoft\.com\/en-us\/sharepoint\/sync\//);
-  assert.doesNotMatch(peer.html, /microsoft\.sharepoint-df\.com|kaixun_microsoft\/dotfiles|OCV/, 'no internal case payload or draft KB sources in the website');
+  assert.doesNotMatch(peer.html, /sharepoint-df|dotfiles|OCV/, 'no internal case payload or draft KB sources in the website');
   const figure = peer.html.match(/<figure class="hb-peer"[\s\S]*?<\/figure>/)?.[0];
   assert.ok(figure);
   assert.equal((figure.match(/class="hb-peer-post(?: hb-peer-self)?"/g) ?? []).length, 3);
@@ -258,7 +258,7 @@ test('architecture explains the real message path and guide layouts fit their pu
   const setup = book.chapters.find(c => c.slug === 'get-started').html;
   assert.ok(setup.startsWith('<h2>1. In the Twin portal</h2>'), 'setup names where each action happens');
   assert.match(setup, /On your own computer/);
-  assert.match(setup, /<strong>copy<\/strong> the install command/);
+  assert.match(setup, /npm run build/);
   const context = book.chapters.find(c => c.slug === 'context-and-control').html;
   assert.match(context, /href="\/portal\/guides\/get-started"/, 'registration remains available through its setup chapter');
   assert.ok(context.indexOf('workspaceDir') > 0 && context.indexOf('workspaceDir') < context.indexOf('class="hb-ui"'));

@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 
 import { botMentionMarker, stripBotMentionsForTeams } from '../dist/relay/bot-mentions.js';
 
-const BOT_A = '28:f2e51b41-1b30-4f25-a905-9f35d8980a29';
+const BOT_A = '28:00000000-0000-4000-8000-000000000102';
 const BOT_B = '28:7fafc1a3-6794-46ad-b51f-5c124b5b340f';
 const HUMAN = '29:1HumanConversationMri';
 

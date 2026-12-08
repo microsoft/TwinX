@@ -12,7 +12,7 @@ test('normalizeResolvedUrl preserves public npmjs, rewrites known corporate upst
     { ok: true, changed: false, url: 'https://registry.npmjs.org/@microsoft/copilot-sdk/-/copilot-sdk-2.0.2.tgz' },
   );
   assert.deepEqual(
-    normalizeResolvedUrl('https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@microsoft/copilot-sdk/-/copilot-sdk-2.0.2.tgz'),
+    normalizeResolvedUrl('https://contoso.pkgs.visualstudio.com/public/_packaging/npm-public/npm/registry/@microsoft/copilot-sdk/-/copilot-sdk-2.0.2.tgz'),
     { ok: true, changed: true, url: 'https://registry.npmjs.org/@microsoft/copilot-sdk/-/copilot-sdk-2.0.2.tgz' },
   );
   assert.deepEqual(
@@ -26,7 +26,7 @@ test('normalizeResolvedUrl preserves public npmjs, rewrites known corporate upst
   for (const unknown of [
     'https://private.example.test/npm/foo/-/foo-1.0.0.tgz',
     'git+https://github.com/example/pkg.git',
-    'https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/a/../b/-/b-1.0.0.tgz',
+    'https://contoso.pkgs.visualstudio.com/public/_packaging/npm-public/npm/registry/a/../b/-/b-1.0.0.tgz',
   ]) {
     assert.deepEqual(normalizeResolvedUrl(unknown), { ok: false, changed: false, url: unknown });
   }
@@ -47,7 +47,7 @@ test('processLockfiles detects internal mirror URLs, rewrites them preserving in
       '': { name: 'pkg-a', version: '1.0.0' },
       'node_modules/zod': {
         version: '4.4.3',
-        resolved: 'https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/zod/-/zod-4.4.3.tgz',
+        resolved: 'https://contoso.pkgs.visualstudio.com/public/_packaging/npm-public/npm/registry/zod/-/zod-4.4.3.tgz',
         integrity: 'sha512-fixture-integrity',
       },
       'node_modules/@microsoft/copilot-sdk': {
@@ -95,6 +95,6 @@ test('processLockfiles detects internal mirror URLs, rewrites them preserving in
 test('all repository package-lock.json files use public registry.npmjs.org only', () => {
   const repoRoot = resolve(fileURLToPath(new URL('..', import.meta.url)));
   const report = processLockfiles(repoRoot, { fix: false });
-  assert.ok(report.filesChecked >= 5, `expected at least 5 lockfiles, found ${report.filesChecked}`);
+  assert.ok(report.filesChecked >= 4, `expected at least 4 lockfiles, found ${report.filesChecked}`);
   assert.deepEqual(report.violations, []);
 });

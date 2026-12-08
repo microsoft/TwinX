@@ -375,7 +375,7 @@ test('Peer routing API is admin-only and persists validated exact-scope config',
       revision: current.revision,
       services: {
         test: {
-          url: 'https://twin-peer-sg-test.azurewebsites.net',
+          url: 'https://contoso-peer-test.azurewebsites.net',
           callerOid: '580c33e3-9cf9-4035-b19a-9c7e033adaa7',
         },
       },

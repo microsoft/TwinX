@@ -2605,7 +2605,7 @@ function renderSetupCard(opts: { bot: BotRecord; expanded: boolean; publicBaseUr
 
     <ol class="steps" style="padding-left:20px; margin:16px 0 8px;">
       <li style="margin-bottom: 16px;">
-        <b>Install the agent</b> (one-time per machine):
+        <b>Build and start the local TwinX client from source</b> (Node.js 24+):
         <div class="os-toggle">
           <input type="radio" name="os" id="os-win" checked>
           <input type="radio" name="os" id="os-mac">
@@ -2614,19 +2614,21 @@ function renderSetupCard(opts: { bot: BotRecord; expanded: boolean; publicBaseUr
             <label for="os-mac">macOS / Linux</label>
           </div>
           <div class="os-pane os-win-pane">
-            <p class="help" style="margin:4px 0;">Paste into PowerShell:</p>
-<pre>irm ${esc(relayUrl)}/install.ps1 | iex</pre>
+            <p class="help" style="margin:4px 0;">Run in PowerShell (connects to <code>${esc(relayUrl)}</code> after zip onboarding):</p>
+<pre>git clone https://github.com/microsoft/TwinX.git
+cd TwinX\twin-main
+npm ci
+npm run build
+node dist/index.js start</pre>
           </div>
           <div class="os-pane os-mac-pane">
-            <p class="help" style="margin:4px 0;">Paste into Terminal:</p>
-<pre>curl -fsSL ${esc(relayUrl)}/install.sh | bash</pre>
+            <p class="help" style="margin:4px 0;">Run in Terminal (connects to <code>${esc(relayUrl)}</code> after zip onboarding):</p>
+<pre>git clone https://github.com/microsoft/TwinX.git
+cd TwinX/twin-main
+npm ci &amp;&amp; npm run build
+node dist/index.js start</pre>
           </div>
         </div>
-        <p class="help" style="margin-top:8px;">
-          💡 No spare machine to keep this running 24/7? Spin up a cloud
-          <a href="https://devbox.microsoft.com/" target="_blank" rel="noopener">Microsoft Dev Box</a>
-          and host your Twin agent there.
-        </p>
       </li>
 
       <li style="margin-bottom: 16px;">

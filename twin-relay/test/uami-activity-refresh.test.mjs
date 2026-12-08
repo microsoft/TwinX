@@ -17,12 +17,12 @@ function jwt(claims) {
 }
 
 test('decodeTokenAppId reads the appid claim (ARM v1 token)', () => {
-  const clientId = 'e8822f0f-7ae5-4971-9936-e433be9f1de5';
+  const clientId = '00000000-0000-4000-8000-000000000104';
   assert.equal(decodeTokenAppId(jwt({ appid: clientId, oid: 'x' })), clientId);
 });
 
 test('decodeTokenAppId falls back to azp when appid is absent', () => {
-  const clientId = '76150e26-0c69-42f9-a6dc-375bfd1ee59e';
+  const clientId = '00000000-0000-4000-8000-000000000101';
   assert.equal(decodeTokenAppId(jwt({ azp: clientId })), clientId);
 });
 

@@ -63,8 +63,9 @@ test('portal setup and register pages use deployment publicBaseUrl', () => {
       session, bot, isOwner: true, canDeprovision: true, isAdmin: false, role: 'creator',
       connection: null, publicBaseUrl: 'https://twin.contoso.example/',
     });
-    assert.match(detail, /irm https:\/\/twin\.contoso\.example\/install\.ps1 \| iex/);
-    assert.match(detail, /curl -fsSL https:\/\/twin\.contoso\.example\/install\.sh \| bash/);
+    assert.match(detail, /https:\/\/twin\.contoso\.example/);
+    assert.match(detail, /node dist\/index\.js start/);
+    assert.doesNotMatch(detail, /\/install\.ps1|\/install\.sh/);
 
     const fallbackDetail = renderBotDetail({
       session, bot, isOwner: true, canDeprovision: true, isAdmin: false, role: 'creator', connection: null,

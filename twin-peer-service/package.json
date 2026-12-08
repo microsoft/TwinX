@@ -1,6 +1,11 @@
 {
   "name": "twin-peer-service",
   "version": "0.1.0",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/microsoft/TwinX.git"
+  },
   "description": "Central A2A peer directory and durable Teams relay router.",
   "private": true,
   "type": "module",

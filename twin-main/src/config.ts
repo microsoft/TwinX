@@ -223,13 +223,11 @@ export interface LocalOverrides {
   /** Per-laptop "keep this Dev Box awake" toggle. When enabled, twin-main runs
    *  an in-process keep-warm loop against the DevCenter dataplane on boot. */
   keepWarm?: KeepWarmOverride;
-  /** When true, new conversations automatically get a Guild webhook token
-   *  generated (enabled) on first message. Set by SuperPM setup script so
-   *  all chats can receive Guild event cards without manual opt-in. */
+  /** When true, new conversations automatically get a webhook token
+   *  generated (enabled) on first message. */
   autoGuildWebhook?: boolean;
   /** List of builtin MCP server IDs to auto-enable on new conversations.
-   *  E.g. ["workiq"]. Set by SuperPM setup script so all chats get WorkIQ
-   *  access without manual per-chat toggle in the console. */
+   *  E.g. ["workiq"]. Defaults to [] (opt-in). */
   autoEnabledBuiltinMcp?: string[];
   /** Global default for the per-chat "Track Twin sub-agents in Teams" toggle.
    *  `on`/`off` OVERRIDE every chat; `per-conv` falls back to each chat's own

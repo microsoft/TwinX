@@ -101,7 +101,7 @@ test('sandbox mirrors mode/scope and never leaks suggestion markup into visible 
 test('sandbox mirrors card companions including personal no-mention behavior', () => {
   const rows = [];
   const registry = new TestChatRegistry({
-    botAppId: '76150e26-0c69-42f9-a6dc-375bfd1ee59e', botDisplayName: 'Test Bot',
+    botAppId: '00000000-0000-4000-8000-000000000101', botDisplayName: 'Test Bot',
     getSuggestedActionsMode: () => 'ai',
     testChats: { get: () => ({ baseConversationId: 'base' }), touchLastEvent() {} },
     conversations: { getEffective: () => ({ kind: 'personal' }) },

@@ -1,6 +1,11 @@
 {
   "name": "twin-main",
   "version": "0.8.52",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/microsoft/TwinX.git"
+  },
   "description": "Twin laptop service: per-user agent that connects to the shared multi-bot relay over AAD-authenticated WebSocket.",
   "private": true,
   "type": "module",

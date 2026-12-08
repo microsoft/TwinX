@@ -21,7 +21,7 @@ function configuredInput() {
   return {
     services: {
       test: {
-        url: 'https://twin-peer-sg-test.azurewebsites.net',
+        url: 'https://contoso-peer-test.azurewebsites.net',
         callerOid: PEER_OID,
       },
     },
@@ -35,7 +35,7 @@ test('Peer routing persists only explicit services and exact conversation routes
   const initial = await store.read();
   const saved = await store.update(configuredInput(), initial.revision);
 
-  assert.equal(saved.services.test.url, 'https://twin-peer-sg-test.azurewebsites.net');
+  assert.equal(saved.services.test.url, 'https://contoso-peer-test.azurewebsites.net');
   assert.equal(saved.conversationRoutes[SCOPE], 'test');
   assert.equal(saved.services.prod, undefined);
   assert.notEqual(saved.revision, initial.revision);
@@ -111,7 +111,7 @@ test('Peer router binds inbound caller to the exact selected service', async () 
 test('Peer router defaults unmapped scopes to prod and preserves exact test routes', async () => {
   const input = configuredInput();
   input.services.prod = {
-    url: 'https://twin-peer-sg-prod.azurewebsites.net',
+    url: 'https://contoso-peer-prod.azurewebsites.net',
     callerOid: PROD_OID,
   };
   const router = new PeerCentralRouter(

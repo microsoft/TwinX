@@ -168,6 +168,23 @@ import {
 
 const blog = getLogger('boot');
 
+export function isAllowedLoopbackHost(hostHeader: string | undefined): boolean {
+  const raw = (hostHeader ?? '').trim().toLowerCase();
+  if (!raw) return false;
+  if (raw.startsWith('[')) {
+    const end = raw.indexOf(']');
+    if (end < 0) return false;
+    const rest = raw.slice(end + 1);
+    if (rest && !/^:\d+$/.test(rest)) return false;
+    return raw.slice(0, end + 1) === '[::1]';
+  }
+  const colon = raw.indexOf(':');
+  const host = colon >= 0 ? raw.slice(0, colon) : raw;
+  const port = colon >= 0 ? raw.slice(colon + 1) : '';
+  if (colon >= 0 && !/^\d+$/.test(port)) return false;
+  return host === '127.0.0.1' || host === 'localhost';
+}
+
 export interface ServerHandle {
   close: (options?: { closeMainTui?: boolean }) => Promise<void>;
   port: number;
@@ -511,7 +528,13 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
     },
   });
   state.autoUpdater = autoUpdater;
-  app.use((_req, res, next) => {
+  app.use((req, res, next) => {
+    // Reject non-loopback Host headers on ALL requests (including GET) to prevent
+    // DNS rebinding against the local loopback console.
+    if (!isAllowedLoopbackHost(req.get('host'))) {
+      res.status(403).json({ error: 'LOOPBACK_HOST_REQUIRED' });
+      return;
+    }
     // Local Console runs strictly on 127.0.0.1 in the user's browser — disallow framing.
     res.setHeader('Content-Security-Policy', "frame-ancestors 'none'");
     next();

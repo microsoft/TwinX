@@ -122,16 +122,14 @@ export function renderRestarting(previousPid: number, port: number): string {
 </script></body></html>`;
 }
 
-function renderStaticMissing(s: PortalState): string {
-  const relay = s.relayPublicBaseUrl?.trim().replace(/\/$/, '') || '';
-  const reinstallCmd = relay ? `irm ${escapeHtml(relay)}/install.ps1 | iex` : 'irm &lt;your-relay-url&gt;/install.ps1 | iex';
+function renderStaticMissing(_s: PortalState): string {
   return `
 <div class="banner">
-  <strong>⚠ This install is incomplete</strong> — the console UI is missing, so you're seeing this minimal page.
-  Update Twin in PowerShell, then restart it:
-  <pre>twin update
-twin restart</pre>
-  <div style="margin-top:6px">If <code>twin</code> isn't found, reinstall: <code>${reinstallCmd}</code></div>
+  <strong>⚠ This build is incomplete</strong> — the console UI is missing, so you're seeing this minimal page.
+  Rebuild TwinX from source, then restart it:
+  <pre>cd twin-main
+npm ci && npm run build
+node dist/index.js start</pre>
 </div>`;
 }
 

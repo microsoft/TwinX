@@ -1,20 +1,17 @@
 Keep Twin current, tidy and reachable. Most settings are in Console > Settings > Updates & maintenance.
 
-## Choose how Twin updates
+## Upgrade TwinX from source
 
-1. In Updates, choose an Update channel: Stable (releases only) or Preview (pre-release builds).
-2. Choose whether to Automatically install updates and restart when idle. It's Off by default.
-3. Select Save.
+TwinX is distributed source-only and does not automatically download or install binaries from a remote relay. To upgrade your local client:
 
-When automatic updates are enabled and a newer compatible package is published on the selected channel, Twin pre-downloads, verifies and stages the package in the background even while active work is running so short idle windows are not spent installing. Active work is never interrupted; restarting still waits until the bot is idle.
+```text
+git pull --ff-only
+cd twin-main
+npm ci && npm run build
+node dist/index.js restart
+```
 
-To update now, use the panel's manual Update action. It follows the saved channel, shows the target version and waits for it. Changing channel doesn't guarantee a move to an older version.
-
-Check now checks for updates when automatic updates are on; it doesn't interrupt busy work or force a restart. Update history and diagnostics shows why an update is waiting. When active work delays a restart, Active items blocking idle lists each active thread or task with links and a Stop button to abort its current turn.
-
-Installing an update changes this computer's shared Twin launcher. Other bots keep running, but their next launch uses the installed version, whatever their own update choices.
-
-Without a saved choice, some settings follow the channel's default, including AI reply review and caller-based tool permissions. Saved choices, including Off, win. Follow the panel's guidance on when each applies; some need this bot restarted.
+To upgrade your self-hosted Relay, pull the latest commits and re-run `twin-relay/scripts/deploy-external.mjs`.
 
 ## Update your Teams app package (.zip)
 

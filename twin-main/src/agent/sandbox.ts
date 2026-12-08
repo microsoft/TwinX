@@ -146,9 +146,8 @@ function mergeSandboxFields(
 /**
  * Resolve the effective SDK `SandboxConfig` for a session.
  *
- * Returns `undefined` when no sandbox override applies, preserving default
- * unsandboxed sessions without passing `sandbox` to the Copilot SDK or making
- * host-support RPC calls.
+ * Defaults to sandboxing ON (`{ enabled: true }`) on supported hosts unless an
+ * explicit override sets `{ enabled: false }`.
  */
 export function resolveSandboxPolicy(
   override: SandboxOverride | undefined,

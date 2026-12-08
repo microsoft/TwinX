@@ -2,13 +2,15 @@ import { isAbsolute, relative, resolve, sep } from 'node:path';
 
 const WINDOWS_DRIVE_ROOTS = Array.from({ length: 26 }, (_, i) => `${String.fromCharCode(65 + i)}:\\`);
 
-/** Resolve `childPath` inside `baseDir`, rejecting traversal outside `baseDir` and null bytes. */
+/** Resolve `childPath` strictly inside `baseDir`, rejecting traversal outside `baseDir` and null bytes. */
 export function resolveSafeChild(baseDir: string, childPath: string): string | null {
   if (typeof childPath !== 'string' || !childPath || childPath.includes('\0')) return null;
   const root = resolve(baseDir);
   const rootPrefix = root.endsWith(sep) ? root : `${root}${sep}`;
-  const target = resolve(root, childPath);
-  if (target !== root && !target.startsWith(rootPrefix)) return null;
+  const rel = relative(root, resolve(root, childPath));
+  if (!rel || rel.startsWith('..') || isAbsolute(rel)) return null;
+  const target = resolve(root, rel);
+  if (!target.startsWith(rootPrefix)) return null;
   return target;
 }
 

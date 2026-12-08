@@ -811,8 +811,7 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
     const respondJson = wantsJson(req);
     const sourcePath = typeof req.body?.sourcePath === 'string' ? req.body.sourcePath.trim() : '';
     const fail = (code: number, msg: string): void => {
-      if (respondJson) res.status(code).json({ ok: false, error: msg });
-      else res.status(code).type('text/plain').send(msg);
+      res.status(code).json({ ok: false, error: msg });
     };
     try {
       if (!sourcePath) return fail(400, 'missing sourcePath');

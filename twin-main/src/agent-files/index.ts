@@ -17,7 +17,7 @@
 
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import yaml from 'js-yaml';
 import { z } from 'zod';
@@ -335,6 +335,7 @@ function expandHome(p: string): string {
 // ---- paths ------------------------------------------------------------
 
 const MAIN_AGENTS_DIR = resolve(AGENTS_DIR, 'main');
+const MAIN_AGENTS_PREFIX = `${MAIN_AGENTS_DIR}${sep}`;
 const SUB_AGENTS_DIR = resolve(AGENTS_DIR, 'sub');
 const PARTS_DIR = resolve(AGENTS_DIR, 'parts');
 
@@ -493,7 +494,8 @@ export type PromptPartOverride = z.infer<typeof promptPartOverrideSchema>;
 
 export function loadMainAgent(slug = 'default'): MainAgentDef {
   if (!isSafeSlug(slug)) throw new Error(`unsafe main agent slug: ${slug}`);
-  const filePath = mainAgentPath(slug);
+  const filePath = resolve(mainAgentPath(slug));
+  if (!filePath.startsWith(MAIN_AGENTS_PREFIX)) throw new Error(`unsafe main agent slug: ${slug}`);
   const raw = readFileSync(filePath, 'utf8');
   const { yaml: fm, body } = splitFrontmatter(raw);
   const validated = MainFmSchema.parse(fm);
@@ -649,7 +651,8 @@ export function writeMainAgent(slug: string, raw: string): MainAgentDef {
   if (!isSafeSlug(slug)) throw new Error(`unsafe main agent slug: ${slug}`);
   const { yaml: fm } = splitFrontmatter(raw);
   MainFmSchema.parse(fm);
-  const filePath = mainAgentPath(slug);
+  const filePath = resolve(mainAgentPath(slug));
+  if (!filePath.startsWith(MAIN_AGENTS_PREFIX)) throw new Error(`unsafe main agent slug: ${slug}`);
   mkdirSync(dirname(filePath), { recursive: true });
   writeFileSync(filePath, normalizeLF(raw), 'utf8');
   return loadMainAgent(slug);

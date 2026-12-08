@@ -1771,10 +1771,12 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
 
   app.delete('/api/twin/scope-intents/:file', localApiRateLimit, (req, res) => {
     const rawFile = typeof req.params.file === 'string' ? req.params.file : '';
+    const resolvedRoot = resolvePath(scopeIntentDir);
+    const rootPrefix = resolvedRoot.endsWith(sep) ? resolvedRoot : `${resolvedRoot}${sep}`;
     const filePath = /^[a-zA-Z0-9._-]+\.json$/.test(rawFile)
-      ? resolveSafeChild(scopeIntentDir, rawFile)
+      ? resolvePath(resolvedRoot, rawFile)
       : null;
-    if (!filePath) { res.status(400).json({ error: 'INVALID_FILE' }); return; }
+    if (!filePath || !filePath.startsWith(rootPrefix)) { res.status(400).json({ error: 'INVALID_FILE' }); return; }
     if (!existsSync(filePath)) { res.status(404).json({ error: 'NOT_FOUND' }); return; }
     unlinkSync(filePath);
     res.json({ ok: true });

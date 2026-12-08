@@ -11,7 +11,13 @@ function h(tag, attrs = {}, ...children) {
   }
   for (const c of children.flat()) {
     if (c === null || c === undefined || c === false) continue;
-    el.appendChild(c instanceof Node ? c : document.createTextNode(String(c)));
+    if (typeof c === 'string' || typeof c === 'number' || typeof c === 'boolean') {
+      el.appendChild(document.createTextNode(String(c)));
+    } else if (c instanceof Node) {
+      el.appendChild(c);
+    } else {
+      el.appendChild(document.createTextNode(String(c)));
+    }
   }
   if (tag === 'select' && '_pendingValue' in el) {
     try { el.value = el._pendingValue; } catch { /* ignore */ }

@@ -1,11 +1,22 @@
 export { h, fmtTs, findScrollParent, formatRelative, truncate, renderMarkdown, renderMarkdownNodes, sortConversationRows, conversationTitle, escapeHtml };
 
+const SAFE_HTML_TAGS = new Set([
+  'a', 'article', 'aside', 'b', 'br', 'button', 'code', 'dd', 'details', 'dialog',
+  'div', 'dl', 'dt', 'em', 'fieldset', 'figcaption', 'figure', 'footer', 'form',
+  'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hr', 'i', 'img', 'input', 'kbd',
+  'label', 'legend', 'li', 'main', 'mark', 'nav', 'ol', 'optgroup', 'option', 'p',
+  'pre', 'section', 'select', 'small', 'span', 'strong', 'sub', 'summary', 'sup',
+  'table', 'tbody', 'td', 'textarea', 'tfoot', 'th', 'thead', 'time', 'tr', 'u', 'ul',
+]);
+
 function h(tag, attrs = {}, ...children) {
-  const el = document.createElement(tag);
+  const safeTag = String(tag).toLowerCase();
+  if (!SAFE_HTML_TAGS.has(safeTag)) throw new Error(`Disallowed element tag: ${tag}`);
+  const el = document.createElement(safeTag);
   for (const [k, v] of Object.entries(attrs || {})) {
     if (k === 'class') el.className = v;
     else if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2).toLowerCase(), v);
-    else if (k === 'value' && tag === 'select') el._pendingValue = v; // applied after options added
+    else if (k === 'value' && safeTag === 'select') el._pendingValue = v; // applied after options added
     else if (v === true) el.setAttribute(k, '');
     else if (v !== false && v !== null && v !== undefined) el.setAttribute(k, String(v));
   }
@@ -14,12 +25,12 @@ function h(tag, attrs = {}, ...children) {
     if (typeof c === 'string' || typeof c === 'number' || typeof c === 'boolean') {
       el.appendChild(document.createTextNode(String(c)));
     } else if (c instanceof Node) {
-      el.appendChild(c);
+      el.insertBefore(c, null);
     } else {
       el.appendChild(document.createTextNode(String(c)));
     }
   }
-  if (tag === 'select' && '_pendingValue' in el) {
+  if (safeTag === 'select' && '_pendingValue' in el) {
     try { el.value = el._pendingValue; } catch { /* ignore */ }
   }
   return el;

@@ -133,13 +133,17 @@ test('startServer exposes pre-Relay auth failures on healthz/status/readiness an
   await new Promise(resolve => reservation.close(resolve));
 
   let nextAuthError = new Error(WIN_ERROR_5_TRACEBACK);
+  const resolveAuth = async () => {
+    if (typeof nextAuthError === 'function') return await nextAuthError();
+    throw nextAuthError;
+  };
   const handle = await startServer({
     port: reservedPort,
     paths: resolveConfigPaths(dataDir),
     botAppId,
     tokenSourceFactory: () => ({
-      async getToken() { throw nextAuthError; },
-      async ensureToken() { throw nextAuthError; },
+      getToken: resolveAuth,
+      ensureToken: resolveAuth,
       async clearCache() {},
     }),
   });
@@ -169,6 +173,7 @@ test('startServer exposes pre-Relay auth failures on healthz/status/readiness an
   const status = await (await fetch(`${base}/api/status`)).json();
   assert.equal(status.signedIn, false);
   assert.equal(status.relayConnected, false);
+  assert.equal(status.relayReconnecting, false, 'terminal pre-Relay auth error stops background retry');
   assert.equal(status.uiMounted, false);
   assert.equal(status.lastConnectError, health.lastConnectError);
 
@@ -194,13 +199,31 @@ test('startServer exposes pre-Relay auth failures on healthz/status/readiness an
   assert.match(updateStatus.activation.liveError, /PermissionError: \[WinError 5\] Access is denied/);
   assert.equal(updateStatus.lastAutomaticResult.ok, false, 'update history retains the activation failure');
 
-  // Reconnect hitting InteractiveSignInRequired also populates lastConnectError instead of leaving it null.
-  nextAuthError = new InteractiveSignInRequired("az CLI not ready: Please run 'az login'");
+  // Reconnect hitting InteractiveSignInRequired exposes relayReconnecting=true while in flight,
+  // then clears it and populates lastConnectError once sign-in is required.
+  let releasePendingAuth;
+  const authBlocked = new Promise(resolve => { releasePendingAuth = resolve; });
+  const origFactoryErr = new InteractiveSignInRequired("az CLI not ready: Please run 'az login'");
+  let blockOnce = true;
+  nextAuthError = async () => {
+    if (blockOnce) {
+      blockOnce = false;
+      await authBlocked;
+    }
+    throw origFactoryErr;
+  };
   const reconnectRes = await fetch(`${base}/api/reconnect`, {
     method: 'POST',
     headers: { accept: 'application/json' },
   });
   assert.equal(reconnectRes.status, 200);
+  const reconnectBody = await reconnectRes.json();
+  assert.equal(reconnectBody.status.relayConnected, false);
+  assert.equal(reconnectBody.status.relayReconnecting, true, 'active connect attempt reports relayReconnecting=true');
+  assert.equal(reconnectBody.status.lastConnectError, null);
+  const whileConnecting = await (await fetch(`${base}/api/status`)).json();
+  assert.equal(whileConnecting.relayReconnecting, true);
+  releasePendingAuth();
   let afterReconnect;
   for (let i = 0; i < 40; i++) {
     afterReconnect = await (await fetch(`${base}/api/healthz`)).json();
@@ -209,6 +232,8 @@ test('startServer exposes pre-Relay auth failures on healthz/status/readiness an
   }
   assert.equal(afterReconnect.ready, false);
   assert.match(afterReconnect.lastConnectError, /sign-in required:.*az login/i);
+  const statusAfterFailure = await (await fetch(`${base}/api/status`)).json();
+  assert.equal(statusAfterFailure.relayReconnecting, false, 'terminal sign-in error clears relayReconnecting');
 });
 
 test('waitForActivation preserves lastConnectError on timeout and requires uiMounted and clean errors for success', async () => {

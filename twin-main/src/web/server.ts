@@ -258,7 +258,7 @@ export interface LocalServerOptions {
   describeTeamsApp?: () => TeamsAppUpdateStatus;
   sseBroker: SseBroker;
   sdkEventLog: SdkEventLog;
-  describeRelay: () => Promise<{ connected: boolean; details: unknown }>;
+  describeRelay: () => Promise<{ connected: boolean; reconnecting?: boolean; details: unknown }>;
   /** Test seam for the authenticated runtime model catalog. */
   listCopilotModels?: () => Promise<CopilotModelCatalogEntry[]>;
   /** Test-only override; production discovery fails after 10 seconds. */

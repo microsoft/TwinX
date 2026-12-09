@@ -28,6 +28,7 @@ export interface PortalState {
   signedIn: boolean;
   signedInAs: string | null;
   relayConnected: boolean;
+  relayReconnecting?: boolean;
   uiMounted?: boolean;
   lastConnectError: string | null;
   replyCount: number;

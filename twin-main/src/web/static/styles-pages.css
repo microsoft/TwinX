@@ -1832,17 +1832,37 @@ twin-native-transcript { display: contents; }
 /* -------- Toast */
 .toast {
   position: fixed; right: 16px; bottom: 16px;
-  padding: 10px 16px;
+  display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
+  max-width: min(460px, calc(100vw - 32px));
+  z-index: 100;
+  pointer-events: none;
+}
+.toast-item {
+  display: flex; align-items: flex-start; gap: 10px;
+  max-width: 100%;
+  padding: 10px 14px;
   background: var(--bg-elev2); border: 1px solid var(--border-strong); color: var(--text);
   border-radius: var(--radius-2); box-shadow: var(--shadow-2);
-  z-index: 100;
+  pointer-events: auto;
+  user-select: text;
   animation: toastIn 180ms cubic-bezier(0.4, 0, 0.2, 1);
 }
 @keyframes toastIn {
   from { opacity: 0; transform: translateY(8px); }
   to   { opacity: 1; transform: translateY(0); }
 }
-.toast.error { border-color: var(--danger); }
+.toast-item.error { border-color: var(--danger); }
+.toast-item.warn { border-color: var(--warn); }
+.toast-message { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; line-height: 1.4; }
+.toast-actions { display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+.toast-action-btn {
+  padding: 2px 7px; min-height: 24px;
+  font-size: var(--fs-xs); line-height: 1.2;
+  background: var(--bg-elev); border: 1px solid var(--border); color: var(--text);
+  border-radius: var(--radius-1); cursor: pointer;
+}
+.toast-action-btn:hover { background: var(--bg-hover); }
+.toast-dismiss-btn { font-size: var(--fs-base); line-height: 1; padding: 1px 6px; }
 
 /* -------- Misc */
 .empty-state { text-align: center; padding: 56px 16px; color: var(--text-dim); line-height: 1.6; }
@@ -3398,6 +3418,7 @@ button.ghost:hover { background: var(--bg-elev2, var(--bg-elev)); }
 .settings-page.settings-organized .settings-snap-status dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .settings-page.settings-organized .settings-snap-status .status-pill { white-space: normal; overflow-wrap: anywhere; }
 .settings-page.settings-organized .settings-snap-status .status-pill.ok { color: var(--ok-fg); }
+.settings-page.settings-organized .settings-snap-status .status-pill.warn { color: var(--warn-fg); }
 .settings-page.settings-organized .settings-snap-status .status-pill.bad { color: var(--bad-fg); }
 .settings-page.settings-organized .settings-snap-list {
   display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 0 var(--sp-5); margin: var(--sp-3) 0 0;

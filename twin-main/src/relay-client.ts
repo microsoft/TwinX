@@ -305,6 +305,10 @@ export class RelayClient implements MessageOutput, ReactionOutput, PeerTransport
     return this.inner.isConnected();
   }
 
+  isReconnecting(): boolean {
+    return !this.stopped && this.inner.isReconnecting();
+  }
+
   readMembers(request: ReadMembersOpts): Promise<MembersResult> {
     requireDeliveryConversation(request.conversationId);
     return this.inner.readMembers(request);

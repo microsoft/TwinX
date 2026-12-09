@@ -284,5 +284,26 @@ test('real WebSocket: transport loss, stale handshake and token outage recover w
   peer.send('42/twin,["kick",{"reason":"NEW_CONNECTION"}]');
   await stopped;
   assert.equal(client.isConnected(), false);
+  assert.equal(client.isReconnecting(), false);
   assert.equal(client.socket, null);
+});
+
+test('isReconnecting accurately distinguishes ongoing background retries from connected and terminal states', async t => {
+  const { client, socket, pkce } = await fixture(t);
+  assert.equal(client.isReconnecting(), true, 'initial connecting/retry loop is active');
+
+  socket.emitReserved('connect');
+  assert.equal(client.isConnected(), true);
+  assert.equal(client.isReconnecting(), false, 'connected socket is not reconnecting');
+
+  socket.emitReserved('disconnect', 'transport close');
+  assert.equal(client.isConnected(), false);
+  assert.equal(client.isReconnecting(), true, 'transport drop enters automatic retry loop');
+
+  pkce.ensureToken = async () => ({ accessToken: 'refreshed' });
+  socket.emitReserved('connect_error', new Error('INVALID_TOKEN'));
+  assert.equal(client.isReconnecting(), true, 'auth refresh retry stays active');
+
+  socket.emitReserved('disconnect', 'io server disconnect');
+  assert.equal(client.isReconnecting(), false, 'terminal server disconnect stops retries');
 });

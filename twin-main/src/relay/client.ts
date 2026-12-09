@@ -222,6 +222,15 @@ export class RelayClient extends EventEmitter {
 
   isConnected(): boolean { return this.connected; }
 
+  /** True while a background connection or automatic retry loop is active. */
+  isReconnecting(): boolean {
+    return !this.connected
+      && !this.intentionalShutdown
+      && this.socket !== null
+      && this.retryDeadline !== null
+      && Date.now() < this.retryDeadline;
+  }
+
   readNotes(): Promise<{ data: unknown; sourceUrl: string }> {
     const now = this.opts.now ?? Date.now;
     const ttlMs = Math.max(0, this.opts.notesCacheTtlMs ?? DEFAULT_NOTES_CACHE_TTL_MS);

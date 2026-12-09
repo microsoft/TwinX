@@ -391,12 +391,98 @@ const put = (p, b) => api('PUT', p, b);
 const updateMainOverrides = createMainOverridesUpdater({ get, put });
 const del = (p, b) => api('DELETE', p, b);
 
+const PERSISTENT_TOAST_LIMIT = 3;
+let toastSeq = 0;
+let transientToast = null;
+const persistentToasts = [];
+
+function renderToasts() {
+  if (!toast) return;
+  if (persistentToasts.length === 0 && !transientToast) {
+    toast.classList.add('hidden');
+    toast.classList.remove('error');
+    if (typeof toast.replaceChildren === 'function') toast.replaceChildren();
+    else toast.textContent = '';
+    return;
+  }
+  toast.classList.remove('hidden');
+  toast.classList.toggle('error', persistentToasts.some((item) => item.error));
+  if (typeof toast.replaceChildren !== 'function' || typeof h !== 'function') {
+    toast.textContent = [...persistentToasts.map((item) => item.msg), transientToast?.msg].filter(Boolean).join('\n');
+    return;
+  }
+  const items = persistentToasts.map((item) => h('div', {
+    class: `toast-item${item.error ? ' error' : item.warn ? ' warn' : ''}`,
+    role: item.error ? 'alert' : 'status',
+    ...(item.key ? { 'data-toast-key': item.key } : {}),
+  },
+    h('span', { class: 'toast-message' }, item.msg),
+    h('span', { class: 'toast-actions' },
+      h('button', {
+        type: 'button',
+        class: 'toast-action-btn',
+        onClick: () => void copyToClipboard(item.msg),
+      }, 'Copy'),
+      h('button', {
+        type: 'button',
+        class: 'toast-action-btn toast-dismiss-btn',
+        'aria-label': 'Dismiss notification',
+        onClick: () => dismissToast(item.id),
+      }, '×'),
+    ),
+  ));
+  if (transientToast) {
+    items.push(h('div', { class: 'toast-item', role: 'status' },
+      h('span', { class: 'toast-message' }, transientToast.msg),
+    ));
+  }
+  toast.replaceChildren(...items);
+}
+
+function dismissToast(keyOrId) {
+  if (keyOrId == null) return;
+  const before = persistentToasts.length;
+  for (let i = persistentToasts.length - 1; i >= 0; i -= 1) {
+    if (persistentToasts[i].key === keyOrId || persistentToasts[i].id === keyOrId) {
+      persistentToasts.splice(i, 1);
+    }
+  }
+  if (persistentToasts.length !== before) renderToasts();
+}
+
 function showToast(msg, opts = {}) {
-  toast.textContent = msg;
-  toast.classList.remove('hidden', 'error');
-  if (opts.error) toast.classList.add('error');
+  const text = String(msg ?? '');
+  if (opts.error || opts.persist) {
+    const entry = {
+      id: ++toastSeq,
+      key: typeof opts.key === 'string' && opts.key ? opts.key : null,
+      msg: text,
+      error: !!opts.error,
+      warn: !!opts.warn && !opts.error,
+    };
+    const existingIndex = entry.key
+      ? persistentToasts.findIndex((item) => item.key === entry.key)
+      : -1;
+    if (existingIndex >= 0) {
+      persistentToasts[existingIndex] = entry;
+    } else {
+      persistentToasts.push(entry);
+      while (persistentToasts.length > PERSISTENT_TOAST_LIMIT) {
+        const evictIndex = persistentToasts.findIndex((item) => !item.key);
+        persistentToasts.splice(evictIndex >= 0 ? evictIndex : 0, 1);
+      }
+    }
+    renderToasts();
+    return entry.id;
+  }
   clearTimeout(showToast._t);
-  showToast._t = setTimeout(() => toast.classList.add('hidden'), 4500);
+  transientToast = { msg: text };
+  renderToasts();
+  showToast._t = setTimeout(() => {
+    transientToast = null;
+    renderToasts();
+  }, 4500);
+  return null;
 }
 
 async function copyToClipboard(text) {
@@ -404,7 +490,7 @@ async function copyToClipboard(text) {
     await navigator.clipboard.writeText(text);
     showToast('copied to clipboard');
   } catch {
-    showToast('clipboard write failed (browser denied permission)', { error: true });
+    showToast('clipboard write failed (browser denied permission)', { error: true, key: 'clipboard' });
   }
 }
 async function renameParent(parent) {
@@ -795,6 +881,154 @@ window.addEventListener('beforeunload', (e) => {
 // ---- Status bar ------------------------------------------------------
 
 let relayReconnectPending = false;
+let relayWaitTimedOut = false;
+let localReconnectError = null;
+let lastObservedRelayError = null;
+const RELAY_RECONNECT_TOAST_KEY = 'relay-reconnect';
+
+function relayStatusNoteDescriptor({ connected, reconnecting, relayError }) {
+  if (relayError) {
+    return {
+      kind: 'error',
+      label: 'Last error',
+      noteText: `Last relay error: ${relayError}`,
+      copyText: relayError,
+      dismissible: false,
+    };
+  }
+  if (!connected && localReconnectError) {
+    return {
+      kind: 'error',
+      label: 'Reconnect error',
+      noteText: `Last reconnect error: ${localReconnectError.message}`,
+      copyText: localReconnectError.message,
+      dismissible: true,
+    };
+  }
+  if (!connected && reconnecting) {
+    return {
+      kind: 'warn',
+      label: 'Reconnect status',
+      noteText: relayWaitTimedOut
+        ? 'Still connecting to relay after 30 seconds — background retries are continuing.'
+        : 'Reconnecting to relay in the background…',
+      copyText: null,
+      dismissible: false,
+    };
+  }
+  return null;
+}
+
+function renderRelayStatusNote({ connected, reconnecting, relayError, labelEl = null, valueEl = null }) {
+  const desc = relayStatusNoteDescriptor({ connected, reconnecting, relayError });
+  const copyFn = typeof copyToClipboard === 'function' ? copyToClipboard : null;
+  const dismissLocalError = () => {
+    localReconnectError = null;
+    if (typeof dismissToast === 'function') dismissToast(RELAY_RECONNECT_TOAST_KEY);
+    renderRelayStatusNote({ connected, reconnecting, relayError });
+  };
+  const makeActions = () => {
+    const actions = [];
+    if (desc.copyText && copyFn) {
+      actions.push(h('button', {
+        type: 'button',
+        class: 'btn status-note-btn',
+        onClick: () => void copyFn(desc.copyText),
+      }, 'Copy'));
+    }
+    if (desc.dismissible) {
+      actions.push(h('button', {
+        type: 'button',
+        class: 'btn status-note-btn',
+        onClick: dismissLocalError,
+      }, 'Dismiss'));
+    }
+    return actions;
+  };
+
+  const relayNote = document.getElementById('status-relay-note');
+  if (relayNote) {
+    if (!desc) {
+      relayNote.hidden = true;
+      relayNote.className = 'status-relay-note';
+      if (typeof relayNote.replaceChildren === 'function') relayNote.replaceChildren();
+      else relayNote.textContent = '';
+    } else {
+      relayNote.hidden = false;
+      relayNote.className = `status-relay-note${desc.kind === 'warn' ? ' warn' : ''}`;
+      if (typeof relayNote.replaceChildren === 'function' && typeof h === 'function') {
+        const actions = makeActions();
+        relayNote.replaceChildren(
+          h('span', { class: 'status-relay-note-text' }, desc.noteText),
+          ...(actions.length ? [h('span', { class: 'status-relay-note-actions' }, ...actions)] : []),
+        );
+      } else {
+        relayNote.textContent = desc.noteText;
+      }
+    }
+  }
+
+  const settingsLabel = labelEl || document.getElementById('settings-relay-note-label');
+  const settingsValue = valueEl || document.getElementById('settings-relay-note');
+  if (settingsLabel && settingsValue) {
+    if (!desc) {
+      settingsLabel.hidden = true;
+      settingsValue.hidden = true;
+      if (typeof settingsValue.replaceChildren === 'function') settingsValue.replaceChildren();
+      else settingsValue.textContent = '';
+    } else {
+      settingsLabel.hidden = false;
+      settingsValue.hidden = false;
+      settingsLabel.textContent = desc.label;
+      if (typeof settingsValue.replaceChildren === 'function' && typeof h === 'function') {
+        const content = desc.kind === 'error'
+          ? h('code', { class: 'err' }, desc.copyText || desc.noteText)
+          : h('span', { class: 'status-pill warn' }, desc.noteText);
+        const actions = makeActions();
+        settingsValue.replaceChildren(
+          h('div', { class: 'relay-note-detail' },
+            content,
+            actions.length ? h('span', { class: 'status-relay-note-actions' }, ...actions) : null,
+          ),
+        );
+      } else {
+        settingsValue.textContent = desc.copyText || desc.noteText;
+      }
+    }
+  }
+}
+
+function syncRelayRecoveryState({ connected, reconnecting, relayError }) {
+  if (connected) {
+    const recoveredFromWaitOrError = relayWaitTimedOut || !!localReconnectError || !!lastObservedRelayError;
+    relayWaitTimedOut = false;
+    localReconnectError = null;
+    lastObservedRelayError = null;
+    if (typeof dismissToast === 'function') dismissToast(RELAY_RECONNECT_TOAST_KEY);
+    if (recoveredFromWaitOrError && !relayReconnectPending && typeof showToast === 'function') {
+      showToast('Connected to relay');
+    }
+    return;
+  }
+  if (relayError) {
+    const hadWaitTimeout = relayWaitTimedOut;
+    relayWaitTimedOut = false;
+    localReconnectError = null;
+    lastObservedRelayError = relayError;
+    if (hadWaitTimeout && !relayReconnectPending && typeof showToast === 'function') {
+      showToast(`Reconnect failed: ${relayError}`, { error: true, persist: true, key: RELAY_RECONNECT_TOAST_KEY });
+    }
+    return;
+  }
+  if (!reconnecting && relayWaitTimedOut) {
+    relayWaitTimedOut = false;
+    const message = 'Background reconnect stopped while relay is still offline; check Settings for connection details';
+    localReconnectError = { message };
+    if (!relayReconnectPending && typeof showToast === 'function') {
+      showToast(`Reconnect failed: ${message}`, { error: true, persist: true, key: RELAY_RECONNECT_TOAST_KEY });
+    }
+  }
+}
 
 function relayReconnectButton() {
   return h('button', {
@@ -816,34 +1050,64 @@ function syncRelayReconnectButtons(available = true) {
 async function reconnectRelay() {
   if (relayReconnectPending) return;
   relayReconnectPending = true;
+  relayWaitTimedOut = false;
+  localReconnectError = null;
+  lastObservedRelayError = null;
+  if (typeof dismissToast === 'function') dismissToast(RELAY_RECONNECT_TOAST_KEY);
   syncRelayReconnectButtons();
   try {
     const response = await fetch(withBase('/api/reconnect'), {
       method: 'POST',
       headers: { accept: 'application/json' },
     });
-    const data = await response.json();
+    const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
-    showToast('Reconnect requested - waiting for relay connection');
+    showToast('Reconnect requested — waiting for relay connection');
+    let lastStatus = data?.status ?? null;
     const deadline = Date.now() + 30_000;
     while (Date.now() < deadline) {
       const status = await get('/api/status');
+      lastStatus = status;
+      const reconnecting = status.relayReconnecting === true;
       setRelayStatus(
         document.getElementById('status-relay'),
         document.getElementById('status-summary-relay'),
         status.relayConnected,
+        { reconnecting },
       );
       if (status.relayConnected) {
+        relayWaitTimedOut = false;
+        localReconnectError = null;
+        lastObservedRelayError = null;
+        if (typeof dismissToast === 'function') dismissToast(RELAY_RECONNECT_TOAST_KEY);
         showToast('Connected to relay');
         return;
       }
-      if (status.lastConnectError) throw new Error(status.lastConnectError);
-      if (!status.signedIn) throw new Error('Sign in on the Settings page before reconnecting');
+      if (status.lastConnectError) {
+        const err = new Error(status.lastConnectError);
+        err.fromBackend = true;
+        throw err;
+      }
+      if (!status.signedIn && !reconnecting) throw new Error('Sign in on the Settings page before reconnecting');
       await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+    if (lastStatus?.relayReconnecting === true) {
+      relayWaitTimedOut = true;
+      showToast(
+        'Still connecting to relay after 30 seconds — Twin is continuing to retry in the background.',
+        { persist: true, warn: true, key: RELAY_RECONNECT_TOAST_KEY },
+      );
+      return;
     }
     throw new Error('Relay is still offline after 30 seconds; check Settings for connection details');
   } catch (err) {
-    showToast(`Reconnect failed: ${err.message}`, { error: true });
+    const message = err?.message || String(err);
+    if (!err?.fromBackend) {
+      localReconnectError = { message };
+    } else {
+      lastObservedRelayError = message;
+    }
+    showToast(`Reconnect failed: ${message}`, { error: true, persist: true, key: RELAY_RECONNECT_TOAST_KEY });
   } finally {
     relayReconnectPending = false;
     await refreshStatus();
@@ -872,7 +1136,14 @@ async function refreshStatus() {
     if (typeof syncHomeTab === 'function' && (typeof homeTabSaveSeq !== 'number' || homeVersion === homeTabSaveSeq)) {
       syncHomeTab(status.consoleHomeTab);
     }
-    setRelayStatus(relay, summaryRelay, status.relay?.connected);
+    const relayConnected = !!status.relay?.connected;
+    const relayReconnecting = !relayConnected
+      && (status.relay?.reconnecting === true || status.relay?.details?.reconnecting === true);
+    const relayError = status.relay?.details?.lastConnectError || null;
+    if (typeof syncRelayRecoveryState === 'function') {
+      syncRelayRecoveryState({ connected: relayConnected, reconnecting: relayReconnecting, relayError });
+    }
+    setRelayStatus(relay, summaryRelay, relayConnected, { reconnecting: relayReconnecting });
     document.getElementById('status-owner').textContent = status.owner?.upn ?? '—';
     document.getElementById('status-conversations').textContent = status.conversationCount ?? '—';
     document.getElementById('status-main-agents').textContent = status.mainAgentCount ?? '—';
@@ -880,10 +1151,13 @@ async function refreshStatus() {
     document.getElementById('status-schedules').textContent = status.scheduleCount ?? '—';
     countRows.forEach((row) => { row.hidden = false; });
     repliesRow.hidden = true;
-    const relayError = status.relay?.details?.lastConnectError;
-    const relayNote = document.getElementById('status-relay-note');
-    relayNote.textContent = relayError ? `Last relay error: ${relayError}` : '';
-    relayNote.hidden = !relayError;
+    if (typeof renderRelayStatusNote === 'function') {
+      renderRelayStatusNote({ connected: relayConnected, reconnecting: relayReconnecting, relayError });
+    } else {
+      const relayNote = document.getElementById('status-relay-note');
+      relayNote.textContent = relayError ? `Last relay error: ${relayError}` : '';
+      relayNote.hidden = !relayError;
+    }
     if (status.teamsApp && typeof updateTeamsAppUi === 'function') {
       updateTeamsAppUi({
         ...(lastBotStatus ?? {}),
@@ -909,9 +1183,19 @@ async function refreshStatus() {
     repliesRow.hidden = false;
     document.getElementById('status-replies').textContent = s.replyCount ?? 0;
     document.getElementById('status-owner').textContent = s.ownerUpn ?? '—';
-    const relayNote = document.getElementById('status-relay-note');
-    relayNote.textContent = s.lastConnectError ? `Last relay error: ${s.lastConnectError}` : '';
-    relayNote.hidden = !s.lastConnectError;
+    const relayConnected = !!s.relayConnected;
+    const relayReconnecting = !relayConnected && s.relayReconnecting === true;
+    const relayError = s.lastConnectError || null;
+    if (typeof syncRelayRecoveryState === 'function') {
+      syncRelayRecoveryState({ connected: relayConnected, reconnecting: relayReconnecting, relayError });
+    }
+    if (typeof renderRelayStatusNote === 'function') {
+      renderRelayStatusNote({ connected: relayConnected, reconnecting: relayReconnecting, relayError });
+    } else {
+      const relayNote = document.getElementById('status-relay-note');
+      relayNote.textContent = relayError ? `Last relay error: ${relayError}` : '';
+      relayNote.hidden = !relayError;
+    }
     if (!s.cfgLoaded) {
       relay.textContent = 'Not configured';
       relay.className = 'bad';
@@ -926,7 +1210,7 @@ async function refreshStatus() {
         window.location.hash = '#/settings';
       }
     } else {
-      setRelayStatus(relay, summaryRelay, s.relayConnected);
+      setRelayStatus(relay, summaryRelay, relayConnected, { reconnecting: relayReconnecting });
     }
     updateLatencyPill(latencyEl);
   } catch (err) {
@@ -947,21 +1231,28 @@ function setSettingsShortcutSummary(text) {
   const card = pill?.closest('.settings-card');
   if (!card) return;
   if (card.dataset) card.dataset.shortcutSummary = text || '';
-  setSettingsValue(card, [pill.textContent === 'connected' ? 'Connected' : 'Offline', text]
+  const relaySummary = pill.textContent === 'connected'
+    ? 'Connected'
+    : pill.textContent === 'reconnecting'
+      ? 'Reconnecting…'
+      : 'Offline';
+  setSettingsValue(card, [relaySummary, text]
     .filter(Boolean).join(' · '));
 }
 
-function setRelayStatus(detail, summary, connected) {
-  const label = connected ? 'Connected' : 'Offline';
+function setRelayStatus(detail, summary, connected, opts = {}) {
+  const reconnecting = !connected && opts?.reconnecting === true;
+  const label = connected ? 'Connected' : reconnecting ? 'Reconnecting…' : 'Offline';
+  const stateClass = connected ? 'ok' : reconnecting ? 'warn' : 'bad';
   detail.textContent = label;
-  detail.className = connected ? 'ok' : 'bad';
+  detail.className = stateClass;
   summary.textContent = label;
-  document.getElementById('status-card').className = `status-card ${connected ? 'ok' : 'bad'}`;
+  document.getElementById('status-card').className = `status-card ${stateClass}`;
   syncRelayReconnectButtons();
   const settingsRelay = document.getElementById('settings-relay-status');
   if (settingsRelay) {
-    settingsRelay.textContent = connected ? 'connected' : 'offline';
-    settingsRelay.className = `status-pill ${connected ? 'ok' : 'bad'}`;
+    settingsRelay.textContent = connected ? 'connected' : reconnecting ? 'reconnecting' : 'offline';
+    settingsRelay.className = `status-pill ${stateClass}`;
     const card = settingsRelay.closest('.settings-card');
     setSettingsValue(card, [label, card?.dataset?.shortcutSummary].filter(Boolean).join(' · '));
   }
@@ -12294,7 +12585,9 @@ async function renderSettings() {
 
   // --- STATUS CARD ----------------------------------------------------
   if (status.cfgLoaded) {
-    const sc = settingsCard('Status', status.relayConnected ? 'Connected' : 'Offline', false, 'status');
+    const relayReconnecting = !status.relayConnected && status.relayReconnecting === true;
+    const relayCardSummary = status.relayConnected ? 'Connected' : relayReconnecting ? 'Reconnecting…' : 'Offline';
+    const sc = settingsCard('Status', relayCardSummary, false, 'status');
     sc.classList.add('settings-status-card');
     const quotaBox = h('div', { class: 'copilot-quota-wrap', role: 'status', 'aria-live': 'polite' });
     renderCopilotQuota(quotaBox, { status: 'unavailable', detail: 'Checking GitHub Copilot quota…' });
@@ -12303,7 +12596,6 @@ async function renderSettings() {
       (err) => renderCopilotQuota(quotaBox, { status: 'unavailable', detail: `Check failed: ${err.message}` }),
     );
     const sdl = h('dl', { class: 'kv' });
-    const dot = (ok) => h('span', { class: `status-pill ${ok ? 'ok' : 'bad'}` }, ok ? 'connected' : 'offline');
     const signedIn = status.signedInAs;
     sdl.appendChild(h('dt', {}, 'Sign-in'));
     const signinValue = h('dd', {}, signedIn
@@ -12311,8 +12603,10 @@ async function renderSettings() {
       : h('span', { class: 'status-pill bad' }, 'not signed in'));
     sdl.appendChild(signinValue);
     sdl.appendChild(h('dt', {}, 'Relay connection'));
-    const relayPill = dot(!!status.relayConnected);
-    relayPill.id = 'settings-relay-status';
+    const relayPill = h('span', {
+      class: `status-pill ${status.relayConnected ? 'ok' : relayReconnecting ? 'warn' : 'bad'}`,
+      id: 'settings-relay-status',
+    }, status.relayConnected ? 'connected' : relayReconnecting ? 'reconnecting' : 'offline');
     sdl.appendChild(h('dd', { class: 'relay-connection-actions' },
       relayPill, relayReconnectButton()));
     sdl.appendChild(h('dt', {}, 'Replies sent'));
@@ -12467,10 +12761,16 @@ async function renderSettings() {
       shortcutDd.appendChild(h('span', { class: 'status-pill bad' }, `check failed: ${err.message}`));
     });
 
-    if (status.lastConnectError) {
-      sdl.appendChild(h('dt', {}, 'Last error'));
-      sdl.appendChild(h('dd', {}, h('code', { class: 'err' }, status.lastConnectError)));
-    }
+    const relayNoteLabel = h('dt', { id: 'settings-relay-note-label', hidden: true });
+    const relayNoteValue = h('dd', { id: 'settings-relay-note', hidden: true });
+    sdl.append(relayNoteLabel, relayNoteValue);
+    renderRelayStatusNote({
+      connected: !!status.relayConnected,
+      reconnecting: relayReconnecting,
+      relayError: status.lastConnectError || null,
+      labelEl: relayNoteLabel,
+      valueEl: relayNoteValue,
+    });
     sc.append(quotaBox, sdl);
     setSettingOverview(sc, { relay: relayPill, signin: signinValue, copilot: copilotDd });
     page.appendChild(sc);

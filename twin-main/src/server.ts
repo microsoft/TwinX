@@ -231,6 +231,7 @@ interface RuntimeState {
   bundle: OrchestratorBundle | null;
   signedInAs: string | null;
   relayConnected: boolean;
+  relayConnecting?: boolean;
   uiMounted: boolean;
   lastConnectError: string | null;
   latestTeamsAppVersion?: string | null;
@@ -411,6 +412,7 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
     signedInAs: null,
     inboundActivities: 0,
     relayConnected: false,
+    relayConnecting: false,
     uiMounted: false,
     lastConnectError: null,
     latestTeamsAppVersion: null,
@@ -1099,6 +1101,7 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
     state.innerRelay = null;
     state.relay = null;
     state.relayConnected = false;
+    state.relayConnecting = false;
     state.lastConnectError = null;
     if (respondJson) {
       // Kick off connect, then respond with fresh status. The connect is
@@ -1201,6 +1204,7 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
     state.relay = null;
     state.signedInAs = null;
     state.relayConnected = false;
+    state.relayConnecting = false;
     state.lastConnectError = null;
     state.latestTeamsAppVersion = null;
     state.acknowledgedTeamsAppVersion = null;
@@ -1546,6 +1550,7 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
       let mainCleanupError: unknown;
       state.relay?.stop();
       state.relayConnected = false;
+      state.relayConnecting = false;
       state.bundle?.inactiveConversations.stop();
       await state.channelMetadata?.close();
       try { state.bundle?.scheduleScanner.stop(); } catch { /* ignore */ }
@@ -1669,38 +1674,40 @@ async function connectIfReady(state: RuntimeState, opts: ServerOptions, app: Exp
   const attempt = (state.connectAttempt ?? 0) + 1;
   state.connectAttempt = attempt;
   state.lastConnectError = null;
-  try {
-    const token = await state.pkce.getToken();
-    if (state.connectAttempt !== attempt) return;
-    state.signedInAs = token.upn ?? state.cfg.ownerUpn;
-  } catch (err) {
-    if (state.connectAttempt !== attempt) return;
-    const reason = formatAuthFailure(err);
-    state.relayConnected = false;
-    state.signedInAs = null;
-    if (err instanceof InteractiveSignInRequired) {
-      state.lastConnectError = `sign-in required: ${reason}`;
-      blog.warn('auto-connect deferred: needs interactive sign-in', { err: reason });
-      return;
-    }
-    state.lastConnectError =
-      `Pre-Relay authentication failed: ${reason}. Click Sign in or run \`twin auth login\`, then reconnect.`;
-    blog.warn('pre-relay authentication failed', { err: reason });
-    throw err;
-  }
-
-  // Build orchestrator first so we have a stable handle for the onActivity
-  // closure. Activities arrive only after relay.connect() resolves, by which
-  // point the bundle is wired.
+  state.relayConnecting = true;
   let bundle: OrchestratorBundle;
-  let createdAdapter: TwinRelayClient | null = null;
   try {
-    if (!state.bundle) {
-      state.bundle = await buildOrchestratorBundle(state, opts);
-      opts.onLocalOrchestratorReady?.(state.bundle.orchestrator);
+    try {
+      const token = await state.pkce.getToken();
+      if (state.connectAttempt !== attempt) return;
+      state.signedInAs = token.upn ?? state.cfg.ownerUpn;
+    } catch (err) {
+      if (state.connectAttempt !== attempt) return;
+      const reason = formatAuthFailure(err);
+      state.relayConnected = false;
+      state.signedInAs = null;
+      if (err instanceof InteractiveSignInRequired) {
+        state.lastConnectError = `sign-in required: ${reason}`;
+        blog.warn('auto-connect deferred: needs interactive sign-in', { err: reason });
+        return;
+      }
+      state.lastConnectError =
+        `Pre-Relay authentication failed: ${reason}. Click Sign in or run \`twin auth login\`, then reconnect.`;
+      blog.warn('pre-relay authentication failed', { err: reason });
+      throw err;
     }
-    if (state.connectAttempt !== attempt || state.relay) return;
-    bundle = state.bundle;
+
+    // Build orchestrator first so we have a stable handle for the onActivity
+    // closure. Activities arrive only after relay.connect() resolves, by which
+    // point the bundle is wired.
+    let createdAdapter: TwinRelayClient | null = null;
+    try {
+      if (!state.bundle) {
+        state.bundle = await buildOrchestratorBundle(state, opts);
+        opts.onLocalOrchestratorReady?.(state.bundle.orchestrator);
+      }
+      if (state.connectAttempt !== attempt || state.relay) return;
+      bundle = state.bundle;
 
     const adapter = createRelayClient({
     relayUrl: state.cfg.relayUrl,
@@ -1970,6 +1977,9 @@ async function connectIfReady(state: RuntimeState, opts: ServerOptions, app: Exp
       state.lastConnectError = `Runtime initialization failed before Relay connect: ${formatAuthFailure(err)}`;
     }
     throw err;
+  }
+  } finally {
+    if (state.connectAttempt === attempt) state.relayConnecting = false;
   }
 
   try {
@@ -2487,9 +2497,11 @@ async function mountTwinUi(app: Express, opts: ServerOptions, state: RuntimeStat
     ),
     describeRelay: async () => {
       const live = currentRelayConnected(state);
+      const reconnecting = currentRelayReconnecting(state);
       return {
         connected: live,
-        details: { connected: live, lastConnectError: state.lastConnectError },
+        reconnecting,
+        details: { connected: live, reconnecting, lastConnectError: state.lastConnectError },
       };
     },
   });
@@ -3322,6 +3334,7 @@ function snapshot(state: RuntimeState, port: number): PortalState {
     signedIn: !!state.signedInAs,
     signedInAs: state.signedInAs,
     relayConnected: currentRelayConnected(state),
+    relayReconnecting: currentRelayReconnecting(state),
     uiMounted: state.uiMounted,
     lastConnectError: state.lastConnectError,
     replyCount: 0,
@@ -3369,4 +3382,14 @@ function currentRelayConnected(state: RuntimeState): boolean {
     state.relayConnected = live;
   }
   return live;
+}
+
+function currentRelayReconnecting(state: RuntimeState): boolean {
+  if (currentRelayConnected(state) || state.lastConnectError || state.closing) return false;
+  if (state.relayConnecting) return true;
+  try {
+    return state.relay?.isReconnecting() ?? false;
+  } catch {
+    return false;
+  }
 }

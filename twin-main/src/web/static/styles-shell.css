@@ -218,11 +218,14 @@ header a[hidden] { display: none; }
   color: var(--text-muted);
 }
 .status-card.ok summary { border-color: color-mix(in srgb, var(--ok-fg) 40%, var(--border)); }
+.status-card.warn summary { border-color: color-mix(in srgb, var(--warn-fg) 45%, var(--border)); }
 .status-card.bad summary { border-color: color-mix(in srgb, var(--bad-fg) 50%, var(--border)); }
 .status-card .ok { color: var(--ok-fg); }
+.status-card .warn { color: var(--warn-fg); }
 .status-card .bad { color: var(--bad-fg); }
 .status-health-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-dim); }
 .status-card.ok .status-health-dot { background: var(--ok-fg); }
+.status-card.warn .status-health-dot { background: var(--warn-fg); }
 .status-card.bad .status-health-dot { background: var(--bad-fg); }
 .status-panel {
   position: absolute; top: calc(100% + var(--sp-2)); right: 0;
@@ -245,7 +248,15 @@ header a[hidden] { display: none; }
 .status-panel [hidden] { display: none; }
 .status-panel dt { color: var(--text-muted); }
 .status-panel dd { margin: 0; max-width: 65%; text-align: right; overflow-wrap: anywhere; }
-.status-relay-note { margin: var(--sp-2) 0 0; padding-top: var(--sp-2); border-top: 1px solid var(--border); color: var(--bad-fg); overflow-wrap: anywhere; }
+.status-relay-note {
+  display: flex; flex-direction: column; gap: var(--sp-1);
+  margin: var(--sp-2) 0 0; padding-top: var(--sp-2); border-top: 1px solid var(--border);
+  color: var(--bad-fg); overflow-wrap: anywhere; user-select: text;
+}
+.status-relay-note.warn { color: var(--warn-fg); }
+.status-relay-note-actions { display: inline-flex; flex-wrap: wrap; gap: var(--sp-1); margin-top: 2px; }
+.status-note-btn { padding: 2px 8px; min-height: 24px; font-size: var(--fs-xs); }
+.relay-note-detail { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-1); }
 .status-panel-footer {
   display: flex;
   flex-wrap: wrap;
@@ -271,6 +282,7 @@ header a[hidden] { display: none; }
 .status-view-controls .force-refresh-btn { margin-left: auto; }
 .relay-connection-actions { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }
 .settings-status-card .status-pill.ok { color: var(--ok-fg); }
+.settings-status-card .status-pill.warn { color: var(--warn-fg); }
 .settings-status-card .status-pill.bad,
 .settings-status-card .err { color: var(--bad-fg); }
 

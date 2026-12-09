@@ -206,6 +206,8 @@ export interface LocalOverrides {
   autoUpdateChannel?: 'stable' | 'preview';
   /** Preferred Local Console landing tab when opening the bare Console root. */
   consoleHomeTab?: ConsoleHomeRoute;
+  /** Preferred Local Console theme (mode + accent) shared across browsers. */
+  consoleTheme?: ConsoleThemeConfig;
   /** Latest Teams app package version (manifest.json version) the owner has confirmed uploaded. */
   acknowledgedTeamsAppVersion?: string;
   /** Latest Teams app package version for which the owner dismissed the Console banner. */
@@ -701,7 +703,7 @@ export async function patchLocalOverridesWorkingHours(
   return validated;
 }
 
-export const OVERRIDE_KEYS: ReadonlyArray<keyof LocalOverrides> = ['mainAgentDefaultMode', 'autoStart', 'autoUpdate', 'autoUpdateChannel', 'consoleHomeTab', 'acknowledgedTeamsAppVersion', 'dismissedTeamsAppVersion', 'shortcutsBootstrappedAt', 'terminus', 'model', 'channelAgentDefaults', 'keepWarm', 'autoGuildWebhook', 'autoEnabledBuiltinMcp', 'subagentTracker', 'copilotSubagentTracker', 'mainAgentTracker', 'messageProcessing', 'messageChecks', 'messageEditing', 'feedback', 'guardrailSetupPrompt', 'personalFork', 'personalThreads', 'mentionCompose', 'twinPeerNetwork', 'twinPeerV2', 'autoMemory', 'workspace', 'localHistory', 'monologueFilter', 'uiServerReaper', 'localSubagent', 'mainSession', 'localAgentRuntime', 'reactionAck', 'riskProtection', 'memberRefresh', 'inactiveConversations', 'idleWorkerEviction', 'workingHours', 'sandbox'];
+export const OVERRIDE_KEYS: ReadonlyArray<keyof LocalOverrides> = ['mainAgentDefaultMode', 'autoStart', 'autoUpdate', 'autoUpdateChannel', 'consoleHomeTab', 'consoleTheme', 'acknowledgedTeamsAppVersion', 'dismissedTeamsAppVersion', 'shortcutsBootstrappedAt', 'terminus', 'model', 'channelAgentDefaults', 'keepWarm', 'autoGuildWebhook', 'autoEnabledBuiltinMcp', 'subagentTracker', 'copilotSubagentTracker', 'mainAgentTracker', 'messageProcessing', 'messageChecks', 'messageEditing', 'feedback', 'guardrailSetupPrompt', 'personalFork', 'personalThreads', 'mentionCompose', 'twinPeerNetwork', 'twinPeerV2', 'autoMemory', 'workspace', 'localHistory', 'monologueFilter', 'uiServerReaper', 'localSubagent', 'mainSession', 'localAgentRuntime', 'reactionAck', 'riskProtection', 'memberRefresh', 'inactiveConversations', 'idleWorkerEviction', 'workingHours', 'sandbox'];
 
 export async function readLocalOverrides(paths: ConfigPaths, strict = false): Promise<LocalOverrides | null> {
   try {
@@ -858,6 +860,34 @@ export async function patchLocalOverridesConsoleHomeTab(
     return { consoleHomeTab: next };
   });
   log.info('[config] local-overrides consoleHomeTab patched', { path: paths.overridesPath, route: next });
+  return next;
+}
+
+export const ConsoleThemeSchema = z.object({
+  mode: z.enum(['dark', 'light']),
+  accent: z.string().regex(/^#[0-9a-f]{6}$/i).transform(s => s.toLowerCase()).nullable(),
+}).strict();
+export type ConsoleThemeConfig = z.infer<typeof ConsoleThemeSchema>;
+
+export async function readConsoleTheme(paths: ConfigPaths): Promise<ConsoleThemeConfig | null> {
+  const value = (await readLocalOverrides(paths, true))?.consoleTheme;
+  if (value === undefined || value === null) return null;
+  return ConsoleThemeSchema.parse(value);
+}
+
+export async function patchLocalOverridesConsoleTheme(
+  paths: ConfigPaths,
+  theme: ConsoleThemeConfig | null,
+): Promise<ConsoleThemeConfig | null> {
+  const next = theme === null ? null : ConsoleThemeSchema.parse(theme);
+  await updateConsoleOverrides(paths, existing => {
+    if (next === null) {
+      delete existing.consoleTheme;
+      return {};
+    }
+    return { consoleTheme: next };
+  });
+  log.info('[config] local-overrides consoleTheme patched', { path: paths.overridesPath, theme: next });
   return next;
 }
 

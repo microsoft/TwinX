@@ -170,6 +170,89 @@ pageSwitcher.addEventListener('toggle', () => {
   pageSwitcherSummary.setAttribute('aria-expanded', String(pageSwitcher.open));
   pageSwitcherSummary.setAttribute('aria-label', `${pageSwitcher.open ? 'Close' : 'Open'} page menu`);
 });
+
+let savedConsoleTheme = null;
+let hasServerConsoleTheme = false;
+let themeSaveSeq = 0;
+let themeSaving = false;
+let pendingThemeSave = null;
+
+function normalizeConsoleTheme(value) {
+  if (value === null || value === undefined || typeof value !== 'object') return null;
+  const mode = value.mode === 'dark' || value.mode === 'light' ? value.mode : null;
+  if (!mode) return null;
+  const accent = value.accent === null
+    ? null
+    : (typeof value.accent === 'string' && /^#[0-9a-f]{6}$/i.test(value.accent)
+      ? value.accent.toLowerCase()
+      : undefined);
+  if (accent === undefined) return null;
+  return { mode, accent };
+}
+
+function syncConsoleTheme(value) {
+  const next = normalizeConsoleTheme(value);
+  savedConsoleTheme = next;
+  hasServerConsoleTheme = true;
+  window.__twinTheme?.sync?.(next);
+  return next;
+}
+
+async function persistConsoleTheme(value) {
+  const theme = window.__twinTheme;
+  if (!theme) return;
+  if (!state.twinApiReady) {
+    try {
+      if (value === null) theme.reset();
+      else theme.set(value);
+    } catch (err) {
+      const verb = value === null ? 'reset' : 'save';
+      showToast?.(`Could not ${verb} appearance: ${err?.message || err}`, { error: true });
+    }
+    return;
+  }
+  const rollback = hasServerConsoleTheme ? savedConsoleTheme : theme.get();
+  let normalized;
+  try {
+    normalized = value === null ? null : theme.sync(value);
+    if (value === null) theme.sync(null);
+  } catch (err) {
+    const verb = value === null ? 'reset' : 'save';
+    showToast?.(`Could not ${verb} appearance: ${err?.message || err}`, { error: true });
+    return;
+  }
+  const seq = ++themeSaveSeq;
+  if (themeSaving) {
+    pendingThemeSave = { value: normalized, seq };
+    return;
+  }
+  themeSaving = true;
+  let currentReq = { value: normalized, seq };
+  let batchRollback = rollback;
+  try {
+    while (currentReq) {
+      try {
+        const result = await put('/api/twin/console-theme/config', { theme: currentReq.value });
+        savedConsoleTheme = normalizeConsoleTheme(result?.theme ?? null);
+        hasServerConsoleTheme = true;
+        batchRollback = savedConsoleTheme;
+        if (!pendingThemeSave && currentReq.seq === themeSaveSeq) {
+          theme.sync(savedConsoleTheme);
+        }
+      } catch (err) {
+        if (!pendingThemeSave && currentReq.seq === themeSaveSeq) {
+          theme.sync(batchRollback);
+          const verb = currentReq.value === null ? 'reset' : 'save';
+          showToast?.(`Could not ${verb} appearance: ${err?.message || err}`, { error: true });
+        }
+      }
+      currentReq = pendingThemeSave;
+      pendingThemeSave = null;
+    }
+  } finally {
+    themeSaving = false;
+  }
+}
 routeMenu.addEventListener('click', (event) => {
   if (event.target.closest('a')) pageSwitcher.open = false;
 });
@@ -1126,6 +1209,7 @@ async function refreshStatus() {
   const repliesRow = document.getElementById('status-replies-row');
   try {
     const homeVersion = typeof homeTabSaveSeq === 'number' ? homeTabSaveSeq : 0;
+    const themeVersion = typeof themeSaveSeq === 'number' ? themeSaveSeq : 0;
     const status = await get('/api/twin/status');
     state.twinApiReady = true;
     syncTasksVisibility(status.personalForkEnabled);
@@ -1135,6 +1219,10 @@ async function refreshStatus() {
     }
     if (typeof syncHomeTab === 'function' && (typeof homeTabSaveSeq !== 'number' || homeVersion === homeTabSaveSeq)) {
       syncHomeTab(status.consoleHomeTab);
+    }
+    if (status.consoleTheme !== undefined && typeof syncConsoleTheme === 'function'
+      && (typeof themeSaveSeq !== 'number' || (themeVersion === themeSaveSeq && !themeSaving))) {
+      syncConsoleTheme(status.consoleTheme);
     }
     const relayConnected = !!status.relay?.connected;
     const relayReconnecting = !relayConnected
@@ -12331,8 +12419,7 @@ function buildThemeCard() {
     }
   };
   const save = (color = theme.get().accent) => {
-    try { theme.set({ mode: mode.value, accent: color }); }
-    catch (error) { showToast(`Could not save appearance: ${error.message}`, { error: true }); }
+    void persistConsoleTheme({ mode: mode.value, accent: color });
     sync();
   };
   mode.addEventListener('change', () => save());
@@ -12341,8 +12428,7 @@ function buildThemeCard() {
     type: 'button',
     id: 'console-theme-reset',
     onclick: () => {
-      try { theme.reset(); }
-      catch (error) { showToast(`Could not reset appearance: ${error.message}`, { error: true }); }
+      void persistConsoleTheme(null);
       sync();
     },
   }, 'Reset to default');
@@ -12360,7 +12446,7 @@ function buildThemeCard() {
       h('label', { class: 'row', for: 'console-accent' }, 'Accent color', accent),
       useAvatar,
       reset),
-    h('p', { class: 'small muted' }, 'Applies immediately and is saved for this Console in this browser. Defaults to Teams purple; pick a custom color or your bot\u2019s avatar color. Accent shades adjust to keep text readable.'),
+    h('p', { class: 'small muted' }, 'Applies immediately and is saved for this bot across browsers. Defaults to Teams purple; pick a custom color or your bot\u2019s avatar color. Accent shades adjust to keep text readable.'),
   );
   sync();
   return card;

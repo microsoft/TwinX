@@ -129,7 +129,7 @@ import type { ChannelMetadataHydrator } from '../connector-channel-metadata.js';
 import { TestChatLifecycleError, type TestChatRegistry } from '../test-chats/registry.js';
 import { REPO_DATA_DIR, type ConfigPaths } from '../config.js';
 import { ConsoleSettings, ConsoleUpdateSchema, MessageProcessingSettingModes, MonologueSettingModes, ReactionAckSettingEmoji, ReactionAckSettingModes } from '../console-settings.js';
-import { ConsoleHomeRouteSchema, patchLocalOverridesConsoleHomeTab, readAutoUpdateChannel, readConsoleHomeTab, readTwinPeerV2Enabled } from '../config.js';
+import { ConsoleHomeRouteSchema, ConsoleThemeSchema, patchLocalOverridesConsoleHomeTab, patchLocalOverridesConsoleTheme, readAutoUpdateChannel, readConsoleHomeTab, readConsoleTheme, readTwinPeerV2Enabled } from '../config.js';
 import { patchLocalOverridesChannelAgentDefaults, patchLocalOverridesPersonalThreads, patchLocalOverridesTwinPeerNetwork, patchLocalOverridesRiskProtection, patchLocalOverridesWorkingHours } from '../config.js';
 import { REACTION_CATALOG, RANDOM_EMOJI } from '../agent/reaction-ack.js';
 import {
@@ -1783,10 +1783,11 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
   });
 
   app.get('/api/twin/status', async (_req, res) => {
-    const [relay, updateChannel, consoleHomeTab] = await Promise.all([
+    const [relay, updateChannel, consoleHomeTab, consoleTheme] = await Promise.all([
       opts.describeRelay().catch(() => ({ connected: false, details: 'describeRelay threw' })),
       readAutoUpdateChannel(opts.configPaths).catch(() => 'stable' as const),
       readConsoleHomeTab(opts.configPaths).catch(() => null),
+      readConsoleTheme(opts.configPaths).catch(() => null),
     ]);
     res.json({
       owner: { upn: opts.ownerUpn, aadId: opts.ownerAadId },
@@ -1795,6 +1796,7 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
       relay,
       updateChannel,
       consoleHomeTab,
+      consoleTheme,
       conversationCount: opts.conversations.list().length,
       mainAgentCount: listMainAgents().length,
       scheduleCount: opts.schedules.list().length,
@@ -1821,6 +1823,28 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
     } catch (error) {
       webRouteLog.error('console home tab settings failed', { error: String(error) });
       res.status(500).json({ error: 'CONSOLE_HOME_SETTINGS_FAILED', message: (error as Error).message });
+    }
+  });
+
+  app.put('/api/twin/console-theme/config', localApiRateLimit, async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    if (!requireOwnerConsoleRequest(req, res)) return;
+    const site = req.get('sec-fetch-site');
+    if (site && site !== 'same-origin' && site !== 'none') {
+      res.status(403).json({ error: 'OWNER_CONSOLE_ONLY' });
+      return;
+    }
+    const parsed = z.object({ theme: ConsoleThemeSchema.nullable() }).strict().safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'INVALID_CONSOLE_THEME_CONFIG', issues: parsed.error.issues });
+      return;
+    }
+    try {
+      const theme = await patchLocalOverridesConsoleTheme(opts.configPaths, parsed.data.theme);
+      res.json({ theme });
+    } catch (error) {
+      webRouteLog.error('console theme settings failed', { error: String(error) });
+      res.status(500).json({ error: 'CONSOLE_THEME_SETTINGS_FAILED', message: (error as Error).message });
     }
   });
 

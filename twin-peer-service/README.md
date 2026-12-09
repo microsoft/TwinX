@@ -13,7 +13,7 @@ the deployed code rather than retaining a prior deployment's revision.
 
 `createPeerRuntime` in `src/runtime.ts` shares HTTP/A2A, authentication checks,
 service logic, membership refresh and delivery/task workers between production
-and Local Lab. The host supplies storage and outbound credentials. Cloud boot
+and local embedded tests. The host supplies storage and outbound credentials. Cloud boot
 continues to use `AzureTablePeerStore` and token credentials; local execution
 uses synthetic issuer/transport boundaries and `SqlitePeerStore`.
 

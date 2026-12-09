@@ -1,36 +1,42 @@
 # TwinX
 
+[![CI](https://github.com/microsoft/TwinX/actions/workflows/ci.yml/badge.svg)](https://github.com/microsoft/TwinX/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/microsoft/TwinX/actions/workflows/codeql.yml/badge.svg)](https://github.com/microsoft/TwinX/actions/workflows/codeql.yml)
+[![Security Scan (MSDO)](https://github.com/microsoft/TwinX/actions/workflows/security-scan.yml/badge.svg)](https://github.com/microsoft/TwinX/actions/workflows/security-scan.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Node.js 24+](https://img.shields.io/badge/Node.js-24%2B-339933.svg)](.node-version)
+
 **TwinX** is an open-source, single-tenant, self-hosted AI assistant for Microsoft Teams backed by the GitHub Copilot SDK/CLI. Each adopting organization deploys its own Azure Relay and Portal inside its own Microsoft Entra ID tenant and Azure subscription, while every user runs their personal `twin-main` agent locally on their own workstation.
 
 ## Architecture
 
-```text
-Microsoft Teams
-  <-> Your Azure Bot Service & twin-relay (Entra ID OIDC, routing, Teams delivery)
-        <-> Twin Protocol (WSS /twin, native MSAL session auth)
-              <-> Local twin-main (conversations, access control, MXC sandbox, SQLite)
-                    <-> GitHub Copilot SDK / CLI
+```mermaid
+flowchart LR
+    T[Microsoft Teams<br/>Your Tenant] <-->|Bot Framework| R[twin-relay & Portal<br/>Your Azure Subscription<br/>Entra ID OIDC + OAuth Tables]
+    R <-->|WSS /twin<br/>Native MSAL Auth| M[Local twin-main<br/>Access Control, MXC Sandbox,<br/>Loopback Console, SQLite]
+    M <--> C[GitHub Copilot SDK / CLI]
 ```
 
 - **Single-tenant & self-hosted:** Microsoft does not host or operate a shared TwinX service or cloud storage. Adopters own their Entra tenant, Azure subscription, Bot resources, and local workstations.
 - **Secretless by default:** Azure provisioning uses Managed Identities, Workload Identity Federation, and OAuth-only Azure Storage (`allowSharedKeyAccess=false`, `defaultToOAuthAuthentication=true`) — zero long-lived client secrets and zero storage account keys.
-- **Secure defaults:** Fresh installs enable Copilot OS Command Sandboxing (MXC) on supported hosts, default non-owner access to `allowlist`, enable `ExternalToolPolicy` to block high-risk local tools for non-owners, and keep the local Console strictly on loopback (`http://127.0.0.1:7321`).
+- **Secure defaults:** Fresh installs enable Copilot OS Command Sandboxing (MXC / Seatbelt / `bwrap`) on supported hosts, default non-owner access to `allowlist`, enable `ExternalToolPolicy` to block high-risk local tools for non-owners, keep WorkIQ MCP off by default, and keep the local Console strictly on loopback (`http://127.0.0.1:7321`).
 
 ## Repository Structure
 
 | Path | Description |
 |---|---|
-| `twin-main/` | Local per-user agent runtime, Copilot SDK worker, access controls, Console UI, and SQLite persistence |
-| `twin-relay/` | Single-tenant Bot Framework bridge, `/twin` WebSocket relay, and self-service Portal (`/portal`) |
-| `protocol/` | Shared TypeScript `.d.ts` contract definitions (`protocol/README.md`) |
-| `twin-peer-service/` | Optional self-hosted Peer discovery and A2A collaboration service |
-| `twin-identity-provider/` | Optional self-hosted UAMI token broker for scaling beyond single-App-Service identity limits |
+| [`twin-main/`](twin-main/README.md) | Local per-user agent runtime, Copilot SDK worker, access controls, Console UI, and SQLite persistence |
+| [`twin-relay/`](twin-relay/README.md) | Single-tenant Bot Framework bridge, `/twin` WebSocket relay, self-service Portal (`/portal`), and bundled user [Handbook](docs/README.md#user-handbook-twin-relayhandbook) |
+| [`protocol/`](protocol/README.md) | Shared TypeScript `.d.ts` contract definitions between `twin-main` and `twin-relay` |
+| [`twin-peer-service/`](twin-peer-service/README.md) | Optional self-hosted Peer discovery and A2A collaboration service |
+| [`twin-identity-provider/`](twin-identity-provider/README.md) | Optional self-hosted UAMI token broker for scaling beyond single-App-Service identity limits |
+| [`docs/`](docs/README.md) | Deployment, local development, optional integrations, troubleshooting, and Handbook index |
 | `scripts/` | Cross-platform deployment helpers and public lockfile verifier |
 
 ## Quickstart
 
-- **Organization Admin (Azure Relay & Portal):** Follow [Self-Hosted Single-Tenant Deployment Guide](docs/external-tenant-deployment.md) using the cross-platform Node scripts `twin-relay/scripts/provision-external.mjs` and `twin-relay/scripts/deploy-external.mjs`.
-- **End User (Local Agent):** Sign in to your organization's Portal to download `twin-bundle.zip` and your Teams app `.zip`, then build and run `twin-main` locally:
+- **Organization Admin (Azure Relay & Portal):** Follow the [Self-Hosted Single-Tenant Deployment Guide](docs/external-tenant-deployment.md) (includes prerequisites, cost estimate, and resource clean-up) using `twin-relay/scripts/provision-external.mjs` and `twin-relay/scripts/deploy-external.mjs`.
+- **End User (Local Agent):** Sign in to your organization's Portal to download `twin-bundle.zip` and your Teams app `.zip`, then build and run `twin-main` locally (Node.js 24+):
 
 ```bash
 cd twin-main
@@ -41,13 +47,24 @@ node dist/index.js start
 
 Open `http://127.0.0.1:7321`, import `twin-bundle.zip`, sign in via native MSAL (no Azure CLI or Azure subscription needed), and upload your Teams app `.zip` in Microsoft Teams.
 
-For optional services (Peer Service, Identity Provider, WorkIQ MCP, full Fluent Emoji icon pack), see [Core vs. Optional Components](docs/optional-integrations.md).
+## Documentation
 
-## Security & Telemetry
+| Guide | Audience |
+|---|---|
+| [Documentation Index & User Handbook](docs/README.md) | Everyone — full index including all 27 end-user Handbook chapters |
+| [Self-Hosted Single-Tenant Deployment Guide](docs/external-tenant-deployment.md) | Organization admins — provisioning, deployment, cost estimate, clean-up |
+| [Core vs. Optional Components](docs/optional-integrations.md) | Admins & architects — Peer Service, Identity Provider, WorkIQ MCP, icons |
+| [Local Development Guide](docs/local-development.md) | Contributors — cloud-free builds, unit tests, Node.js version matrix |
+| [Troubleshooting Guide](docs/troubleshooting.md) | Admins & end users — Entra/RBAC, Teams sideload, MSAL, MXC sandbox |
+| [Responsible AI Transparency FAQs](TRANSPARENCY_FAQ.md) | Reviewers & adopters — intended uses, limitations, safety defaults |
+
+## Security, Responsible AI & Support
 
 - **Security reporting:** See [SECURITY.md](SECURITY.md). Report exploitable vulnerabilities and authorization bypasses privately via MSRC, not public GitHub issues.
 - **Local execution boundary:** Local tools execute with the signed-in user's workstation privileges. TwinX enables Copilot MXC OS sandboxing by default on supported hosts; application-level allowlists are defense-in-depth and do not replace OS/network isolation.
+- **Responsible AI:** See [TRANSPARENCY_FAQ.md](TRANSPARENCY_FAQ.md) for intended uses, limitations, and human-oversight guidance.
 - **Telemetry notice:** TwinX sends **no telemetry, analytics, or user content to Microsoft**. Adopting organizations may optionally attach their own Azure Application Insights instance to their self-hosted `twin-relay`.
+- **Support:** See [SUPPORT.md](SUPPORT.md) for issue reporting and community support expectations.
 
 ## Contributing
 

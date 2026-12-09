@@ -19,64 +19,21 @@ Portal authentication and Azure resource dependencies can be supplied
 by an embedding host; production defaults remain `buildAuth` and `AzureOps`.
 The local login provider retains the native session contract and sign-in hooks.
 
-## Client update source
+## Source-only local client distribution
 
-Every relay serves its own local client distribution (overlay-first files and
-package assets) by default, so deployments never inherit or redirect to another
-organization's relay unintentionally. When serving `/install.ps1` and
-`/install.sh`, the relay injects its configured `TWIN_PUBLIC_BASE_URL` into the
-script so users running the one-liner download metadata and bundles from the
-same deployment.
-
-Set `TWIN_AGENT_DISTRIBUTION_URL` to another HTTPS origin when a relay (such as
-a shared test instance) should delegate client distribution via temporary HTTP
-307 redirects for the version catalog, installers, metadata, and bundles.
-The value `local` (or unset) selects local mode, which uses overlay-first files
-and permits normal hotpush Stage and Promote operations.
-An invalid origin or the relay's own origin stops startup.
-A configuration change requires a relay restart.
-
-The shared source must publish public distribution files without authentication.
-Redirects do not copy request queries, credentials or private bot data.
-Source errors do not fall back to stale local files.
-Stable and Preview retain their selection rules and SHA256 checks.
-This change does not enable automatic installation or change bot connections.
-
-```mermaid
-flowchart LR
-    C[Client] --> T[TEST1 or TEST2]
-    T -->|HTTP 307: public distribution only| S[Shared release source]
-    S --> M[Stable and Preview metadata]
-    S --> B[Installers and matching bundles]
-    T -.->|TWIN_AGENT_DISTRIBUTION_URL=local| L[Local overlay and package files]
-```
-
-```mermaid
-sequenceDiagram
-    participant C as Client
-    participant T as TEST1 or TEST2
-    participant S as Shared release source
-    C->>T: GET /api/agent/versions
-    T-->>C: 307 to the shared catalog, no-store
-    C->>S: GET /api/agent/versions
-    S-->>C: Stable and Preview version, SHA256 and size
-    C->>T: GET /agent/twin-main-VERSION.zip
-    T-->>C: 307 to the same source, no-store
-    C->>S: GET the selected bundle
-    S-->>C: Bundle bytes
-    C->>C: Verify size and SHA256 before installation
-```
-
-The Mermaid blocks are the editable sources for the overview and request flow.
-The relay does not proxy, store or republish the shared source's files.
+The open-source TwinX distribution is **source-only**: end users build and run
+`twin-main` from source (`npm ci && npm run build && node dist/index.js start`)
+rather than pulling precompiled installers or automatic update archives from the
+relay. The Portal bot detail page provides onboarding bundles
+(`twin-bundle.zip` and the Teams app `.zip`) and source-based setup
+instructions.
 
 ## Teams installation manifest
 
 The default template uses the stable Teams manifest schema **1.30** and app
 version **1.2.11**. It omits deprecated `packageName` and preview-only
 `bots[].supportsSessions`, while retaining the 12 shared slash commands, three
-personal prompt commands, targeted messages, channel features, and owner console
-tab. Each shared command is also a `prompt` entry whose text is `/<command>`:
+personal prompt commands, targeted messages, and channel features. Each shared command is also a `prompt` entry whose text is `/<command>`:
 choosing it from the channel/group @mention quick prompts inserts
 `@bot /<command>`, which the relay admits as an addressed owner-only command
 instead of the bare word taking the chat path. Schema 1.19 is not a drop-in replacement: it lacks these newer command
@@ -359,10 +316,8 @@ under the existing sign-in and instance-routing checks. Bot-detail help links
 point straight to handbook troubleshooting or security/privacy. The old HTML
 TSG file and renderer are removed; install/start/auth/recovery/update steps
 are in the troubleshooting chapter and sharing risks in Security & privacy.
-The legacy `hotpush.ps1 tsg` command is an explicit compatibility alias for
-publishing the complete handbook. `hotpush.ps1 web` now publishes installers
-only; edit and publish the handbook for end-user guidance changes, subject to the
-[Handbook audience boundary](../AGENTS.md#feature-guides-are-part-of-feature-development).
+Edit the handbook Markdown chapters under `handbook/` and rebuild with
+`npm run handbook` (or redeploy the relay) to update end-user guidance.
 
 Guide layout follows the topic, not a fixed UI-first template. Authors place
 the optional UI map with a standalone `{{ui}}` line in a chapter: setup and
@@ -405,71 +360,10 @@ Authoring sources:
   `/portal/handbook-assets/__HANDBOOK_REVISION__/your-image.png` in Markdown.
 
 Use the existing Node dependencies (`npm ci` on a fresh checkout). `npm run
-handbook` builds only the content, not the relay. Normal build/bundle commands
-also generate a baseline `public/handbook/book.json` in their output.
-
-After the initial relay deployment enables these routes, publishing needs no
-relay build, configuration change, restart, or bot disconnect:
-
-**One-time bootstrap:** before editing the deployed content, run
-`handbook:stage` from the checkout that produced the deployed handbook. This
-retains its exact baseline for the first rollback. Promotion refuses to change
-live content if that baseline is missing. The Kudu sidecar cannot reliably read
-the application's Run From Package mount, so it must not try to copy the
-baseline from `wwwroot`.
-
-```powershell
-# From the repository root: EXACTLY test0, not all test instances.
-pwsh -NoProfile -File twin-relay\scripts\hotpush.ps1 handbook `
-  -Environment test -InstanceId 0
-
-# Upload for later promotion, without changing live content.
-pwsh -NoProfile -File twin-relay\scripts\hotpush.ps1 handbook:stage `
-  -Environment test -InstanceId 0
-
-# Promote a staged revision, or roll back to a previous revision.
-pwsh -NoProfile -File twin-relay\scripts\hotpush.ps1 handbook:promote <64-hex-revision> `
-  -Environment test -InstanceId 0
-```
-
-Use `-PlanOnly` for a no-write target preview. Existing environment selectors
-apply: omitted instance means All in the chosen environment; production
-publishing still requires explicit approval. Authentication uses `az login` and
-a short-lived Azure management token, not publishing passwords or storage keys.
-
-Each revision is one SHA256-addressed JSON pack (maximum 16 MiB), containing
-the homepage, complete guide/index pages, metadata, CSS, favicon and PNG assets. A single file keeps prose
-and screenshots consistent and avoids partial directory uploads. The publisher
-downloads and validates the staged pack before promotion; the remote step
-checks its hash again, takes a publish lock, and atomically renames the active
-pointer. An interrupted stage does not change live content. Concurrent promotion
-fails rather than racing; if an operator process dies leaving `publish.lock`,
-confirm no publish is running before removing that one lock directory.
-
-The pointer lives under `/home/data/public/handbook/active.json`, outside the
-read-only Run From Package mount. It is read on every request. Revision-addressed
-images keep an already-open chapter working through a publish/rollback.
-Promotion retains old revisions and reports `previousRevision`; the initial
-staging step retains the bundled baseline for rollback. Old packs are not
-automatically pruned. Invalid active content produces a logged 503, never a
-silent fallback to unrelated bundled content.
-
-**A later relay deployment does not override an active content revision.**
-Publish/promote the desired handbook separately. A missing pointer is the initial
-bundled state. New content uses schema 2; schema 1 is still accepted for rollback.
-The publisher checks the reader's advertised schema support before activation,
-so an old relay cannot accidentally be switched to an unreadable schema-2 pack.
-
-**After this one-time reader update, no relay deploy is needed for homepage or
-guide copy, styling, scripts, favicon, guide layout/navigation, or new guides.**
-For a new guide, add its Markdown file and manifest entry; every page and TOC is
-rebuilt into the pack and the existing generic route serves the new slug.
-The relay still owns authentication, the surrounding management-portal shell,
-and API behavior; changing those service responsibilities needs a code deploy.
-
-The publishing identity is trusted to publish same-origin HTML/CSS/JavaScript,
-just like an application maintainer; it is not delegated to ordinary readers.
-This is not a CMS or a public content-upload API.
+handbook` builds only the handbook content pack (`public/handbook/book.json`),
+and normal `npm run build` / `npm run bundle` commands generate it as part of
+the relay build artifact. Redeploying `twin-relay` with
+`node scripts/deploy-external.mjs` ships the updated bundled handbook.
 
 ## Architecture
 
@@ -573,8 +467,8 @@ This relay change can roll out independently: existing clients that never call
 `readMembers` are unaffected, including their send/update/reaction paths.
 Membership-capable clients must accept and label the new `channel` scope and
 allow more than 15 seconds for registry/auth/transport overhead (20 seconds is
-recommended). The older PR #329 client only accepts chat/team and safely rejects
-`channel` results until its small compatibility patch is applied separately.
+recommended). Older clients that only support chat/team scopes safely reject
+`channel` results until upgraded.
 
 ## Project layout
 
@@ -610,10 +504,12 @@ twin-relay/
 │   ├── default-color.png
 │   └── default-outline.png
 ├── scripts/
-│   ├── make-default-icons.mjs
+│   ├── build-handbook.mjs
+│   ├── bundle.mjs
 │   ├── copy-static.mjs
-│   ├── provision-shared.ps1  # One-time Azure setup
-│   └── deploy.ps1            # build + zip + RFP mount (OneDeploy fallback)
+│   ├── make-default-icons.mjs
+│   ├── provision-external.mjs  # Cross-platform Azure & Entra provisioning
+│   └── deploy-external.mjs     # Cross-platform esbuild bundle + Run-From-Package deploy
 ├── package.json
 ├── tsconfig.json
 └── README.md

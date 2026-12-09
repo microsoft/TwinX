@@ -1,0 +1,61 @@
+name: Bug report
+description: Report a reproducible bug in TwinX (non-security)
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Security notice:** Do not report exploitable security vulnerabilities or authorization bypasses here. Follow [SECURITY.md](https://github.com/microsoft/TwinX/blob/main/SECURITY.md) to report privately via MSRC.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - twin-main (Local agent / Console UI)
+        - twin-relay (Azure Relay / Portal)
+        - protocol (Shared types)
+        - twin-peer-service (Optional Peer service)
+        - twin-identity-provider (Optional Identity Provider)
+        - Deployment scripts / Docs
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: Describe the bug
+      description: A clear and concise description of what happened.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Minimal sanitized steps to reproduce the behavior.
+      placeholder: |
+        1. Run `...`
+        2. Send `...`
+        3. Observe `...`
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What you expected to happen instead.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, Node.js version, commit SHA, and whether Copilot MXC sandbox is enabled.
+      placeholder: "Windows 11 / macOS / Ubuntu 24.04, Node 24.x, commit sha, MXC sandbox: enabled"
+    validations:
+      required: true
+  - type: checkboxes
+    id: sanitization
+    attributes:
+      label: Sanitization confirmation
+      options:
+        - label: I confirmed this report contains no tenant secrets, access tokens, private Teams transcripts, local SQLite databases, or personal data.
+          required: true

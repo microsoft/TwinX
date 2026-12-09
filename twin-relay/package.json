@@ -10,7 +10,7 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=20.0.0"
+    "node": ">=22.0.0"
   },
   "scripts": {
     "build": "node --import tsx scripts/make-default-icons.mjs && tsc -p tsconfig.json && node --import tsx scripts/copy-static.mjs",

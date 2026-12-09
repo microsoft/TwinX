@@ -8079,6 +8079,7 @@ export class Orchestrator {
       },
       onTurnEnd: async (_meta, aborted) => {
         if (!isCurrent()) return;
+        this.turnStallNotices?.endTurn(conv.id);
         try {
         this.stopTypingPulse(conv.id);
         // A held final prose block is part of the turn's delivery boundary.
@@ -9274,15 +9275,22 @@ export class Orchestrator {
 
     const delivery = this.deliveryConversation(conv);
     const hasTransport = Boolean(this.opts.relay || this.opts.output);
-    const unboundChannelRoot = conv.kind === 'channel'
-      && !isChannelThread(conv.id)
-      && !resolveThreadRoute({
-        conversationId: conv.id,
-        occurrenceId: notice.meta?.occurrenceId,
-      }, this.threadRouteStores).teamsThreadId;
+    let unboundChannelTarget = false;
+    if (conv.kind === 'channel' && (!isChannelThread(conv.id) || isPendingChannelThread(conv.id))) {
+      try {
+        unboundChannelTarget = !resolveThreadRoute({
+          conversationId: conv.id,
+          occurrenceId: notice.meta?.occurrenceId,
+        }, this.threadRouteStores).teamsThreadId;
+      } catch {
+        unboundChannelTarget = true;
+      }
+    }
+    const heldForWorkingHours = this.shouldHoldOutboundForWorkingHours(conv, delivery, notice.meta);
     const canDeliverTeams = hasTransport
       && !conv.id.startsWith('test.')
-      && !unboundChannelRoot
+      && !unboundChannelTarget
+      && !heldForWorkingHours
       && !!delivery.serviceUrl?.trim();
     const noticeId = `evt_${randomUUID()}`;
     const publication: AppendEventInput & { id: string } = {

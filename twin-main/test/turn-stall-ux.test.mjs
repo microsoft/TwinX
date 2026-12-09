@@ -441,3 +441,54 @@ test('stall helper classification and formatting helpers enforce safe bounds', (
   assert.match(formatTurnStallNotice({ reason: 'model_retry', attempt: 3, statusCode: 503 }), /attempt 3 · HTTP 503/);
   assert.doesNotMatch(formatTurnStallNotice({ reason: 'model_retry', attempt: 3, statusCode: 9999 }), /HTTP/);
 });
+
+test('Orchestrator does not open a new Teams channel post for unbound provisional twin.pending channel threads', async () => {
+  const f = orchestratorFixture({ monologueFilterMode: 'on', compactionDelayMs: 25 });
+  const channelRoot = '19:channel-root@thread.tacv2';
+  const occId = 'occ-pending-stall-1';
+  const pendingConv = `${channelRoot};messageid=twin.pending.${occId}`;
+  try {
+    const convs = f.orchestrator.opts.conversations;
+    convs.upsertOnActivity({
+      id: channelRoot,
+      kind: 'channel',
+      serviceUrl: 'https://example.invalid/connector/',
+      tenantId: 'tenant-1',
+      displayNameHint: 'Test Channel',
+    });
+    convs.setEnabled(channelRoot, true);
+    convs.upsertOnActivity({
+      id: pendingConv,
+      kind: 'channel',
+      serviceUrl: 'https://example.invalid/connector/',
+      tenantId: 'tenant-1',
+      displayNameHint: 'Pending New Post',
+    });
+    convs.setEnabled(pendingConv, true);
+    f.orchestrator.opts.schedules.createOccurrence(occId, null, channelRoot);
+
+    await f.orchestrator.handle({
+      conversationId: pendingConv,
+      kind: 'channel',
+      provenanceSource: 'schedule',
+      eventSource: 'schedule',
+      actorName: 'Schedule',
+      text: 'Scheduled channel new_post task',
+      activityId: 'sched-in-1',
+      occurrenceId: occId,
+      serviceUrl: 'https://example.invalid/connector/',
+      tenantId: 'tenant-1',
+    });
+    await waitFor(() => f.sends.length === 1);
+
+    // Prolonged turn_blocking compaction before any business reply must stay local-only.
+    f.emit({ type: 'session.compaction_start', data: { trigger: 'context_limit_retry' } });
+    await waitFor(() => f.events.recent(pendingConv, 20).some(ev => {
+      try { return JSON.parse(ev.rawJson).op === 'turn-stall-notice'; } catch { return false; }
+    }));
+    assert.equal(f.sent.length, 0, 'stall notice must not open a new public Teams post for an unbound twin.pending thread');
+    assert.equal(f.orchestrator.opts.schedules.getOccurrence(occId)?.teamsThreadId ?? null, null, 'occurrence must stay unbound');
+  } finally {
+    await f.cleanup();
+  }
+});

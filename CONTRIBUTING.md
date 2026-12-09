@@ -24,7 +24,7 @@ Prerequisites:
 - Node.js 24+ (see `.node-version` — used for local development, `twin-main`, `twin-peer-service`, and CI; deployed `twin-relay` runs on Azure App Service `NODE:22-lts`)
 - npm (public registry `https://registry.npmjs.org/` only — verified by `node scripts/public-lockfiles.mjs`)
 
-See [Local Development Guide](docs/local-development.md) for watch-mode development and contract test commands. Build and run unit tests for each package without any cloud credentials:
+See [Local Development Guide](docs/local-development.md) for watch-mode development and contract test commands. From the repository root, run `npm run install:all && npm run build:all && npm run test:all`, or build and test individual packages without any cloud credentials:
 
 ```bash
 # Local agent

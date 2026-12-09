@@ -63,10 +63,10 @@ npm run bundle       # Produces single-file esbuild bundle for App Service deplo
 
 ### `protocol` (Shared Contracts)
 
-`protocol/*.d.ts` contains type-only declarations shared by `twin-main` and `twin-relay`. After editing a contract file, rebuild and run contract tests in both `twin-main` and `twin-relay`:
+`protocol/*.d.ts` contains type-only declarations shared by `twin-main` and `twin-relay`. After editing a contract file, rebuild and run contract/handshake tests in both `twin-main` and `twin-relay`:
 
 ```bash
-cd twin-main && npm run build && node --test test/protocol-core-contract.test.mjs && cd ..
+cd twin-main && npm run build && node --test test/relay-handshake.test.mjs && cd ..
 cd twin-relay && npm run build && node --test test/protocol-core-contract.test.mjs && cd ..
 ```
 

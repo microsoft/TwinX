@@ -170,7 +170,7 @@ az group delete --name "rg-twinx-prod" --yes --no-wait
 az ad app delete --id "<AUTH_APP_ID>"
 ```
 
-3. On end-user workstations, remove any local bot data under `~/.twin/data` (or your custom `--data-root`) and uninstall the custom Teams app in Microsoft Teams.
+3. On end-user workstations, remove any local bot data directory (defaults to `<cwd>/data`, e.g. `twin-main/data`, or your configured `TWIN_DATA_ROOT` / `--data-root`) and uninstall the custom Teams app in Microsoft Teams.
 
 ---
 

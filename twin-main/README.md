@@ -61,7 +61,7 @@ Keep portable Relay onboarding config (`config.json` from `twin-bundle.zip`) sep
     "failIfUnavailable": false,
     "allowBypass": false
   },
-  "consoleHomeTab": "overview"
+  "consoleHomeTab": "conversations"
 }
 ```
 

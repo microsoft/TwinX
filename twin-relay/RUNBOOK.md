@@ -469,7 +469,7 @@ Use `--creators-only`, **not the broad legacy-user preparation above**, to add
 missing instance-0 routes for an existing, explicit creator allowlist. It requires
 already-enabled/default-0 routing and an existing matching instance-0 catalog.
 It is mutually exclusive with `--catalog-only`; it never creates tables or writes
-settings, catalogs, bypasses, users, bots, or Notes.
+settings, catalogs, bypasses, users, or bots.
 
 After `npm run build` in `twin-relay` (the script imports runtime `dist` helpers):
 
@@ -603,7 +603,7 @@ node twin-relay/scripts/provision-external.mjs \
 Remove `--plan-only` to run live provisioning. This is idempotent. It:
 
 - Creates the RG, UAMI, ASP, Web App
-- Grants `twin-portal-id` Contributor on the RG
+- Grants `<web-app-name>-portal-id` Contributor on the RG
 - Adds `https://<your-relay>.azurewebsites.net/portal/auth/callback`
   to the shared app reg's Web redirect URIs
 - Sets all `TWIN_*` app settings

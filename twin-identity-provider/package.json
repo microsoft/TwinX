@@ -6,6 +6,7 @@
     "type": "git",
     "url": "https://github.com/microsoft/TwinX.git"
   },
+  "description": "Optional self-hosted Entra Managed Identity token broker for TwinX deployments.",
   "private": true,
   "type": "module",
   "engines": {

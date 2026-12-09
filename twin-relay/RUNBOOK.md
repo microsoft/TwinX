@@ -72,9 +72,9 @@ After a lost logout acknowledgement, an old signed cookie plus its proof permits
 **browser cleanup only**, not another revocation or business operation.
 Roles, owner gates and validator selection remain unchanged.
 
-Local Lab's substituted `localAuthFactory` is **not evidence** for the production
-token/signature/generation guard; use production `buildAuth` loopback checks and
-the owner's authorized TEST browser/Teams acceptance.
+Substituted local test auth factories (`localAuthFactory`) are **not evidence**
+for the production token/signature/generation guard; verify production
+`buildAuth` behavior with loopback checks and a live test deployment.
 
 Cloud Portal requests are limited per **verified owner OID**, shared across that
 owner's cookies, tabs and bearer callers, in independent fixed one-minute windows:
@@ -103,10 +103,9 @@ edge/DDoS limit or a distributed quota.
 
 ## Portal link rendering
 
-Portal Notes preserve descriptive link labels, but URL-looking labels naming a
-different host are rendered as the actual destination URL. Platform URL parsing
-provides canonical host/IDN handling; browser hover still exposes the full href.
-Notes and generated Network external links include `noopener noreferrer`.
+Generated Network external links include `noopener noreferrer`. Platform URL
+parsing provides canonical host/IDN handling; browser hover still exposes the
+full href.
 
 ## Relay browser-origin policy
 
@@ -407,55 +406,22 @@ A canonical positive integer appends `I<id>`: `registryI1`, `adminsettingsI1`,
 `conversationrefsI1`. Final names must satisfy Azure's 3–63-character table rules.
 `userroutes`, `userbypass` and `routeconfig` are shared across instances and never suffixed.
 Keep `TWIN_TABLE_NAME` set to the **base**, not the already-suffixed name.
-Relay scripts accept `-Environment prod|test` independently of `-InstanceId`.
-Provision/deploy sets `TWIN_ENVIRONMENT` for the selected environment: TEST
-headers/titles show `[Test]` on all instances; unset/`prod` appearance is unchanged.
-Instance numbers and hostnames do not determine this marker.
-Publisher defaults are **All instances of the selected environment**, not 0.
-Creator/Notes/refresh operations default to that environment's **current routing
-Default**. Use explicit numeric `-InstanceId` or legacy exact `-WebAppName` /
-hotpush `-App` for one site; conflicting selectors fail. `-PlanOnly` / `-WhatIf`
-never write/build; All/Default selection may read catalog/discovery metadata.
-Missing routing Default requires an explicit target instead of fallback0. Provisioning new
-nonzero instances requires an explicit new service UAMI name; compatible plans
-and the standard shared portal app can be reused without resizing the plan or
-changing existing callbacks/FICs. Deployment
-checks the selected app's live logical ID before writing.
-
-For exact aliases, selector defaults, shared-storage RG handling and catalog-only
-preparation, see
-[the multi-instance dev-loop reference](../.github/skills/twin-deploy/references/relay-instances.md).
-Its table setup imports the runtime naming helper via the existing `tsx`
-dependency, so install relay development dependencies first. Every instance
-still serves the full local-agent distribution. Nonzero deployment packages
-use their own container and do not prune existing package blobs.
+Provisioning new nonzero instances requires an explicit new service UAMI name;
+compatible plans and the shared portal app can be reused without resizing the
+plan or changing existing callbacks/FICs.
 
 Use `prepare-instance-routing.mjs --catalog-only` to add an instance without
 reading/backfilling legacy users. It stages absent catalog/settings rows only,
 preserves current settings and surfaces conflicting existing catalog values.
 It creates an absent initial settings row disabled/default0. Apply the requested
-final settings through the selected site's Admin API; the approved production1
-rollout uses enabled/default0 without legacy-user backfill. Removing `-PlanOnly`
-or passing `--apply` requires authorization; approval for production1 is not
-permission to update the original production0 service.
+final settings through the selected site's Admin API. Passing `--apply` writes
+to Azure Table Storage; always preview with `--dry-run` first.
 
 Nonzero instances require the Table backend and **independent, initially empty
 data directories**. Never copy instance-zero `/home/data` or local JSON files
 into a new instance. Registry/settings and conversation-reference legacy imports
-are disabled for nonzero IDs.
-
-Notes are shared: every Table-backed instance reads and writes the `note`
-partition in the unsuffixed `TWIN_TABLE_NAME` base table (`registry` by default)
-at its configured storage endpoint. This is logical instance zero of that
-deployment, never a different environment's storage. Bots, users, settings,
-icons and conversation references remain instance-local. Existing Notes in
-nonzero tables are left untouched and are not copied or merged. Only instance
-zero performs the historical release-note seed.
-
-Notes lists, detail/editor reads and the portal ticker reload shared content;
-saves and soft deletes also read the current Notes before writing. No new locks
-or concurrency policy are added. Local JSON mode retains its existing cache and
-file behavior.
+are disabled for nonzero IDs. Bots, users, settings, icons and conversation
+references remain instance-local.
 
 After `npm run build` in `twin-relay`, the following preparation command is
 **read-only by default** (including table creation). Every target is explicit;
@@ -503,17 +469,17 @@ Use `--creators-only`, **not the broad legacy-user preparation above**, to add
 missing instance-0 routes for an existing, explicit creator allowlist. It requires
 already-enabled/default-0 routing and an existing matching instance-0 catalog.
 It is mutually exclusive with `--catalog-only`; it never creates tables or writes
-settings, catalogs, bypasses, users, bots, or Notes.
+settings, catalogs, bypasses, users, or bots.
 
 After `npm run build` in `twin-relay` (the script imports runtime `dist` helpers):
 
-```pwsh
-node .\scripts\prepare-instance-routing.mjs --creators-only `
-  --table-endpoint https://<account>.table.core.windows.net `
-  --tenant-id <tenant-uuid> --admin-oid <signed-in-admin-oid> `
-  --instance-id 0 --base-url https://<instance-zero-host> `
-  --legacy-table <existing-instance-zero-registry-table> `
-  --exclude-user-oid 299bb3da-d894-4a67-98af-537754e73e23 --dry-run
+```bash
+node scripts/prepare-instance-routing.mjs --creators-only \
+  --table-endpoint https://<account>.table.core.windows.net \
+  --tenant-id <tenant-uuid> --admin-oid <signed-in-admin-oid> \
+  --instance-id 0 --base-url https://<instance-zero-host> \
+  --legacy-table <existing-instance-zero-registry-table> \
+  --exclude-user-oid <excluded-user-oid> --dry-run
 ```
 
 The exclusion above preserves the owner's existing route, including instance 1,
@@ -602,38 +568,42 @@ receives the normal default atomically. The flag follows only the deliberate
 login/cross-instance return chain, not a cookie or ordinary Admin navigation.
 Removing it restores the usual exemptions. It never changes authorization,
 CSRF, creator permissions or bot ownership. The flag has no routing effect on
-POSTs, JSON APIs or authenticated Teams embedded sessions.
+POSTs or JSON APIs.
 
 Routing is page-navigation convenience, not API placement enforcement. Explicit
 browser page GET handlers route after authentication: portal/register/bot detail,
-Admin, Notes, guides, troubleshooting, preview, and the exact console entry.
-Mixed HTML/JSON handlers route only their HTML branch. Console subresources,
-polling/SSE, icons, downloads and all operations remain on the requested site,
+Admin, guides, troubleshooting, and preview.
+Mixed HTML/JSON handlers route only their HTML branch. Polling/SSE, icons,
+downloads and all operations remain on the requested site,
 with their original session, CSRF, creator, admin and owner checks. An authorized
 direct register POST can create locally without allocating a user route; a POST
 from an already-open tab also stays local after a destination edit.
 
 Login completes on the visited site before the destination page checks routing.
 Local Users records may therefore exist on multiple instances. OAuth/Teams
-protocol endpoints never route; signed Teams embedded sessions stay on their
-original origin, as required by the app manifest and target-bound popup grant.
-A `twinHost=teams` query alone does not exempt an authenticated browser session.
+protocol endpoints never route.
 Directory failures stop routed pages, not unrelated APIs. Bot Framework,
-WebSocket, health and public distribution endpoints remain outside routing.
+WebSocket, and health endpoints remain outside routing.
 
 During initial cutover, finish the legacy backfill before selecting a new
 default. Admin sign-in alone does not exercise routing; use a page visit with
 `forceRouting=true`. Changing the default never rewrites existing user routes.
 
-```pwsh
-cd C:\src\twin\twin-relay
-.\scripts\provision-shared.ps1
+```bash
+node twin-relay/scripts/provision-external.mjs \
+  --tenant-id <tenant-id> \
+  --subscription-id <subscription-id> \
+  --region <azure-region> \
+  --resource-group <resource-group> \
+  --web-app-name <your-relay> \
+  --admins <admin@contoso.example> \
+  --plan-only
 ```
 
-This is idempotent. It:
+Remove `--plan-only` to run live provisioning. This is idempotent. It:
 
 - Creates the RG, UAMI, ASP, Web App
-- Grants `twin-portal-id` Contributor on the RG
+- Grants `<web-app-name>-portal-id` Contributor on the RG
 - Adds `https://<your-relay>.azurewebsites.net/portal/auth/callback`
   to the shared app reg's Web redirect URIs
 - Sets all `TWIN_*` app settings

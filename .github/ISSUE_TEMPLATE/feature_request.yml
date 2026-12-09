@@ -1,0 +1,35 @@
+name: Feature request
+description: Propose an improvement or new capability for TwinX
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem statement
+      description: What user or administrator problem are you trying to solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the expected behavior and scope.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Any workarounds or alternative designs you considered.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Primary area
+      options:
+        - twin-main (Local agent / Console UI)
+        - twin-relay (Azure Relay / Portal)
+        - protocol
+        - Optional services (Peer / Identity Provider)
+        - Deployment / Documentation
+    validations:
+      required: true

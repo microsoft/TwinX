@@ -21,10 +21,10 @@ contact [opencode@microsoft.com](mailto:opencode@microsoft.com) with any additio
 ## Development Setup
 
 Prerequisites:
-- Node.js 24+ (see `.node-version`)
+- Node.js 24+ (see `.node-version` — used for local development, `twin-main`, `twin-peer-service`, and CI; deployed `twin-relay` runs on Azure App Service `NODE:22-lts`)
 - npm (public registry `https://registry.npmjs.org/` only — verified by `node scripts/public-lockfiles.mjs`)
 
-Build and run unit tests for each package without any cloud credentials:
+See [Local Development Guide](docs/local-development.md) for watch-mode development and contract test commands. Build and run unit tests for each package without any cloud credentials:
 
 ```bash
 # Local agent

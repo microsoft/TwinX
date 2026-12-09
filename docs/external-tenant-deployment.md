@@ -31,7 +31,7 @@ This guide explains how an organization deploys **TwinX** end-to-end in its own 
   - **Azure:** `Owner` (or `Contributor` + `User Access Administrator`) on the target subscription or resource group.
   - **Entra ID:** `Application Administrator` or `Cloud Application Administrator`.
   - **Teams:** `Teams Administrator` or `Global Administrator` (to allow custom app upload).
-- **Admin workstation:** Node.js 24+ and Azure CLI (`az`).
+- **Admin workstation:** Node.js 24+ (see `.node-version`) and Azure CLI (`az`). Note: the deployed Azure Linux App Service runs on `NODE:22-lts`, while local provisioning/development and `twin-main` use Node.js 24+.
 
 ### End-User Workstation
 - **Node.js 24+** and **GitHub Copilot CLI** (`@github/copilot`, signed in with the user's GitHub Copilot subscription or BYOK provider).
@@ -136,3 +136,45 @@ node dist/index.js start
 ## Optional Services
 
 See [Optional Integrations](optional-integrations.md) for deploying optional **TwinX Peer Service** (`twin-peer-service/scripts/provision.mjs` & `deploy.mjs`) and **TwinX Identity Provider** (`twin-identity-provider/scripts/provision.mjs` & `deploy.mjs`), or fetching the full Fluent Emoji icon set (`node twin-relay/scripts/fetch-preset-icons.mjs`).
+
+---
+
+## Estimated Azure Cost
+
+The default core deployment provisioned by `provision-external.mjs` has a small Azure footprint (prices vary by region and agreement; check the [Azure Pricing Calculator](https://azure.microsoft.com/pricing/calculator/) for your region):
+
+| Resource | Default SKU / Tier | Typical Monthly Footprint |
+|---|---|---|
+| Linux App Service Plan (`twin-relay`) | `B1` (Basic) | ~\$13/month (shared across all users on the Relay) |
+| Azure Storage Account (4 Azure Tables + deployment package blobs) | Standard LRS | Typically < \$1/month for team-scale metadata |
+| Azure Bot resources (one per registered user) | Standard / F0 channel registration | Free for standard Microsoft Teams channel |
+| Managed Identities & Entra App Registration | Built-in | Free |
+
+> **LLM usage:** Model inference runs through each end user's own GitHub Copilot CLI subscription or BYOK provider, not through `twin-relay`.
+
+---
+
+## Clean Up Resources
+
+To tear down a test or decommissioned deployment cleanly:
+
+1. Delete the Azure Resource Group (removes the App Service Plan, Web App, Storage Account, Portal UAMI, and all per-user Azure Bot resources & UAMIs inside it):
+
+```bash
+az group delete --name "rg-twinx-prod" --yes --no-wait
+```
+
+2. Delete the single-tenant Entra App Registration created for Relay/Portal authentication:
+
+```bash
+az ad app delete --id "<AUTH_APP_ID>"
+```
+
+3. On end-user workstations, remove any local bot data directory (defaults to `<cwd>/data`, e.g. `twin-main/data`, or your configured `TWIN_DATA_ROOT` / `--data-root`) and uninstall the custom Teams app in Microsoft Teams.
+
+---
+
+## Troubleshooting
+
+See [Troubleshooting Guide](troubleshooting.md) for Entra/RBAC errors, Teams custom app upload issues, native MSAL/WAM sign-in, and Copilot MXC sandbox diagnostics.
+

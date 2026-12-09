@@ -1,25 +1,14 @@
-# TODO: The maintainer of this repo has not yet edited this file
-
-**REPO OWNER**: Do you want Customer Service & Support (CSS) support for this product/project?
-
-- **No CSS support:** Fill out this template with information about how to file issues and get help.
-- **Yes CSS support:** Fill out an intake form at [aka.ms/onboardsupport](https://aka.ms/onboardsupport). CSS will work with/help you to determine next steps.
-- **Not sure?** Fill out an intake as though the answer were "Yes". CSS will help you decide.
-
-*Then remove this first heading from this SUPPORT.MD file before publishing your repo.*
-
 # Support
 
-## How to file issues and get help  
+## How to file issues and get help
 
-This project uses GitHub Issues to track bugs and feature requests. Please search the existing 
-issues before filing new issues to avoid duplicates.  For new issues, file your bug or 
-feature request as a new Issue.
+This project uses [GitHub Issues](https://github.com/microsoft/TwinX/issues) to track bugs and feature requests. Please search existing issues before opening a new one to avoid duplicates.
 
-For help and questions about using this project, please **REPO MAINTAINER: INSERT INSTRUCTIONS HERE 
-FOR HOW TO ENGAGE REPO OWNERS OR COMMUNITY FOR HELP. COULD BE A STACK OVERFLOW TAG OR OTHER
-CHANNEL. WHERE WILL YOU HELP PEOPLE?**.
+- **Bug reports & feature requests:** Open a new issue using the appropriate template in [GitHub Issues](https://github.com/microsoft/TwinX/issues/new/choose). Keep all reports sanitized — never include tenant secrets, access tokens, local SQLite databases, private Teams transcripts, or personal user data.
+- **Documentation & troubleshooting:** Start with the [Documentation Index](docs/README.md), [Self-Hosted Single-Tenant Deployment Guide](docs/external-tenant-deployment.md), and [Troubleshooting Guide](docs/troubleshooting.md).
+- **Security vulnerabilities:** **Do not** open a public GitHub issue. Follow [SECURITY.md](SECURITY.md) to report vulnerabilities privately through the Microsoft Security Response Center (MSRC).
 
-## Microsoft Support Policy  
+## Microsoft Support Policy
 
-Support for this **PROJECT or PRODUCT** is limited to the resources listed above.
+Support for TwinX is limited to the community resources listed above. TwinX is distributed as open-source software for single-tenant self-hosted deployment; adopting organizations are responsible for operating and supporting their own Entra tenant, Azure resources, and local workstations.
+

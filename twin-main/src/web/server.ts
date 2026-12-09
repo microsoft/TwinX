@@ -2970,6 +2970,7 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
   });
 
   app.delete('/api/twin/schedules/:id', (req, res) => {
+    if (!requireOwnerConsoleRequest(req, res)) return;
     if (!opts.schedules.get(req.params.id)) { res.status(404).json({ error: 'NOT_FOUND' }); return; }
     opts.schedules.delete(req.params.id);
     res.json({ ok: true });

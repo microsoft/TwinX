@@ -300,7 +300,6 @@ export function buildRestartLaunch(opts: {
   scriptPath?: string;
   noOpen?: boolean;
   baseEnv?: NodeJS.ProcessEnv;
-  copilotProxy?: string;
 }): RestartLaunch {
   const execPath = opts.execPath ?? process.execPath;
   const scriptPath = opts.scriptPath ?? process.argv[1] ?? '';
@@ -309,7 +308,6 @@ export function buildRestartLaunch(opts: {
     args.push('--port', String(opts.port));
   }
   if (opts.force) args.push('--force');
-  if (opts.copilotProxy) args.push('--copilot-proxy', opts.copilotProxy);
   const env: NodeJS.ProcessEnv = opts.baseEnv !== undefined
     ? { ...opts.baseEnv }
     : refreshWindowsRestartEnv(process.env);

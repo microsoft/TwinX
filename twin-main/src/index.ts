@@ -251,7 +251,7 @@ program
     // copies of the same bot can't both connect to the relay (double replies).
     if (!target.onboarding) {
       try {
-        await acquireBotLock(target.paths.dataDir, target.botAppId, opts.force, undefined, [port]);
+        await acquireBotLock(target.paths.dataDir, target.botAppId, opts.force, [port]);
       } catch (err) {
         if (err instanceof BotLockError) {
           // Desktop shortcuts run this exact command, so "already running" is a
@@ -1053,8 +1053,8 @@ program
  * `buildRestartLaunch`); after `twin update` re-points the shim, a `twin
  * restart` process is already the new bundle and thus boots it.
  */
-function relaunchStart(dataDir: string, port: number | null | undefined, force?: boolean, copilotProxy?: string): number | null {
-  const launch = buildRestartLaunch({ dataDir, port, force, copilotProxy });
+function relaunchStart(dataDir: string, port: number | null | undefined, force?: boolean): number | null {
+  const launch = buildRestartLaunch({ dataDir, port, force });
   const child = spawn(launch.command, launch.args, {
     detached: true,
     stdio: 'ignore',
@@ -1194,8 +1194,7 @@ program
       } else if (port != null) {
         await waitForPortFree(port, 3000);
       }
-      const copilotProxy = owners.find((owner) => owner.copilotProxy)?.copilotProxy;
-      const pid = relaunchStart(t.dataDir, port, opts.force, copilotProxy);
+      const pid = relaunchStart(t.dataDir, port, opts.force);
       console.log(`  restarted ${t.label} → pid ${pid ?? '(unknown)'}${port ? `, port ${port}` : ''}.`);
       results.push('acted');
     }

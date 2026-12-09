@@ -56,8 +56,6 @@ export interface RuntimeInfo {
   startedAt: number;
   host: string;
   botAppId?: string;
-  /** `--copilot-proxy` model of this run; `twin restart` passes it back as that argument. */
-  copilotProxy?: string;
 }
 
 export class BotLockError extends Error {
@@ -250,7 +248,6 @@ async function probePortOwnerDetailed(
     startedAt: sameRuntimePid ? rt.startedAt : Date.now(),
     host: sameRuntimePid ? rt.host : hostname(),
     botAppId: bodyBotAppId ?? expectedBotAppId,
-    copilotProxy: sameRuntimePid ? rt.copilotProxy : undefined,
   };
   const version = typeof body.version === 'string' && body.version.length > 0 ? body.version : undefined;
   return { status: 'matched', info, version };
@@ -353,7 +350,6 @@ export async function acquireBotLock(
   dataDir: string,
   botAppId?: string,
   force = false,
-  copilotProxy?: string,
   candidatePorts: Iterable<number> = [],
 ): Promise<void> {
   mkdirSync(dataDir, { recursive: true });
@@ -368,7 +364,6 @@ export async function acquireBotLock(
     startedAt: Date.now(),
     host: hostname(),
     botAppId,
-    copilotProxy,
   };
   const payload = JSON.stringify(info, null, 2) + '\n';
 
@@ -408,7 +403,6 @@ export function recordBoundPort(dataDir: string, port: number, botAppId?: string
     startedAt: existing?.pid === process.pid ? existing.startedAt : Date.now(),
     host: hostname(),
     botAppId: botAppId ?? existing?.botAppId,
-    copilotProxy: existing?.pid === process.pid ? existing.copilotProxy : undefined,
   };
   try {
     writeRuntimeAtomic(dataDir, info);

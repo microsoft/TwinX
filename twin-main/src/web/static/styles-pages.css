@@ -1214,6 +1214,37 @@ button.jump-to-bottom.primary {
 .event .text li, .msg-row .text li { margin-bottom: 2px; }
 .event .text strong, .msg-row .text strong { color: var(--text); }
 .event .text blockquote, .msg-row .text blockquote { margin: var(--sp-1) 0; padding-left: var(--sp-3); border-left: 2px solid var(--border); color: var(--text-muted); }
+.event .text h1, .event .text h2, .event .text h3, .event .text h4, .event .text h5, .event .text h6,
+.msg-row .text h1, .msg-row .text h2, .msg-row .text h3, .msg-row .text h4, .msg-row .text h5, .msg-row .text h6 {
+  margin: var(--sp-3) 0 var(--sp-1); font-weight: 600; line-height: 1.35; letter-spacing: -0.01em; color: var(--text);
+}
+.event .text > :first-child, .msg-row .text > :first-child { margin-top: 0; }
+.event .text h1, .msg-row .text h1 { font-size: 1.15em; }
+.event .text h2, .msg-row .text h2 { font-size: 1.08em; }
+.event .text h3, .msg-row .text h3 { font-size: 1.02em; }
+.event .text h4, .event .text h5, .event .text h6,
+.msg-row .text h4, .msg-row .text h5, .msg-row .text h6 { font-size: 0.96em; }
+.event .text hr, .msg-row .text hr { border: 0; border-top: 1px solid var(--border); margin: var(--sp-3) 0; }
+.md-table-wrap {
+  max-width: 100%; overflow-x: auto; margin: var(--sp-2) 0;
+  border: 1px solid var(--border); border-radius: var(--radius-2); background: var(--bg-elev);
+}
+.md-table-wrap:last-child { margin-bottom: 0; }
+.md-table-wrap table {
+  width: 100%; table-layout: auto;
+  border-collapse: collapse; font-size: var(--fs-sm); line-height: 1.45;
+}
+.md-table-wrap th, .md-table-wrap td {
+  padding: 6px 10px; border-bottom: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+  text-align: left; vertical-align: top; word-break: normal; overflow-wrap: break-word;
+}
+.md-table-wrap tbody tr:last-child td { border-bottom: 0; }
+.md-table-wrap th {
+  background: var(--bg-elev2); border-bottom-color: var(--border); color: var(--text-secondary);
+  font-size: var(--fs-xs); font-weight: 600; text-transform: none; letter-spacing: normal; white-space: nowrap;
+}
+.md-table-wrap td code { white-space: nowrap; }
+.md-table-wrap tbody tr:hover { background: var(--bg-elev2); }
 
 .chat-compose { padding: var(--sp-3) var(--sp-4); border-top: 1px solid var(--border); background: var(--bg-elev); }
 .chat-compose .row { gap: var(--sp-3); }
@@ -3883,6 +3914,7 @@ code.err {
   /* Untargeted list tables keep the legacy page-owned overflow. */
   .page { padding: 12px; }
   .page table:not(.console-table) { min-width: 600px; }
+  .page .md-table-wrap table { min-width: 100%; }
   .console-page { padding: var(--sp-3); }
 }
 

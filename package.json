@@ -1,0 +1,20 @@
+{
+  "name": "twinx",
+  "private": true,
+  "description": "Open-source, single-tenant, self-hosted AI assistant for Microsoft Teams backed by the GitHub Copilot SDK/CLI.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/microsoft/TwinX.git"
+  },
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "check:lockfiles": "node scripts/public-lockfiles.mjs",
+    "install:all": "npm --prefix twin-main ci && npm --prefix twin-relay ci && npm --prefix twin-peer-service ci && npm --prefix twin-identity-provider ci",
+    "build:all": "npm --prefix twin-main run build && npm --prefix twin-relay run build && npm --prefix twin-peer-service run build && npm --prefix twin-identity-provider run build",
+    "test:root": "node --test \"tests/*.test.mjs\"",
+    "test:all": "npm run check:lockfiles && npm --prefix twin-main test && npm --prefix twin-relay test && npm --prefix twin-peer-service test && npm --prefix twin-identity-provider test && npm run test:root"
+  }
+}

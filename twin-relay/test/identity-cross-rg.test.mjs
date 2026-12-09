@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DefaultAzureCredential } from '@azure/identity';
-import { AzureOps, armRetryDelayMs } from '../dist/portal/azure-ops.js';
+import { AzureOps, armRetryDelayMs, isArmConnectError, isArmTimeout } from '../dist/portal/azure-ops.js';
 import { TableBackend } from '../dist/registry/table-backend.js';
 import { TableClient, TableServiceClient } from '@azure/data-tables';
 import { BotsRepo } from '../dist/registry/bots-repo.js';
@@ -92,4 +92,98 @@ test('ARM 429 retries the identical PUT with a bounded attempt count', async t =
   assert.equal(armRetryDelayMs(new Headers({'Retry-After':'3'}),'',1),3000);
   assert.equal(armRetryDelayMs(new Headers(), 'Retry after 3 seconds.',1),3000);
   assert.equal(armRetryDelayMs(new Headers({'x-ms-retry-after-ms':'1250'}),'',1),1250);
+});
+
+test('ARM pre-connect error classification distinguishes connect timeouts from post-send timeouts', () => {
+  const connectTimeout = new TypeError('fetch failed', {
+    cause: Object.assign(new Error('Connect Timeout Error'), { code: 'UND_ERR_CONNECT_TIMEOUT' }),
+  });
+  const dualStackConnect = new TypeError('fetch failed', {
+    cause: new AggregateError([
+      Object.assign(new Error('connect ETIMEDOUT'), { code: 'ETIMEDOUT', syscall: 'connect' }),
+      Object.assign(new Error('connect ENETUNREACH'), { code: 'ENETUNREACH', syscall: 'connect' }),
+    ], ''),
+  });
+  const headersTimeout = new TypeError('fetch failed', {
+    cause: Object.assign(new Error('Headers Timeout Error'), { code: 'UND_ERR_HEADERS_TIMEOUT' }),
+  });
+  const readTimeout = new TypeError('fetch failed', {
+    cause: Object.assign(new Error('read ETIMEDOUT'), { code: 'ETIMEDOUT', syscall: 'read' }),
+  });
+  const mixedAggregate = new TypeError('fetch failed', {
+    cause: new AggregateError([
+      Object.assign(new Error('connect ETIMEDOUT'), { code: 'ETIMEDOUT', syscall: 'connect' }),
+      Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET', syscall: 'read' }),
+    ], ''),
+  });
+  const abortTimeout = new DOMException('timed out', 'TimeoutError');
+
+  assert.equal(isArmConnectError(connectTimeout), true);
+  assert.equal(isArmTimeout(connectTimeout), false);
+  assert.equal(isArmConnectError(dualStackConnect), true);
+  assert.equal(isArmTimeout(dualStackConnect), false);
+  assert.equal(isArmConnectError(headersTimeout), false);
+  assert.equal(isArmTimeout(headersTimeout), true);
+  assert.equal(isArmConnectError(readTimeout), false);
+  assert.equal(isArmTimeout(readTimeout), true);
+  assert.equal(isArmConnectError(mixedAggregate), false);
+  assert.equal(isArmConnectError(abortTimeout), false);
+  assert.equal(isArmTimeout(abortTimeout), true);
+});
+
+test('ARM pre-connect timeouts retry identically with bounded attempts; post-send errors do not retry', async t => {
+  t.mock.method(DefaultAzureCredential.prototype, 'getToken', async () => ({ token: 'test', expiresOnTimestamp: 1 }));
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const connectTimeout = () => new TypeError('fetch failed', {
+    cause: Object.assign(new Error('Connect Timeout Error'), { code: 'UND_ERR_CONNECT_TIMEOUT' }),
+  });
+  const dualStackConnect = () => new TypeError('fetch failed', {
+    cause: new AggregateError([
+      Object.assign(new Error('connect ETIMEDOUT'), { code: 'ETIMEDOUT', syscall: 'connect' }),
+      Object.assign(new Error('connect ENETUNREACH'), { code: 'ENETUNREACH', syscall: 'connect' }),
+    ], ''),
+  });
+  async function flushRetries(ticks) {
+    for (const ms of ticks) {
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+      t.mock.timers.tick(ms);
+    }
+  }
+
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    calls.push({ url, method: options.method, body: options.body });
+    if (calls.length === 1) throw connectTimeout();
+    if (calls.length === 2) throw dualStackConnect();
+    return Response.json({ id: uamiId, name: 'new-id', properties: { clientId: 'client', principalId: 'principal' } });
+  });
+  const ops = new AzureOps({ azureSubscriptionId: 'subscription', azureResourceGroup: 'rg-provider', azureRegion: 'eastus2' });
+  const createPending = ops.createUami('new-id');
+  await flushRetries([250, 500]);
+  const created = await createPending;
+  assert.equal(created.clientId, 'client');
+  assert.equal(calls.length, 3);
+  assert.deepEqual(calls[0], calls[1]);
+  assert.deepEqual(calls[1], calls[2]);
+
+  // Persistent connect timeouts stop at 5 attempts.
+  let attempts = 0;
+  t.mock.method(globalThis, 'fetch', async () => { attempts++; throw connectTimeout(); });
+  const exhausted = ops.createUami('new-id');
+  // Attach rejection handler before advancing timers so Node never flags an unhandled rejection.
+  const exhaustedCheck = assert.rejects(exhausted, /fetch failed/);
+  await flushRetries([250, 500, 1000, 2000]);
+  await exhaustedCheck;
+  assert.equal(attempts, 5);
+
+  // Post-send headers timeout must NOT be retried inside armRequest.
+  let postSendAttempts = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    postSendAttempts++;
+    throw new TypeError('fetch failed', {
+      cause: Object.assign(new Error('Headers Timeout Error'), { code: 'UND_ERR_HEADERS_TIMEOUT' }),
+    });
+  });
+  await assert.rejects(ops.createUami('new-id'), /fetch failed/);
+  assert.equal(postSendAttempts, 1);
 });

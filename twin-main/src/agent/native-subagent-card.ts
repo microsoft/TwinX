@@ -9,6 +9,13 @@ import type { MessageOutput } from '../message-output.js';
 import type { RelayClient, OwnerTargetedCardOpts } from '../relay-client.js';
 import type { ProgressVisibility, ProgressTrackerSetting } from '../config.js';
 import type { NativeAgentTask } from './native-agent-tasks.js';
+import {
+  formatCompactionPhaseStatus,
+  formatModelRetryPhaseStatus,
+  isMainModelFailureEvent,
+  parseNonNegativeRetryAttempt,
+  parseSafeHttpStatusCode,
+} from './turn-stall-notice.js';
 
 const log = getLogger('native-subagent-card');
 
@@ -217,7 +224,7 @@ export interface NativeAgentCard {
   target?: string;
   diagnostic?: boolean;
   visibility?: ProgressVisibility;
-  main?: { startedAt: number; lastActivityAt?: number; stopping?: boolean };
+  main?: { startedAt: number; lastActivityAt?: number; stopping?: boolean; phaseStatus?: string };
 }
 
 type TrackedAgentCard = NativeAgentCard & {
@@ -225,7 +232,9 @@ type TrackedAgentCard = NativeAgentCard & {
   tools: NativeAgentTool[]; timer: NodeJS.Timeout; queued: Promise<void>;
   hiddenToolIds: Set<string>;
   mainSilentSince: number; mainReplyStreaming: boolean; mainReplyTail: string;
+  mainCompacting: boolean; mainRetryCount: number;
   lastPostedAt: number; lastPostedOutput: string; lastPostedModel: string; lastPostedTools: string;
+  lastPostedPhaseStatus: string;
   lastPostedStopping: boolean;
   failures: number; nextAttemptAt: number; retryTimer?: NodeJS.Timeout;
 };
@@ -256,6 +265,7 @@ export function composeNativeAgentCard(card: NativeAgentCard): Record<string, un
   const currentTool = card.tools?.filter(tool => tool.status === 'running').at(-1);
   const current = card.status !== 'running' ? `Turn ${card.status}.`
     : stopping ? 'Stopping turn…'
+    : card.main?.phaseStatus ? card.main.phaseStatus
     : currentTool ? `${currentTool.title}${currentTool.summary ? ` — ${currentTool.summary}` : ''}${currentTool.progress ? `\n${currentTool.progress}` : ''}`
     : 'Waiting for the next execution step.';
   const hideTitle = card.main ? 'Hide work record' : card.diagnostic ? 'Hide progress' : 'Hide text';
@@ -434,14 +444,48 @@ export class NativeSubAgentCardTracker {
   }
 
   onMainEvent(conversationId: string, callId: string, event: SessionEvent): void {
-    const card = this.calls.get(`${conversationId}\0${callId}`);
+    const key = `${conversationId}\0${callId}`;
+    const card = this.calls.get(key);
     if (!card?.main || card.status !== 'running' || event.agentId) return;
     if ('parentToolCallId' in event.data && event.data.parentToolCallId) return;
     if (event.type.startsWith('subagent.')) return;
+    const prevPhaseStatus = card.main.phaseStatus;
+    if (event.type === 'session.compaction_start') {
+      card.mainCompacting = true;
+      card.mainReplyStreaming = false;
+      card.mainReplyTail = '';
+      card.main.phaseStatus = formatCompactionPhaseStatus(event.data);
+      if (card.messageId && card.main.phaseStatus !== prevPhaseStatus) this.queue(key);
+      return;
+    }
+    if (event.type === 'session.compaction_complete') {
+      card.mainCompacting = false;
+      card.main.phaseStatus = undefined;
+      if (card.messageId && card.main.phaseStatus !== prevPhaseStatus) this.queue(key);
+      return;
+    }
+    if (event.type === 'model.call_failure') {
+      if (!isMainModelFailureEvent(event) || card.mainCompacting) return;
+      card.mainRetryCount += 1;
+      const retryAttempt = parseNonNegativeRetryAttempt(event.data.retryAttempt);
+      const attempt = retryAttempt !== undefined
+        ? Math.max(card.mainRetryCount, retryAttempt + 1)
+        : card.mainRetryCount;
+      const statusCode = parseSafeHttpStatusCode(event.data.statusCode);
+      card.mainReplyStreaming = false;
+      card.mainReplyTail = '';
+      card.main.phaseStatus = formatModelRetryPhaseStatus(attempt, statusCode);
+      if (card.messageId && card.main.phaseStatus !== prevPhaseStatus) this.queue(key);
+      return;
+    }
     if (event.type === 'assistant.message_delta' && event.data.deltaContent) {
       const combined = card.mainReplyTail + event.data.deltaContent;
       if (MAIN_REPLY_TAG_RE.test(combined)) card.mainReplyStreaming = true;
       card.mainReplyTail = combined.slice(-MAIN_REPLY_TAIL_MAX);
+      if (!card.mainCompacting) {
+        card.main.phaseStatus = undefined;
+        card.mainRetryCount = 0;
+      }
     } else if (event.type === 'assistant.message') {
       card.mainReplyTail = '';
       const hasSubstantiveToolRequest = (event.data.toolRequests ?? [])
@@ -449,15 +493,43 @@ export class NativeSubAgentCardTracker {
       if (hasSubstantiveToolRequest) card.mainReplyStreaming = false;
       else if (event.data.content && MAIN_REPLY_TAG_RE.test(event.data.content)) card.mainReplyStreaming = true;
       else if (!(event.data.toolRequests?.length)) card.mainReplyStreaming = false;
+      if (!card.mainCompacting) {
+        card.main.phaseStatus = undefined;
+        card.mainRetryCount = 0;
+      }
     } else if (event.type === 'tool.execution_start') {
       if (!MAIN_BOOKKEEPING_TOOLS.has(event.data.toolName)) {
         card.mainReplyStreaming = false;
         card.mainReplyTail = '';
+        if (!card.mainCompacting) {
+          card.main.phaseStatus = undefined;
+          card.mainRetryCount = 0;
+        }
       }
-    } else if (event.type === 'assistant.reasoning' || event.type === 'assistant.turn_start') {
+    } else if (event.type === 'assistant.reasoning' || event.type === 'assistant.reasoning_delta') {
+      if (event.type === 'assistant.reasoning') {
+        card.mainReplyStreaming = false;
+        card.mainReplyTail = '';
+      }
+      if (!card.mainCompacting) {
+        card.main.phaseStatus = undefined;
+        card.mainRetryCount = 0;
+      }
+    } else if (event.type === 'assistant.turn_start') {
       card.mainReplyStreaming = false;
       card.mainReplyTail = '';
+    } else if (event.type === 'assistant.usage') {
+      const usageData = event.data as { interactionType?: unknown; finishReason?: unknown };
+      const nonMain = usageData.interactionType === 'conversation-subagent'
+        || usageData.interactionType === 'conversation-compaction'
+        || usageData.interactionType === 'conversation-background'
+        || usageData.interactionType === 'conversation-sampling';
+      if (!nonMain && usageData.finishReason !== 'error' && !card.mainCompacting) {
+        card.main.phaseStatus = undefined;
+        card.mainRetryCount = 0;
+      }
     }
+    if (card.messageId && card.main.phaseStatus !== prevPhaseStatus) this.queue(key);
     // Ignore assistant.intent: CLI emits session-wide sql todos on refresh,
     // which can surface stale titles from earlier turns.
     if (event.type === 'session.model_change') card.model = event.data.newModel;
@@ -472,6 +544,9 @@ export class NativeSubAgentCardTracker {
     const key = `${conversationId}\0${callId}`;
     const card = this.calls.get(key);
     if (!card?.main || card.status !== 'running') return;
+    card.main.phaseStatus = undefined;
+    card.mainCompacting = false;
+    card.mainRetryCount = 0;
     card.output = status === 'completed' ? 'Turn completed.'
       : status === 'failed' ? 'Turn failed. See this conversation for details.' : 'Turn stopped.';
     this.finishCard(key, card, status);
@@ -519,7 +594,9 @@ export class NativeSubAgentCardTracker {
       ...input, relay, visibility: relay.visibility ?? visibility ?? input.visibility,
       tools: [], hiddenToolIds: new Set(),
       mainSilentSince: input.main?.startedAt ?? this.now(), mainReplyStreaming: false, mainReplyTail: '',
+      mainCompacting: false, mainRetryCount: 0,
       lastPostedAt: 0, lastPostedOutput: '', lastPostedModel: '', lastPostedTools: '',
+      lastPostedPhaseStatus: '',
       lastPostedStopping: false,
       failures: 0, nextAttemptAt: 0, queued: Promise.resolve(),
       timer: setInterval(() => this.queue(key), this.intervalMs),
@@ -878,7 +955,8 @@ export class NativeSubAgentCardTracker {
     const previous = this.deps.botMessages.findLatestByRef(ref);
     const messageId = card.messageId ?? previous?.messageId;
     if (card.main && !messageId) {
-      const delayMs = card.tools.length > 0 ? MAIN_CARD_TOOL_DELAY_MS : MAIN_CARD_THINKING_DELAY_MS;
+      const delayMs = card.tools.length > 0 || !!card.main.phaseStatus
+        ? MAIN_CARD_TOOL_DELAY_MS : MAIN_CARD_THINKING_DELAY_MS;
       const quietMs = this.now() - card.mainSilentSince;
       const replyingWithoutRunningTool = card.mainReplyStreaming && !card.tools.some(tool => tool.status === 'running');
       if (card.status !== 'running' || quietMs < delayMs || replyingWithoutRunningTool) {
@@ -913,6 +991,7 @@ export class NativeSubAgentCardTracker {
     }
     const { output, model, status } = card;
     const stopping = !!card.main?.stopping && status === 'running';
+    const phaseStatus = card.main?.phaseStatus ?? '';
     const storedText = card.relay.ownerAadId ? `${card.name}: ${status}` : output;
     const tools = JSON.stringify(card.main
       ? card.tools.map(({ progress: _, ...tool }) => tool)
@@ -929,7 +1008,8 @@ export class NativeSubAgentCardTracker {
       const elapsed = this.now() - card.lastPostedAt;
       const editMinMs = card.main ? MAIN_EDIT_MIN_MS : EDIT_MIN_MS;
       if (card.status === 'running' && !stoppingChanged && (elapsed < editMinMs
-        || (card.output === card.lastPostedOutput && card.model === card.lastPostedModel && tools === card.lastPostedTools))) return;
+        || (card.output === card.lastPostedOutput && card.model === card.lastPostedModel
+          && tools === card.lastPostedTools && phaseStatus === card.lastPostedPhaseStatus))) return;
       const result = await card.relay.updateActivity({ ...base, messageId });
       if (result.error) {
         throw new CardDeliveryError(
@@ -944,6 +1024,7 @@ export class NativeSubAgentCardTracker {
       card.lastPostedOutput = output;
       card.lastPostedModel = model;
       card.lastPostedTools = tools;
+      card.lastPostedPhaseStatus = phaseStatus;
       card.lastPostedStopping = stopping;
       this.deps.botMessages.recordEdit(messageId, storedText);
     } else {
@@ -979,6 +1060,7 @@ export class NativeSubAgentCardTracker {
       card.lastPostedOutput = output;
       card.lastPostedModel = model;
       card.lastPostedTools = tools;
+      card.lastPostedPhaseStatus = phaseStatus;
       card.lastPostedStopping = stopping;
       const row = this.deps.events.append({
         conversationId: target, source: 'bot', actorKind: 'bot', actorName: 'Twin',

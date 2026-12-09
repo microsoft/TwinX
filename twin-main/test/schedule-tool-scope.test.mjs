@@ -225,6 +225,8 @@ test('shared schedule prompt stays generic and delegates context to the tool', (
     'utf8',
   );
   assert.match(prompt, /generated tool description/);
+  assert.match(prompt, /manage_schedule.*brief in-session polling.*restarts/s);
+  assert.match(prompt, /manage_cron_schedule.*persistent calendar schedules.*ongoing\s+monitoring across restarts/s);
   assert.doesNotMatch(
     prompt,
     /current_channel|current_post|channelPostMode|READ_ONLY_TEST_CHAT|NOT_OWNER/,
@@ -240,6 +242,8 @@ test('tool definition injects only controls relevant to the current context', ()
   assert.deepEqual(postSchema.properties.channelPostMode.enum, ['reply', 'new_post']);
   assert.equal(postSchema.properties.chatPostMode, undefined);
   assert.equal(postSchema.properties.conversationId, undefined);
+  assert.match(postTool.description, /persistent 5-field cron schedules and ongoing monitoring/i);
+  assert.match(postTool.description, /manage_schedule for short timers or brief in-session polling/i);
   assert.match(postTool.description, /Current context: channel post/);
   assert.match(postTool.description, /all_posts \(list only/);
   assert.match(postTool.description, /another post of this channel can be managed by id/);

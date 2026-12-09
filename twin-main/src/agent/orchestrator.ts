@@ -104,6 +104,7 @@ import {
   parseMainAgentStopCardAction,
   publicTrackerRelay,
 } from './native-subagent-card.js';
+import { TurnStallNoticeTracker, type TurnStallNoticeEvent } from './turn-stall-notice.js';
 import {
   NATIVE_PERMISSION_RELAY_CAP,
   NativePermissionManager,
@@ -385,6 +386,8 @@ export interface OrchestratorOptions {
   reactionAckEmoji?: string;
   /** Optional Copilot SDK sandbox override from local-overrides.json. */
   sandboxOverride?: SandboxOverride;
+  /** Optional test seam overriding the turn-blocking compaction stall notice delay (default 30s). */
+  turnStallCompactionDelayMs?: number;
   conversations: ConversationsRepo;
   sessions: SessionsRepo;
   events: EventsRepo;
@@ -1714,6 +1717,7 @@ export class Orchestrator {
   }
 
   private _nativeCardTracker?: NativeSubAgentCardTracker;
+  private readonly turnStallNotices: TurnStallNoticeTracker;
   private _nativePermissions?: NativePermissionManager;
   private legacyDiagnosticSource?: (conversationId: string) => string | undefined;
   private _idleWorkerEviction?: IdleWorkerEvictionConfig;
@@ -3136,6 +3140,10 @@ export class Orchestrator {
 
   constructor(private readonly opts: OrchestratorOptions) {
     this.log = opts.log ?? ((line) => console.log(line));
+    this.turnStallNotices = new TurnStallNoticeTracker({
+      onNotice: notice => this.deliverTurnStallNotice(notice),
+      ...(opts.turnStallCompactionDelayMs !== undefined ? { compactionDelayMs: opts.turnStallCompactionDelayMs } : {}),
+    });
     this.threadRouteStores = {
       conversations: opts.conversations,
       occurrences: opts.schedules,
@@ -5156,6 +5164,7 @@ export class Orchestrator {
         }
         const worker = this.getOrCreateWorker(conv);
         await worker.warmUp();
+        void worker.observeWarmedNativeSchedules?.()?.catch(() => {});
         olog.info('startup session warmup completed', {
           conversationId: row.conversationId,
           sessionId: row.mainSessionId,
@@ -5193,6 +5202,7 @@ export class Orchestrator {
     await this._copilotLogin?.shutdown();
     for (const conversationId of this.typingPulsers.keys()) this.stopTypingPulse(conversationId);
     this._nativeCardTracker?.dispose();
+    this.turnStallNotices?.dispose();
     const cleanup: Promise<void>[] = [];
     for (const [conversationId, entry] of this.workers) {
       this.lifecycle.invalidate(conversationId);
@@ -5239,6 +5249,7 @@ export class Orchestrator {
         this.log(`[orchestrator] shutdownWorker conv=${conversationId} workerKey=${workerKey}`);
         const snapshot = this.readActiveTurnSnapshot(entry);
         this._nativeCardTracker?.stopConversation(workerKey);
+        this.turnStallNotices?.stopConversation(workerKey);
         const affectedIds = this.cancelMessageQueue(conversationId, workerKey, entry, context.reason ?? 'worker-restart');
         const interrupted = this.captureInterruptedTurn(conversationId, workerKey, snapshot, {
           reason: context.reason ?? 'worker-restart',
@@ -5465,6 +5476,7 @@ export class Orchestrator {
       }, affectedIds);
       if (entry) {
         this._nativeCardTracker?.stopConversation(key);
+        this.turnStallNotices?.stopConversation(key);
         await this.drainAndDetachWorker(key, entry);
       }
       const conv = this.opts.conversations.getEffective(key);
@@ -5600,6 +5612,7 @@ export class Orchestrator {
     for (const [id, entry] of entries) {
       const snapshot = this.readActiveTurnSnapshot(entry);
       this._nativeCardTracker?.stopConversation(id);
+      this.turnStallNotices?.stopConversation(id);
       const affectedIds = this.cancelMessageQueue(id, id, entry, 'restart-all');
       const outcome = this.captureInterruptedTurn(id, id, snapshot, {
         reason: 'restart-all',
@@ -6210,6 +6223,7 @@ export class Orchestrator {
 
   private clearWorkerRuntime(conversationId: string): void {
     this._nativeCardTracker?.stopConversation(conversationId);
+    this.turnStallNotices?.stopConversation(conversationId);
     this.stopTypingPulse(conversationId);
     this.mono.drop(conversationId);
     this.autoDeleteInterims.delete(conversationId);
@@ -6273,6 +6287,7 @@ export class Orchestrator {
     for (const id of [...this.typingPulsers.keys()]) this.stopTypingPulse(id);
     for (const [conversationId, entry] of this.workers) {
       this._nativeCardTracker?.stopConversation(conversationId);
+      this.turnStallNotices?.stopConversation(conversationId);
       const snapshot = this.readActiveTurnSnapshot(entry);
       const affectedIds = this.cancelMessageQueue(conversationId, conversationId, entry, 'restart-all');
       const interrupted = this.captureInterruptedTurn(conversationId, conversationId, snapshot, {
@@ -8050,14 +8065,21 @@ export class Orchestrator {
           this._nativeCardTracker?.finishMainTurn(conv.id, mainCard.id, 'aborted');
           mainCard = undefined;
         }
+        const isPeerTaskTurn = this.peerTaskTurns.has(meta?.originEventId ?? '');
+        if (!isPeerTaskTurn) {
+          this.turnStallNotices?.startTurn(conv.id, meta);
+        } else {
+          this.turnStallNotices?.endTurn(conv.id);
+        }
         const cardId = this.getMainAgentTrackerEnabled(conv.id)
-          && !this.peerTaskTurns.has(meta?.originEventId ?? '')
+          && !isPeerTaskTurn
           ? this.nativeCardTracker().startMainTurn(conv.id, this.opts.mentionCompose?.displayName ?? 'Twin', modelConfig.model ?? '—')
           : undefined;
         mainCard = cardId ? { id: cardId, origin: meta?.originEventId } : undefined;
       },
       onTurnEnd: async (_meta, aborted) => {
         if (!isCurrent()) return;
+        this.turnStallNotices?.endTurn(conv.id);
         try {
         this.stopTypingPulse(conv.id);
         // A held final prose block is part of the turn's delivery boundary.
@@ -8183,6 +8205,7 @@ export class Orchestrator {
           }); }
         }
         } finally {
+          this.turnStallNotices?.endTurn(conv.id);
           if (mainCard) {
             this._nativeCardTracker?.finishMainTurn(conv.id, mainCard.id, aborted ? 'aborted' : 'completed');
             mainCard = undefined;
@@ -8195,6 +8218,7 @@ export class Orchestrator {
       ...messageStatus,
       onMessageFailed: (eventId, error) => {
         messageStatus.onMessageFailed(eventId, error);
+        if (isCurrent()) this.turnStallNotices?.endTurn(conv.id);
         if (isCurrent() && mainCard?.origin === eventId) {
           this._nativeCardTracker?.finishMainTurn(conv.id, mainCard.id, 'failed');
           mainCard = undefined;
@@ -8231,7 +8255,9 @@ export class Orchestrator {
         this.finalizePendingThread(conv.id);
       },
       onTurnEvent: event => {
-        if (isCurrent() && mainCard) this._nativeCardTracker?.onMainEvent(conv.id, mainCard.id, event);
+        if (!isCurrent()) return;
+        this.turnStallNotices?.onEvent(conv.id, event);
+        if (mainCard) this._nativeCardTracker?.onMainEvent(conv.id, mainCard.id, event);
       },
       shouldTrackNativeAgentTasks: () => this.getCopilotSubagentTrackerMode() === 'on'
         && this.opts.conversations.getEffective(conv.id)?.enabled === 1,
@@ -9232,6 +9258,81 @@ export class Orchestrator {
    * or a push after a restart — resolves onto it from that row, and a send
    * racing the first awaits it instead of opening a second post.
    */
+  private async deliverTurnStallNotice(notice: TurnStallNoticeEvent): Promise<void> {
+    if (this.closed) return;
+    const conv = this.opts.conversations.getEffective(notice.conversationId);
+    if (!conv || conv.enabled !== 1) return;
+    const raw = {
+      op: 'turn-stall-notice',
+      reason: notice.reason,
+      ...(notice.trigger ? { trigger: notice.trigger } : {}),
+      ...(notice.attempt !== undefined ? { attempt: notice.attempt } : {}),
+      ...(notice.statusCode !== undefined ? { statusCode: notice.statusCode } : {}),
+      originEventId: notice.meta?.originEventId ?? null,
+      occurrenceId: notice.meta?.occurrenceId ?? null,
+    };
+    olog.info('turn.stall_notice', { conversationId: conv.id, ...raw });
+
+    const delivery = this.deliveryConversation(conv);
+    const hasTransport = Boolean(this.opts.relay || this.opts.output);
+    let unboundChannelTarget = false;
+    if (conv.kind === 'channel' && (!isChannelThread(conv.id) || isPendingChannelThread(conv.id))) {
+      try {
+        unboundChannelTarget = !resolveThreadRoute({
+          conversationId: conv.id,
+          occurrenceId: notice.meta?.occurrenceId,
+        }, this.threadRouteStores).teamsThreadId;
+      } catch {
+        unboundChannelTarget = true;
+      }
+    }
+    const heldForWorkingHours = this.shouldHoldOutboundForWorkingHours(conv, delivery, notice.meta);
+    const canDeliverTeams = hasTransport
+      && !conv.id.startsWith('test.')
+      && !unboundChannelTarget
+      && !heldForWorkingHours
+      && !!delivery.serviceUrl?.trim();
+    const noticeId = `evt_${randomUUID()}`;
+    const publication: AppendEventInput & { id: string } = {
+      id: noticeId,
+      conversationId: conv.id,
+      source: 'system',
+      actorKind: 'system',
+      actorName: 'Twin',
+      kind: 'message',
+      text: notice.text,
+      fedToModel: 1,
+      raw,
+    };
+    if (!canDeliverTeams) {
+      const event = this.opts.events.append(publication);
+      try { this.opts.onEventAppended?.(conv.id, event); } catch { /* swallow */ }
+      return;
+    }
+    try {
+      await this.sendOneActivity(
+        conv,
+        { type: 'message', textFormat: 'markdown', text: notice.text },
+        notice.text,
+        undefined,
+        notice.meta,
+        undefined,
+        false,
+        publication,
+      );
+      const appended = this.opts.events.get(noticeId);
+      if (appended) {
+        try { this.opts.onEventAppended?.(appended.conversationId, appended); } catch { /* swallow */ }
+      }
+    } catch (err) {
+      olog.warn('turn.stall_notice delivery failed', {
+        conversationId: conv.id,
+        reason: notice.reason,
+        err: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
   private async sendOneActivity(
     conv: ConversationRow,
     activity: Record<string, unknown>,

@@ -962,22 +962,20 @@ export class ConversationWorker {
     return null;
   }
 
-  /** Fail-closed eligibility check before automatic idle eviction. Verifies both
-   *  local worker state and live SDK session state (native schedules, background
-   *  agents/shells, pending permissions). Returns null only when safe to detach. */
-  async checkEvictionBlockReason(rpcTimeoutMs = 5_000): Promise<string | null> {
-    const syncReason = this.syncEvictionBlockReason();
-    if (syncReason) return syncReason;
-    const session = this.session;
-    if (!session) return null;
-
-    const withTimeout = <T>(promise: Promise<T>): Promise<T> => new Promise<T>((resolve, reject) => {
+  private withRpcTimeout<T>(
+    promise: Promise<T>,
+    rpcTimeoutMs: number,
+    timeoutMessage: string,
+    unrefTimer = false,
+  ): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
       let settled = false;
       const timer = this.setTimer(() => {
         if (settled) return;
         settled = true;
-        reject(new Error('eviction-rpc-timeout'));
+        reject(new Error(timeoutMessage));
       }, rpcTimeoutMs);
+      if (unrefTimer) (timer as { unref?: () => void } | undefined)?.unref?.();
       promise.then(
         value => {
           if (settled) return;
@@ -993,6 +991,19 @@ export class ConversationWorker {
         },
       );
     });
+  }
+
+  /** Fail-closed eligibility check before automatic idle eviction. Verifies both
+   *  local worker state and live SDK session state (native schedules, background
+   *  agents/shells, pending permissions). Returns null only when safe to detach. */
+  async checkEvictionBlockReason(rpcTimeoutMs = 5_000): Promise<string | null> {
+    const syncReason = this.syncEvictionBlockReason();
+    if (syncReason) return syncReason;
+    const session = this.session;
+    if (!session) return null;
+
+    const withTimeout = <T>(promise: Promise<T>): Promise<T> =>
+      this.withRpcTimeout(promise, rpcTimeoutMs, 'eviction-rpc-timeout');
 
     if (typeof session.rpc?.schedule?.list === 'function') {
       try {
@@ -1538,6 +1549,69 @@ export class ConversationWorker {
     }
     if (expectedSessionId && session.sessionId !== expectedSessionId) {
       throw new Error('The required session is no longer current.');
+    }
+  }
+
+  /** Best-effort, read-only probe after startup warmup: when a resumed SDK
+   *  session has active native `manage_schedule` entries, emit a structured
+   *  warning noting that Copilot CLI native timers may remain dormant until
+   *  the next turn. Never throws, injects a turn, or alters dispatcher state. */
+  async observeWarmedNativeSchedules(rpcTimeoutMs = 5_000): Promise<void> {
+    const session = this.session;
+    const epoch = this.sessionEpoch;
+    if (
+      this.done
+      || !session
+      || !this.hasPersistedSession
+      || this.dispatcher.isActive()
+      || this.sdkTurnInFlight
+      || typeof session.rpc?.schedule?.list !== 'function'
+    ) {
+      return;
+    }
+    try {
+      const schedules = await this.withRpcTimeout(
+        Promise.resolve().then(() => session.rpc.schedule.list()),
+        rpcTimeoutMs,
+        'warmup-schedule-list-timeout',
+        true,
+      );
+      if (
+        this.done
+        || this.session !== session
+        || this.sessionEpoch !== epoch
+        || this.dispatcher.isActive()
+        || this.sdkTurnInFlight
+      ) {
+        return;
+      }
+      const entries = Array.isArray(schedules?.entries)
+        ? schedules.entries.filter((entry): entry is NonNullable<typeof entry> => !!entry && typeof entry === 'object')
+        : [];
+      if (entries.length === 0) return;
+      this.flog.warn(
+        'startup warmup resumed session with active native schedules; Copilot CLI native timers may remain dormant until the next turn',
+        {
+          sessionId: session.sessionId,
+          scheduleCount: entries.length,
+          schedules: entries.map(entry => ({
+            id: entry.id,
+            recurring: entry.recurring,
+            ...(entry.selfPaced !== undefined ? { selfPaced: entry.selfPaced } : {}),
+            ...(entry.intervalMs !== undefined ? { intervalMs: entry.intervalMs } : {}),
+            ...(entry.cron !== undefined ? { cron: entry.cron } : {}),
+            ...(entry.tz !== undefined ? { tz: entry.tz } : {}),
+            ...(entry.at !== undefined ? { at: entry.at } : {}),
+            nextRunAt: entry.nextRunAt,
+          })),
+        },
+      );
+    } catch (err) {
+      if (this.done || this.session !== session || this.sessionEpoch !== epoch) return;
+      this.flog.debug('startup warmup native schedule probe skipped', {
+        sessionId: session.sessionId,
+        err: err instanceof Error ? err.message : String(err),
+      });
     }
   }
 

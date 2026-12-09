@@ -46,7 +46,7 @@ export function buildScheduleTools(deps: BuildScheduleToolsDeps): Tool<any>[] {
     ...scheduleScriptGateSchema.shape,
   });
   return [defineTool('manage_cron_schedule', {
-    description: `Manage persistent calendar schedules with 5-field cron. Use manage_schedule instead for relative or short-lived timers.
+    description: `Manage persistent 5-field cron schedules and ongoing monitoring. Use manage_schedule for short timers or brief in-session polling.
 Actions: create (requires cron + prompt), list, get, update, enable, disable, delete.
 Optional local script gate: empty stdout or failure skips the model by default.
 ${describeCurrentContext(context)}

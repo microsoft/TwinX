@@ -492,3 +492,126 @@ test('Orchestrator does not open a new Teams channel post for unbound provisiona
     await f.cleanup();
   }
 });
+
+for (const monologueFilterMode of ['auto-delete', 'off']) {
+  test(`Orchestrator suppresses raw per-retry model.call_failure under monologue-filter="${monologueFilterMode}" while preserving stall notice and terminal session.error`, async () => {
+    const f = orchestratorFixture({ monologueFilterMode, compactionDelayMs: 25 });
+    const secret = 'UPSTREAM_RAW_SECRET_TOKEN';
+    try {
+      await f.sendInbound(`Retry request (${monologueFilterMode})`);
+      await waitFor(() => f.sends.length === 1);
+
+      // Attempt 0: transient failure must stay silent (no raw error post).
+      f.emit({
+        type: 'model.call_failure',
+        data: { source: 'top_level', retryAttempt: 0, statusCode: 503, errorMessage: secret },
+      });
+      await new Promise(resolve => setTimeout(resolve, 40));
+      assert.equal(f.sent.length, 0, `single transient retry must stay quiet under monologue-filter="${monologueFilterMode}"`);
+
+      // Attempt 1: emits only the coalesced safe stall notice, never raw errorMessage.
+      f.emit({
+        type: 'model.call_failure',
+        data: { source: 'top_level', retryAttempt: 1, statusCode: 413, errorMessage: secret },
+      });
+      await waitFor(() => f.sent.length === 1);
+      assert.match(f.sent[0].activity.text, /retrying the model call \(attempt 2 · HTTP 413\)/i);
+      assert.doesNotMatch(f.sent[0].activity.text, /Copilot model call failed/i);
+      assert.doesNotMatch(f.sent[0].activity.text, new RegExp(secret));
+
+      // Attempt 2: no additional notice or raw failure post.
+      f.emit({
+        type: 'model.call_failure',
+        data: { source: 'top_level', retryAttempt: 2, statusCode: 413, errorMessage: secret },
+      });
+      await new Promise(resolve => setTimeout(resolve, 40));
+      assert.equal(f.sent.length, 1);
+
+      // Recovery delivers only the business answer.
+      f.emit({ type: 'assistant.message', data: { content: '<reply>Recovered answer</reply>' } });
+      f.emit({ type: 'session.task_complete', id: `recover-${monologueFilterMode}`, data: {} });
+      f.emit({ type: 'assistant.idle', data: {} });
+      f.emit({ type: 'session.idle', data: {} });
+      await waitFor(() => f.sent.length === 2);
+      assert.equal(f.sent[1].activity.text, 'Recovered answer');
+
+      // Terminal session.error after a retry still delivers a user-facing failure reply.
+      await f.sendInbound(`Terminal failure request (${monologueFilterMode})`);
+      await waitFor(() => f.sends.length === 2);
+      f.emit({
+        type: 'model.call_failure',
+        data: { source: 'top_level', retryAttempt: 0, statusCode: 502, errorMessage: secret },
+      });
+      await new Promise(resolve => setTimeout(resolve, 30));
+      assert.equal(f.sent.length, 2);
+      f.emit({ type: 'session.error', data: { message: 'Upstream terminal failure' } });
+      await waitFor(() => f.sent.length === 3);
+      assert.match(f.sent[2].activity.text, /Sorry — Copilot hit an error: Upstream terminal failure/);
+    } finally {
+      await f.cleanup();
+    }
+  });
+}
+
+test('Orchestrator never flushes verbose (>1000-char) model.call_failure errors or post-reply background failures under monologue-filter="on"', async () => {
+  const f = orchestratorFixture({ monologueFilterMode: 'on', compactionDelayMs: 25 });
+  const secret = 'VERBOSE_UPSTREAM_SECRET_PAYLOAD';
+  const verboseError = `${secret}: ${'E'.repeat(1100)}`;
+  try {
+    // Scenario A: >1000-char errorMessage across retries must not trigger MonologueBuffer isSubstantialInterim flush.
+    await f.sendInbound('Verbose retry turn');
+    await waitFor(() => f.sends.length === 1);
+    f.emit({
+      type: 'model.call_failure',
+      data: { source: 'top_level', retryAttempt: 0, statusCode: 502, errorMessage: verboseError },
+    });
+    f.emit({
+      type: 'model.call_failure',
+      data: { source: 'top_level', retryAttempt: 1, statusCode: 502, errorMessage: verboseError },
+    });
+    await waitFor(() => f.sent.length === 1);
+    assert.match(f.sent[0].activity.text, /retrying the model call \(attempt 2 · HTTP 502\)/i);
+    assert.doesNotMatch(f.sent[0].activity.text, new RegExp(secret));
+
+    f.emit({ type: 'assistant.message', data: { content: '<reply>Recovered</reply>' } });
+    f.emit({ type: 'session.task_complete', id: 'verbose-done', data: {} });
+    f.emit({ type: 'assistant.idle', data: {} });
+    f.emit({ type: 'session.idle', data: {} });
+    await waitFor(() => f.sent.length === 2);
+    assert.equal(f.sent[1].activity.text, 'Recovered');
+    await new Promise(resolve => setTimeout(resolve, 40));
+    assert.equal(f.sent.length, 2, 'only coalesced stall notice + recovered reply should be sent');
+
+    // Scenario B: post-reply non-main model.call_failure (conversation-compaction & mcp_sampling)
+    // must not post a spurious second Teams message or leak raw errorMessage at turn end.
+    await f.sendInbound('Healthy turn with background failure');
+    await waitFor(() => f.sends.length === 2);
+    f.emit({ type: 'assistant.message', data: { content: '<reply>Normal answer</reply>' } });
+    f.emit({
+      type: 'model.call_failure',
+      data: {
+        source: 'top_level',
+        interactionType: 'conversation-compaction',
+        statusCode: 503,
+        errorMessage: 'COMPACTION_RAW_ERROR_SECRET',
+      },
+    });
+    f.emit({
+      type: 'model.call_failure',
+      data: {
+        source: 'mcp_sampling',
+        statusCode: 500,
+        errorMessage: 'MCP_SAMPLING_RAW_ERROR_SECRET',
+      },
+    });
+    f.emit({ type: 'session.task_complete', id: 'bg-done', data: {} });
+    f.emit({ type: 'assistant.idle', data: {} });
+    f.emit({ type: 'session.idle', data: {} });
+    await waitFor(() => f.sent.length === 3);
+    assert.equal(f.sent[2].activity.text, 'Normal answer');
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal(f.sent.length, 3, 'post-reply background model.call_failure must not emit a second message');
+  } finally {
+    await f.cleanup();
+  }
+});

@@ -4891,12 +4891,10 @@ export class ConversationWorker {
       const raw = data?.errorMessage ?? 'Copilot model call failed';
       const remapped = remapToUserError(raw);
       this.flog.error('model.call_failure', { model: data?.model, statusCode: data?.statusCode, raw, remapped });
-      void this.reportTurnFailure(
-        `Sorry — Copilot model call failed: ${remapped}`,
-        this.dispatcher.currentItem()?.meta,
-      );
-      // Failed-call telemetry can precede SDK recovery. Only idle or terminal
-      // session events may finish the active turn and release queued messages.
+      // Intermediate retry and background model-call failures are surfaced via
+      // TurnStallNoticeTracker and NativeSubAgentCardTracker instead of raw
+      // per-failure Teams replies. Only idle or terminal session events
+      // (session.error / session.shutdown) finish the turn or report failures.
       return;
     }
 

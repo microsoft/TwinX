@@ -127,7 +127,7 @@ const ICON_PATHS = {
 };
 
 export const SETTINGS_ENTRIES = {
-  theme: { group: 'appearance', title: 'Theme', aliases: 'appearance colors accent dark light 主题 颜色 配色 深色 浅色', scope: 'browser', stateful: false },
+  theme: { group: 'appearance', title: 'Theme', aliases: 'appearance colors accent dark light 主题 颜色 配色 深色 浅色', scope: 'bot', applies: { when: ['live'], detail: 'Applies immediately to this bot’s Console across browsers.' }, stateful: false },
   model: { group: 'runtime', title: 'Model & runtime', aliases: 'model context tier reasoning effort workspace 模型 上下文 思考 工作目录', scope: 'bot', applies: { when: ['new-worker', 'restart-copilot'], detail: 'Main sessions only. Interrupted work is not replayed.' } },
   'agent-mode': { group: 'runtime', title: 'Agent mode', aliases: 'autopilot interactive 自主 交互', scope: 'bot', applies: { when: ['new-worker', 'restart-copilot'], detail: 'Main sessions only; existing workers retain their loaded mode until reloaded.' } },
   'main-launch': { group: 'runtime', title: 'Main session launch', aliases: 'attended headless terminal 启动 终端', scope: 'bot', applies: { when: ['new-worker', 'restart-copilot'], detail: 'Main sessions on this host; other bots are unchanged.' } },

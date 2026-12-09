@@ -153,6 +153,18 @@
       apply(next);
       loadError = null;
     },
+    sync(value) {
+      const next = value === null ? defaults : validate(value);
+      try {
+        if (value === null) localStorage.removeItem(storageKey);
+        else localStorage.setItem(storageKey, JSON.stringify(next));
+      } catch { /* storage unavailable: apply for this page without blocking bot-backed theme */ }
+      if (next.mode !== current.mode || next.accent !== current.accent) {
+        apply(next);
+      }
+      loadError = null;
+      return { ...current };
+    },
     setAvatarAccent(accent, sourceUrl = null) {
       const nextAccent = normalizeAccent(accent);
       const nextUrl = nextAccent && typeof sourceUrl === 'string' && sourceUrl ? sourceUrl : null;

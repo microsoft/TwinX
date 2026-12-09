@@ -77,7 +77,7 @@ If the settings tool doesn't support your request, Twin can use a supported Cons
 
 ## Console appearance
 
-In Console > Settings > Appearance > Theme, choose Light (default) or Dark and an accent color. Without a saved custom accent, the Console uses Teams purple. When your bot has an avatar, you can select **Use bot avatar color** (shown with the bot's avatar) while keeping Light or Dark. Changes apply immediately, only to that Console in that browser.
+In Console > Settings > Appearance > Theme, choose Light (default) or Dark and an accent color. Without a saved custom accent, the Console uses Teams purple. When your bot has an avatar, you can select **Use bot avatar color** (shown with the bot's avatar) while keeping Light or Dark. Changes apply immediately and are saved locally in this bot's configuration (`local-overrides.json`, with a browser first-paint cache) so browsers opening this bot's Console stay in sync.
 
 ## Console home page
 

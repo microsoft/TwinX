@@ -287,11 +287,13 @@ export class WorkingHoursQueueRepo {
   /** Atomically claim the next ready work unit across conversations ordered
    *  FIFO by each conversation group's oldest queued item.
    *  - Outbound items are claimed one at a time (skipped when `includeOutbound` is false).
-   *  - Peer Tasks are claimed individually in chronological order.
+   *  - Peer Tasks and unidentified (`unknown:*`) senders are claimed individually.
    *  - Ordinary inbound items (`teams`, `peer_message`) for the picked
-   *    conversation are claimed together in strict chronological order so they
-   *    enter ONE processing pass. Any unreported `dropped` markers for that
-   *    conversation are counted and finalized in the same transaction. */
+   *    conversation coalesce ONLY across consecutive queued rows with the same
+   *    `sender_key` and `source_type` in strict chronological order so distinct
+   *    callers or provenances never merge into one turn. Any unreported `dropped`
+   *    markers for that conversation and sender are counted and finalized in the
+   *    same transaction. */
   claimNextWorkUnit(opts: {
     nowMs?: number;
     excludeConversations?: ReadonlySet<string>;
@@ -346,12 +348,26 @@ export class WorkingHoursQueueRepo {
         };
       }
 
-      // Claim Peer Tasks individually so each taskId keeps its own artifact lifecycle.
+      // Claim Peer Tasks and unidentified senders individually. Ordinary inbound
+      // items (`teams`, `peer_message`) coalesce only across consecutive queued
+      // rows from the same sender_key and source_type so different callers or
+      // provenances never merge and strict chronological order is preserved.
       let batchRaw: RawRow[];
-      if (first.source_type === 'peer_task') {
+      if (first.source_type === 'peer_task' || first.sender_key.startsWith('unknown:')) {
         batchRaw = [first];
       } else {
-        batchRaw = convRows.filter(r => r.direction === 'inbound' && r.source_type !== 'peer_task');
+        batchRaw = [first];
+        for (let i = 1; i < convRows.length; i++) {
+          const next = convRows[i]!;
+          if (
+            next.direction !== 'inbound'
+            || next.source_type !== first.source_type
+            || next.sender_key !== first.sender_key
+          ) {
+            break;
+          }
+          batchRaw.push(next);
+        }
       }
 
       const ids = batchRaw.map(r => r.id);
@@ -365,7 +381,8 @@ export class WorkingHoursQueueRepo {
       const droppedRows = this.db.prepare(`
         SELECT id FROM working_hours_queue
          WHERE conversation_id = ? AND status = 'dropped' AND direction = 'inbound'
-      `).all(picked.conversation_id) as Array<{ id: string }>;
+           AND sender_key = ?
+      `).all(picked.conversation_id, first.sender_key) as Array<{ id: string }>;
       if (droppedRows.length > 0) {
         const dPlaceholders = droppedRows.map(() => '?').join(',');
         this.db.prepare(`

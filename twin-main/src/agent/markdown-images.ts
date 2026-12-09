@@ -7,7 +7,9 @@
 // markdown answer, Twin decides delivery by image source (see
 // planMarkdownDelivery): mixed text + all-hosted images → ONE plain markdown
 // message (Teams renders each `![](url)` inline); mixed text + any local image →
-// ONE Adaptive Card; text-only or image-only → an ordered split where text runs
+// ONE Adaptive Card when the serialized card fits within MAX_MIXED_CARD_BYTES,
+// otherwise falling back to `parts` so Teams does not silently strip `Image.url`
+// to `null`; text-only or image-only → an ordered split where text runs
 // stay text messages and each image becomes its own attachment message. This is
 // the single source of truth for that decision, shared by the production
 // delivery path (orchestrator) and the test-chat mirror (registry) so they
@@ -328,6 +330,14 @@ export function splitMarkdownParts(md: string): MarkdownPart[] {
 
 const ADAPTIVE_CARD_CONTENT_TYPE = 'application/vnd.microsoft.card.adaptive';
 
+/** Conservative serialized Adaptive Card JSON size ceiling (28 KB, matching
+ *  Microsoft Teams' documented Adaptive Card payload limit). Mixed text +
+ *  local-image replies whose card exceeds this threshold fall back to
+ *  `mode: 'parts'` (ordered text + standalone `image/*` attachments, which
+ *  Teams supports up to `MAX_IMAGE_INLINE_BYTES` = 1 MB) so Teams' server-side
+ *  validator never silently strips `Image.url` to `null`. */
+export const MAX_MIXED_CARD_BYTES = 28 * 1024;
+
 /** Build the Adaptive Card object (schema-versioned) from ordered parts: each
  *  text run becomes a wrapping TextBlock, each image an Image element (local
  *  files inlined as a data URI, http(s) passed through), preserving order.
@@ -365,14 +375,18 @@ export function buildMixedCard(parts: MarkdownPart[]): Record<string, unknown> {
   };
 }
 
+function wrapMixedCardActivity(card: Record<string, unknown>): Record<string, unknown> {
+  return {
+    type: 'message',
+    attachments: [{ contentType: ADAPTIVE_CARD_CONTENT_TYPE, content: card }],
+  };
+}
+
 /** Wrap ordered parts into a full Teams message activity carrying a single
  *  Adaptive Card attachment and NO top-level text (so Teams returns a
  *  messageId). */
 export function buildMixedCardActivity(parts: MarkdownPart[]): Record<string, unknown> {
-  return {
-    type: 'message',
-    attachments: [{ contentType: ADAPTIVE_CARD_CONTENT_TYPE, content: buildMixedCard(parts) }],
-  };
+  return wrapMixedCardActivity(buildMixedCard(parts));
 }
 
 /** Flatten parts into a plain-text audit string (text runs + `[image: alt]`
@@ -382,10 +396,11 @@ export function partsToAuditText(parts: MarkdownPart[]): string {
 }
 
 export interface MarkdownDeliveryPlan {
-  /** `card` → one Adaptive Card activity (mixed text+image); `inline` → one plain
-   *  markdown message (mixed text + hosted-URL image(s), which Teams renders inline
-   *  in a text activity); `parts` → post each ordered part as its own message
-   *  (text-only or image-only content). */
+  /** `card` → one Adaptive Card activity (mixed text + local image fitting
+   *  within `MAX_MIXED_CARD_BYTES`); `inline` → one plain markdown message
+   *  (mixed text + hosted-URL image(s), which Teams renders inline in a text
+   *  activity); `parts` → post each ordered part as its own message
+   *  (text-only, image-only, or oversized mixed text + local image fallback). */
   mode: 'card' | 'inline' | 'parts';
   parts: MarkdownPart[];
   /** Present when `mode === 'card'`: the ready-to-send message activity. */
@@ -402,12 +417,14 @@ export interface MarkdownDeliveryPlan {
  *  a hosted http(s) URL → ONE plain markdown message (`inline`): a markdown image is
  *  text (not an attachment), so Teams accepts text+image in one text activity and
  *  renders the image inline (this also works as a channel-root/new-thread send).
- *  MIXED text+image with any LOCAL/data-URI image → one Adaptive Card (`card`), since
- *  those can't render in plain markdown text. Otherwise (text-only or image-only) →
- *  the per-part path, so an image-free message is byte-for-byte the legacy single
- *  send and a lone image stays a plain attachment. Shared by the production delivery
- *  path (orchestrator.opSend) and the test-chat mirror (registry.recordDelivered) so
- *  they never drift. */
+ *  MIXED text+image with any LOCAL/data-URI image → one Adaptive Card (`card`) when
+ *  the serialized card fits within `MAX_MIXED_CARD_BYTES`; otherwise falls back to
+ *  `parts` (ordered text + standalone `image/*` attachments, up to 1 MB each) so
+ *  Teams does not silently strip oversized `Image.url` data URIs. Otherwise
+ *  (text-only or image-only) → the per-part path, so an image-free message is
+ *  byte-for-byte the legacy single send and a lone image stays a plain attachment.
+ *  Shared by the production delivery path (orchestrator.opSend) and the test-chat
+ *  mirror (registry.recordDelivered) so they never drift. */
 export function planMarkdownDelivery(md: string): MarkdownDeliveryPlan {
   const parts = splitMarkdownParts(md);
   const hasImage = parts.some((p) => p.kind === 'image');
@@ -419,7 +436,11 @@ export function planMarkdownDelivery(md: string): MarkdownDeliveryPlan {
     if (allHosted) {
       return { mode: 'inline', md, parts, auditText: partsToAuditText(parts) };
     }
-    return { mode: 'card', parts, activity: buildMixedCardActivity(parts), auditText: partsToAuditText(parts) };
+    const card = buildMixedCard(parts);
+    if (Buffer.byteLength(JSON.stringify(card), 'utf8') > MAX_MIXED_CARD_BYTES) {
+      return { mode: 'parts', parts };
+    }
+    return { mode: 'card', parts, activity: wrapMixedCardActivity(card), auditText: partsToAuditText(parts) };
   }
   return { mode: 'parts', parts };
 }

@@ -818,8 +818,9 @@ export class TestChatRegistry {
       if (baseKind === 'personal' || baseKind === 'groupChat' || baseKind === 'channel') suggestions = envelope.suggestions;
     }
     // String `send` → mirror production exactly (planMarkdownDelivery): MIXED
-    // text+image becomes ONE Adaptive Card event; text-only or image-only
-    // records one event per ordered part (image-free content yields exactly one
+    // text+local-image fitting within MAX_MIXED_CARD_BYTES becomes ONE Adaptive
+    // Card event; oversized mixed cards, text-only, and image-only content
+    // record one event per ordered part (image-free content yields exactly one
     // text event, matching the legacy single send).
     if (envelope.type === 'send' && typeof envelope.content === 'string') {
       const plan = planMarkdownDelivery(envelope.content);
@@ -847,7 +848,8 @@ export class TestChatRegistry {
       }
       let first = true;
       let lastWasAttachment = false;
-      for (const part of plan.parts) {
+      for (const [index, part] of plan.parts.entries()) {
+        const isLast = index === plan.parts.length - 1;
         const raw: Record<string, unknown> = { from: 'test-chat worker', postedToTeams: false, parseMode, op: 'send' };
         let visibleText: string;
         if (part.kind === 'image') {
@@ -859,7 +861,7 @@ export class TestChatRegistry {
         } else {
           lastWasAttachment = false;
           visibleText = part.text;
-          if (suggestions?.length) raw.suggestions = suggestions;
+          if (isLast && suggestions?.length) raw.suggestions = suggestions;
         }
         if (first && envelope.ref) raw.ref = envelope.ref;
         this.appendBotEvent(testChatId, 'botPosted', visibleText, raw);

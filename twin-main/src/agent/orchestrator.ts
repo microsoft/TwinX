@@ -207,7 +207,7 @@ import {
 } from './response-envelope.js';
 import { replySuggestedActions, SUGGESTED_ACTIONS_FOLLOWUP_TEXT, renderMentions, mentionDisplayText, type RenderMentionsOptions } from './mention-render.js';
 import { buildImageAttachmentActivity, resolveImageSource, toPublicLocalImageError, type ImageSource } from './image-attachment.js';
-import { buildMixedCard, imageMarkerText, planMarkdownDelivery, sanitizeRestrictedMarkdown } from './markdown-images.js';
+import { buildMixedCard, imageMarkerText, MAX_MIXED_CARD_BYTES, planMarkdownDelivery, sanitizeRestrictedMarkdown } from './markdown-images.js';
 import { normalizeTeamsMarkdown } from './markdown-teams.js';
 import {
   MonologueBuffer,
@@ -9135,19 +9135,21 @@ export class Orchestrator {
       );
       return;
     }
-    // String content. MIXED text+image → ONE message. When every image is a hosted
-    // http(s) URL, deliver as ONE plain markdown message (`inline`): a markdown image
-    // is text, so Teams renders it inline in a text activity (and this works as a
-    // channel-root/new-thread send). When any image is LOCAL/data-URI, wrap into ONE
-    // Adaptive Card (`card`) since those can't render in plain markdown text. Either
-    // way it's a single bubble with a single messageId (a bare activity carrying both
-    // text AND an attachment would lose its messageId — Teams "message splitting").
-    // Text-only or image-only content takes the per-part path — an image-free message
-    // is byte-for-byte the legacy single send, a lone image stays a plain attachment.
+    // String content. MIXED text+image → ONE message when safe. When every image is
+    // a hosted http(s) URL, deliver as ONE plain markdown message (`inline`): a
+    // markdown image is text, so Teams renders it inline in a text activity (and
+    // this works as a channel-root/new-thread send). When any image is LOCAL/data-URI,
+    // wrap into ONE Adaptive Card (`card`) when the serialized card fits within
+    // `MAX_MIXED_CARD_BYTES`; oversized mixed cards fall back to `parts` (ordered
+    // text + standalone `image/*` attachments, up to 1 MB each) so Teams does not
+    // silently strip `Image.url` to `null`. Text-only or image-only content also
+    // takes the per-part path — an image-free message is byte-for-byte the legacy
+    // single send, a lone image stays a plain attachment.
     // The FIRST part inherits the caller's ref (one edit-ref binding per turn);
-    // EVERY part carries meta, so a failed part 1 can't strand part 2 outside the
-    // turn's occurrence post (the origin reparent inside is idempotent). The card
-    // / inline cases are a single send, so they promote once too.
+    // only the LAST part carries suggested actions; EVERY part carries meta, so a
+    // failed part 1 can't strand part 2 outside the turn's occurrence post (the
+    // origin reparent inside is idempotent). The card / inline cases are a single
+    // send, so they promote once too.
     const plan = planMarkdownDelivery(content);
     const mentionTexts = plan.mode === 'inline'
       ? [normalizeTeamsMarkdown(plan.md!)]
@@ -9187,11 +9189,13 @@ export class Orchestrator {
           : {};
         card.msteams = { ...existing, entities };
       }
-      if (unresolvedCount > 0) {
-        this.log(`[orchestrator] unresolved Adaptive Card @ tokens conv=${conv.id.slice(0, 14)} count=${unresolvedCount}`);
+      if (Buffer.byteLength(JSON.stringify(card), 'utf8') <= MAX_MIXED_CARD_BYTES) {
+        if (unresolvedCount > 0) {
+          this.log(`[orchestrator] unresolved Adaptive Card @ tokens conv=${conv.id.slice(0, 14)} count=${unresolvedCount}`);
+        }
+        await this.sendAttachmentReply(conv, activity, plan.auditText!, ref, meta, suggestions, onPosted);
+        return;
       }
-      await this.sendAttachmentReply(conv, activity, plan.auditText!, ref, meta, suggestions, onPosted);
-      return;
     }
     if (plan.mode === 'inline') {
       await this.sendOneActivity(
@@ -9208,12 +9212,13 @@ export class Orchestrator {
     let active = conv;
     let first = true;
     for (const [index, part] of plan.parts.entries()) {
+      const isLast = index === plan.parts.length - 1;
       const deliveryId = this.deliveryConversation(active).id;
       const activity = part.kind === 'image'
         ? this.buildImageActivity(deliveryId, part.image)
-        : this.buildActivity(deliveryId, part.text, suggestions);
+        : this.buildActivity(deliveryId, part.text, isLast ? suggestions : false);
       const text = part.kind === 'image' ? imageMarkerText(part.image) : part.text;
-      const promoted = part.kind === 'image' && index === plan.parts.length - 1
+      const promoted = part.kind === 'image' && isLast
         ? await this.sendAttachmentReply(active, activity, text, first ? ref : undefined, meta, suggestions, onPosted)
         : await this.sendOneActivity(active, activity, text, first ? ref : undefined, meta, onPosted, part.kind === 'text' ? sourceId : false);
       if (promoted) active = promoted;
@@ -9958,7 +9963,7 @@ export class Orchestrator {
   private buildActivity(
     conversationId: string,
     content: Content | string,
-    suggestions?: string[],
+    suggestions?: string[] | false,
     mentionOptions: RenderMentionsOptions = {},
   ): Record<string, unknown> {
     const renderOptions = { ...mentionOptions, globalUsers: this.opts.users };
@@ -9968,7 +9973,7 @@ export class Orchestrator {
       const kind = this.opts.mentionCompose
         ? this.opts.conversations.get(conversationId)?.kind
         : undefined;
-      const suggestedActions = rendered.text.trim()
+      const suggestedActions = suggestions !== false && rendered.text.trim()
         ? replySuggestedActions(kind, this.getSuggestedActionsMode(), this.opts.mentionCompose, suggestions)
         : undefined;
       if (suggestedActions) activity.suggestedActions = suggestedActions;

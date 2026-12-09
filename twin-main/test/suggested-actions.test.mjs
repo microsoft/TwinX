@@ -1,5 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { parseAssistantMessages } from '../dist/agent/response-envelope.js';
 import { resolveSuggestedActionsMode } from '../dist/config.js';
 import { TestChatRegistry } from '../dist/test-chats/registry.js';
@@ -118,4 +121,60 @@ test('sandbox mirrors card companions including personal no-mention behavior', (
   assert.equal(rows[1].raw.postedToTeams, false);
   assert.equal(rows[1].raw.activity.attachments, undefined);
   assert.equal(rows[1].raw.activity.suggestedActions.actions[0].value.data.mentions, undefined);
+});
+
+test('sandbox mirrors oversized mixed local-image fallback with trailing suggestions only', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'twin-sandbox-large-img-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const bigPath = join(dir, 'shot.png');
+  writeFileSync(bigPath, Buffer.alloc(60 * 1024, 0x44));
+  const mdPath = bigPath.replaceAll('\\', '/');
+
+  const makeRegistry = () => {
+    const rows = [];
+    const registry = new TestChatRegistry({
+      botAppId: '00000000-0000-4000-8000-000000000101', botDisplayName: 'Test Bot',
+      getSuggestedActionsMode: () => 'ai',
+      testChats: { get: () => ({ baseConversationId: 'base' }), touchLastEvent() {} },
+      conversations: { getEffective: () => ({ kind: 'channel' }) },
+      testChatEvents: { append: row => { rows.push(row); return row; } },
+      log() {},
+    });
+    return { rows, registry };
+  };
+
+  // Case 1: text -> large image -> text: suggestions only on final text, no '---' companion.
+  {
+    const { rows, registry } = makeRegistry();
+    registry.recordDelivered('test', {
+      type: 'send', ref: 'r1', suggestions: ['Next'],
+      content: `Before\n\n![shot](${mdPath})\n\nAfter`,
+    }, 'envelope');
+    assert.deepEqual(rows.map(r => r.text), ['Before', '[image: shot]', 'After']);
+    assert.equal(rows[0].raw.ref, 'r1');
+    assert.equal(rows[0].raw.suggestions, undefined);
+    assert.equal(rows[1].raw.contentKind, 'image');
+    assert.equal(rows[1].raw.activity.attachments[0].contentType, 'image/png');
+    assert.equal(rows[1].raw.ref, undefined);
+    assert.deepEqual(rows[2].raw.suggestions, ['Next']);
+    assert.equal(rows[2].raw.ref, undefined);
+  }
+
+  // Case 2: text -> large image: text has no suggestions, one '---' companion follows image.
+  {
+    const { rows, registry } = makeRegistry();
+    registry.recordDelivered('test', {
+      type: 'send', ref: 'r2', suggestions: ['Next'],
+      content: `Before\n\n![shot](${mdPath})`,
+    }, 'envelope');
+    assert.deepEqual(rows.map(r => r.text), ['Before', '[image: shot]', '---']);
+    assert.equal(rows[0].raw.ref, 'r2');
+    assert.equal(rows[0].raw.suggestions, undefined);
+    assert.equal(rows[1].raw.contentKind, 'image');
+    assert.equal(rows[1].raw.activity.attachments[0].contentType, 'image/png');
+    assert.deepEqual(
+      rows[2].raw.activity.suggestedActions.actions.map(a => a.title),
+      ['Next', '@ Test Bot'],
+    );
+  }
 });

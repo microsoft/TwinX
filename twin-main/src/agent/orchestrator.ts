@@ -145,6 +145,7 @@ import {
   buildWorkingHoursIdempotencyKey,
   type ClaimedWorkingHoursBatch,
   type WorkingHoursQueueRepo,
+  type WorkingHoursQueueRow,
 } from '../repo/working-hours-queue.js';
 import { buildScheduleTools } from './schedule-tools.js';
 import {
@@ -2960,17 +2961,14 @@ export class Orchestrator {
       return 'done';
     }
 
-    // Inbound batch: grouped per conversation in strict chronological order.
-    const oldestCreatedAtMs = batch.rows[0]!.createdAt;
-    const arrivalNotice = formatWorkingHoursArrivalNotice({
-      oldestCreatedAtMs,
-      nowMs,
-      timeZone: resolved.config.timeZone,
-      itemCount: batch.rows.length,
-      droppedCount: batch.droppedCount,
-    });
-
     if (batch.rows.length === 1 && batch.rows[0]!.sourceType === 'peer_task') {
+      const arrivalNotice = formatWorkingHoursArrivalNotice({
+        oldestCreatedAtMs: batch.rows[0]!.createdAt,
+        nowMs,
+        timeZone: resolved.config.timeZone,
+        itemCount: 1,
+        droppedCount: batch.droppedCount,
+      });
       const parsed = JSON.parse(batch.rows[0]!.payloadJson) as { task: PeerTaskEvent; alreadyWorking?: boolean };
       const prior = this.opts.events.get(parsed.task.taskId);
       const drainId = `whq-drain:${batch.rows[0]!.id}`;
@@ -2984,16 +2982,16 @@ export class Orchestrator {
     }
 
     type QueuedItem =
-      | { kind: 'teams'; createdAt: number; event: InboundEvent }
-      | { kind: 'peer_message'; createdAt: number; message: PeerMessageEvent };
+      | { kind: 'teams'; row: WorkingHoursQueueRow; createdAt: number; event: InboundEvent }
+      | { kind: 'peer_message'; row: WorkingHoursQueueRow; createdAt: number; message: PeerMessageEvent };
 
     const items: QueuedItem[] = [];
     for (const row of batch.rows) {
       const parsed = JSON.parse(row.payloadJson) as { event?: InboundEvent; message?: PeerMessageEvent };
       if (row.sourceType === 'peer_message' && parsed.message) {
-        items.push({ kind: 'peer_message', createdAt: row.createdAt, message: parsed.message });
+        items.push({ kind: 'peer_message', row, createdAt: row.createdAt, message: parsed.message });
       } else if (parsed.event) {
-        items.push({ kind: 'teams', createdAt: row.createdAt, event: parsed.event });
+        items.push({ kind: 'teams', row, createdAt: row.createdAt, event: parsed.event });
       }
     }
     if (items.length === 0) return 'done';
@@ -3045,96 +3043,153 @@ export class Orchestrator {
     }
     if (allowedItems.length === 0) return 'done';
 
-    if (allowedItems.length === 1) {
-      const only = allowedItems[0]!;
-      const drainId = `whq-drain:${batch.rows[0]!.id}`;
-      if (only.kind === 'peer_message') {
-        const msg = only.message;
-        const prior = this.opts.events.get(msg.messageId);
-        await this.handlePeerMessageValidated(msg, {
-          peerMessageId: msg.messageId,
-          requestId: msg.requestId ?? msg.messageId,
-          correlationId: msg.contextId,
-          replyTo: msg.replyTo,
-          conversationId: msg.conversationId,
-          senderBotId: msg.senderBotId,
-          targetBotId: msg.targetBotId,
-        }, {
+    // Defense-in-depth: even if a batch arrives with mixed senders,
+    // provenances, or sponsorship targets, partition into contiguous runs that
+    // share the exact same caller identity and provenance before dispatching.
+    const dispatchGroupKey = (item: QueuedItem): string => {
+      if (item.row.senderKey.startsWith('unknown:')) return `single:${item.row.id}`;
+      if (item.kind === 'peer_message') {
+        const botId = item.message.senderBotId?.trim().toLowerCase();
+        if (!botId) return `single:${item.row.id}`;
+        return [
+          'peer_message',
+          item.row.senderKey,
+          botId,
+          item.message.senderOwnerOid?.trim().toLowerCase() ?? '',
+          item.message.replyTo?.trim() ?? '',
+        ].join('|');
+      }
+      const aadId = item.event.actorAadId?.trim().toLowerCase() ?? '';
+      const botId = item.event.actorBotId?.trim().toLowerCase() ?? '';
+      if (!aadId && !botId) return `single:${item.row.id}`;
+      return [
+        'teams',
+        item.row.senderKey,
+        item.event.provenanceSource,
+        item.event.eventSource,
+        item.event.executionSource ?? '',
+        item.event.actorRiskSource ?? '',
+        item.event.tenantId?.trim().toLowerCase() ?? '',
+        aadId,
+        botId,
+        item.event.actorBotOwnerOid?.trim().toLowerCase() ?? '',
+        item.event.personalHandoffId ?? '',
+      ].join('|');
+    };
+
+    const groups: QueuedItem[][] = [];
+    let currentKey: string | null = null;
+    for (const item of allowedItems) {
+      const key = dispatchGroupKey(item);
+      if (groups.length === 0 || key !== currentKey) {
+        groups.push([item]);
+        currentKey = key;
+      } else {
+        groups[groups.length - 1]!.push(item);
+      }
+    }
+
+    const conv = this.opts.conversations.get(batch.conversationId);
+    for (let groupIdx = 0; groupIdx < groups.length; groupIdx++) {
+      const group = groups[groupIdx]!;
+      const arrivalNotice = formatWorkingHoursArrivalNotice({
+        oldestCreatedAtMs: group[0]!.createdAt,
+        nowMs,
+        timeZone: resolved.config.timeZone,
+        itemCount: group.length,
+        droppedCount: groupIdx === 0 ? batch.droppedCount : 0,
+      });
+
+      if (group.length === 1) {
+        const only = group[0]!;
+        const drainId = `whq-drain:${only.row.id}`;
+        if (only.kind === 'peer_message') {
+          const msg = only.message;
+          const prior = this.opts.events.get(msg.messageId);
+          await this.handlePeerMessageValidated(msg, {
+            peerMessageId: msg.messageId,
+            requestId: msg.requestId ?? msg.messageId,
+            correlationId: msg.contextId,
+            replyTo: msg.replyTo,
+            conversationId: msg.conversationId,
+            senderBotId: msg.senderBotId,
+            targetBotId: msg.targetBotId,
+          }, {
+            workingHoursDrained: true,
+            workingHoursArrivalNotice: arrivalNotice,
+            ...(prior?.deliveryStatus === 'canceled' ? { drainActivityId: drainId } : {}),
+          });
+          continue;
+        }
+        const origId = only.event.activityId;
+        const activityId = origId && this.opts.events.get(origId) ? drainId : origId;
+        await this.handle({
+          ...only.event,
+          activityId,
+          text: `[Working-hours queue note: ${arrivalNotice}]\n\n${only.event.text}`,
           workingHoursDrained: true,
           workingHoursArrivalNotice: arrivalNotice,
-          ...(prior?.deliveryStatus === 'canceled' ? { drainActivityId: drainId } : {}),
         });
-        return 'done';
+        continue;
       }
-      const origId = only.event.activityId;
-      const activityId = origId && this.opts.events.get(origId) ? drainId : origId;
+
+      // Multiple consecutive queued items from the SAME sender & provenance:
+      // enter ONE processing pass in strict chronological order (no semantic merging).
+      const sections = group.map((item, idx) => {
+        const clock = formatClockInTimeZone(item.createdAt, resolved.config.timeZone);
+        const ageDays = Math.floor(Math.max(0, nowMs - item.createdAt) / 86_400_000);
+        const ageLabel = ageDays >= 1 ? `, ${ageDays} ${ageDays === 1 ? 'day' : 'days'} old` : '';
+        if (item.kind === 'peer_message') {
+          const name = this.opts.members?.getByMri(item.message.conversationId, `28:${item.message.senderBotId}`)?.displayName
+            ?? `Peer Twin ${item.message.senderBotId.slice(0, 8)}`;
+          return `[Queued message ${idx + 1}/${group.length} — arrived ${clock}${ageLabel}, from ${name}]\n${item.message.text}`;
+        }
+        const name = item.event.actorName ?? 'User';
+        return `[Queued message ${idx + 1}/${group.length} — arrived ${clock}${ageLabel}, from ${name}]\n${item.event.text}`;
+      });
+      const last = group[group.length - 1]!;
+      const images = group.flatMap(item => item.kind === 'teams' ? (item.event.images ?? []) : []);
+      const combinedText = [
+        `[Working-hours queue note: ${arrivalNotice}]`,
+        'The following messages arrived while outside working hours and are delivered together in chronological order:',
+        '',
+        ...sections,
+      ].join('\n\n');
+
+      if (last.kind === 'peer_message') {
+        const msg = last.message;
+        const prior = this.opts.events.get(msg.messageId);
+        await this.handlePeerMessageValidated(
+          { ...msg, text: combinedText },
+          {
+            peerMessageId: msg.messageId,
+            requestId: msg.requestId ?? msg.messageId,
+            correlationId: msg.contextId,
+            replyTo: msg.replyTo,
+            conversationId: msg.conversationId,
+            senderBotId: msg.senderBotId,
+            targetBotId: msg.targetBotId,
+          },
+          {
+            workingHoursDrained: true,
+            workingHoursArrivalNotice: arrivalNotice,
+            ...(prior?.deliveryStatus === 'canceled' ? { drainActivityId: `whq-batch:${group[0]!.row.id}` } : {}),
+          },
+        );
+        continue;
+      }
       await this.handle({
-        ...only.event,
-        activityId,
-        text: `[Working-hours queue note: ${arrivalNotice}]\n\n${only.event.text}`,
+        ...last.event,
+        conversationId: batch.conversationId,
+        serviceUrl: last.event.serviceUrl || conv?.serviceUrl || '',
+        tenantId: last.event.tenantId ?? conv?.tenantId ?? undefined,
+        text: combinedText,
+        images: images.length > 0 ? images : undefined,
+        activityId: `whq-batch:${group[0]!.row.id}`,
         workingHoursDrained: true,
         workingHoursArrivalNotice: arrivalNotice,
       });
-      return 'done';
     }
-
-    // Multiple queued items for the same conversation: enter ONE processing
-    // pass in strict chronological order (no semantic merging).
-    const sections = allowedItems.map((item, idx) => {
-      const clock = formatClockInTimeZone(item.createdAt, resolved.config.timeZone);
-      const ageDays = Math.floor(Math.max(0, nowMs - item.createdAt) / 86_400_000);
-      const ageLabel = ageDays >= 1 ? `, ${ageDays} ${ageDays === 1 ? 'day' : 'days'} old` : '';
-      if (item.kind === 'peer_message') {
-        const name = this.opts.members?.getByMri(item.message.conversationId, `28:${item.message.senderBotId}`)?.displayName
-          ?? `Peer Twin ${item.message.senderBotId.slice(0, 8)}`;
-        return `[Queued message ${idx + 1}/${allowedItems.length} — arrived ${clock}${ageLabel}, from ${name}]\n${item.message.text}`;
-      }
-      const name = item.event.actorName ?? 'User';
-      return `[Queued message ${idx + 1}/${allowedItems.length} — arrived ${clock}${ageLabel}, from ${name}]\n${item.event.text}`;
-    });
-    const last = allowedItems[allowedItems.length - 1]!;
-    const images = allowedItems.flatMap(item => item.kind === 'teams' ? (item.event.images ?? []) : []);
-    const conv = this.opts.conversations.get(batch.conversationId);
-    const combinedText = [
-      `[Working-hours queue note: ${arrivalNotice}]`,
-      'The following messages arrived while outside working hours and are delivered together in chronological order:',
-      '',
-      ...sections,
-    ].join('\n\n');
-
-    if (last.kind === 'peer_message') {
-      const msg = last.message;
-      const prior = this.opts.events.get(msg.messageId);
-      await this.handlePeerMessageValidated(
-        { ...msg, text: combinedText },
-        {
-          peerMessageId: msg.messageId,
-          requestId: msg.requestId ?? msg.messageId,
-          correlationId: msg.contextId,
-          replyTo: msg.replyTo,
-          conversationId: msg.conversationId,
-          senderBotId: msg.senderBotId,
-          targetBotId: msg.targetBotId,
-        },
-        {
-          workingHoursDrained: true,
-          workingHoursArrivalNotice: arrivalNotice,
-          ...(prior?.deliveryStatus === 'canceled' ? { drainActivityId: `whq-batch:${batch.rows[0]!.id}` } : {}),
-        },
-      );
-      return 'done';
-    }
-    await this.handle({
-      ...last.event,
-      conversationId: batch.conversationId,
-      serviceUrl: last.event.serviceUrl || conv?.serviceUrl || '',
-      tenantId: last.event.tenantId ?? conv?.tenantId ?? undefined,
-      text: combinedText,
-      images: images.length > 0 ? images : undefined,
-      activityId: `whq-batch:${batch.rows[0]!.id}`,
-      workingHoursDrained: true,
-      workingHoursArrivalNotice: arrivalNotice,
-    });
     return 'done';
   }
 
@@ -4784,7 +4839,9 @@ export class Orchestrator {
     try {
       const worker = this.getOrCreateWorker(conv);
       const admission = {
-        mode: this.effectiveMessageProcessingMode(conv.messageProcessingMode),
+        mode: event.workingHoursDrained
+          ? 'sequential'
+          : this.effectiveMessageProcessingMode(conv.messageProcessingMode),
         classification: classifyLlmMessage(event.provenanceSource),
         steeringProfile: this.effectiveSteeringProfile(conv.steeringProfile),
       } as const;

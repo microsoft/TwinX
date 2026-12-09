@@ -203,41 +203,218 @@ function appendInlineMarkdown(parent, text) {
   if (last < text.length) parent.appendChild(document.createTextNode(text.slice(last)));
 }
 
+function splitTableCells(line) {
+  let trimmed = line.trim();
+  if (trimmed.startsWith('|')) trimmed = trimmed.slice(1);
+  if (trimmed.endsWith('|') && !trimmed.endsWith('\\|')) trimmed = trimmed.slice(0, -1);
+  const cells = [];
+  let cur = '';
+  for (let i = 0; i < trimmed.length; i++) {
+    if (trimmed[i] === '\\' && trimmed[i + 1] === '|') {
+      cur += '|';
+      i++;
+    } else if (trimmed[i] === '|') {
+      cells.push(cur.trim());
+      cur = '';
+    } else {
+      cur += trimmed[i];
+    }
+  }
+  cells.push(cur.trim());
+  return cells;
+}
+
+function parseTableAlignments(line) {
+  if (!line || !line.includes('|') || !line.includes('-')) return null;
+  const cells = splitTableCells(line);
+  if (!cells.length) return null;
+  const aligns = [];
+  for (const cell of cells) {
+    if (!/^:?-{1,}:?$/.test(cell)) return null;
+    if (cell.startsWith(':') && cell.endsWith(':')) aligns.push('center');
+    else if (cell.endsWith(':')) aligns.push('right');
+    else if (cell.startsWith(':')) aligns.push('left');
+    else aligns.push(null);
+  }
+  return aligns;
+}
+
+function parseHeading(line) {
+  let hashes = 0;
+  while (hashes < line.length && hashes < 6 && line[hashes] === '#') hashes++;
+  if (hashes === 0 || hashes >= line.length || (line[hashes] !== ' ' && line[hashes] !== '\t')) return null;
+  let body = line.slice(hashes).trim();
+  if (!body) return null;
+  let end = body.length;
+  while (end > 0 && body[end - 1] === '#') end--;
+  if (end < body.length && end > 0 && (body[end - 1] === ' ' || body[end - 1] === '\t')) {
+    body = body.slice(0, end).trimEnd();
+  }
+  return body ? { level: hashes, text: body } : null;
+}
+
+function isHorizontalRule(line) {
+  const trimmed = line.trim();
+  if (trimmed.length < 3) return false;
+  let marker = '';
+  let count = 0;
+  for (let i = 0; i < trimmed.length; i++) {
+    const ch = trimmed[i];
+    if (ch === ' ' || ch === '\t') continue;
+    if (ch !== '-' && ch !== '*' && ch !== '_') return false;
+    if (!marker) marker = ch;
+    else if (ch !== marker) return false;
+    count++;
+  }
+  return count >= 3;
+}
+
 function renderMarkdownNodes(text) {
   const frag = document.createDocumentFragment();
   if (!text) return frag;
   const blocks = [];
-  const placeholdered = String(text).replace(/```([a-zA-Z0-9_-]*)\n?([\s\S]*?)```/g, (_m, _lang, code) => {
-    blocks.push(code.replace(/\n+$/, ''));
-    return `\x00CB${blocks.length - 1}\x00`;
-  });
-  for (const rawPart of placeholdered.split(/\n{2,}/)) {
-    const codeMatch = rawPart.trim().match(/^\x00CB(\d+)\x00$/);
+  const placeholdered = String(text).replace(/\r\n?/g, '\n')
+    .replace(/```([a-zA-Z0-9_-]*)\n?([\s\S]*?)```/g, (_m, _lang, code) => {
+      blocks.push(code.replace(/\n+$/, ''));
+      return `\n\x00CB${blocks.length - 1}\x00\n`;
+    });
+  const lines = placeholdered.split('\n');
+  const isCodePlaceholder = (line) => /^\x00CB(\d+)\x00$/.test(line.trim());
+  const isHeading = (line) => parseHeading(line) !== null;
+  const isUl = (line) => /^\s*[-*]\s+(.*)$/.test(line);
+  const isOl = (line) => /^\s*\d+\.\s+(.*)$/.test(line);
+  const isQuote = (line) => /^\s*>\s?(.*)$/.test(line);
+  const isTableStart = (idx) => {
+    if (idx + 1 >= lines.length || !lines[idx].includes('|')) return false;
+    const aligns = parseTableAlignments(lines[idx + 1]);
+    return aligns !== null && splitTableCells(lines[idx]).length === aligns.length;
+  };
+
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (!line.trim()) { i++; continue; }
+
+    const codeMatch = line.trim().match(/^\x00CB(\d+)\x00$/);
     if (codeMatch) {
       const pre = document.createElement('pre');
       const code = document.createElement('code');
       code.textContent = blocks[Number(codeMatch[1])] ?? '';
       pre.appendChild(code);
       frag.appendChild(pre);
+      i++;
       continue;
     }
-    if (/^\s*[-*]\s+/m.test(rawPart)) {
+
+    const headingInfo = parseHeading(line);
+    if (headingInfo) {
+      const heading = document.createElement(`h${headingInfo.level}`);
+      appendInlineMarkdown(heading, headingInfo.text);
+      frag.appendChild(heading);
+      i++;
+      continue;
+    }
+
+    if (isTableStart(i)) {
+      const headers = splitTableCells(lines[i]);
+      const aligns = parseTableAlignments(lines[i + 1]);
+      const wrap = document.createElement('div');
+      wrap.className = 'md-table-wrap';
+      const table = document.createElement('table');
+      table.className = 'md-table';
+      const thead = document.createElement('thead');
+      const headRow = document.createElement('tr');
+      headers.forEach((cellText, colIdx) => {
+        const th = document.createElement('th');
+        if (aligns[colIdx]) th.style.textAlign = aligns[colIdx];
+        appendInlineMarkdown(th, cellText);
+        headRow.appendChild(th);
+      });
+      thead.appendChild(headRow);
+      table.appendChild(thead);
+      i += 2;
+      const tbody = document.createElement('tbody');
+      while (i < lines.length && lines[i].trim() && lines[i].includes('|')
+        && !isCodePlaceholder(lines[i]) && !isHeading(lines[i]) && !isQuote(lines[i])) {
+        const rowCells = splitTableCells(lines[i]);
+        const tr = document.createElement('tr');
+        const colCount = Math.max(headers.length, rowCells.length);
+        for (let colIdx = 0; colIdx < colCount; colIdx++) {
+          const td = document.createElement('td');
+          if (aligns[colIdx]) td.style.textAlign = aligns[colIdx];
+          appendInlineMarkdown(td, rowCells[colIdx] ?? '');
+          tr.appendChild(td);
+        }
+        tbody.appendChild(tr);
+        i++;
+      }
+      if (tbody.childNodes.length > 0) table.appendChild(tbody);
+      wrap.appendChild(table);
+      frag.appendChild(wrap);
+      continue;
+    }
+
+    if (isHorizontalRule(line)) {
+      frag.appendChild(document.createElement('hr'));
+      i++;
+      continue;
+    }
+
+    if (isUl(line)) {
       const ul = document.createElement('ul');
-      for (const line of rawPart.split('\n').filter((l) => /\S/.test(l))) {
-        const m = line.match(/^\s*[-*]\s+(.*)$/);
+      while (i < lines.length) {
+        const m = lines[i].match(/^\s*[-*]\s+(.*)$/);
+        if (!m) break;
         const li = document.createElement('li');
-        appendInlineMarkdown(li, m ? m[1] : line);
+        appendInlineMarkdown(li, m[1]);
         ul.appendChild(li);
+        i++;
       }
       frag.appendChild(ul);
       continue;
     }
+
+    if (isOl(line)) {
+      const ol = document.createElement('ol');
+      while (i < lines.length) {
+        const m = lines[i].match(/^\s*\d+\.\s+(.*)$/);
+        if (!m) break;
+        const li = document.createElement('li');
+        appendInlineMarkdown(li, m[1]);
+        ol.appendChild(li);
+        i++;
+      }
+      frag.appendChild(ol);
+      continue;
+    }
+
+    if (isQuote(line)) {
+      const bq = document.createElement('blockquote');
+      const p = document.createElement('p');
+      let first = true;
+      while (i < lines.length) {
+        const m = lines[i].match(/^\s*>\s?(.*)$/);
+        if (!m) break;
+        if (!first) p.appendChild(document.createElement('br'));
+        appendInlineMarkdown(p, m[1]);
+        first = false;
+        i++;
+      }
+      bq.appendChild(p);
+      frag.appendChild(bq);
+      continue;
+    }
+
     const p = document.createElement('p');
-    const lines = rawPart.split('\n');
-    lines.forEach((line, idx) => {
-      if (idx > 0) p.appendChild(document.createElement('br'));
-      appendInlineMarkdown(p, line);
-    });
+    let first = true;
+    while (i < lines.length && lines[i].trim()
+      && !isCodePlaceholder(lines[i]) && !isHeading(lines[i]) && !isTableStart(i)
+      && !isHorizontalRule(lines[i]) && !isUl(lines[i]) && !isOl(lines[i]) && !isQuote(lines[i])) {
+      if (!first) p.appendChild(document.createElement('br'));
+      appendInlineMarkdown(p, lines[i]);
+      first = false;
+      i++;
+    }
     frag.appendChild(p);
   }
   return frag;

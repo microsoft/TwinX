@@ -960,7 +960,7 @@ function renderRelayStatusNote({ connected, reconnecting, relayError, labelEl = 
         const actions = makeActions();
         relayNote.replaceChildren(
           h('span', { class: 'status-relay-note-text' }, desc.noteText),
-          actions.length ? h('span', { class: 'status-relay-note-actions' }, ...actions) : null,
+          ...(actions.length ? [h('span', { class: 'status-relay-note-actions' }, ...actions)] : []),
         );
       } else {
         relayNote.textContent = desc.noteText;
@@ -1088,7 +1088,7 @@ async function reconnectRelay() {
         err.fromBackend = true;
         throw err;
       }
-      if (!status.signedIn) throw new Error('Sign in on the Settings page before reconnecting');
+      if (!status.signedIn && !reconnecting) throw new Error('Sign in on the Settings page before reconnecting');
       await new Promise((resolve) => setTimeout(resolve, 1000));
     }
     if (lastStatus?.relayReconnecting === true) {

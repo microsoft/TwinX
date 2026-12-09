@@ -44,7 +44,8 @@ function fixture(prefix = '') {
     addEventListener(event, handler) { this.listeners[event] = handler; }
     appendChild(child) { this.children.push(child); return child; }
     replaceChildren(...children) {
-      this.children = children.filter(c => c != null && c !== false);
+      // Match WHATWG DOM replaceChildren: non-Node arguments (including null) stringify into text nodes.
+      this.children = children.map(c => (c instanceof Element ? c : String(c)));
       const collect = node => typeof node === 'string'
         ? node
         : node.children?.length
@@ -294,6 +295,7 @@ test('30-second wait timeout while backend keeps retrying shows non-terminal ret
   assert.equal(f.ids['settings-relay-status'].className, 'status-pill warn');
   assert.equal(f.ids['status-relay-note'].hidden, false);
   assert.match(f.ids['status-relay-note'].textContent, /background retries are continuing/i);
+  assert.doesNotMatch(f.ids['status-relay-note'].textContent, /\bnull\b/, 'replaceChildren must not stringify null');
   assert.doesNotMatch(f.ids['status-relay-note'].textContent, /Last relay error/i);
   assert.equal(f.ids['settings-relay-note-label'].textContent, 'Reconnect status');
   assert.equal(f.ids['settings-relay-note'].hidden, false);
@@ -377,7 +379,7 @@ test('error and persistent toasts stay visible past 4.5s, survive routine toasts
     addEventListener(event, handler) { this.listeners[event] = handler; }
     appendChild(child) { this.children.push(child); return child; }
     replaceChildren(...children) {
-      this.children = children.filter(c => c != null && c !== false);
+      this.children = children.map(c => (c instanceof ToastEl ? c : String(c)));
       const collect = node => typeof node === 'string'
         ? node
         : node.children?.length
@@ -472,4 +474,24 @@ test('frontend reconnect error record remains inspectable, copyable, and dismiss
   assert.equal(f.ids['status-relay-note'].hidden, true);
   assert.equal(f.ids['settings-relay-note'].hidden, true);
   assert.ok(f.dismissed.includes('relay-reconnect'));
+});
+
+test('reconnect waits while pre-auth token refresh is in flight (signedIn: false + relayReconnecting: true)', async () => {
+  const f = fixture();
+  f.statusQueue.push(
+    { relayConnected: false, relayReconnecting: true, signedIn: false, lastConnectError: null },
+    { relayConnected: false, relayReconnecting: true, signedIn: false, lastConnectError: null },
+    { relayConnected: true, relayReconnecting: false, signedIn: true, lastConnectError: null },
+  );
+  await f.context.reconnectRelay();
+  assert.equal(f.requests.length, 1);
+  assert.equal(f.toasts.at(-1).error, false);
+  assert.equal(f.toasts.at(-1).message, 'Connected to relay');
+
+  // If signedIn stays false after background retries stop, still report the sign-in requirement.
+  const f2 = fixture();
+  f2.statusQueue.push({ relayConnected: false, relayReconnecting: false, signedIn: false, lastConnectError: null });
+  await f2.context.reconnectRelay();
+  assert.equal(f2.toasts.at(-1).error, true);
+  assert.match(f2.toasts.at(-1).message, /Sign in on the Settings page before reconnecting/);
 });

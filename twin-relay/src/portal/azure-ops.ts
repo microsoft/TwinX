@@ -47,11 +47,38 @@ class ArmHttpError extends Error {
   }
 }
 
+const PRE_CONNECT_CODES = new Set(['ETIMEDOUT', 'ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH', 'EADDRNOTAVAIL']);
+const ARM_CONNECT_RETRY_DELAYS_MS = [250, 500, 1000, 2000];
+
+/** Pre-connection transport errors occur before TCP completes; zero HTTP bytes reached ARM, so retrying any method is safe. */
+export function isArmConnectError(error: unknown, depth = 0): boolean {
+  if (depth > 6 || !(error instanceof Error)) return false;
+  const err = error as Error & { code?: unknown; syscall?: unknown; errors?: unknown[] };
+  const code = typeof err.code === 'string' ? err.code : '';
+  if (code === 'UND_ERR_CONNECT_TIMEOUT' || code === 'ECONNREFUSED') return true;
+  if (err.syscall === 'connect' && PRE_CONNECT_CODES.has(code)) return true;
+  if (Array.isArray(err.errors) && err.errors.length > 0 && err.errors.every(e => isArmConnectError(e, depth + 1))) return true;
+  return err.cause !== undefined && isArmConnectError(err.cause, depth + 1);
+}
+
+function errorCauseSummary(error: unknown, depth = 0): string {
+  if (depth > 4) return '...';
+  if (!(error instanceof Error)) return String(error);
+  const e = error as Error & { code?: unknown; syscall?: unknown; errors?: unknown[] };
+  const meta = [typeof e.code === 'string' ? e.code : '', typeof e.syscall === 'string' ? `syscall=${e.syscall}` : ''].filter(Boolean).join(' ');
+  const head = meta ? `${e.message} (${meta})` : e.message;
+  if (Array.isArray(e.errors) && e.errors.length > 0) {
+    return `${head} [${e.errors.slice(0, 3).map(inner => errorCauseSummary(inner, depth + 1)).join('; ')}]`;
+  }
+  return e.cause !== undefined ? `${head} <- ${errorCauseSummary(e.cause, depth + 1)}` : head;
+}
+
 export function isArmTimeout(error: unknown): boolean {
   if (error instanceof ArmHttpError) {
     return [408, 504].includes(error.status) ||
       ['OperationTimedOut', 'GatewayTimeout', 'RequestTimeout'].includes(error.code ?? '');
   }
+  if (isArmConnectError(error)) return false;
   if (!(error instanceof Error)) return false;
   return error.name === 'TimeoutError' ||
     ['UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT', 'ETIMEDOUT'].includes(
@@ -92,16 +119,34 @@ async function armRequest<T>(method: string, urlPath: string, body?: unknown, ti
   for (let attempt = 1; ; attempt++) {
     const token = await getArmToken();
     const started = Date.now();
-    const res = await fetch(url, {
-      method,
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
-      body: body === undefined ? undefined : JSON.stringify(body),
-      redirect: 'error',
-      ...(timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
-    });
+    let res: Response;
+    try {
+      res = await fetch(url, {
+        method,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        redirect: 'error',
+        ...(timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
+      });
+    } catch (error) {
+      const ms = Date.now() - started;
+      const cause = errorCauseSummary(error);
+      const delayMs = ARM_CONNECT_RETRY_DELAYS_MS[attempt - 1] ?? 2000;
+      if (isArmConnectError(error) && attempt < 5 && Date.now() + delayMs <= deadline) {
+        log.warn('[azure-ops] ARM connect failed; retrying same request', {
+          method, path: urlPath.split('?')[0].slice(-80), attempt, ms, delayMs, cause,
+        });
+        await new Promise(resolve => setTimeout(resolve, delayMs));
+        continue;
+      }
+      log.warn('[azure-ops] ARM transport error', {
+        method, path: urlPath.split('?')[0].slice(-80), attempt, ms, cause,
+      });
+      throw error;
+    }
     const ms = Date.now() - started;
     if (!res.ok) {
       const text = await res.text().catch(() => '');

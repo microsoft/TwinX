@@ -41,7 +41,7 @@ table td.mono { font-family: var(--mono); font-size: var(--fs-xs); word-break: b
   width: max(100%, 960px);
 }
 .schedules-table > thead,
-.schedules-table > tbody { width: max(100%, 1120px); }
+.schedules-table > tbody { width: max(100%, 1180px); }
 .console-table th {
   background: var(--bg-elev2);
   border-bottom-color: var(--border-strong);
@@ -141,12 +141,12 @@ table td.mono { font-family: var(--mono); font-size: var(--fs-xs); word-break: b
   text-align: center;
 }
 .schedules-table .col-primary { width: 15%; }
-.schedules-table .col-frequency { width: 14%; }
-.schedules-table .col-id { width: 13%; }
-.schedules-table .col-status { width: 10%; }
-.schedules-table .col-last-status { width: 14%; }
-.schedules-table .col-time { width: 14%; }
-.schedules-table .col-actions { width: 12%; }
+.schedules-table .col-frequency { width: 13%; }
+.schedules-table .col-id { width: 11%; }
+.schedules-table .col-status { width: 8%; }
+.schedules-table .col-last-status { width: 11%; }
+.schedules-table .col-time { width: 12%; }
+.schedules-table .col-actions { width: 22%; }
 
 /* Per-chat enable/disable toggle in the conversations list (issue #71). "On"
  * uses the success palette; "off" is muted. Pill shape, fixed min-width
@@ -4125,7 +4125,10 @@ code.err {
   .conversations-table > thead,
   .conversations-table > tbody { width: max(100%, 700px); }
   .schedules-table > thead,
-  .schedules-table > tbody { width: max(100%, 720px); }
+  .schedules-table > tbody { width: max(100%, 760px); }
+  .schedules-table .col-actions { width: 26%; }
+  .schedules-table td.col-actions { white-space: normal; }
+  .schedules-table td.col-actions button { margin: 2px 0 2px var(--sp-1); }
   .test-chats-table > thead,
   .test-chats-table > tbody { width: 100%; }
   .test-chats-table .col-actions { width: 22%; }
@@ -4152,7 +4155,7 @@ code.err {
   .conversations-table > thead,
   .conversations-table > tbody { width: 100%; }
   .schedules-table > thead,
-  .schedules-table > tbody { width: max(100%, 540px); }
+  .schedules-table > tbody { width: max(100%, 580px); }
   .conversations-table .col-primary { width: 36%; }
   .conversations-table .col-children { width: 22%; }
   .conversations-table .col-status { width: 16%; }

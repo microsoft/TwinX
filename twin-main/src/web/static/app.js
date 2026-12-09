@@ -8516,6 +8516,22 @@ async function listAgentsForSchedule() {
   return mains.map((m) => ({ id: `agent.${m.slug}`, displayName: m.displayName }));
 }
 
+function isScheduleNotFoundError(err) {
+  return !!(err && (err.status === 404 || err.code === 'NOT_FOUND'));
+}
+
+async function confirmDeleteSchedule(schedule) {
+  const name = typeof schedule?.displayName === 'string' ? schedule.displayName.trim() : '';
+  const target = name && name !== schedule.id
+    ? `schedule "${name}" (${schedule.id})`
+    : `schedule ${schedule.id}`;
+  return await confirmDialog(`Delete ${target}?`, {
+    title: 'Delete schedule?',
+    confirmLabel: 'Delete',
+    danger: true,
+  });
+}
+
 async function renderSchedulesList() {
   const rows = await get('/api/twin/schedules');
   main.innerHTML = '';
@@ -8538,8 +8554,69 @@ async function renderSchedulesList() {
             h('th', { class: 'col-actions' }, ''),
           )),
           h('tbody', {},
-            ...rows.map((s) =>
-              h('tr', {},
+            ...rows.map((s) => {
+              let deleting = false;
+              let confirmingDelete = false;
+              const testBtn = h('button', {
+                type: 'button',
+                onclick: async () => {
+                  if (deleting) return;
+                  try {
+                    const r = await post(`/api/twin/schedules/${encodeURIComponent(s.id)}/test`);
+                    const tgt = r.target && r.target.firesAsNewPost ? ' → new channel post' : '';
+                    showToast(`Test: ${r.status}${tgt}${r.script ? ` (exit=${r.script.exitCode}, ${r.script.durationMs}ms)` : ''}`);
+                    navigate();
+                  } catch (err) { showToast(err.message, { error: true }); }
+                },
+              }, 'Test now');
+              const toggleBtn = h('button', {
+                type: 'button',
+                onclick: async () => {
+                  if (deleting) return;
+                  try {
+                    await patch(`/api/twin/schedules/${encodeURIComponent(s.id)}`, { enabled: !s.enabled });
+                    navigate();
+                  } catch (err) { showToast(err.message, { error: true }); }
+                },
+              }, s.enabled ? 'Disable' : 'Enable');
+              const deleteBtn = h('button', {
+                type: 'button',
+                class: 'danger',
+                onclick: async () => {
+                  if (deleting || confirmingDelete) return;
+                  confirmingDelete = true;
+                  let confirmed = false;
+                  try {
+                    confirmed = await confirmDeleteSchedule(s);
+                  } finally {
+                    confirmingDelete = false;
+                  }
+                  if (!confirmed || deleting) return;
+                  deleting = true;
+                  const rowButtons = [testBtn, toggleBtn, deleteBtn];
+                  const prevDisabled = rowButtons.map((btn) => [btn, btn.disabled]);
+                  for (const [btn] of prevDisabled) btn.disabled = true;
+                  let removed = false;
+                  try {
+                    await del(`/api/twin/schedules/${encodeURIComponent(s.id)}`);
+                    removed = true;
+                    showToast('Schedule deleted');
+                    navigate();
+                  } catch (err) {
+                    showToast(err.message, { error: true });
+                    if (isScheduleNotFoundError(err)) {
+                      removed = true;
+                      navigate();
+                    }
+                  } finally {
+                    if (!removed) {
+                      deleting = false;
+                      for (const [btn, wasDisabled] of prevDisabled) btn.disabled = wasDisabled;
+                    }
+                  }
+                },
+              }, 'Delete');
+              return h('tr', {},
                 h('td', { class: 'col-primary' },
                   h('a', { href: `#/schedules/${encodeURIComponent(s.id)}` }, s.displayName || s.id),
                   s.firesAsNewPost
@@ -8560,26 +8637,9 @@ async function renderSchedulesList() {
                   ? h('span', { class: `status-cell ${s.lastStatus}` }, s.lastStatus)
                   : h('span', { class: 'muted' }, '—')),
                 h('td', { class: 'small muted col-time' }, fmtTs(s.nextFireAt)),
-                h('td', { class: 'row-actions col-actions' },
-                  h('button', {
-                    onclick: async () => {
-                      try {
-                        const r = await post(`/api/twin/schedules/${encodeURIComponent(s.id)}/test`);
-                        const tgt = r.target && r.target.firesAsNewPost ? ' → new channel post' : '';
-                        showToast(`Test: ${r.status}${tgt}${r.script ? ` (exit=${r.script.exitCode}, ${r.script.durationMs}ms)` : ''}`);
-                        navigate();
-                      } catch (err) { showToast(err.message, { error: true }); }
-                    },
-                  }, 'Test now'),
-                  h('button', {
-                    onclick: async () => {
-                      await patch(`/api/twin/schedules/${encodeURIComponent(s.id)}`, { enabled: !s.enabled });
-                      navigate();
-                    },
-                  }, s.enabled ? 'Disable' : 'Enable'),
-                ),
-              ),
-            ),
+                h('td', { class: 'row-actions col-actions' }, testBtn, toggleBtn, deleteBtn),
+              );
+            }),
           ),
         ),
   );
@@ -8894,6 +8954,7 @@ function renderScheduleForm(existing, conversations = null, agents = null, prefi
     main.appendChild(page);
     let savedDraft;
     let saving = false;
+    let deleting = false;
     const draftStatus = h('span', { class: 'small muted', role: 'status' });
     const isDirty = () => saving || JSON.stringify(collect()) !== savedDraft;
     const refreshDraft = () => { draftStatus.textContent = isDirty() ? '● unsaved' : ''; };
@@ -8964,7 +9025,7 @@ function renderScheduleForm(existing, conversations = null, agents = null, prefi
     }
 
     async function save() {
-      if (saving) return;
+      if (saving || deleting) return;
       const body = collect();
       let saved = false;
       saving = true;
@@ -8985,6 +9046,7 @@ function renderScheduleForm(existing, conversations = null, agents = null, prefi
       if (saved && page.isConnected) window.location.hash = '#/schedules';
     }
     async function testNow() {
+      if (saving || deleting) return;
       try {
         const r = await post(`/api/twin/schedules/${encodeURIComponent(existing.id)}/test`);
         const tgt = r.target && r.target.firesAsNewPost ? ' → new channel post' : '';
@@ -8992,13 +9054,39 @@ function renderScheduleForm(existing, conversations = null, agents = null, prefi
       } catch (err) { showToast(err.message, { error: true }); }
     }
     async function deleteIt() {
-      if (!await confirmDialog('Delete this schedule?')) return;
+      if (saving || deleting) return;
+      deleting = true;
+      let confirmed = false;
+      try {
+        confirmed = await confirmDeleteSchedule(existing);
+      } finally {
+        if (!confirmed) deleting = false;
+      }
+      if (!confirmed) return;
+      const controls = [...page.querySelectorAll('input, select, textarea, button')].map(control => [control, control.disabled]);
+      for (const [control] of controls) control.disabled = true;
+      let removed = false;
       try {
         await del(`/api/twin/schedules/${encodeURIComponent(existing.id)}`);
+        removed = true;
         savedDraft = JSON.stringify(collect());
         refreshDraft();
+        showToast('Schedule deleted');
         if (page.isConnected) window.location.hash = '#/schedules';
-      } catch (err) { showToast(err.message, { error: true }); }
+      } catch (err) {
+        showToast(err.message, { error: true });
+        if (isScheduleNotFoundError(err)) {
+          removed = true;
+          savedDraft = JSON.stringify(collect());
+          refreshDraft();
+          if (page.isConnected) window.location.hash = '#/schedules';
+        }
+      } finally {
+        if (!removed) {
+          deleting = false;
+          for (const [control, disabled] of controls) control.disabled = disabled;
+        }
+      }
     }
   })();
 }

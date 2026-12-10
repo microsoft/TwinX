@@ -18,7 +18,7 @@ node dist/index.js start
 ```
 
 - Open the local URL printed by the command (`http://127.0.0.1:7321`).
-- In the local **Settings** page, import the zip you downloaded from the portal.
+- On the onboarding screen, import the zip downloaded from the portal (or pick a bot from your account when cloud bootstrap is configured).
 - Complete native Microsoft Entra sign-in (Windows WAM or browser loopback PKCE) and keep Twin running.
 
 ### Stop or restart only when idle

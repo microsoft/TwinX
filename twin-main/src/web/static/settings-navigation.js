@@ -152,7 +152,7 @@ export const SETTINGS_ENTRIES = {
   workspace: { group: 'knowledge', title: 'Workspace', aliases: 'channel files wiki capture dream sharepoint workspace 频道 文件 自动 沉淀 总开关', scope: 'bot', applies: { when: ['live', 'new-worker', 'restart-copilot'], detail: 'Master Off blocks this bot’s channel files and Wiki; child changes apply without restarting. Existing sessions may need reloading to add file tools.' } },
   knowledge: { group: 'knowledge', title: `${SETTING_LABELS.memory} & ${SETTING_LABELS.files}`, aliases: 'memory knowledge wiki workspace sharepoint MCP 记忆 知识 共享 文件 频道', scope: 'channel', applies: { when: ['external-action'], detail: 'Choose a channel and open its shared settings. Threads inherit them. Memory follows Auto memory; shared files are configured separately.' }, stateful: false },
   'conversation-tools': { group: 'tools', title: 'Tools for a conversation', aliases: 'MCP built-in skills agents plugins tools 工具 技能 会话', scope: 'conversation', applies: { when: ['external-action'], detail: 'Choose a chat/channel to configure MCP and Twin sub-agents; existing workers may need scoped reloading. Inspect loaded sources in advanced diagnostics.' }, stateful: false },
-  bot: { group: 'connection', title: 'Bot identity & Portal', aliases: 'identity portal capability card teams zip package manifest sideload avatar icon display name emoji 名称 身份 头像 图标 改名 能力卡 上传 更新包', scope: 'bot', applies: { when: ['live'], detail: 'Name and avatar changes apply immediately to Console, Azure Bot Service and Relay. Upload the updated Teams zip to show changes in Teams; capability cards stay in Portal.' } },
+  bot: { group: 'connection', title: 'Bot identity & Portal', aliases: 'identity portal capability card teams zip package manifest sideload avatar icon display name emoji onboard new bot add second bot 名称 身份 头像 图标 改名 能力卡 上传 更新包 新增 绑定', scope: 'bot', applies: { when: ['live'], detail: 'Name and avatar changes apply immediately to Console, Azure Bot Service and Relay. Upload the updated Teams zip to show changes in Teams; capability cards stay in Portal.' } },
   status: { group: 'connection', title: 'Connection & sign-in status', aliases: 'relay login diagnostics 登录 连接 诊断' },
   awake: { group: 'connection', title: 'Keep this machine awake', aliases: 'devbox hibernate 唤醒 休眠', scope: 'machine', applies: { when: ['scheduled'], detail: 'Dev Box keep-awake loop only; cannot wake an already offline machine.' } },
   updates: { group: 'maintenance', title: 'Updates & maintenance', aliases: 'actions update stable preview restart reset teams zip package manifest sideload 更新 渠道 预览 重启 上传 更新包', scope: 'bot', applies: { when: ['scheduled'], detail: 'Save choices before use. The installed launcher is shared: other bots use an installed update on their next launch, without being restarted now.' } },
@@ -442,7 +442,7 @@ function settingsIcon(name) {
   return document.importNode(svg, true);
 }
 
-export function mountSettingsNavigation(page, location = window.location, history = window.history) {
+export function mountSettingsNavigation(page, location = window.location, history = window.history, options = {}) {
   page.classList.add('settings-organized');
   const order = SETTINGS_GROUPS.flatMap(group => group.blocks.flatMap(([, keys]) => keys));
   const cards = [...page.querySelectorAll('[data-setting]')].sort((a, b) =>
@@ -457,9 +457,13 @@ export function mountSettingsNavigation(page, location = window.location, histor
   const search = h('input', { type: 'search', 'aria-label': 'Find a setting', placeholder: 'Search settings: model, memory, WorkIQ…' });
   const clear = h('button', { type: 'button', class: 'settings-search-clear small ghost', hidden: true }, 'Clear');
   const count = h('p', { class: 'settings-search-status', role: 'status', 'aria-live': 'polite' });
+  const searchLabel = h('label', { class: 'settings-search' }, settingsIcon('search'), h('span', { class: 'sr-only' }, 'Find a setting'), search, clear);
+  const headerTools = options?.headerAction
+    ? h('div', { class: 'settings-header-tools' }, searchLabel, options.headerAction)
+    : searchLabel;
   const header = h('div', { class: 'settings-header' },
     h('div', {}, page.querySelector('h1'), page.querySelector('.settings-lede')),
-    h('label', { class: 'settings-search' }, settingsIcon('search'), h('span', { class: 'sr-only' }, 'Find a setting'), search, clear));
+    headerTools);
   page.prepend(header);
   const rail = h('nav', { class: 'settings-rail', 'aria-label': 'Settings groups' });
   const railList = h('ul', {}, h('li', {}, h('a', { class: 'settings-rail-link', href: settingsHash(), 'data-section': '' },

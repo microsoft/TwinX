@@ -7,6 +7,17 @@ header {
   position: relative; z-index: 10;
   flex-wrap: nowrap;
 }
+html.console-unconfigured header nav,
+html.console-unconfigured #page-switcher,
+html.console-unconfigured header .status,
+html.console-unconfigured .attended-mode-banner,
+html.console-unconfigured .main-update-banner,
+html.console-unconfigured .teams-app-banner {
+  display: none !important;
+}
+html.console-unconfigured header {
+  justify-content: flex-start;
+}
 .brand { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: var(--fs-lg); white-space: nowrap; flex: 0 1 auto; min-width: 0; max-width: 25%; }
 .brand .instance-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .navigation-loading {

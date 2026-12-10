@@ -315,6 +315,54 @@ export function buildRestartLaunch(opts: {
   return { command: execPath, args, env };
 }
 
+/** Build the launch for `twin start --onboard` against a data root. Pure + injectable for tests. */
+export function buildOnboardLaunch(opts: {
+  dataRoot: string;
+  execPath?: string;
+  scriptPath?: string;
+  noOpen?: boolean;
+  baseEnv?: NodeJS.ProcessEnv;
+}): RestartLaunch {
+  const execPath = opts.execPath ?? process.execPath;
+  const scriptPath = opts.scriptPath ?? process.argv[1] ?? '';
+  const args = [scriptPath, 'start', '--onboard', '--data-root', opts.dataRoot];
+  const env: NodeJS.ProcessEnv = opts.baseEnv !== undefined
+    ? { ...opts.baseEnv }
+    : refreshWindowsRestartEnv(process.env);
+  // Explicit single-bot env overrides would bypass `--onboard` root selection.
+  delete env.TWIN_DATA_DIR;
+  delete env.TWIN_BOT;
+  if (opts.noOpen === true) env.TWIN_NO_OPEN = '1';
+  else delete env.TWIN_NO_OPEN;
+  return { command: execPath, args, env };
+}
+
+/** Launch a detached `twin start --onboard` process to add another bot on this machine. */
+export async function triggerOnboardNewBot(
+  target: { dataRoot: string; noOpen?: boolean },
+  spawnFn: typeof spawn = spawn,
+): Promise<{ pid: number | null }> {
+  const launch = buildOnboardLaunch({ ...target, scriptPath: fileURLToPath(new URL('./index.js', import.meta.url)) });
+  log.info('launching onboarding for a new bot', { dataRoot: target.dataRoot });
+  try {
+    const child = spawnFn(launch.command, launch.args, {
+      detached: true,
+      stdio: 'ignore',
+      env: launch.env,
+      windowsHide: true,
+    });
+    await new Promise<void>((resolve, reject) => {
+      child.once('error', reject);
+      child.once('spawn', resolve);
+    });
+    child.unref();
+    return { pid: child.pid ?? null };
+  } catch (err) {
+    log.error('new-bot onboarding launch failed', { err: (err as Error).message });
+    throw err;
+  }
+}
+
 /** Restart this client after its HTTP response has finished; never update the bundle. */
 export async function triggerSelfRestart(
   target: { dataDir: string; port: number },

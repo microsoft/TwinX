@@ -1,0 +1,142 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { buildOnboardLaunch, triggerOnboardNewBot } from '../dist/self-update.js';
+import { startServer } from '../dist/server.js';
+import { resolveConfigPaths } from '../dist/config.js';
+import { SETTINGS_ENTRIES, matchesSetting } from '../src/web/static/settings-navigation.js';
+
+test('buildOnboardLaunch builds start --onboard against dataRoot and strips single-bot overrides', () => {
+  const launch = buildOnboardLaunch({
+    dataRoot: 'C:\\Users\\alice\\.twin\\data',
+    execPath: 'C:\\node\\node.exe',
+    scriptPath: 'C:\\twin\\dist\\index.js',
+    baseEnv: {
+      PATH: 'C:\\Windows',
+      TWIN_DATA_DIR: 'C:\\legacy\\bot-1',
+      TWIN_BOT: 'abc123',
+      TWIN_NO_OPEN: '1',
+    },
+  });
+  assert.equal(launch.command, 'C:\\node\\node.exe');
+  assert.deepEqual(launch.args, [
+    'C:\\twin\\dist\\index.js',
+    'start',
+    '--onboard',
+    '--data-root',
+    'C:\\Users\\alice\\.twin\\data',
+  ]);
+  assert.equal(launch.env.TWIN_DATA_DIR, undefined);
+  assert.equal(launch.env.TWIN_BOT, undefined);
+  assert.equal(launch.env.TWIN_NO_OPEN, undefined);
+  assert.equal(launch.env.PATH, 'C:\\Windows');
+
+  const noOpen = buildOnboardLaunch({
+    dataRoot: '/tmp/data',
+    execPath: '/usr/bin/node',
+    scriptPath: '/opt/twin/dist/index.js',
+    noOpen: true,
+    baseEnv: {},
+  });
+  assert.equal(noOpen.env.TWIN_NO_OPEN, '1');
+});
+
+test('triggerOnboardNewBot spawns detached hidden process and returns child pid', async () => {
+  const calls = [];
+  let unrefCalled = false;
+  const fakeSpawn = (command, args, options) => {
+    calls.push({ command, args, options });
+    const child = new EventEmitter();
+    child.pid = 42424;
+    child.unref = () => { unrefCalled = true; };
+    queueMicrotask(() => child.emit('spawn'));
+    return child;
+  };
+  const result = await triggerOnboardNewBot({ dataRoot: '/tmp/twin-root', noOpen: true }, fakeSpawn);
+  assert.deepEqual(result, { pid: 42424 });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].args[1], 'start');
+  assert.equal(calls[0].args[2], '--onboard');
+  assert.equal(calls[0].args[3], '--data-root');
+  assert.equal(calls[0].args[4], '/tmp/twin-root');
+  assert.equal(calls[0].options.detached, true);
+  assert.equal(calls[0].options.stdio, 'ignore');
+  assert.equal(calls[0].options.windowsHide, true);
+  assert.equal(unrefCalled, true);
+});
+
+test('POST /api/onboard-new-bot enforces same-origin, resolves dataRoot, and handles launch failure', async () => {
+  const rootDir = mkdtempSync(join(tmpdir(), 'twin-onboard-new-bot-'));
+  const stagingDir = join(rootDir, '.onboarding');
+  mkdirSync(stagingDir, { recursive: true });
+  const launched = [];
+  let shouldFail = false;
+  let handle;
+  try {
+    handle = await startServer({
+      port: 17891,
+      paths: resolveConfigPaths(stagingDir),
+      onboarding: true,
+      rootDir,
+      launchOnboardNewBot: async ({ dataRoot }) => {
+        launched.push(dataRoot);
+        if (shouldFail) throw new Error('spawn failed');
+        return { pid: 9911 };
+      },
+    });
+    const base = `http://127.0.0.1:${handle.port}`;
+
+    const crossSite = await fetch(`${base}/api/onboard-new-bot`, {
+      method: 'POST',
+      headers: { 'sec-fetch-site': 'cross-site' },
+    });
+    assert.equal(crossSite.status, 403);
+    assert.equal(launched.length, 0);
+
+    const ok = await fetch(`${base}/api/onboard-new-bot`, {
+      method: 'POST',
+      headers: { 'sec-fetch-site': 'same-origin' },
+    });
+    assert.equal(ok.status, 202);
+    const body = await ok.json();
+    assert.equal(body.ok, true);
+    assert.equal(body.pid, 9911);
+    assert.equal(body.dataRoot, rootDir);
+    assert.equal(body.command, 'twin start --onboard');
+    assert.deepEqual(launched, [rootDir]);
+
+    shouldFail = true;
+    const failed = await fetch(`${base}/api/onboard-new-bot`, {
+      method: 'POST',
+      headers: { 'sec-fetch-site': 'same-origin' },
+    });
+    assert.equal(failed.status, 500);
+    const errBody = await failed.json();
+    assert.equal(errBody.ok, false);
+    assert.match(errBody.error, /spawn failed/);
+  } finally {
+    await handle?.close();
+    rmSync(rootDir, { recursive: true, force: true });
+  }
+});
+
+test('Settings search discovers Onboard a new bot under Bot identity & Portal', () => {
+  assert.equal(matchesSetting(SETTINGS_ENTRIES.bot, 'onboard'), true);
+  assert.equal(matchesSetting(SETTINGS_ENTRIES.bot, 'new bot'), true);
+});
+
+test('Unconfigured onboarding hides console chrome, embeds bot list inline, and wires Onboard a new bot', () => {
+  const shellCss = readFileSync(new URL('../src/web/static/styles-shell.css', import.meta.url), 'utf8');
+  assert.match(shellCss, /html\.console-unconfigured header nav/);
+  assert.match(shellCss, /html\.console-unconfigured header \.status/);
+
+  const appSrc = readFileSync(new URL('../src/web/static/app.js', import.meta.url), 'utf8');
+  assert.match(appSrc, /if \(!status\.cfgLoaded\) \{\s*renderOnboardingView\(status\);\s*return;\s*\}/);
+  assert.ok(!appSrc.includes('openCloudOnboardDialog'), 'onboarding must embed the bot list inline without a modal dialog');
+  assert.match(appSrc, /settings-header-onboard-new-bot/);
+  assert.match(appSrc, /settings-bot-onboard-new-bot/);
+  assert.match(appSrc, /\/api\/onboard-new-bot/);
+});

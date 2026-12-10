@@ -23,7 +23,7 @@
 - **GitHub / Copilot CLI sign-in:** on Twin `0.8.40` or later, send `/login` in your Owner 1:1 chat (to sign in with a device code or switch accounts) or run `twin login` on your computer. On earlier versions (`0.8.39` and older), `twin login` and `/login` are not available — run `copilot login` (or `gh auth login --web` for `github.com`), or upgrade to `0.8.40+` once available on your update channel.
 - **`NOT_OWNER`:** use the registered owner's account.
 - **`BOT_DISABLED`:** ask an admin to re-enable the bot.
-- **Adding a new bot:** run `twin start --onboard` and import its zip.
+- **Adding a new bot:** click **Onboard a new bot** in **Console → Settings** (or run `twin start --onboard`), then import its zip or connect a bot from your account.
 
 ## Working with another Twin
 

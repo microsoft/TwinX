@@ -24,7 +24,7 @@ import {
 } from '../agent-files/index.js';
 import { buildScheduleTools } from '../agent/schedule-tools.js';
 import type { SchedulesRepo } from '../schedule/repo.js';
-import { resolveMcpServers } from '../agent/builtin-mcp.js';
+import { applyWorkiqMcpPolicy, resolveMcpServers, WORKIQ_MCP_ID } from '../agent/builtin-mcp.js';
 import { buildConsoleSettingsTools } from '../agent/console-settings-tools.js';
 import type { ConsoleSettings } from '../console-settings.js';
 import { buildConversationMemberTools } from '../agent/conversation-member-tools.js';
@@ -645,7 +645,12 @@ export class TestChatRegistry {
         ...(mcp.unknownIds.length > 0 ? { unknownIds: mcp.unknownIds } : {}),
       })}`);
     }
-    const mcpServers = { ...mcp.servers };
+    const effectiveMcp = applyWorkiqMcpPolicy({
+      workiqEnabled: mcp.ids.includes(WORKIQ_MCP_ID),
+      mcpServers: { ...mcp.servers },
+    });
+    const mcpServers = effectiveMcp.mcpServers;
+    const deferrableBuiltinMcpIds = [...mcp.ids];
 
     const generation = this.lifecycle.nextGeneration(testChatId);
     const isCurrent = () => this.lifecycle.isCurrent(testChatId, generation);
@@ -670,6 +675,9 @@ export class TestChatRegistry {
       excludedTools: mainFm.excludedTools,
       enableConfigDiscovery: mainFm.enableConfigDiscovery,
       mcpServers,
+      builtinMcpIds: mcp.ids,
+      deferrableBuiltinMcpIds,
+      disabledMcpServers: effectiveMcp.disabledMcpServers,
       skillDirectories: mergeSkillDirectories(BUILTIN_SKILLS_DIR, mainFm.skillDirectories),
       instructionDirectories: mainFm.instructionDirectories,
       disabledSkills: mainFm.disabledSkills,

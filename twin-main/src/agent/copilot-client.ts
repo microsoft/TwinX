@@ -26,7 +26,7 @@ import {
 import { getLogger } from '../log.js';
 import { requireCopilotCli, resolveCopilotCliPath } from './sdk-manager.js';
 import { isPidAlive } from './sdk-session-locks.js';
-import { discoverBuiltinPluginDirectories } from './copilot-builtin-plugins.js';
+import { discoverBuiltinPluginDirectories, resetDiscoveredCliMcpServers } from './copilot-builtin-plugins.js';
 
 const clog = getLogger('copilot-client');
 
@@ -798,6 +798,7 @@ export async function disposeCopilotClient(strict = false): Promise<void> {
       await stopManagedCopilotClient(client, 'direct');
     } finally {
       _liveManagedClients.delete(client);
+      resetDiscoveredCliMcpServers();
     }
     directDisposed = true;
     if (_clientPromise === directEntry) _clientPromise = null;

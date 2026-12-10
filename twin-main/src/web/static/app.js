@@ -12984,8 +12984,20 @@ async function renderSettings() {
             toggle.disabled = false;
           }
         });
-        body.replaceChildren(h('label', { for: 'workiq-default-enabled' }, toggle, ' Turn on WorkIQ for new group chats and channels'),
-          h('p', { class: 'small muted' }, `Owner 1:1 chats enable WorkIQ by default unless explicitly changed (and fall back to disabled for the session if startup fails). For existing group chats and channels, turn WorkIQ on or off in their ${SETTING_LABELS.mcp}.`));
+        const workiqChildren = [
+          h('label', { for: 'workiq-default-enabled' }, toggle, ' Turn on WorkIQ for new group chats and channels'),
+        ];
+        if (config.externalSource) {
+          const src = config.externalSource;
+          const label = src.source === 'plugin'
+            ? `Copilot CLI plugin${src.sourcePlugin ? ` (${src.sourcePlugin})` : ''}`
+            : 'user-global MCP config';
+          const transport = src.transport ? `, ${src.transport}` : '';
+          workiqChildren.push(h('p', { id: 'workiq-external-source-notice', class: 'small muted' },
+            `Using ${label}${transport} instead of Twin's built-in stdio WorkIQ. Per-conversation switches still apply.`));
+        }
+        workiqChildren.push(h('p', { class: 'small muted' }, `WorkIQ is off by default for new conversations unless enabled here or per conversation (and falls back to disabled for the session if startup fails). For existing chats and channels, turn WorkIQ on or off in their ${SETTING_LABELS.mcp}.`));
+        body.replaceChildren(...workiqChildren);
       } catch (err) {
         setSettingsValue(card, 'Unavailable');
         body.replaceChildren(h('p', { class: 'muted' }, `Failed to load: ${err.message}`));

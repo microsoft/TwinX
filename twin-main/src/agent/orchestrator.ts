@@ -163,7 +163,7 @@ import { loadEffectiveMainAgent, loadPart, composeMainPrompt, loadCustomMainProm
 import { parseModelCommand, planModelSettings } from './model-command.js';
 import { buildDiagnosePrompt } from './diagnose.js';
 import { buildDiagnoseTools } from './diagnose-tools.js';
-import { countConfiguredGlobalStdioMcpServers, loadGlobalMcpConfig, resolveMcpServers } from './builtin-mcp.js';
+import { applyWorkiqMcpPolicy, countConfiguredGlobalStdioMcpServers, loadGlobalMcpConfig, resolveMcpServers, WORKIQ_MCP_ID } from './builtin-mcp.js';
 import { buildConsoleSettingsTools } from './console-settings-tools.js';
 import { ConsoleSettingsCommands } from './console-settings-commands.js';
 import { ConsoleSettingsError, type ConsoleSettings } from '../console-settings.js';
@@ -6787,24 +6787,38 @@ export class Orchestrator {
   }
 
   private handleBuiltinMcpFallback(conv: ConversationRow, info: BuiltinMcpFallbackInfo): void {
+    if (this.closed) return;
     const rawReason = redactReviewError(info.reason).replace(/[\r\n\t]+/g, ' ').trim();
-    const reason = rawReason.length > 240 ? `${rawReason.slice(0, 237)}...` : (rawReason || 'WorkIQ MCP server failed to start.');
+    const defaultReason = info.phase === 'runtime-disconnected'
+      ? 'WorkIQ MCP connection closed unexpectedly.'
+      : 'WorkIQ MCP server failed to start.';
+    const reason = rawReason.length > 240 ? `${rawReason.slice(0, 237)}...` : (rawReason || defaultReason);
+    const headline = info.retried
+      ? '⚠️ **WorkIQ timed out while starting** (even after retrying once) and was temporarily disabled for this session so your conversation can continue normally.'
+      : info.phase === 'runtime-disconnected'
+        ? '⚠️ **WorkIQ disconnected unexpectedly** and was temporarily disabled for this session so your conversation can continue normally.'
+        : '⚠️ **WorkIQ could not start** and was temporarily disabled for this session so your conversation can continue normally.';
+    const nextSteps = info.phase === 'runtime-disconnected'
+      ? 'Next steps: send `/restart` to reload only this conversation\'s worker (no need to restart Twin or Copilot), or manage WorkIQ in **Twin Console → Settings → MCP tools**.'
+      : 'Next steps: send `/restart` to reload only this conversation\'s worker (no need to restart Twin or Copilot), or check `npx` / npm network access (`TWIN_NPM_REGISTRY` on corporate networks) and manage WorkIQ in **Twin Console → Settings → MCP tools**.';
     const notice = [
-      '⚠️ **WorkIQ could not start** and was temporarily disabled for this session so your conversation can continue normally.',
+      headline,
       `Reason: ${reason}`,
-      'Next steps: check `npx` / npm network access (or configure `TWIN_NPM_REGISTRY` on corporate networks), then restart this session or manage WorkIQ in **Twin Console → Settings → MCP tools**.',
+      nextSteps,
     ].join('\n\n');
     olog.warn('mcp.builtin.fallback_notice', {
       conversationId: conv.id,
       kind: conv.kind,
       serverId: info.serverId,
       phase: info.phase,
+      retried: info.retried === true,
       reason,
     });
     const raw = {
       op: 'builtin-mcp-fallback',
       serverId: info.serverId,
       phase: info.phase,
+      ...(info.retried ? { retried: true } : {}),
       reason,
     };
     const canDeliverTeams = this.isOwnerPersonalChat(conv.id)
@@ -7713,7 +7727,21 @@ export class Orchestrator {
     if (globalMcp) olog.info('mcp.inherited', {
       conversationId: conv.id, injected: Object.keys(globalMcp.servers), disabled: globalMcp.disabledServers,
     });
-    const mcpServers = { ...mcp.servers, ...globalMcp?.servers };
+    // Per-chat built-in MCP: explicit `mcp.servers` entries override
+    // CLI-discovered plugin/user servers in Copilot CLI 1.0.115+, so
+    // `ConversationWorker` defers injecting a built-in server when CLI discovery
+    // already provides an enabled external server of the same name. When WorkIQ
+    // is off for this conversation, `applyWorkiqMcpPolicy` strips any `workiq`
+    // server and adds `'workiq'` to `disabledMcpServers`.
+    const effectiveMcp = applyWorkiqMcpPolicy({
+      workiqEnabled: mcp.ids.includes(WORKIQ_MCP_ID),
+      mcpServers: { ...mcp.servers, ...globalMcp?.servers },
+      disabledMcpServers: globalMcp?.disabledServers,
+    });
+    const mcpServers = effectiveMcp.mcpServers;
+    const deferrableBuiltinMcpIds = mcp.ids.filter(
+      (id) => !Object.hasOwn(globalMcp?.servers ?? {}, id),
+    );
 
     const messageStatus = workerMessageStatus({
       conversationId: conv.id, generation, isCurrent,
@@ -7994,11 +8022,12 @@ export class Orchestrator {
       enableConfigDiscovery: fm.enableConfigDiscovery,
       mcpServers,
       builtinMcpIds: mcp.ids,
+      deferrableBuiltinMcpIds,
       onBuiltinMcpFallback: (info) => {
         if (!isCurrent()) return;
         this.handleBuiltinMcpFallback(conv, info);
       },
-      disabledMcpServers: globalMcp?.disabledServers,
+      disabledMcpServers: effectiveMcp.disabledMcpServers,
       skillDirectories: mergeSkillDirectories(BUILTIN_SKILLS_DIR, fm.skillDirectories),
       skillProvider: peerInput && this.opts.botAppId
         ? createPeerSkillProvider({ ...peerInput, selfBotId: this.opts.botAppId })

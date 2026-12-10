@@ -89,7 +89,8 @@ import { homedir } from 'node:os';
 import { spawn } from 'node:child_process';
 import type { InterruptedTurnOutcome, Orchestrator, WorkerRestartContext } from '../agent/orchestrator.js';
 import { ConversationLifecycleError } from '../agent/session-lifecycle.js';
-import { listBuiltinMcpServers, builtinMcpIds } from '../agent/builtin-mcp.js';
+import { listBuiltinMcpServers, builtinMcpIds, WORKIQ_MCP_ID } from '../agent/builtin-mcp.js';
+import { getDiscoveredCliMcpServer } from '../agent/copilot-builtin-plugins.js';
 import type { ConversationsRepo } from '../repo/conversations.js';
 import type { SessionsRepo } from '../repo/sessions.js';
 import {
@@ -1072,7 +1073,10 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
     res.json({ servers: listBuiltinMcpServers() });
   });
   app.get('/api/twin/workiq/config', (_req, res) => {
-    res.json({ enabled: opts.conversations.getAutoEnabledBuiltinMcp().includes('workiq') });
+    res.json({
+      enabled: opts.conversations.getAutoEnabledBuiltinMcp().includes(WORKIQ_MCP_ID),
+      externalSource: getDiscoveredCliMcpServer(WORKIQ_MCP_ID) ?? null,
+    });
   });
   app.put('/api/twin/workiq/config', async (req, res) => {
     const parsed = z.object({ enabled: z.boolean() }).strict().safeParse(req.body);

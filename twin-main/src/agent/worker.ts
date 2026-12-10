@@ -67,6 +67,7 @@ import { isDefaultConfigDirectory, isSameConfigDirectory } from './session-store
 import { GeminiToolTurnReplayTracker } from './gemini-tool-turn-replay.js';
 import { parseAssistantMessages } from './response-envelope.js';
 import { listInuseLocks, summarizeLocks, toLogShape } from './sdk-session-locks.js';
+import { getDiscoveredCliMcpServer } from './copilot-builtin-plugins.js';
 import { getLogger, type Logger } from '../log.js';
 
 interface TaskCompletion {
@@ -381,7 +382,8 @@ export interface ActiveTurnInterruptionSnapshot {
 export interface BuiltinMcpFallbackInfo {
   serverId: string;
   reason: string;
-  phase: 'session-open' | 'status-failed';
+  phase: 'session-open' | 'status-failed' | 'runtime-disconnected';
+  retried?: boolean;
 }
 
 export interface WorkerOptions {
@@ -448,6 +450,12 @@ export interface WorkerOptions {
   mcpServers?: Record<string, MCPServerConfig>;
   /** Built-in MCP server IDs injected by Twin (used for startup-failure fallback). */
   builtinMcpIds?: string[];
+  /** Built-in MCP server IDs that may defer to an enabled CLI-discovered plugin/user server. */
+  deferrableBuiltinMcpIds?: string[];
+  /** Backoff delay (ms) before bounded retry on transient WorkIQ `timeout_initialize` (default 2000). */
+  workiqTimeoutRetryDelayMs?: number;
+  /** Grace delay (ms) before treating a post-connect WorkIQ `os_connection_closed` drop as a runtime disconnect (default 10000). */
+  workiqDisconnectGraceMs?: number;
   /** Invoked once per server when a built-in MCP server fails to start and falls back to disabled. */
   onBuiltinMcpFallback?: (info: BuiltinMcpFallbackInfo) => void;
   /** Inherited profile disables, enforced by the SDK before servers start. */
@@ -832,6 +840,13 @@ export class ConversationWorker {
   private readonly observedUserMessageIds = new Set<string>();
   private readonly fallbackDisabledBuiltinMcp = new Set<string>();
   private readonly reportedMcpFallbacks = new Set<string>();
+  private readonly deferredBuiltinMcpIds = new Set<string>();
+  private workiqTimeoutRetryAttempted = false;
+  private workiqTimeoutRetryInFlight = false;
+  private workiqTimeoutRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  private workiqConnectedInSession = false;
+  private workiqSessionShuttingDown = false;
+  private workiqDisconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private resolvedSandbox: SandboxConfig | undefined;
   private lastSdkEventType: string | null = null;
   private lastSdkEventAtMs: number | null = null;
@@ -1650,6 +1665,7 @@ export class ConversationWorker {
       'Worker shut down before a decision was made.',
     );
     this.nativeSchedules?.reset();
+    this.resetWorkiqTimeoutRetryState(true);
     this.deferredIdle = null;
     // Drain already-admitted replies/idle through their finalization before
     // invalidating state. `done` immediately fences new input/tool authority.
@@ -3444,6 +3460,7 @@ export class ConversationWorker {
       'Session replaced before a decision was made.',
     );
     this.sessionEpoch++;
+    this.resetWorkiqTimeoutRetryState(true);
     this.activeNativeScheduleCaller = undefined;
     this.toolOriginSession = undefined;
     let resolveSnapshot: ((events: Iterable<SessionEvent> | AsyncIterable<SessionEvent>) => void) | undefined;
@@ -3487,6 +3504,7 @@ export class ConversationWorker {
           'Session initialization timed out before a decision was made.',
         );
         this.sessionEpoch++;
+        this.resetWorkiqTimeoutRetryState(true);
         this.lastTurnApiUsage = null;
         this.session = null;
         this.sessionReady = false;
@@ -4076,14 +4094,33 @@ export class ConversationWorker {
       // Enables explicit Fusion selection on an already-open ordinary session.
       experiments: { flags: { DYNAMIC_AUTO_TIERS: true } },
     };
+    this.deferredBuiltinMcpIds.clear();
     if (this.opts.mcpServers && Object.keys(this.opts.mcpServers).length > 0) {
-      const activeServers = this.fallbackDisabledBuiltinMcp.size > 0
-        ? Object.fromEntries(
-            Object.entries(this.opts.mcpServers).filter(([id]) => !this.fallbackDisabledBuiltinMcp.has(id)),
-          )
-        : this.opts.mcpServers;
-      if (Object.keys(activeServers).length > 0) {
-        cfg.mcp = { servers: activeServers };
+      const canDeferToCli = this.opts.enableConfigDiscovery !== false
+        && !this.opts.configDir
+        && !this.opts.managedCreation?.configDir;
+      const deferrable = new Set(this.opts.deferrableBuiltinMcpIds ?? []);
+      const explicitDisabled = new Set(this.opts.disabledMcpServers ?? []);
+      const activeEntries: Array<[string, MCPServerConfig]> = [];
+      for (const [id, server] of Object.entries(this.opts.mcpServers)) {
+        if (this.fallbackDisabledBuiltinMcp.has(id)) continue;
+        if (canDeferToCli && deferrable.has(id) && !explicitDisabled.has(id)) {
+          const discovered = getDiscoveredCliMcpServer(id);
+          if (discovered) {
+            this.deferredBuiltinMcpIds.add(id);
+            this.flog.info('mcp.builtin.deferred_to_cli', {
+              serverId: id,
+              source: discovered.source,
+              ...(discovered.transport ? { transport: discovered.transport } : {}),
+              ...(discovered.sourcePlugin ? { sourcePlugin: discovered.sourcePlugin } : {}),
+            });
+            continue;
+          }
+        }
+        activeEntries.push([id, server]);
+      }
+      if (activeEntries.length > 0) {
+        cfg.mcp = { servers: Object.fromEntries(activeEntries) };
       }
     }
     const disabledMcpServers = [...new Set([
@@ -4147,7 +4184,6 @@ export class ConversationWorker {
       if (event.type === 'session.warning' && event.data?.warningType === 'sandbox') {
         this.flog.warn('copilot sandbox runtime warning', { message: event.data.message });
       }
-      this.observeBuiltinMcpEvent(event);
       this.geminiToolTurnReplay?.observe(event);
       if (this.toolGate) {
         this.callOrigins?.observe(event);
@@ -4233,9 +4269,30 @@ export class ConversationWorker {
     return withCopilotFusion(cfg);
   }
 
+  private clearWorkiqDisconnectTimer(): void {
+    if (this.workiqDisconnectTimer !== null) {
+      this.clearTimer(this.workiqDisconnectTimer);
+      this.workiqDisconnectTimer = null;
+    }
+  }
+
+  private resetWorkiqTimeoutRetryState(resetAttempted: boolean): void {
+    if (this.workiqTimeoutRetryTimer !== null) {
+      this.clearTimer(this.workiqTimeoutRetryTimer);
+      this.workiqTimeoutRetryTimer = null;
+    }
+    this.workiqTimeoutRetryInFlight = false;
+    this.clearWorkiqDisconnectTimer();
+    if (resetAttempted) {
+      this.workiqTimeoutRetryAttempted = false;
+      this.workiqConnectedInSession = false;
+      this.workiqSessionShuttingDown = false;
+    }
+  }
+
   private shouldFallbackWorkiqOnOpenError(msg: string): boolean {
     if (!this.opts.builtinMcpIds?.includes('workiq')) return false;
-    if (!this.opts.mcpServers?.workiq) return false;
+    if (!this.opts.mcpServers?.workiq && !this.deferredBuiltinMcpIds.has('workiq')) return false;
     if (this.opts.disabledMcpServers?.includes('workiq')) return false;
     if (this.fallbackDisabledBuiltinMcp.has('workiq')) return false;
     return /mcp|workiq|npx|enoent|spawn|timed?\s*out/i.test(msg);
@@ -4245,13 +4302,19 @@ export class ConversationWorker {
     serverId: string,
     reason: string,
     phase: BuiltinMcpFallbackInfo['phase'],
+    retried = false,
   ): void {
     if (this.reportedMcpFallbacks.has(serverId)) return;
     this.reportedMcpFallbacks.add(serverId);
     const cleanReason = reason.replace(/[\r\n\t]+/g, ' ').trim() || `${serverId} MCP server failed to start.`;
-    this.flog.warn('mcp.builtin.fallback_disabled', { serverId, phase, reason: cleanReason });
+    this.flog.warn('mcp.builtin.fallback_disabled', { serverId, phase, retried, reason: cleanReason });
     try {
-      this.opts.onBuiltinMcpFallback?.({ serverId, reason: cleanReason, phase });
+      this.opts.onBuiltinMcpFallback?.({
+        serverId,
+        reason: cleanReason,
+        phase,
+        ...(retried ? { retried: true } : {}),
+      });
     } catch (err) {
       this.flog.error('onBuiltinMcpFallback threw', {
         serverId,
@@ -4260,33 +4323,157 @@ export class ConversationWorker {
     }
   }
 
-  private observeBuiltinMcpEvent(event: SessionEvent, session?: CopilotSession): void {
+  private isTransientWorkiqInitTimeout(data: { error?: string; errorClassification?: string }): boolean {
+    if (typeof data.errorClassification === 'string'
+      && data.errorClassification.length > 0
+      && data.errorClassification !== 'unclassified') {
+      return data.errorClassification === 'timeout_initialize';
+    }
+    return /timeout_initialize|MCP lifecycle negotiation did not complete within \d+\s*ms/i.test(data.error ?? '');
+  }
+
+  private isWorkiqConnectionClosed(data: { error?: string; errorClassification?: string }): boolean {
+    if (typeof data.errorClassification === 'string'
+      && data.errorClassification.length > 0
+      && data.errorClassification !== 'unclassified') {
+      return data.errorClassification === 'os_connection_closed';
+    }
+    return /os_connection_closed|MCP connection closed unexpectedly/i.test(data.error ?? '');
+  }
+
+  private fallbackDisableWorkiq(
+    session: CopilotSession,
+    reason: string,
+    phase: BuiltinMcpFallbackInfo['phase'],
+    retried = false,
+  ): void {
+    if (this.done || this.workiqSessionShuttingDown) return;
+    this.resetWorkiqTimeoutRetryState(false);
+    if (!this.fallbackDisabledBuiltinMcp.has('workiq')) {
+      this.fallbackDisabledBuiltinMcp.add('workiq');
+      void session.rpc?.mcp?.disable?.({ serverName: 'workiq' }).catch(() => undefined);
+    }
+    this.notifyBuiltinMcpFallback('workiq', reason, phase, retried);
+  }
+
+  private handleWorkiqFailedStatus(
+    session: CopilotSession,
+    data: { error?: string; errorClassification?: string },
+  ): void {
+    if (this.done || this.workiqSessionShuttingDown) return;
+    // Ignore stale/duplicate `failed` snapshots during backoff, `restartServer`, or post-connect disconnect grace.
+    if (this.workiqTimeoutRetryInFlight || this.workiqDisconnectTimer !== null) return;
+    const reason = data.error ?? (this.workiqConnectedInSession
+      ? 'WorkIQ MCP connection closed unexpectedly.'
+      : 'WorkIQ MCP server failed to start.');
+    const isTransientTimeout = this.isTransientWorkiqInitTimeout(data);
+    const restartServer = session.rpc?.mcp?.restartServer;
+    if (
+      typeof restartServer === 'function'
+      && !this.workiqTimeoutRetryAttempted
+      && !this.fallbackDisabledBuiltinMcp.has('workiq')
+      && isTransientTimeout
+    ) {
+      this.workiqTimeoutRetryInFlight = true;
+      const retryEpoch = this.sessionEpoch;
+      const delayMs = this.opts.workiqTimeoutRetryDelayMs ?? 2_000;
+      this.flog.warn('mcp.builtin.workiq.timeout_retry_scheduled', { delayMs, error: reason });
+      const timer = this.setTimer(() => {
+        this.workiqTimeoutRetryTimer = null;
+        if (this.done || this.workiqSessionShuttingDown || this.session !== session || this.sessionEpoch !== retryEpoch
+          || this.fallbackDisabledBuiltinMcp.has('workiq')) {
+          this.workiqTimeoutRetryInFlight = false;
+          return;
+        }
+        this.workiqTimeoutRetryAttempted = true;
+        void restartServer({ serverName: 'workiq' }).then(
+          () => {
+            if (this.done || this.workiqSessionShuttingDown || this.session !== session || this.sessionEpoch !== retryEpoch) return;
+            this.workiqTimeoutRetryInFlight = false;
+            this.flog.info('mcp.builtin.workiq.timeout_retry_succeeded');
+          },
+          (err) => {
+            if (this.done || this.workiqSessionShuttingDown || this.session !== session || this.sessionEpoch !== retryEpoch) return;
+            this.workiqTimeoutRetryInFlight = false;
+            const retryMsg = err instanceof Error ? err.message : String(err);
+            this.flog.warn('mcp.builtin.workiq.timeout_retry_failed', { err: retryMsg });
+            this.fallbackDisableWorkiq(session, retryMsg || reason, 'status-failed', true);
+          },
+        );
+      }, delayMs);
+      (timer as { unref?: () => void } | undefined)?.unref?.();
+      this.workiqTimeoutRetryTimer = timer;
+      return;
+    }
+    const isConnectionClosed = this.isWorkiqConnectionClosed(data);
+    if (
+      this.workiqConnectedInSession
+      && isConnectionClosed
+      && !this.fallbackDisabledBuiltinMcp.has('workiq')
+    ) {
+      const disconnectEpoch = this.sessionEpoch;
+      const graceMs = this.opts.workiqDisconnectGraceMs ?? 10_000;
+      this.flog.warn('mcp.builtin.workiq.runtime_disconnect_grace_scheduled', {
+        graceMs,
+        error: reason,
+        errorClassification: data.errorClassification,
+      });
+      const timer = this.setTimer(() => {
+        this.workiqDisconnectTimer = null;
+        if (
+          this.done
+          || this.workiqSessionShuttingDown
+          || this.session !== session
+          || this.sessionEpoch !== disconnectEpoch
+          || this.fallbackDisabledBuiltinMcp.has('workiq')
+        ) {
+          return;
+        }
+        this.fallbackDisableWorkiq(session, reason, 'runtime-disconnected', false);
+      }, graceMs);
+      (timer as { unref?: () => void } | undefined)?.unref?.();
+      this.workiqDisconnectTimer = timer;
+      return;
+    }
+    const retriedTimeout = this.workiqTimeoutRetryAttempted && isTransientTimeout;
+    const phase: BuiltinMcpFallbackInfo['phase'] = (this.workiqConnectedInSession && !retriedTimeout)
+      ? 'runtime-disconnected'
+      : 'status-failed';
+    this.fallbackDisableWorkiq(session, reason, phase, retriedTimeout);
+  }
+
+  private observeBuiltinMcpEvent(event: SessionEvent, session: CopilotSession): void {
+    if (event.type === 'session.shutdown') {
+      this.workiqSessionShuttingDown = true;
+      this.resetWorkiqTimeoutRetryState(false);
+      return;
+    }
     if (!this.opts.builtinMcpIds?.includes('workiq')) return;
     if (this.opts.disabledMcpServers?.includes('workiq')) return;
     if (event.type === 'session.mcp_server_status_changed') {
-      const data = event.data as { serverName?: string; status?: string; error?: string };
-      // Only treat startup/connection `failed` as fallback; keep `needs-auth` enabled so the user can sign in / accept EULA.
-      if (data.serverName === 'workiq' && data.status === 'failed') {
-        if (!this.fallbackDisabledBuiltinMcp.has('workiq')) {
-          this.fallbackDisabledBuiltinMcp.add('workiq');
-          void session?.rpc?.mcp?.disable?.({ serverName: 'workiq' }).catch(() => undefined);
-        }
-        this.notifyBuiltinMcpFallback('workiq', data.error ?? 'WorkIQ MCP server failed to start.', 'status-failed');
+      const data = event.data as { serverName?: string; status?: string; error?: string; errorClassification?: string };
+      if (data.serverName !== 'workiq') return;
+      if (data.status === 'connected') {
+        this.workiqConnectedInSession = true;
+        this.clearWorkiqDisconnectTimer();
+        if (this.workiqTimeoutRetryTimer !== null) this.resetWorkiqTimeoutRetryState(false);
+        return;
       }
+      // Only treat startup/connection `failed` as fallback; keep `needs-auth` enabled so the user can sign in / accept EULA.
+      if (data.status === 'failed') this.handleWorkiqFailedStatus(session, data);
       return;
     }
     if (event.type === 'session.mcp_servers_loaded') {
       const servers = (event.data as { servers?: Array<{ name?: string; status?: string; error?: string }> }).servers;
-      const workiq = Array.isArray(servers)
-        ? servers.find((s) => s.name === 'workiq' && s.status === 'failed')
-        : undefined;
-      if (workiq) {
-        if (!this.fallbackDisabledBuiltinMcp.has('workiq')) {
-          this.fallbackDisabledBuiltinMcp.add('workiq');
-          void session?.rpc?.mcp?.disable?.({ serverName: 'workiq' }).catch(() => undefined);
-        }
-        this.notifyBuiltinMcpFallback('workiq', workiq.error ?? 'WorkIQ MCP server failed to start.', 'status-failed');
+      const workiq = Array.isArray(servers) ? servers.find((s) => s.name === 'workiq') : undefined;
+      if (!workiq) return;
+      if (workiq.status === 'connected') {
+        this.workiqConnectedInSession = true;
+        this.clearWorkiqDisconnectTimer();
+        if (this.workiqTimeoutRetryTimer !== null) this.resetWorkiqTimeoutRetryState(false);
+        return;
       }
+      if (workiq.status === 'failed') this.handleWorkiqFailedStatus(session, { error: workiq.error });
     }
   }
 

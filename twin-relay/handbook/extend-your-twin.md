@@ -25,8 +25,8 @@ Twin defers to that definition instead of injecting the built-in stdio launcher
 WorkIQ still requires its usual sign-in and service permissions.
 
 WorkIQ is off by default for all conversations unless you turn it on per
-conversation (or enable **WorkIQ default** in Console Settings for new group
-chats and channels). If built-in WorkIQ hits a transient initialization
+conversation (or enable **WorkIQ default** in Console Settings for new
+conversations). If built-in WorkIQ hits a transient initialization
 timeout, Twin automatically retries it once in that session before falling back
 to WorkIQ disabled. When a startup failure persists (for example due to missing
 `npx` or unreachable npm registry), Twin disables WorkIQ for that session and

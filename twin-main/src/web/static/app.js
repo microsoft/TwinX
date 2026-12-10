@@ -12985,7 +12985,7 @@ async function renderSettings() {
           }
         });
         const workiqChildren = [
-          h('label', { for: 'workiq-default-enabled' }, toggle, ' Turn on WorkIQ for new group chats and channels'),
+          h('label', { for: 'workiq-default-enabled' }, toggle, ' Turn on WorkIQ by default for new conversations'),
         ];
         if (config.externalSource) {
           const src = config.externalSource;

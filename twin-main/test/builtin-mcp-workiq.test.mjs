@@ -285,4 +285,103 @@ test('GET /api/twin/workiq/config exposes discovered external CLI WorkIQ source'
   setDiscoveredCliMcpServers({ workiq: { source: 'plugin', transport: 'http', sourcePlugin: 'workiq' } });
   body = await (await fetch(`${base}/api/twin/workiq/config`)).json();
   assert.deepEqual(body.externalSource, { source: 'plugin', transport: 'http', sourcePlugin: 'workiq' });
+  assert.equal(getDiscoveredCliMcpServer('__proto__'), undefined);
+});
+
+test('ConversationWorker buffers early cfg.events.onEvent WorkIQ status events until attachEventBridge without double delivery', async (t) => {
+  // Case A: early connected event during session creation preserves workiqConnectedInSession
+  // so a subsequent post-attach os_connection_closed + session.shutdown is suppressed by the grace window.
+  {
+    const fallbacks = [];
+    const disabled = [];
+    const listeners = [];
+    const fakeSession = {
+      sessionId: 'sess-early-connected',
+      on: (cb) => { listeners.push(cb); return () => {}; },
+      send: async () => {},
+      abort: async () => {},
+      disconnect: async () => {},
+      rpc: { mcp: { disable: async (p) => { disabled.push(p); } } },
+    };
+    const worker = new ConversationWorker({
+      conversationId: 'conv-early-connected',
+      systemPrompt: 'test',
+      workspaceDir: tmpdir(),
+      mcpServers: { workiq: WORKIQ_STDIO },
+      builtinMcpIds: ['workiq'],
+      workiqDisconnectGraceMs: 40,
+      onBuiltinMcpFallback: (info) => fallbacks.push(info),
+    });
+    t.after(() => worker.shutdown());
+    const cfg = await worker.buildSessionConfig();
+
+    // Emit early connected via cfg.events.onEvent BEFORE attachEventBridge runs.
+    cfg.events.onEvent({
+      type: 'session.mcp_servers_loaded',
+      data: { servers: [{ name: 'workiq', status: 'connected' }] },
+    });
+
+    worker.session = fakeSession;
+    worker.attachEventBridge(fakeSession, false);
+
+    // Live drop arrives via session.on -> must enter grace window instead of immediate status-failed.
+    listeners[0]({
+      type: 'session.mcp_server_status_changed',
+      data: { serverName: 'workiq', status: 'failed', errorClassification: 'os_connection_closed', error: 'MCP connection closed unexpectedly' },
+    });
+    assert.equal(fallbacks.length, 0, 'early connected must enable post-connect disconnect grace');
+    listeners[0]({ type: 'session.shutdown', data: {} });
+    await new Promise((r) => setTimeout(r, 60));
+    assert.equal(fallbacks.length, 0, 'teardown during grace must stay suppressed');
+    assert.equal(disabled.length, 0);
+  }
+
+  // Case B: early timeout_initialize failure before attachEventBridge replays on attach and triggers retry once.
+  {
+    const fallbacks = [];
+    let restarts = 0;
+    const listeners = [];
+    const fakeSession = {
+      sessionId: 'sess-early-failed',
+      on: (cb) => { listeners.push(cb); return () => {}; },
+      send: async () => {},
+      abort: async () => {},
+      disconnect: async () => {},
+      rpc: {
+        mcp: {
+          disable: async () => {},
+          restartServer: async () => { restarts++; },
+        },
+      },
+    };
+    const worker = new ConversationWorker({
+      conversationId: 'conv-early-failed',
+      systemPrompt: 'test',
+      workspaceDir: tmpdir(),
+      mcpServers: { workiq: WORKIQ_STDIO },
+      builtinMcpIds: ['workiq'],
+      workiqTimeoutRetryDelayMs: 15,
+      onBuiltinMcpFallback: (info) => fallbacks.push(info),
+    });
+    t.after(() => worker.shutdown());
+    const cfg = await worker.buildSessionConfig();
+
+    cfg.events.onEvent({
+      type: 'session.mcp_server_status_changed',
+      data: { serverName: 'workiq', status: 'failed', errorClassification: 'timeout_initialize', error: 'MCP lifecycle negotiation did not complete within 30000ms' },
+    });
+
+    worker.session = fakeSession;
+    worker.attachEventBridge(fakeSession, false);
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(restarts, 1, 'early timeout_initialize must replay and trigger restartServer once');
+    assert.equal(fallbacks.length, 0);
+
+    // Post-attach cfg.events.onEvent must not buffer/replay again.
+    cfg.events.onEvent({
+      type: 'session.mcp_server_status_changed',
+      data: { serverName: 'workiq', status: 'failed', errorClassification: 'timeout_initialize', error: 'duplicate' },
+    });
+    assert.equal(fallbacks.length, 0, 'post-attach cfg.events.onEvent must not double-deliver');
+  }
 });

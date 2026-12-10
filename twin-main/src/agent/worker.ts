@@ -847,6 +847,8 @@ export class ConversationWorker {
   private workiqConnectedInSession = false;
   private workiqSessionShuttingDown = false;
   private workiqDisconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private eventBridgeAttached = false;
+  private earlyBuiltinMcpEvents: Array<{ epoch: number; event: SessionEvent }> = [];
   private resolvedSandbox: SandboxConfig | undefined;
   private lastSdkEventType: string | null = null;
   private lastSdkEventAtMs: number | null = null;
@@ -3057,6 +3059,7 @@ export class ConversationWorker {
     });
     this.unsubscribe?.();
     this.unsubscribe = null;
+    this.resetWorkiqTimeoutRetryState(true);
     this.lastTurnApiUsage = null;
     this.session = null;
     this.sessionReady = false;
@@ -4184,6 +4187,13 @@ export class ConversationWorker {
       if (event.type === 'session.warning' && event.data?.warningType === 'sandbox') {
         this.flog.warn('copilot sandbox runtime warning', { message: event.data.message });
       }
+      if (!this.eventBridgeAttached
+        && (event.type === 'session.mcp_servers_loaded'
+          || event.type === 'session.mcp_server_status_changed'
+          || event.type === 'session.shutdown')
+        && this.earlyBuiltinMcpEvents.length < 64) {
+        this.earlyBuiltinMcpEvents.push({ epoch, event });
+      }
       this.geminiToolTurnReplay?.observe(event);
       if (this.toolGate) {
         this.callOrigins?.observe(event);
@@ -4287,6 +4297,8 @@ export class ConversationWorker {
       this.workiqTimeoutRetryAttempted = false;
       this.workiqConnectedInSession = false;
       this.workiqSessionShuttingDown = false;
+      this.eventBridgeAttached = false;
+      this.earlyBuiltinMcpEvents.length = 0;
     }
   }
 
@@ -4661,6 +4673,13 @@ export class ConversationWorker {
       }, 15_000);
       watch.unref?.();
       this.unsubscribe = () => { clearInterval(watch); stopTasks?.(); unsub(); };
+      this.eventBridgeAttached = true;
+      const bufferedMcpEvents = this.earlyBuiltinMcpEvents.splice(0);
+      for (const entry of bufferedMcpEvents) {
+        if (entry.epoch === epoch && !this.done && this.session === session) {
+          this.observeBuiltinMcpEvent(entry.event, session);
+        }
+      }
       if (this.opts.nativePermissions && typeof session.rpc?.permissions?.pendingRequests === 'function') {
         void session.rpc.permissions.pendingRequests().then(list => {
           if (this.done || this.session !== session || this.sessionEpoch !== epoch) return;
@@ -4692,6 +4711,7 @@ export class ConversationWorker {
     );
     this.unsubscribe?.();
     this.unsubscribe = null;
+    this.resetWorkiqTimeoutRetryState(true);
     this.lastTurnApiUsage = null;
     this.session = null;
     this.sessionReady = false;

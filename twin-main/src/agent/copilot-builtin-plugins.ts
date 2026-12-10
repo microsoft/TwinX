@@ -28,7 +28,7 @@ export type DiscoveredCliMcpMap = Record<string, DiscoveredCliMcpServer>;
 let cachedExternalMcp: DiscoveredCliMcpMap = {};
 
 export function getDiscoveredCliMcpServer(serverId: string): DiscoveredCliMcpServer | undefined {
-  return cachedExternalMcp[serverId];
+  return Object.hasOwn(cachedExternalMcp, serverId) ? cachedExternalMcp[serverId] : undefined;
 }
 
 export function setDiscoveredCliMcpServers(map: DiscoveredCliMcpMap): void {

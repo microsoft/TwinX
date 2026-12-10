@@ -536,6 +536,7 @@ interface ReplyResultCapture {
   blocks: Content[];
   withheld: Set<string | undefined>;
   pendingReviews: Set<Promise<void>>;
+  mentionFailure?: { eventId: string; code: 'MENTION_UNRESOLVED' | 'PEER_INVITATION_UNRESOLVED' };
 }
 
 interface ReplyResultScope {
@@ -3497,21 +3498,26 @@ export class Orchestrator {
       !qualified.has(id) || (textRequested.has(id) && !resolved.has(`28:${id}`))
     ));
     if (unresolved.length === 0) {
-      if (!enabled || refreshed.unresolvedNames.length === 0) return true;
-      // With Peer enabled, an unknown structured name could mean a person or a bot.
-      // Do not guess its identity, and do not silently claim that its mention was delivered.
+      // When Peer discovery succeeded, every qualified peer bot in this destination
+      // scope is already in conversation_members and resolved above. Any remaining
+      // unresolved name-only mention is not a qualified peer bot (e.g. a human
+      // display-name mismatch such as a missing organization suffix), so let
+      // renderMentions degrade it to plain `@Name` text just as when Peer is off.
+      // Fail closed only when Peer discovery itself was unavailable, because an
+      // uncached peer bot invitation could not be distinguished from a human name.
+      if (!enabled || discovered || refreshed.unresolvedNames.length === 0) return true;
       this.failEnvelopeOp(
         conv,
         'MENTION_UNRESOLVED',
-        'Message not sent: a structured mention could not be resolved. Use an unambiguous known name or a verified identity.',
+        'Message not sent: a structured mention could not be verified because Peer discovery was unavailable.',
         {
           ref,
           unresolvedMentionNames: refreshed.unresolvedNames,
           qualificationScopeId: directoryId,
-          peerDiscoveryAvailable: !!discovered,
+          peerDiscoveryAvailable: false,
         },
       );
-      olog.warn('structured mention unresolved before send', {
+      olog.warn('structured mention unresolved while peer discovery unavailable', {
         conversationId: conv.id,
         qualificationScopeId: directoryId,
         unresolvedMentionNames: refreshed.unresolvedNames,
@@ -7682,6 +7688,7 @@ export class Orchestrator {
       },
     }).then((built) => { providerTools.push(...built); });
     let resultCapture: ReplyResultCapture | undefined;
+    let mentionDeliveryFailed = false;
     let mainCard: { id: string; origin?: string } | undefined;
     const peerTaskResultTexts = new Map<string, string>();
 
@@ -8105,6 +8112,7 @@ export class Orchestrator {
       }),
       onTurnStart: (meta) => {
         if (!isCurrent()) return;
+        mentionDeliveryFailed = false;
         this.lastUpdateActivityAt = Date.now();
         resultCapture = {
           origin: meta?.originEventId,
@@ -8247,10 +8255,14 @@ export class Orchestrator {
         }
         if (!isCurrent()) return;
         const result = resultCapture;
-        if (!aborted && this.opts.replyResults) {
+        if (!aborted) {
           while (result?.pendingReviews.size) await Promise.all(result.pendingReviews);
         }
         if (!isCurrent() || result !== resultCapture) return;
+        if (!aborted && result?.mentionFailure) {
+          await this.deliverMentionFailureNotice(conv, result.mentionFailure, _meta);
+          if (!isCurrent() || result !== resultCapture) return;
+        }
         const status = result?.origin && this.opts.events.get(result.origin)?.deliveryStatus;
         const completed = status === 'received' || status === 'delivered' || status === 'answered';
         if (!aborted && completed && result?.origin && result.blocks.length && !result.withheld.size
@@ -8262,9 +8274,11 @@ export class Orchestrator {
           }); }
         }
         } finally {
+          mentionDeliveryFailed = !aborted && !!resultCapture?.mentionFailure;
           this.turnStallNotices?.endTurn(conv.id);
           if (mainCard) {
-            this._nativeCardTracker?.finishMainTurn(conv.id, mainCard.id, aborted ? 'aborted' : 'completed');
+            this._nativeCardTracker?.finishMainTurn(conv.id, mainCard.id,
+              aborted ? 'aborted' : mentionDeliveryFailed ? 'failed' : 'completed');
             mainCard = undefined;
           }
           resultCapture = undefined;
@@ -8283,6 +8297,8 @@ export class Orchestrator {
       },
       onTurnComplete: (consumedEventIds) => {
         if (!isCurrent()) return;
+        const mentionFailed = mentionDeliveryFailed;
+        mentionDeliveryFailed = false;
         this.lastUpdateActivityAt = Date.now();
         let resolvedEventIds = consumedEventIds;
         if (Array.isArray(resolvedEventIds)) {
@@ -8294,13 +8310,15 @@ export class Orchestrator {
           const fallback = this.opts.pendingEvents.dequeueOldest(conv.id);
           resolvedEventIds = fallback ? [fallback.eventId] : [];
         }
-        const answered = this.opts.events.markAnswered(resolvedEventIds ?? []);
+        const answered = mentionFailed
+          ? this.opts.events.markFailed(resolvedEventIds ?? [])
+          : this.opts.events.markAnswered(resolvedEventIds ?? []);
         olog.info('[msg-flow] status transition', {
           conversationId: conv.id,
           generation,
           eventIds: resolvedEventIds ?? [],
           from: 'received|delivered',
-          to: 'answered',
+          to: mentionFailed ? 'failed' : 'answered',
           changed: answered,
         });
         for (const eventId of resolvedEventIds ?? []) {
@@ -10784,8 +10802,44 @@ export class Orchestrator {
       text: `Envelope op failed: ${code} — ${message}`,
       raw: { code, message, ...extra },
     });
+    const capture = this.replyResultScope.getStore()?.capture;
+    if (capture && (code === 'MENTION_UNRESOLVED' || code === 'PEER_INVITATION_UNRESOLVED')) {
+      capture.mentionFailure ??= { eventId: failRow.id, code };
+      capture.withheld.add(failRow.id);
+    }
     try { this.opts.onEventAppended?.(conv.id, failRow); } catch { /* swallow */ }
     this.log(`[orchestrator] envelope op fail code=${code} msg=${message} ${JSON.stringify(extra)}`);
+  }
+
+  private async deliverMentionFailureNotice(
+    conv: ConversationRow,
+    failure: NonNullable<ReplyResultCapture['mentionFailure']>,
+    meta?: TurnMeta,
+  ): Promise<void> {
+    // Fixed host text cannot leak the rejected answer or create another mention.
+    const text = failure.code === 'PEER_INVITATION_UNRESOLVED'
+      ? 'Twin could not send a reply because a Peer bot mention could not be verified (PEER_INVITATION_UNRESOLVED). '
+        + 'Confirm the target Twin is enabled in this conversation and retry, or ask for a reply without mentioning that bot.'
+      : 'Twin could not send a reply because a mention could not be verified while Peer discovery was unavailable (MENTION_UNRESOLVED). '
+        + 'Please retry once Peer connectivity recovers, or ask for a reply without mentions.';
+    const noticeId = `evt_${randomUUID()}`;
+    await this.sendOneActivity(conv, { type: 'message', text }, text, undefined, meta,
+      (target, messageId, _eventId, error) => {
+        this.publishRaiUpdate(this.opts.events.updateRaw(noticeId, {
+          op: 'mention-failure-notice', failureEventId: failure.eventId, code: failure.code,
+          deliveryConversationId: this.deliveryConversation(target).id,
+          messageId: messageId ?? null,
+          delivery: error ? 'failed' : messageId ? 'confirmed' : 'unknown',
+        }));
+        if (error || !messageId) olog.warn('mention failure notice not confirmed', {
+          conversationId: conv.id, noticeId, code: error?.code ?? 'MISSING_MESSAGE_ID',
+        });
+      }, false, {
+        id: noticeId, conversationId: conv.id, source: 'system', actorKind: 'system',
+        actorName: 'Twin', kind: 'message', text, fedToModel: 1,
+        replyToEventId: failure.eventId,
+        raw: { op: 'mention-failure-notice', failureEventId: failure.eventId, code: failure.code },
+      });
   }
 
   private markCommittedMessage(activity: Record<string, unknown>, clientMessageId: string): void {

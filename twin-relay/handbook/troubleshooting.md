@@ -3,6 +3,7 @@
 - First replies may take longer while Copilot starts. Check the portal's **online/offline** badge.
 - Open the URL printed by `twin start`; it may use a port other than 7321.
 - Try **New test chat**. If it works, check the Teams mention and connection.
+- **Teams mobile channel `@bot` reply gets no receipt reaction:** Teams mobile can occasionally show a purple mention chip (especially with a literal `@` inside the chip) while saving empty mention metadata, so Teams never delivers the message to Twin. If no [receipt reaction](/portal/guides/receipt-reactions) appears within a few seconds, re-select the bot from Teams' `@` picker and resend.
 - Inspect **Transcript / SDK** before starting duplicate work.
 - **`PEER_INVITATION_UNRESOLVED` / `MENTION_UNRESOLVED`:** Twin blocked a reply because a Peer bot mention could not be qualified in this conversation (or Peer discovery was unavailable while checking an unresolved structured mention). It posts a failure notice in the same conversation and marks the request failed, not answered. Confirm the target Twin is enabled in that conversation (or wait for Peer discovery to recover) and retry, or ask for a reply without that mention. When Peer discovery succeeds, an unresolved non-bot name (such as a display name missing an organization suffix) falls back to plain `@Name` text so the reply still sends.
 

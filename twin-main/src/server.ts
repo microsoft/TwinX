@@ -26,7 +26,7 @@ import express, { type Express, type Request, type Response, type NextFunction }
 import { rateLimit } from 'express-rate-limit';
 import multer from 'multer';
 import { promises as fs, readFileSync, existsSync, statSync } from 'node:fs';
-import { resolve as resolvePath, join as joinPath } from 'node:path';
+import { resolve as resolvePath, join as joinPath, basename, dirname } from 'node:path';
 import { resolveLocalPath, resolveSafeChild } from './safe-path.js';
 import type { Server } from 'node:http';
 import { renderPortal, renderRestarting, type PortalState, type TeamsAppUpdateStatus } from './portal.js';
@@ -135,7 +135,7 @@ import { SdkEventLog } from './web/sdk-event-log.js';
 import type { TeamsCommandReply } from '../../protocol/relay.js';
 import type { ReactionOutput } from './message-output.js';
 import { createRelayClient, type ActivityPayload, type BotProfileEvent, type RelayClient as TwinRelayClient } from './relay-client.js';
-import { triggerSelfRestart, triggerSelfUpdate, installAutomaticUpdate, triggerAutomaticRestart } from './self-update.js';
+import { triggerSelfRestart, triggerSelfUpdate, triggerOnboardNewBot, installAutomaticUpdate, triggerAutomaticRestart } from './self-update.js';
 import { AutoUpdater, fetchUpdateCandidate, fetchUpdateVersions, newerVersion, type AutoUpdateDependencies, type UpdateMetadata, type UpdatePhase } from './auto-update.js';
 import { UpdateActivity, trackUpdateActivity } from './update-activity.js';
 import { appendUpdateEvent, readUpdateEvents } from './update-journal.js';
@@ -161,6 +161,7 @@ import {
   clearRuntime,
   getLiveOwner,
   probePortOwner,
+  resolveDataRoot,
   scanBots,
   BotLockError,
   type BotEntry,
@@ -259,6 +260,8 @@ export interface ServerOptions {
   force?: boolean;
   /** In-process dependency injection for loopback integration hosts, never exposed by the CLI. */
   tokenSourceFactory?: (config: AgentConfig) => TokenSource;
+  /** Test-only injection for new-bot onboarding launch. */
+  launchOnboardNewBot?: (opts: { dataRoot: string }) => Promise<{ pid: number | null }>;
   /** Local integration hosts own process replacement and isolated installation. */
   automaticUpdate?: Pick<AutoUpdateDependencies, 'install' | 'restart'>;
   /** Local integration hosts preserve their transport when replacing this client. */
@@ -1091,6 +1094,42 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
       const msg = (err as Error).message;
       blog.warn('autostart toggle failed', { err: msg });
       res.status(500).json({ ok: false, error: msg });
+    }
+  });
+
+  const resolveOnboardDataRoot = (): string => {
+    if (opts.rootDir) return opts.rootDir;
+    const envRoot = process.env.TWIN_DATA_ROOT?.trim();
+    if (envRoot) return resolvePath(envRoot);
+    const botId = state.cfg?.botAppId ?? active.botAppId;
+    if (botId && basename(opts.paths.dataDir).toLowerCase() === botId.toLowerCase()) {
+      return dirname(opts.paths.dataDir);
+    }
+    return resolveDataRoot();
+  };
+
+  app.post('/api/onboard-new-bot', adminActionRateLimit, async (req: Request, res: Response) => {
+    const site = req.get('sec-fetch-site');
+    if (site && site !== 'same-origin' && site !== 'none') {
+      res.status(403).json({ error: 'OWNER_CONSOLE_ONLY', message: 'Onboard a new bot from its Console.' });
+      return;
+    }
+    const dataRoot = resolveOnboardDataRoot();
+    try {
+      const launched = await (opts.launchOnboardNewBot
+        ? opts.launchOnboardNewBot({ dataRoot })
+        : triggerOnboardNewBot({ dataRoot }));
+      blog.info('launched onboarding for a new bot', { dataRoot, pid: launched.pid });
+      res.status(202).json({
+        ok: true,
+        pid: launched.pid,
+        dataRoot,
+        command: 'twin start --onboard',
+      });
+    } catch (err) {
+      const message = (err as Error).message || String(err);
+      blog.error('failed to launch new-bot onboarding', { dataRoot, err: message });
+      res.status(500).json({ ok: false, error: message });
     }
   });
 

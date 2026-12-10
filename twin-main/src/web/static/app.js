@@ -817,6 +817,11 @@ async function navigate() {
     document.removeEventListener('keydown', detailEscHandler);
     detailEscHandler = null;
   }
+  if (typeof lastBotStatus !== 'undefined' && lastBotStatus?.cfgLoaded === false
+    && r.name !== 'settings') {
+    window.location.hash = '#/settings';
+    return;
+  }
   if (routeNavGroup(r.name) === 'tasks' && !syncTasksVisibility(state.personalForkEnabled)) return;
   if (routeNavGroup(r.name) === 'super-session' && !syncSuperSessionVisibility(state.updateChannel)) return;
   document.documentElement?.classList?.toggle('wiki-review-standalone',
@@ -1212,6 +1217,10 @@ async function refreshStatus() {
     const themeVersion = typeof themeSaveSeq === 'number' ? themeSaveSeq : 0;
     const status = await get('/api/twin/status');
     state.twinApiReady = true;
+    if (typeof lastBotStatus !== 'undefined' && lastBotStatus?.cfgLoaded === false) {
+      lastBotStatus = { ...lastBotStatus, cfgLoaded: true };
+    }
+    if (typeof setUnconfiguredChrome === 'function') setUnconfiguredChrome(false);
     syncTasksVisibility(status.personalForkEnabled);
     syncSuperSessionVisibility(status.updateChannel);
     if (typeof updateAttendedBanner === 'function') {
@@ -1285,19 +1294,17 @@ async function refreshStatus() {
       relayNote.hidden = !relayError;
     }
     if (!s.cfgLoaded) {
+      if (typeof setUnconfiguredChrome === 'function') setUnconfiguredChrome(true);
       relay.textContent = 'Not configured';
       relay.className = 'bad';
       summaryRelay.textContent = 'Not configured';
       document.getElementById('status-card').className = 'status-card bad';
       syncRelayReconnectButtons(false);
-      // First-boot UX: if user landed somewhere that needs a bundle, send
-      // them to Settings so onboarding is one click away. Only auto-redirect
-      // once per page load to avoid fighting the user.
-      if (!window.__twinAutoNavigatedToSettings && state.route.name !== 'settings') {
-        window.__twinAutoNavigatedToSettings = true;
+      if (state.route?.name !== 'settings') {
         window.location.hash = '#/settings';
       }
     } else {
+      if (typeof setUnconfiguredChrome === 'function') setUnconfiguredChrome(false);
       setRelayStatus(relay, summaryRelay, relayConnected, { reconnecting: relayReconnecting });
     }
     updateLatencyPill(latencyEl);
@@ -1670,6 +1677,10 @@ function updateTeamsAppUi(statusLike) {
   banner.hidden = false;
 }
 
+function setUnconfiguredChrome(unconfigured) {
+  document.documentElement?.classList?.toggle('console-unconfigured', Boolean(unconfigured));
+}
+
 async function applyInstanceLabel(status) {
   let name = 'Twin';
   let port = location.port || '';
@@ -1679,6 +1690,7 @@ async function applyInstanceLabel(status) {
   try {
     const s = status ?? await get('/api/status');
     statusLoaded = true;
+    if (s && typeof s.cfgLoaded === 'boolean') setUnconfiguredChrome(!s.cfgLoaded);
     configurationBotName = s?.displayName || s?.botAppId;
     const portalLink = document.getElementById('portal-external-link');
     updatePortalLink(portalLink, s);
@@ -12220,21 +12232,67 @@ function renderCopilotQuota(container, quota) {
   container.appendChild(widget);
 }
 
-// Pick a bot from the user's relay account instead of hand-uploading a zip.
-// The zip path stays available; this is an extra entry point.
-function openCloudOnboardDialog() {
-  const body = h('div', { class: 'cloud-onboard' });
-  const list = h('div', { class: 'cloud-onboard-list' }, h('p', { class: 'muted' }, 'Looking up your bots…'));
-  body.appendChild(list);
-  const modal = openModal({
-    title: 'Connect a bot',
-    subtitle: 'Bots registered to your account, newest first.',
-    bodyNode: body,
-    width: '32rem',
+function createOnboardNewBotButton({ id, className = 'btn' } = {}) {
+  const label = 'Onboard a new bot';
+  const btn = h('button', {
+    type: 'button',
+    ...(id ? { id } : {}),
+    class: className,
+    title: 'Launch twin start --onboard to add another bot on this machine',
+  }, label);
+  btn.addEventListener('click', async () => {
+    if (btn.disabled) return;
+    btn.disabled = true;
+    btn.textContent = 'Starting…';
+    try {
+      const res = await fetch(withBase('/api/onboard-new-bot'), {
+        method: 'POST',
+        headers: { accept: 'application/json' },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || data.message || `HTTP ${res.status}`);
+      showToast(BASE_PREFIX
+        ? 'Started twin start --onboard on the bot’s machine. Open the new local Console on that machine to finish onboarding.'
+        : 'Started onboarding for a new bot — a new Console window will open shortly.');
+      setTimeout(() => {
+        btn.disabled = false;
+        btn.textContent = label;
+      }, 2000);
+    } catch (err) {
+      btn.disabled = false;
+      btn.textContent = label;
+      showToast(`Could not start new-bot onboarding: ${err.message}`, { error: true });
+    }
   });
+  return btn;
+}
+
+// Minimalist onboarding screen when no bot is configured yet:
+// inline cloud bot picker (no modal) plus secondary zip/folder options.
+function renderOnboardingView(status) {
+  const page = h('div', { class: 'page console-page onboarding-page' });
+  const card = h('section', { class: 'onboarding-card', 'aria-labelledby': 'onboarding-title' });
+  const list = h('div', { class: 'cloud-onboard-list', id: 'onboarding-bot-list' });
+  const refreshBtn = h('button', { type: 'button', class: 'small ghost', id: 'onboarding-refresh-btn' }, 'Refresh');
+  const portalUrl = portalUrlFromStatus(status);
+  let connecting = false;
+
+  card.appendChild(h('div', { class: 'onboarding-head' },
+    h('div', {},
+      h('h1', { id: 'onboarding-title' }, 'Connect a bot'),
+      h('p', { class: 'muted onboarding-sub' }, 'Bots registered to your account, newest first.')),
+    refreshBtn));
+  card.appendChild(list);
+
+  const setConnectButtonsDisabled = (disabled) => {
+    list.querySelectorAll('button').forEach((button) => { button.disabled = disabled; });
+    refreshBtn.disabled = disabled;
+  };
 
   const connect = async (bot, btn) => {
-    btn.disabled = true;
+    if (connecting) return;
+    connecting = true;
+    setConnectButtonsDisabled(true);
     btn.textContent = 'Connecting…';
     try {
       const res = await fetch(withBase('/api/cloud-onboard'), {
@@ -12244,44 +12302,157 @@ function openCloudOnboardDialog() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      setUnconfiguredChrome(false);
       updatePortalLink(document.getElementById('portal-external-link'), data.status);
       await applyInstanceLabel(data.status);
       showToast(`connected to ${bot.displayName}`);
       if (data.shortcuts?.length) showToast('desktop shortcut created');
-      modal.close();
       await renderSettings();
       void refreshStatus();
     } catch (err) {
-      btn.disabled = false;
+      connecting = false;
+      setConnectButtonsDisabled(false);
       btn.textContent = 'Connect';
       showToast(`connect failed: ${err.message}`, { error: true });
     }
   };
 
-  (async () => {
+  // Secondary onboarding options: collapsed by default when cloud bots load,
+  // auto-expanded when cloud bootstrap is not configured (standard self-hosted OSS flow).
+  const alternatives = h('div', { class: 'onboarding-alternatives' });
+
+  const zipDetails = h('details', { class: 'onboarding-alt', id: 'onboarding-zip-section' },
+    h('summary', {}, 'Or import a bundle zip'));
+  const zipBody = h('div', { class: 'onboarding-alt-body' });
+  const portalLabel = portalUrl
+    ? h('a', { href: portalUrl, target: '_blank', rel: 'noopener' }, 'relay portal')
+    : 'relay portal';
+  if (portalUrl && portalLabel instanceof HTMLElement) wireExternalLink(portalLabel);
+  zipBody.appendChild(h('p', {},
+    'Select the ', h('code', {}, 'twin-bundle.zip'),
+    ' you downloaded from the ', portalLabel,
+    ' to connect this agent to your bot.'));
+  const fileInput = h('input', { type: 'file', accept: '.zip,application/zip', id: 'settings-bundle-input' });
+  const submitBtn = h('button', { type: 'button', class: 'primary', disabled: true }, 'Import bundle');
+  fileInput.addEventListener('change', () => {
+    submitBtn.disabled = !fileInput.files?.length;
+  });
+  submitBtn.addEventListener('click', async () => {
+    if (!fileInput.files?.[0]) return;
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'Importing…';
+    try {
+      const fd = new FormData();
+      fd.append('bundle', fileInput.files[0]);
+      const res = await fetch(withBase('/api/onboard'), {
+        method: 'POST',
+        headers: { 'accept': 'application/json' },
+        body: fd,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      setUnconfiguredChrome(false);
+      updatePortalLink(document.getElementById('portal-external-link'), data.status);
+      await applyInstanceLabel(data.status);
+      showToast('bundle imported');
+      await renderSettings();
+      void refreshStatus();
+    } catch (err) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = 'Import bundle';
+      showToast(`onboard failed: ${err.message}`, { error: true });
+    }
+  });
+  zipBody.appendChild(h('div', { class: 'form-row' }, fileInput, submitBtn));
+  zipDetails.appendChild(zipBody);
+  alternatives.appendChild(zipDetails);
+
+  const migrateDetails = h('details', { class: 'onboarding-alt', id: 'onboarding-migrate-section' },
+    h('summary', {}, 'Or migrate from an existing data folder'));
+  const migrateBody = h('div', { class: 'onboarding-alt-body' });
+  migrateBody.appendChild(h('p', {},
+    'Moving from another checkout? Enter the path to your old data folder (e.g. ',
+    h('code', {}, 'C:\\path\\to\\data'),
+    ') and Twin will copy every bot\u2019s config and database into this install.'));
+  const pathInput = h('input', {
+    type: 'text',
+    placeholder: 'C:\\path\\to\\data',
+    id: 'settings-import-path',
+    style: 'flex:1;min-width:16rem',
+  });
+  const importBtn = h('button', { type: 'button', class: 'primary', disabled: true }, 'Import from folder');
+  pathInput.addEventListener('input', () => {
+    importBtn.disabled = !pathInput.value.trim();
+  });
+  importBtn.addEventListener('click', async () => {
+    const sourcePath = pathInput.value.trim();
+    if (!sourcePath) return;
+    importBtn.disabled = true;
+    importBtn.textContent = 'Importing…';
+    try {
+      const res = await fetch(withBase('/api/import-data-dir'), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'accept': 'application/json' },
+        body: JSON.stringify({ sourcePath }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      updatePortalLink(document.getElementById('portal-external-link'), data.status);
+      const lines = (data.imported || []).map((b) => `${b.displayName || b.botAppId.slice(0, 8)}: ${b.status}`);
+      showToast(`import: ${lines.join('; ') || 'nothing'}`);
+      if (data.note) showToast(data.note);
+      if (data.status?.cfgLoaded) {
+        setUnconfiguredChrome(false);
+        await applyInstanceLabel(data.status);
+      }
+      await renderSettings();
+      void refreshStatus();
+    } catch (err) {
+      importBtn.disabled = false;
+      importBtn.textContent = 'Import from folder';
+      showToast(`import failed: ${err.message}`, { error: true });
+    }
+  });
+  migrateBody.appendChild(h('div', { class: 'form-row' }, pathInput, importBtn));
+  migrateDetails.appendChild(migrateBody);
+  alternatives.appendChild(migrateDetails);
+
+  const loadBots = async () => {
+    refreshBtn.disabled = true;
+    list.replaceChildren(h('p', { class: 'muted' }, 'Looking up your bots…'));
     let data;
     try {
       data = await get('/api/cloud-bots');
     } catch (err) {
-      list.innerHTML = '';
-      list.appendChild(h('p', { class: 'bad' }, `Could not reach the relay: ${err.message}`));
-      list.appendChild(h('p', { class: 'muted small' },
-        'Set ', h('code', {}, 'TWIN_RELAY_BOOTSTRAP_URL'), ' and ', h('code', {}, 'TWIN_PORTAL_SCOPE'), ', or import a bundle zip instead.'));
+      if (!list.isConnected) return;
+      list.replaceChildren(
+        h('p', { class: 'bad' }, `Could not reach the relay: ${err.message}`),
+        h('p', { class: 'muted small' },
+          'Set ', h('code', {}, 'TWIN_RELAY_BOOTSTRAP_URL'), ' and ', h('code', {}, 'TWIN_PORTAL_SCOPE'), ' and click Refresh, or import a bundle zip below.'),
+      );
+      zipDetails.open = true;
+      refreshBtn.disabled = false;
       return;
     }
-    list.innerHTML = '';
+    if (!list.isConnected) return;
+    list.replaceChildren();
     for (const relayError of data.relayErrors || []) {
       list.appendChild(h('p', { class: 'bad small' },
         `${relayError.baseUrl} unavailable — ${relayError.error}`));
     }
     if (!data.bots?.length) {
+      const portalLink = portalUrl
+        ? h('a', { href: portalUrl, target: '_blank', rel: 'noopener' }, 'relay portal')
+        : 'relay portal';
+      if (portalUrl && portalLink instanceof HTMLElement) wireExternalLink(portalLink);
       list.appendChild(h('p', { class: 'muted' },
-        'No bots are registered to your account yet. Create one in the relay portal first.'));
+        'No bots are registered to your account yet. Create one in the ', portalLink, ' first.'));
+      refreshBtn.disabled = false;
       return;
     }
     for (const bot of data.bots) {
       const created = bot.createdAt ? new Date(bot.createdAt).toLocaleDateString() : null;
-      const btn = h('button', { class: 'primary' }, 'Connect');
+      const btn = h('button', { type: 'button', class: 'primary' }, 'Connect');
       btn.addEventListener('click', () => connect(bot, btn));
       list.appendChild(h('div', { class: 'cloud-onboard-row' },
         h('div', {},
@@ -12293,8 +12464,14 @@ function openCloudOnboardDialog() {
             ` · ${new URL(bot.relayBaseUrl).hostname}`)),
         btn));
     }
-  })();
-  return modal;
+    refreshBtn.disabled = false;
+  };
+  refreshBtn.addEventListener('click', () => void loadBots());
+
+  card.appendChild(alternatives);
+  page.appendChild(card);
+  main.appendChild(page);
+  void loadBots();
 }
 
 function buildSettingsModeShortcut() {
@@ -12468,15 +12645,21 @@ async function renderSettings() {
   }
 
   main.innerHTML = '';
+  setUnconfiguredChrome(!status.cfgLoaded);
+  if (!status.cfgLoaded) {
+    renderOnboardingView(status);
+    return;
+  }
+
   configurationBotName = status.displayName || status.botAppId;
   const page = h('div', { class: 'page console-page settings-page' });
   page.appendChild(h('h1', {}, 'Settings'));
   page.appendChild(h('p', { class: 'muted settings-lede' },
-    `Twin local console — port ${status.port} · ${status.cfgLoaded ? 'configured' : 'not yet configured'}`));
+    `Twin local console — port ${status.port} · configured`));
   page.appendChild(buildThemeCard());
 
-  if (status.cfgLoaded) page.appendChild(buildSettingsModeShortcut());
-  if (status.cfgLoaded) {
+  page.appendChild(buildSettingsModeShortcut());
+  {
     const runtime = settingsCard('Model & runtime', 'Settings for main sessions', true, 'model');
     const fields = SESSION_CONFIG_GROUPS.flatMap(group => group.fields);
     const labels = { model: 'Main model', contextTier: 'Context tier', reasoningEffort: 'Thinking effort' };
@@ -12515,114 +12698,6 @@ async function renderSettings() {
     const access = settingsCard('Access, tools & credits', 'Permissions and usage', false, 'access');
     access.appendChild(h('a', { href: '#/users' }, 'Open access & credits'));
     page.appendChild(access);
-  }
-
-  // --- ONBOARD CARD ----------------------------------------------------
-  if (!status.cfgLoaded) {
-    const cloud = settingsCard('Connect a bot', 'Recommended');
-    cloud.appendChild(h('p', {},
-      'Pick one of the bots already registered to your account. Twin downloads its'
-      + ' configuration for you — no zip to move around.'));
-    const cloudBtn = h('button', { class: 'primary' }, 'Choose a bot…');
-    cloudBtn.addEventListener('click', () => openCloudOnboardDialog());
-    cloud.appendChild(h('div', { class: 'form-row' }, cloudBtn));
-    page.appendChild(cloud);
-    // Offer the picker up front on a fresh install, but only once per page load
-    // so dismissing it is not undone by the next Settings re-render.
-    if (!window.__twinCloudOnboardShown) {
-      window.__twinCloudOnboardShown = true;
-      setTimeout(() => openCloudOnboardDialog(), 150);
-    }
-
-    const onboard = settingsCard('Or import a bundle zip', 'Not configured');
-    const portalUrl = portalUrlFromStatus(status);
-    const portalLabel = portalUrl
-      ? h('a', { href: portalUrl, target: '_blank', rel: 'noopener' }, 'relay portal')
-      : 'relay portal';
-    if (portalUrl && portalLabel instanceof HTMLElement) wireExternalLink(portalLabel);
-    onboard.appendChild(h('p', {},
-      'Drop the ', h('code', {}, 'twin-bundle.zip'),
-      ' you downloaded from the ', portalLabel,
-      ' to connect this agent to your bot.',
-    ));
-    const fileInput = h('input', { type: 'file', accept: '.zip,application/zip', id: 'settings-bundle-input' });
-    const submitBtn = h('button', { class: 'primary', disabled: true }, 'Import bundle');
-    fileInput.addEventListener('change', () => {
-      submitBtn.disabled = !fileInput.files?.length;
-    });
-    submitBtn.addEventListener('click', async () => {
-      if (!fileInput.files?.[0]) return;
-      submitBtn.disabled = true;
-      submitBtn.textContent = 'Importing…';
-      try {
-        const fd = new FormData();
-        fd.append('bundle', fileInput.files[0]);
-        const res = await fetch(withBase('/api/onboard'), {
-          method: 'POST',
-          headers: { 'accept': 'application/json' },
-          body: fd,
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-        updatePortalLink(document.getElementById('portal-external-link'), data.status);
-        await applyInstanceLabel(data.status);
-        showToast('bundle imported');
-        // Reload Settings so it switches into "configured" mode.
-        await renderSettings();
-        void refreshStatus();
-      } catch (err) {
-        submitBtn.disabled = false;
-        submitBtn.textContent = 'Import bundle';
-        showToast(`onboard failed: ${err.message}`, { error: true });
-      }
-    });
-    onboard.appendChild(h('div', { class: 'form-row' }, fileInput, submitBtn));
-    page.appendChild(onboard);
-
-    // ---- Migrate: import bots from an existing data directory ----------
-    const imp = settingsCard('Or migrate from an existing data folder', 'Import bots');
-    imp.appendChild(h('p', {},
-      'Moving from a dev checkout to an installed Twin? Enter the path to your old data folder (e.g. ',
-      h('code', {}, 'C:\\src\\twin\\data'),
-      ') and Twin will copy every bot\u2019s config and database into this install.',
-    ));
-    const pathInput = h('input', {
-      type: 'text',
-      placeholder: 'C:\\src\\twin\\data',
-      id: 'settings-import-path',
-      style: 'flex:1;min-width:18rem',
-    });
-    const importBtn = h('button', { class: 'primary', disabled: true }, 'Import from folder');
-    pathInput.addEventListener('input', () => {
-      importBtn.disabled = !pathInput.value.trim();
-    });
-    importBtn.addEventListener('click', async () => {
-      const sourcePath = pathInput.value.trim();
-      if (!sourcePath) return;
-      importBtn.disabled = true;
-      importBtn.textContent = 'Importing…';
-      try {
-        const res = await fetch(withBase('/api/import-data-dir'), {
-          method: 'POST',
-          headers: { 'content-type': 'application/json', 'accept': 'application/json' },
-          body: JSON.stringify({ sourcePath }),
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-        updatePortalLink(document.getElementById('portal-external-link'), data.status);
-        const lines = (data.imported || []).map((b) => `${b.displayName || b.botAppId.slice(0, 8)}: ${b.status}`);
-        showToast(`import: ${lines.join('; ') || 'nothing'}`);
-        if (data.note) showToast(data.note);
-        await renderSettings();
-        void refreshStatus();
-      } catch (err) {
-        importBtn.disabled = false;
-        importBtn.textContent = 'Import from folder';
-        showToast(`import failed: ${err.message}`, { error: true });
-      }
-    });
-    imp.appendChild(h('div', { class: 'form-row' }, pathInput, importBtn));
-    page.appendChild(imp);
   }
 
   // --- BOT IDENTITY CARD ----------------------------------------------
@@ -12743,6 +12818,7 @@ async function renderSettings() {
     dl.appendChild(h('dd', { id: 'settings-bot-teams-package' }, teamsAppSummaryText(status.teamsApp)));
     bot.appendChild(dl);
     const portalActions = h('div', { class: 'settings-portal-actions' }, ...teamsAppSettingsActions(status, 'settings'));
+    portalActions.appendChild(createOnboardNewBotButton({ id: 'settings-bot-onboard-new-bot', className: 'btn' }));
     for (const [task, label] of [['profile', 'Manage this bot in Portal ↗'], ['capability', 'Edit this bot’s capability card ↗']]) {
       const url = portalBotUrlFromStatus(status, task);
       if (!url) continue;
@@ -14175,7 +14251,9 @@ async function renderSettings() {
   }
 
   main.appendChild(page);
-  if (status.cfgLoaded) settingsNavigation = mountSettingsNavigation(page);
+  settingsNavigation = mountSettingsNavigation(page, window.location, window.history, {
+    headerAction: createOnboardNewBotButton({ id: 'settings-header-onboard-new-bot', className: 'settings-header-action' }),
+  });
 }
 
 // ---- Boot -------------------------------------------------------------

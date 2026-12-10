@@ -24,7 +24,7 @@ import {
 } from '../agent-files/index.js';
 import { buildScheduleTools } from '../agent/schedule-tools.js';
 import type { SchedulesRepo } from '../schedule/repo.js';
-import { resolveMcpServers } from '../agent/builtin-mcp.js';
+import { applyWorkiqMcpPolicy, resolveMcpServers, WORKIQ_MCP_ID } from '../agent/builtin-mcp.js';
 import { buildConsoleSettingsTools } from '../agent/console-settings-tools.js';
 import type { ConsoleSettings } from '../console-settings.js';
 import { buildConversationMemberTools } from '../agent/conversation-member-tools.js';
@@ -634,9 +634,10 @@ export class TestChatRegistry {
     const modelConfig = resolveConversationModelConfig(mainFm, baseConv);
     const workspaceDir = baseConv.workspaceDir ?? mainFm.workspaceDir;
 
-    // Test chats inherit the base conversation's built-in MCP toggle (since
-    // v16). Precedence (user-global wins) is handled by the CLI — see the
-    // matching block in orchestrator.ts.
+    // Test chats inherit the base conversation's built-in MCP toggle.
+    // `applyWorkiqMcpPolicy` blocks `'workiq'` when disabled, and
+    // `ConversationWorker` defers built-in stdio WorkIQ when CLI discovery
+    // already provides an enabled external WorkIQ server.
     const enabledBuiltinMcp = baseConv.enabledBuiltinMcp ?? [];
     const mcp = resolveMcpServers(enabledBuiltinMcp);
     if (mcp.ids.length > 0 || mcp.unknownIds.length > 0) {
@@ -645,7 +646,12 @@ export class TestChatRegistry {
         ...(mcp.unknownIds.length > 0 ? { unknownIds: mcp.unknownIds } : {}),
       })}`);
     }
-    const mcpServers = { ...mcp.servers };
+    const effectiveMcp = applyWorkiqMcpPolicy({
+      workiqEnabled: mcp.ids.includes(WORKIQ_MCP_ID),
+      mcpServers: { ...mcp.servers },
+    });
+    const mcpServers = effectiveMcp.mcpServers;
+    const deferrableBuiltinMcpIds = [...mcp.ids];
 
     const generation = this.lifecycle.nextGeneration(testChatId);
     const isCurrent = () => this.lifecycle.isCurrent(testChatId, generation);
@@ -670,6 +676,9 @@ export class TestChatRegistry {
       excludedTools: mainFm.excludedTools,
       enableConfigDiscovery: mainFm.enableConfigDiscovery,
       mcpServers,
+      builtinMcpIds: mcp.ids,
+      deferrableBuiltinMcpIds,
+      disabledMcpServers: effectiveMcp.disabledMcpServers,
       skillDirectories: mergeSkillDirectories(BUILTIN_SKILLS_DIR, mainFm.skillDirectories),
       instructionDirectories: mainFm.instructionDirectories,
       disabledSkills: mainFm.disabledSkills,

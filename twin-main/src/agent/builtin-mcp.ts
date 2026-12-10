@@ -198,6 +198,36 @@ export function builtinMcpIds(): Set<string> {
   return new Set(loadBuiltinMcpRegistry().servers.map((s) => s.id));
 }
 
+export const WORKIQ_MCP_ID = 'workiq';
+
+/**
+ * Enforce per-conversation WorkIQ enablement at the MCP server/disable layer.
+ * - When WorkIQ is enabled for the conversation: leave servers and disabledServers
+ *   intact so built-in WorkIQ (or an enabled CLI plugin/user override) loads normally.
+ * - When WorkIQ is disabled for the conversation: strip any `workiq` server from
+ *   injected configs and add `'workiq'` to `disabledMcpServers` so Copilot CLI
+ *   config discovery does not mount WorkIQ behind the user's back.
+ */
+export function applyWorkiqMcpPolicy(input: {
+  workiqEnabled: boolean;
+  mcpServers: Record<string, MCPServerConfig>;
+  disabledMcpServers?: string[];
+}): {
+  mcpServers: Record<string, MCPServerConfig>;
+  disabledMcpServers?: string[];
+} {
+  if (input.workiqEnabled) {
+    return {
+      mcpServers: input.mcpServers,
+      disabledMcpServers: input.disabledMcpServers,
+    };
+  }
+  const mcpServers = { ...input.mcpServers };
+  delete mcpServers[WORKIQ_MCP_ID];
+  const disabledMcpServers = [...new Set([...(input.disabledMcpServers ?? []), WORKIQ_MCP_ID])];
+  return { mcpServers, disabledMcpServers };
+}
+
 export interface ResolvedMcpServers {
   /** Explicit `mcpServers` to set on the SDK CreateSessionOptions. */
   servers: Record<string, MCPServerConfig>;
@@ -210,15 +240,13 @@ export interface ResolvedMcpServers {
 /**
  * Build the explicit `mcpServers` set for a worker from the per-chat toggle.
  *
- * Precedence is handled by the Copilot CLI itself, NOT here. With
- * `enableConfigDiscovery=true` (the worker default) the CLI merges the servers
- * we inject (`CreateSessionOptions.mcpServers`, tagged `source: "builtin"`) with the
- * servers it discovers from the user's global config (`~/.copilot/mcp-config.json`,
- * `source: "user"`) as `{ ...injected, ...discovered }` — discovered is spread
- * last, so the USER-GLOBAL definition wins on a name collision automatically
- * (verified in @github/copilot/app.js reloadMcpServers). So Twin simply passes
- * every enabled built-in through; the CLi's `session.mcp_servers_loaded` event
- * is the authoritative merged set with per-server `source` provenance.
+ * Copilot CLI `1.0.115+` treats explicit `CreateSessionOptions.mcp.servers`
+ * entries as overriding discovered user (`~/.copilot/mcp-config.json`) and
+ * installed plugin (`~/.copilot/installed-plugins/...`) servers of the same
+ * name. `ConversationWorker` therefore defers injecting a built-in server when
+ * CLI discovery already reports an enabled user/plugin server for the same id
+ * (while still blocking all sources via `disabledServers` when WorkIQ is off
+ * for the conversation).
  *
  * Unknown ids (stale toggles for since-removed built-ins) are skipped.
  */

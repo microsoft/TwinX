@@ -121,7 +121,7 @@ import { TestChatRegistry } from './test-chats/registry.js';
 import { loadToolProviders } from './agent/tool-providers.js';
 import { Orchestrator } from './agent/orchestrator.js';
 import { ExternalToolPolicy } from './agent/external-tool-gate.js';
-import { disposeCopilotClient, getOrCreateCopilotClient } from './agent/copilot-client.js';
+import { disposeCopilotClient, getOrCreateCopilotClient, getOwnedCopilotCliPids } from './agent/copilot-client.js';
 import { restartCopilotRuntime, type CopilotRestartResult } from './agent/restart-copilot.js';
 import { repairSessionTranscript } from './agent/sdk-transcript-repair.js';
 import { conversationSessionConfigDirectory } from './agent/peer-v2.js';
@@ -3142,11 +3142,13 @@ function ownedSdkSessionStores(bundle: OrchestratorBundle, botAppId: string) {
 async function surveyOwnedSdkSessions(bundle: OrchestratorBundle, botAppId: string): Promise<void> {
   const { sessions, testChats, stores } = ownedSdkSessionStores(bundle, botAppId);
   const slog = blog.child({ phase: 'sdk-lock-survey' });
+  const ownedCliPids = getOwnedCopilotCliPids();
   slog.info('sdk lock survey: start', {
     convSessions: sessions.length,
     testChatSessions: testChats.filter((t) => t.sdkSessionId).length,
     totalUnique: stores.size,
     myPid: process.pid,
+    ownedCliPids,
   });
   let totalForeignLive = 0;
   let totalMultiLive = 0;
@@ -3154,7 +3156,7 @@ async function surveyOwnedSdkSessions(bundle: OrchestratorBundle, botAppId: stri
   for (const [sessionId, configDirectory] of stores) {
     let locks;
     try {
-      locks = await listInuseLocks(sessionId, configDirectory);
+      locks = await listInuseLocks(sessionId, configDirectory, { ownedPids: getOwnedCopilotCliPids() });
     } catch (err) {
       slog.warn('sdk lock survey: per-session read error', { sessionId, err: (err as Error).message });
       continue;

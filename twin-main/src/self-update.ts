@@ -376,11 +376,12 @@ export function buildSelfUpdateChain(opts: {
   const q = (v: string): string => quoteArg(v, platform);
   const updateCmd = `${twin} update --data ${q(opts.dataDir)}${opts.relayUrl ? ` --relay ${q(opts.relayUrl)}` : ''}`;
   // Target the SAME bot by its data dir so restart hits exactly this instance
-  // without a root scan. `--force` because we KNOW the old instance is going
-  // away (restart stops it first); it only steals a stale lock.
+  // without a root scan. Omit `--force` so `twin restart` drains the running
+  // SDK runtime via `POST /api/prepare-stop` before signaling, matching
+  // `triggerSelfRestart`.
   const restartArgs = `restart --data ${q(opts.dataDir)}${
     opts.port != null && Number.isFinite(opts.port) && opts.port > 0 ? ` --port ${opts.port}` : ''
-  } --force`;
+  }`;
   const chain = `${updateCmd} && ${twin} ${restartArgs}`;
   if (platform === 'win32') {
     return { command: 'cmd', args: ['/c', chain] };

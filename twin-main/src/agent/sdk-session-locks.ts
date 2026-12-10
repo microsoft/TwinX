@@ -37,7 +37,7 @@ export interface InuseLock {
   mtimeMs: number;
   /** Whether the OS still has a process with this PID. */
   isAlive: boolean;
-  /** True if this PID equals process.pid (the current twin-main). */
+  /** True if this PID equals process.pid (the current twin-main) or an owned Copilot CLI child PID. */
   isMine: boolean;
 }
 
@@ -47,7 +47,7 @@ export interface InuseLock {
 export async function listInuseLocks(
   sessionId: string,
   configDirectory?: string,
-  options?: { includeHold?: boolean },
+  options?: { includeHold?: boolean; ownedPids?: Iterable<number> },
 ): Promise<InuseLock[]> {
   const dir = configDirectory
     ? join(configDirectory, 'session-state', sessionId)
@@ -58,7 +58,12 @@ export async function listInuseLocks(
   } catch {
     return [];
   }
-  const myPid = process.pid;
+  const ownedPids = new Set<number>([process.pid]);
+  if (options?.ownedPids) {
+    for (const pid of options.ownedPids) {
+      if (Number.isInteger(pid) && pid > 0) ownedPids.add(pid);
+    }
+  }
   const includeHold = options?.includeHold === true;
   const out: InuseLock[] = [];
   for (const name of names) {
@@ -79,7 +84,7 @@ export async function listInuseLocks(
       pid,
       mtimeMs,
       isAlive: isPidAlive(pid),
-      isMine: pid === myPid,
+      isMine: ownedPids.has(pid),
     });
   }
   // Sort newest-first for readable logs.

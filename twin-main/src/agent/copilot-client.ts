@@ -511,6 +511,25 @@ export function createCopilotCliStatusTracker(options?: {
 
 const _statusTracker = createCopilotCliStatusTracker();
 let _clientPromise: Promise<CopilotClient> | null = null;
+const _liveManagedClients = new Set<CopilotClient>();
+
+/** Return the live spawned Copilot CLI child PID for a managed client, or null
+ *  when the client has no spawned child or the child has already exited. */
+export function getCopilotClientPid(client: unknown): number | null {
+  const child = (client as { cliProcess?: ObservableChildProcess } | null | undefined)?.cliProcess;
+  if (!child || child.exitCode != null || child.signalCode != null) return null;
+  return typeof child.pid === 'number' && Number.isInteger(child.pid) && child.pid > 0 ? child.pid : null;
+}
+
+/** Return the live Copilot CLI child PIDs currently owned by this twin-main process. */
+export function getOwnedCopilotCliPids(): number[] {
+  const pids = new Set<number>();
+  for (const client of _liveManagedClients) {
+    const pid = getCopilotClientPid(client);
+    if (pid !== null) pids.add(pid);
+  }
+  return [...pids];
+}
 
 /** Clear the cached healthy status probe after account sign-in/switch/logout. */
 export function invalidateCopilotAuthCache(): void {
@@ -554,6 +573,7 @@ export function getOrCreateCopilotClient(): Promise<CopilotClient> {
       observability: { logLevel: 'warning' },
     });
     await client.start();
+    _liveManagedClients.add(client);
     const cliPid = _statusTracker.markConnected(client);
     clog.info('CopilotClient connected', { node: process.versions.node, cliPath, cliPid });
     return client;
@@ -774,7 +794,11 @@ export async function disposeCopilotClient(strict = false): Promise<void> {
       directDisposed = true;
       return;
     }
-    await stopManagedCopilotClient(client, 'direct');
+    try {
+      await stopManagedCopilotClient(client, 'direct');
+    } finally {
+      _liveManagedClients.delete(client);
+    }
     directDisposed = true;
     if (_clientPromise === directEntry) _clientPromise = null;
     clog.info('CopilotClient stopped');

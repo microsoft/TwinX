@@ -41,8 +41,10 @@ import {
   type NativePermissionManager,
 } from './native-permissions.js';
 import {
+  getCopilotClientPid,
   getCopilotModelCatalog,
   getOrCreateCopilotClient,
+  getOwnedCopilotCliPids,
   hasLongContextTier,
   isClosedConnectionError,
   isDefinitelyUnsentConnectionError,
@@ -3701,11 +3703,15 @@ export class ConversationWorker {
           // this SDK session at resume time (the 2026-05-29 shared-bundle
           // scenario). NO writes. Failure is logged and ignored.
           try {
-            const locks = await step('session lock survey', () => listInuseLocks(this.opts.resumeSessionId!, cfg.configDirectory));
+            const cliPid = getCopilotClientPid(client);
+            const ownedPids = getOwnedCopilotCliPids();
+            if (cliPid !== null && !ownedPids.includes(cliPid)) ownedPids.push(cliPid);
+            const locks = await step('session lock survey', () => listInuseLocks(this.opts.resumeSessionId!, cfg.configDirectory, { ownedPids }));
             const sum = summarizeLocks(this.opts.resumeSessionId, locks);
             this.flog.info('ensureSession: sdk lock snapshot before resume', {
               sessionId: this.opts.resumeSessionId,
               myPid: process.pid,
+              ownedCliPids: ownedPids,
               lockCount: locks.length,
               liveCount: sum.liveCount,
               staleCount: sum.staleCount,
@@ -3715,6 +3721,7 @@ export class ConversationWorker {
               this.flog.warn('ensureSession: FOREIGN live process holds SDK lock on session we are about to resume', {
                 sessionId: this.opts.resumeSessionId,
                 myPid: process.pid,
+                ownedCliPids: ownedPids,
                 foreign: toLogShape(sum.foreignLive),
               });
             }

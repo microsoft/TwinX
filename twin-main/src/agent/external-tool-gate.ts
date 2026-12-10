@@ -185,6 +185,8 @@ export class ExternalToolGate<T extends ToolCaller> {
   private readonly localBindings = new Map<string, Promise<T | undefined>>();
   private readonly completionCalls = new Map<string, { input?: string; summary?: string }>();
   private readonly completionInputs = new Map<string, string | undefined>();
+  private readonly mismatchedOriginEvents = new WeakSet<SessionEvent>();
+  private activeRunMessageId: string | undefined;
   private hostBindingFailed = false;
   private epoch = 0;
   private ready: Promise<void> = Promise.resolve();
@@ -264,6 +266,17 @@ export class ExternalToolGate<T extends ToolCaller> {
     return this.inputCaller(this.completionInputs.get(eventId));
   }
 
+  async assistantMessageCaller(event: Extract<SessionEvent, { type: 'assistant.message' }>): Promise<T | undefined> {
+    if (!this.allCallersUnrestricted?.()) {
+      try { await this.ready; }
+      catch (error) {
+        if (!this.allCallersUnrestricted?.()) throw error;
+      }
+    }
+    if (this.mismatchedOriginEvents.has(event)) return undefined;
+    return this.inputCaller(event.data.originatingMessageId);
+  }
+
   private lookupCaller(input: string): T | undefined {
     let caller = this.callers.get(input);
     if (!caller) {
@@ -291,6 +304,7 @@ export class ExternalToolGate<T extends ToolCaller> {
     this.userInputs.clear();
     this.liveUserInputs.clear();
     this.localBindings.clear();
+    this.activeRunMessageId = undefined;
     this.hostBindingFailed = false;
     this.ready = snapshot.then(async events => {
       this.callers.clear();
@@ -298,6 +312,7 @@ export class ExternalToolGate<T extends ToolCaller> {
       this.agents.clear();
       this.completionCalls.clear();
       this.completionInputs.clear();
+      this.activeRunMessageId = undefined;
       const replayed = new Set<string>();
       for await (const event of events) if (!event.checkpoint && this.observe(event, true)) replayed.add(event.id);
       this.restoring = undefined;
@@ -311,6 +326,10 @@ export class ExternalToolGate<T extends ToolCaller> {
     this.nativeSchedules?.observe(event);
     if (event.type === 'user.message' && !event.agentId && !event.data.isAutopilotContinuation && event.data.messageId) {
       this.userInputs.add(event.data.messageId);
+      if ((event.data.delivery === 'idle' || event.data.delivery === 'queued')
+        && !event.data.source?.startsWith('skill-')) {
+        this.activeRunMessageId = event.data.messageId;
+      }
       // The host label starts an ACK wait; only the exact ACK supplies identity.
       if (!historical && !this.hostInputs.has(event.data.messageId)
         && (!event.data.source || event.data.source === 'user'
@@ -335,6 +354,8 @@ export class ExternalToolGate<T extends ToolCaller> {
     }
     if (!event.agentId && ['user.message', 'assistant.turn_start', 'session.idle', 'session.error', 'session.shutdown'].includes(event.type))
       this.completionCalls.clear();
+    if (!event.agentId && ['session.idle', 'session.error', 'session.shutdown'].includes(event.type))
+      this.activeRunMessageId = undefined;
     if (event.type === 'subagent.started' && event.agentId) {
       const input = this.calls.get(event.data.toolCallId)?.input;
       log.info('native child tool origin linked', { agentId: event.agentId, parentToolCallId: event.data.toolCallId, input });
@@ -343,7 +364,17 @@ export class ExternalToolGate<T extends ToolCaller> {
       this.agents.set(event.agentId, undefined);
     } else if (event.type === 'assistant.message') {
       if (event.data.fusion && !event.data.fusion.commitId) return false;
-      const input = event.agentId ? this.agents.get(event.agentId) : event.data.originatingMessageId;
+      let input = event.agentId ? this.agents.get(event.agentId) : event.data.originatingMessageId;
+      if (!event.agentId && input && this.activeRunMessageId && input !== this.activeRunMessageId) {
+        log.warn('assistant message originatingMessageId disagrees with active run user.message; failing closed', {
+          originatingMessageId: input,
+          activeRunMessageId: this.activeRunMessageId,
+          messageId: event.data.messageId,
+          interactionId: event.data.interactionId,
+        });
+        this.mismatchedOriginEvents.add(event);
+        input = undefined;
+      }
       if (event.agentId) log.info('native child tool frame', { agentId: event.agentId, input, sdkOrigin: event.data.originatingMessageId });
       for (const call of event.data.toolRequests ?? []) {
         if (this.calls.has(call.toolCallId)) this.completionCalls.delete(call.toolCallId);

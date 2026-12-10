@@ -301,6 +301,8 @@ export interface GuardedStopResult {
 
 const DEFAULT_OPENER_STALL_WARN_MS = 5 * 60_000;
 const DEFAULT_CONTROL_RPC_TIMEOUT_MS = 10_000;
+const DEFAULT_QUEUED_IMMEDIATE_IDLE_GRACE_MS = 5_000;
+const PENDING_QUEUE_PROBE_TIMEOUT_MS = 2_000;
 export const RPC_CONTROL_TIMEOUT_CODE = 'RPC_CONTROL_TIMEOUT';
 
 export function isRpcControlTimeoutError(error: unknown): boolean {
@@ -511,6 +513,9 @@ export interface WorkerOptions {
   /** Threshold (ms) after opener ACK without opener consumption before emitting
    *  a read-only stall warning. Defaults to 5 minutes. */
   openerStallWarnMs?: number;
+  /** Bound (ms) on holding an early non-aborted idle while ACKed immediate
+   *  messages await CLI `user.message` delivery. Defaults to 5 seconds. */
+  queuedImmediateIdleGraceMs?: number;
   /** Bound (ms) on control RPCs (`session.abort`, `session.disconnect`, and
    *  runtime-restart teardown waits). Defaults to 10 seconds. */
   controlRpcTimeoutMs?: number;
@@ -838,6 +843,15 @@ export class ConversationWorker {
   private shutdownPromise: Promise<void> | null = null;
   private readonly openerSendLifecycle = new Map<number, OpenerSendLifecycle>();
   private readonly observedUserMessageIds = new Set<string>();
+  private readonly pendingImmediateDeliveries = new Map<string, { generation: number | undefined; eventId?: string }>();
+  private observedSessionDeliverySignals = false;
+  private deferredImmediateDeliveryIdle: {
+    generation: number | undefined;
+    aborted: boolean;
+    session: CopilotSession;
+    timer: ReturnType<typeof setTimeout>;
+  } | null = null;
+  private readonly pendingQueueProbeCancels = new Set<() => void>();
   private readonly fallbackDisabledBuiltinMcp = new Set<string>();
   private readonly reportedMcpFallbacks = new Set<string>();
   private readonly deferredBuiltinMcpIds = new Set<string>();
@@ -970,7 +984,8 @@ export class ConversationWorker {
 
   syncEvictionBlockReason(): string | null {
     if (this.isBusy()) return 'busy';
-    if (this.immediateSendPromises.size > 0 || this.deferredIdle !== null || this.terminalEventsPending > 0) {
+    if (this.immediateSendPromises.size > 0 || this.deferredIdle !== null
+      || this.deferredImmediateDeliveryIdle !== null || this.terminalEventsPending > 0) {
       return 'turn-finalization-pending';
     }
     if (this.diagnosticTasks.size > 0) return 'diagnostic-task-active';
@@ -1669,6 +1684,7 @@ export class ConversationWorker {
     this.nativeSchedules?.reset();
     this.resetWorkiqTimeoutRetryState(true);
     this.deferredIdle = null;
+    this.clearDeferredImmediateDeliveryIdle();
     // Drain already-admitted replies/idle through their finalization before
     // invalidating state. `done` immediately fences new input/tool authority.
     const finishingAtShutdown = this.finishingTurn;
@@ -1731,6 +1747,9 @@ export class ConversationWorker {
         this.activeNativeScheduleCaller = undefined;
         this.toolOriginSession = undefined;
         this.observedUserMessageIds.clear();
+        this.pendingImmediateDeliveries.clear();
+        this.observedSessionDeliverySignals = false;
+        this.clearDeferredImmediateDeliveryIdle();
       }
 
       let target = session;
@@ -1923,6 +1942,7 @@ export class ConversationWorker {
     if (options?.boundToCurrentTurn) this.reviewSource();
     const session = this.session;
     const generation = this.dispatcher.currentGeneration();
+    const nativeTurn = generation === undefined && this.sdkTurnInFlight;
     const turn = this.reviewTurn;
     const signal = turn?.controller.signal;
     let aborted = false;
@@ -1933,7 +1953,11 @@ export class ConversationWorker {
       current: () => !this.done && this.session === session
         && !aborted
         && (generation === undefined || this.guardedStopGeneration !== generation)
-        && (!options?.boundToCurrentTurn || !!turn && generation !== undefined && this.dispatcher.currentGeneration() === generation
+        && (!options?.boundToCurrentTurn || !!turn
+          && (generation !== undefined
+            ? this.dispatcher.currentGeneration() === generation
+            : nativeTurn && this.dispatcher.currentGeneration() === undefined
+              && this.sdkTurnInFlight && !this.finishingTurn)
           && this.reviewTurn === turn && !signal?.aborted),
       dispose,
     };
@@ -2803,6 +2827,8 @@ export class ConversationWorker {
     };
     this.openerSendLifecycle.set(generation, opener);
     this.observedUserMessageIds.clear();
+    this.pendingImmediateDeliveries.clear();
+    this.clearDeferredImmediateDeliveryIdle();
     let prompt = turn.text;
     this.completedTurnBoundary = undefined;
     if (this.opts.shouldDeferForWorkingHours?.(turn)) {
@@ -3025,6 +3051,9 @@ export class ConversationWorker {
       const messageId = await sent;
       if (generation !== undefined ? this.dispatcher.currentGeneration() === generation : this.sdkTurnInFlight) {
         this.activeRequestIds.add(messageId);
+        if (messageId && !this.observedUserMessageIds.has(messageId)) {
+          this.pendingImmediateDeliveries.set(messageId, { generation, eventId: turn.eventId });
+        }
       }
       if (binding) await binding;
       this.recordSdkInputAcknowledgement(immediateIds, session.sessionId, messageId);
@@ -3073,6 +3102,9 @@ export class ConversationWorker {
     this.sdkTurnInFlight = false;
     this.nativeGuardedStop = false;
     this.activeNativeScheduleCaller = undefined;
+    this.pendingImmediateDeliveries.clear();
+    this.observedSessionDeliverySignals = false;
+    this.clearDeferredImmediateDeliveryIdle();
   }
 
   private async sendWithInputContext(session: CopilotSession, input: MessageOptions): Promise<string> {
@@ -3194,6 +3226,26 @@ export class ConversationWorker {
       successes: 0,
       failures: idle.failures,
     });
+    const pendingIds = !idle.aborted ? this.pendingImmediateIdsFor(generation) : [];
+    if (pendingIds.length > 0 && this.session) {
+      const session = this.session;
+      void this.shouldDeferIdleForPendingImmediateDelivery(session, generation, pendingIds).then(deliveryDecision => {
+        if (deliveryDecision === 'discard') {
+          this.flog.info('[msg-flow] idle discarded', {
+            reason: 'queued-immediate-delivery-started',
+            generation: generation ?? null,
+            pendingMessageIds: pendingIds,
+          });
+          return;
+        }
+        if (deliveryDecision === 'defer') {
+          this.armDeferredImmediateDeliveryIdle(session, generation, idle.aborted, pendingIds);
+          return;
+        }
+        if (!this.done && this.session === session) void this.finishTurn(idle.aborted, generation);
+      });
+      return;
+    }
     void this.finishTurn(idle.aborted, generation);
   }
 
@@ -3295,13 +3347,184 @@ export class ConversationWorker {
     });
   }
 
-  private markOpenerConsumed(messageId: string): void {
-    this.observedUserMessageIds.add(messageId);
-    const generation = this.dispatcher.currentGeneration();
-    const opener = generation === undefined ? undefined : this.openerSendLifecycle.get(generation);
+  private markMessageConsumed(messageId: string): void {
+    this.observedUserMessageIds?.add(messageId);
+    if (this.pendingImmediateDeliveries?.delete(messageId)) {
+      this.discardDeferredImmediateDeliveryIdle('immediate-delivered', messageId);
+    }
+    const generation = this.dispatcher?.currentGeneration?.();
+    const opener = generation === undefined ? undefined : this.openerSendLifecycle?.get(generation);
     if (opener && opener.messageId === messageId && opener.consumedAtMs === undefined) {
       opener.consumedAtMs = this.now();
     }
+  }
+
+  private pendingImmediateIdsFor(generation: number | undefined): string[] {
+    const ids: string[] = [];
+    for (const [messageId, entry] of this.pendingImmediateDeliveries) {
+      if (entry.generation === generation) ids.push(messageId);
+    }
+    return ids;
+  }
+
+  private clearPendingImmediateDeliveries(generation?: number): void {
+    if (generation === undefined) {
+      this.pendingImmediateDeliveries.clear();
+      return;
+    }
+    for (const [messageId, entry] of this.pendingImmediateDeliveries) {
+      if (entry.generation === generation) this.pendingImmediateDeliveries.delete(messageId);
+    }
+  }
+
+  private cancelPendingQueueProbes(): void {
+    if (!this.pendingQueueProbeCancels?.size) return;
+    const cancels = [...this.pendingQueueProbeCancels];
+    this.pendingQueueProbeCancels.clear();
+    for (const cancel of cancels) cancel();
+  }
+
+  private clearDeferredImmediateDeliveryIdle(): void {
+    this.cancelPendingQueueProbes();
+    const deferred = this.deferredImmediateDeliveryIdle;
+    if (!deferred) return;
+    this.deferredImmediateDeliveryIdle = null;
+    this.clearTimer(deferred.timer);
+  }
+
+  private discardDeferredImmediateDeliveryIdle(reason: string, messageId?: string): void {
+    this.cancelPendingQueueProbes();
+    const deferred = this.deferredImmediateDeliveryIdle;
+    if (!deferred) return;
+    this.deferredImmediateDeliveryIdle = null;
+    this.clearTimer(deferred.timer);
+    this.flog.info('[msg-flow] deferred immediate-delivery idle discarded', {
+      reason,
+      generation: deferred.generation ?? null,
+      ...(messageId ? { messageId } : {}),
+    });
+  }
+
+  private armDeferredImmediateDeliveryIdle(
+    session: CopilotSession,
+    generation: number | undefined,
+    aborted: boolean,
+    pendingIds: string[],
+    boundary?: { sessionId: string; eventId: string; event?: SessionEvent },
+  ): void {
+    if (this.deferredImmediateDeliveryIdle
+      && this.deferredImmediateDeliveryIdle.session === session
+      && this.deferredImmediateDeliveryIdle.generation === generation) {
+      return;
+    }
+    this.clearDeferredImmediateDeliveryIdle();
+    const graceMs = this.opts.queuedImmediateIdleGraceMs ?? DEFAULT_QUEUED_IMMEDIATE_IDLE_GRACE_MS;
+    const timer = this.setTimer(() => {
+      if (this.deferredImmediateDeliveryIdle?.timer !== timer) return;
+      this.deferredImmediateDeliveryIdle = null;
+      if (this.done || this.session !== session) return;
+      const stillCurrent = generation !== undefined
+        ? this.dispatcher.currentGeneration() === generation && !this.dispatcher.isFinishing()
+        : this.sdkTurnInFlight && !this.finishingTurn;
+      if (!stillCurrent) return;
+      if (this.immediateCount(generation) > 0) {
+        this.deferredIdle = { generation, aborted, successes: 0, failures: 0 };
+        return;
+      }
+      const remainingIds = this.pendingImmediateIdsFor(generation);
+      this.clearPendingImmediateDeliveries(generation);
+      if (boundary && !aborted) this.completedTurnBoundary = boundary;
+      this.flog.warn('[msg-flow] pending immediate delivery idle grace expired; finalizing turn', {
+        generation: generation ?? null,
+        pendingMessageIds: remainingIds,
+        timeoutMs: graceMs,
+      });
+      void this.finishTurn(aborted, generation);
+    }, graceMs);
+    timer.unref?.();
+    this.deferredImmediateDeliveryIdle = { generation, aborted, session, timer };
+    this.flog.info('[msg-flow] idle deferred', {
+      reason: 'pending-immediate-delivery',
+      generation: generation ?? null,
+      pendingMessageIds: pendingIds,
+      timeoutMs: graceMs,
+    });
+  }
+
+  private async shouldDeferIdleForPendingImmediateDelivery(
+    session: CopilotSession,
+    generation: number | undefined,
+    pendingIds: string[],
+  ): Promise<'defer' | 'discard' | 'accept'> {
+    const pendingItemsRpc = session.rpc?.queue?.pendingItems;
+    if (typeof pendingItemsRpc === 'function') {
+      let probeTimer: ReturnType<typeof setTimeout> | undefined;
+      let canceled = false;
+      let cancelProbe!: () => void;
+      const cancelPromise = new Promise<null>(resolve => {
+        cancelProbe = () => {
+          canceled = true;
+          resolve(null);
+        };
+        this.pendingQueueProbeCancels.add(cancelProbe);
+      });
+      const timeoutPromise = new Promise<null>(resolve => {
+        probeTimer = this.setTimer(() => resolve(null), PENDING_QUEUE_PROBE_TIMEOUT_MS);
+        probeTimer.unref?.();
+      });
+      let snapshot: Awaited<ReturnType<typeof pendingItemsRpc>> | null = null;
+      let probeFailed = false;
+      try {
+        snapshot = await Promise.race([
+          pendingItemsRpc().catch(err => {
+            probeFailed = true;
+            this.flog.warn('[msg-flow] pending queue probe failed; falling back to delivery signals', {
+              generation: generation ?? null,
+              err: err instanceof Error ? err.message : String(err),
+            });
+            return null;
+          }),
+          cancelPromise,
+          timeoutPromise,
+        ]);
+      } finally {
+        if (probeTimer !== undefined) this.clearTimer(probeTimer);
+        this.pendingQueueProbeCancels.delete(cancelProbe);
+      }
+      if (this.done || this.session !== session) return 'discard';
+      if (generation !== undefined && this.guardedStopGeneration === generation) {
+        if (this.guardedStopPhase === 'final-idle') {
+          await this.finishTurn(true, generation);
+        } else {
+          this.deferredGuardedStopIdle = { generation, aborted: false };
+        }
+        return 'discard';
+      }
+      const stillCurrent = generation !== undefined
+        ? this.dispatcher.currentGeneration() === generation && !this.dispatcher.isFinishing()
+        : this.sdkTurnInFlight && !this.finishingTurn;
+      if (!stillCurrent) return 'discard';
+      if (canceled || this.nativeSdkTurnInFlight
+        || pendingIds.some(id => this.observedUserMessageIds.has(id))) {
+        return 'discard';
+      }
+      if (snapshot !== null) {
+        const idSet = new Set(pendingIds);
+        const stillQueued = (snapshot.items ?? []).some(item => !!item.messageId && idSet.has(item.messageId))
+          || (!!snapshot.withdrawableTurnMessageId && idSet.has(snapshot.withdrawableTurnMessageId))
+          || (snapshot.steeringMessages?.length ?? 0) > (snapshot.inFlightSteeringCount ?? 0);
+        if (stillQueued) return 'defer';
+        for (const id of pendingIds) this.pendingImmediateDeliveries.delete(id);
+        return 'accept';
+      }
+      if (!probeFailed && !this.observedSessionDeliverySignals) {
+        // Probe timed out on a session with no observed delivery signals.
+        return 'defer';
+      }
+    }
+    if (this.observedSessionDeliverySignals) return 'defer';
+    for (const id of pendingIds) this.pendingImmediateDeliveries.delete(id);
+    return 'accept';
   }
 
   private checkOpenerStall(session: CopilotSession): void {
@@ -4509,6 +4732,9 @@ export class ConversationWorker {
     const epoch = this.sessionEpoch;
     this.lastSdkEventType = null;
     this.lastSdkEventAtMs = null;
+    this.observedSessionDeliverySignals = false;
+    this.pendingImmediateDeliveries?.clear();
+    this.clearDeferredImmediateDeliveryIdle();
     const registerNativePermission = (
       data: Parameters<NativePermissionManager['registerPending']>[0]['event'],
     ) => {
@@ -4596,16 +4822,27 @@ export class ConversationWorker {
           void this.handleSessionEvent(event);
           return;
         }
-        if (event.type !== 'pending_messages.modified') {
+        if (event.type === 'pending_messages.modified') {
+          this.observedSessionDeliverySignals = true;
+        } else {
           this.lastSdkEventType = event.type;
           this.lastSdkEventAtMs = this.now();
+        }
+        if (event.type === 'user.message' && !event.checkpoint
+          && !event.data?.isAutopilotContinuation && event.data?.messageId) {
+          this.observedSessionDeliverySignals = true;
         }
         const consumedMessageId = event.type === 'user.message' && !event.checkpoint
           ? event.data?.messageId
           : event.type === 'assistant.message'
             ? event.data?.originatingMessageId
-            : undefined;
-        if (consumedMessageId) this.markOpenerConsumed(consumedMessageId);
+            : event.type === 'session.autopilot_stopped'
+              ? event.data?.requestId
+              : undefined;
+        if (consumedMessageId) this.markMessageConsumed(consumedMessageId);
+        if (event.type === 'assistant.turn_start') {
+          this.discardDeferredImmediateDeliveryIdle('turn-started');
+        }
         // Native turns can start in any session while an earlier reply is still
         // finalizing. Order root events, but observe activity immediately for Stop.
         if (event.type === 'assistant.turn_start') this.nativeSdkTurnInFlight = true;
@@ -4732,6 +4969,9 @@ export class ConversationWorker {
     this.deferredIdle = null;
     this.taskCompletions = [];
     this.observedUserMessageIds.clear();
+    this.pendingImmediateDeliveries.clear();
+    this.observedSessionDeliverySignals = false;
+    this.clearDeferredImmediateDeliveryIdle();
     this.endReviewTurn();
     this.notifyMessagesCanceled(this.dispatcher.clearQueued());
     this.markActiveMessagesFailed(error);
@@ -4902,7 +5142,7 @@ export class ConversationWorker {
       if (data.fusion?.conversationScope === 'review') return;
       const text = extractAssistantText(data.content);
       const fallback = this.dispatcher.currentItem()?.meta;
-      const caller = this.toolGate?.inputCaller(data.originatingMessageId);
+      const caller = this.toolGate?.assistantMessageCaller(event);
       const meta = caller ? caller.then(value => this.replyMeta(value, data.model))
         : this.replyMeta(fallback, data.model);
       if (data.fusion && !data.fusion.commitId) {
@@ -5188,7 +5428,7 @@ export class ConversationWorker {
         return;
       }
       const nativeActive = generation === undefined && this.sdkTurnInFlight;
-      const inFlightImmediateCount = generation !== undefined || nativeActive
+      let inFlightImmediateCount = generation !== undefined || nativeActive
         ? this.immediateCount(generation)
         : 0;
       const ignoredReason = generation === undefined
@@ -5196,6 +5436,60 @@ export class ConversationWorker {
         : this.dispatcher.isFinishing()
           ? 'already-finalizing'
           : null;
+      if (aborted) {
+        this.clearDeferredImmediateDeliveryIdle();
+        this.clearPendingImmediateDeliveries(generation);
+      }
+      if ((generation !== undefined || nativeActive)
+        && !ignoredReason
+        && !aborted
+        && inFlightImmediateCount === 0
+        && (!nativeStop || nativeStop.reason === 'task_complete')
+        && this.session) {
+        const pendingIds = this.pendingImmediateIdsFor(generation);
+        if (pendingIds.length > 0) {
+          const deliveryDecision = await this.shouldDeferIdleForPendingImmediateDelivery(
+            this.session,
+            generation,
+            pendingIds,
+          );
+          if (deliveryDecision === 'discard') {
+            this.flog.info('[msg-flow] sdk idle received', {
+              aborted,
+              decision: 'discarded',
+              reason: 'queued-immediate-delivery-started',
+              generation: generation ?? null,
+              textBlocks: this.textBlocksThisTurn,
+              inFlightImmediateCount: this.immediateCount(generation),
+            });
+            this.flog.info('[msg-flow] idle discarded', {
+              reason: 'queued-immediate-delivery-started',
+              generation: generation ?? null,
+              pendingMessageIds: pendingIds,
+            });
+            return;
+          }
+          inFlightImmediateCount = this.immediateCount(generation);
+          if (inFlightImmediateCount === 0 && deliveryDecision === 'defer') {
+            this.flog.info('[msg-flow] sdk idle received', {
+              aborted,
+              decision: 'deferred',
+              reason: 'pending-immediate-delivery',
+              generation: generation ?? null,
+              textBlocks: this.textBlocksThisTurn,
+              inFlightImmediateCount,
+            });
+            this.armDeferredImmediateDeliveryIdle(
+              this.session,
+              generation,
+              aborted,
+              pendingIds,
+              { sessionId: this.session.sessionId, eventId: event.id, event },
+            );
+            return;
+          }
+        }
+      }
       const deferred = (generation !== undefined || nativeActive)
         && !ignoredReason
         && !aborted
@@ -5353,6 +5647,7 @@ export class ConversationWorker {
       }
     }
     this.deferredIdle = null;
+    this.clearDeferredImmediateDeliveryIdle();
     const endedMeta = active?.opener.meta ?? this.activeNativeScheduleCaller;
     if (!aborted && this.taskCompletions.length > 0) {
       const report = this.pendingCompletionReport();
@@ -5449,6 +5744,7 @@ export class ConversationWorker {
     this.completionModelId = undefined;
     this.activeRequestIds.clear();
     this.observedUserMessageIds.clear();
+    this.pendingImmediateDeliveries.clear();
     this.activeNativeScheduleCaller = undefined;
     this.turnInputTokens = 0;
     this.turnOutputTokens = 0;

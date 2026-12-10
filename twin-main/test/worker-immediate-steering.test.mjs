@@ -312,3 +312,131 @@ test('pending immediate delivery idle guard respects queue.pendingItems empty co
   assert.deepEqual(callsC.completed, [['op-c', 'steer-c']]);
   assert.equal(timerC.pending(), 0);
 });
+
+test('grace-expiry timer defers to active guarded stop and settleImmediateSend re-checks in-flight sends after async queue probe', async t => {
+  // Subcase A: Guarded stop active when grace timer fires must NOT call finishTurn(false) or set completedTurnBoundary.
+  const stopSession = makeFakeSession();
+  stopSession.rpc.queue = {
+    pendingItems: async () => ({
+      items: [{ id: 'q1', messageId: 'sdk-message-2', kind: 'message', displayText: 'Queued', agentMode: 'interactive' }],
+      steeringMessages: [],
+      inFlightSteeringCount: 0,
+    }),
+  };
+  const timerA = makeManualClock();
+  const { worker: workerA, calls: callsA } = makeWorker(stopSession, {
+    ownerAadId: 'owner',
+    clock: timerA.clock,
+    setTimer: timerA.setTimer,
+    clearTimer: timerA.clearTimer,
+    queuedImmediateIdleGraceMs: 5_000,
+  });
+  t.after(() => workerA.shutdownAndWait());
+
+  workerA.pushUserTurn('Opener', meta('op-stop', 'schedule'), undefined, steeringDeferred);
+  await settle();
+  stopSession.emit({ type: 'user.message', data: { messageId: 'sdk-message-1', delivery: 'idle', content: 'Opener' } });
+  workerA.pushUserTurn('Queued follow-up', meta('steer-stop', 'teams', { actorAadId: 'owner' }), undefined, steeringNormal);
+  await settle();
+  stopSession.emit({ type: 'session.idle', data: {} });
+  await settle();
+  assert.equal(timerA.pending(), 1);
+
+  // Simulate guarded /stop entering abort phase while grace timer is armed.
+  workerA.guardedStopGeneration = 1;
+  workerA.guardedStopPhase = 'aborting';
+  timerA.advance(5_000);
+  await settle();
+  assert.deepEqual(callsA.completed, [], 'grace timer must not mark guarded-stopped generation completed');
+  assert.deepEqual(workerA.deferredGuardedStopIdle, { generation: 1, aborted: false });
+
+  // Clean up guarded stop state so teardown completes cleanly.
+  workerA.guardedStopGeneration = null;
+  workerA.guardedStopPhase = null;
+  workerA.deferredGuardedStopIdle = null;
+  stopSession.emit({ type: 'session.idle', data: { aborted: true } });
+  await settle();
+
+  // Subcase B: A new immediate send starting during settleImmediateSend's async queue probe re-arms deferredIdle.
+  const probeGate = deferred();
+  let sendCount = 0;
+  let blockThirdSend = null;
+  const probeSession = makeFakeSession();
+  probeSession.send = async (input) => {
+    sendCount++;
+    const messageId = `sdk-message-${sendCount}`;
+    probeSession.sends.push({ ...input, messageId });
+    if (sendCount === 3) {
+      throw new Error('transient second steer failure');
+    }
+    if (sendCount === 4 && blockThirdSend) {
+      await blockThirdSend.promise;
+    }
+    return messageId;
+  };
+  probeSession.rpc.queue = {
+    pendingItems: async () => {
+      await probeGate.promise;
+      return { items: [], steeringMessages: [], inFlightSteeringCount: 0 };
+    },
+  };
+  const timerB = makeManualClock();
+  const { worker: workerB, calls: callsB } = makeWorker(probeSession, {
+    ownerAadId: 'owner',
+    clock: timerB.clock,
+    setTimer: timerB.setTimer,
+    clearTimer: timerB.clearTimer,
+    queuedImmediateIdleGraceMs: 5_000,
+  });
+  t.after(async () => {
+    probeGate.resolve();
+    blockThirdSend?.resolve();
+    await workerB.shutdownAndWait();
+  });
+
+  workerB.pushUserTurn('Opener', meta('op-b2', 'schedule'), undefined, steeringDeferred);
+  await settle();
+  probeSession.emit({ type: 'user.message', data: { messageId: 'sdk-message-1', delivery: 'idle', content: 'Opener' } });
+  // Immediate send #1 succeeds and remains pending delivery (sdk-message-2).
+  workerB.pushUserTurn('Steer 1', meta('steer-b1', 'teams', { actorAadId: 'owner' }), undefined, steeringNormal);
+  await settle();
+
+  // Hold a failing immediate send (#2) across session.idle so deferredIdle fires settleImmediateSend().
+  let failSendGate = deferred();
+  const origSend = probeSession.send;
+  probeSession.send = async (input) => {
+    if (sendCount === 2) {
+      await failSendGate.promise;
+    }
+    return origSend(input);
+  };
+  workerB.pushUserTurn('Steer 2 fails', meta('steer-b2', 'teams', { actorAadId: 'owner' }), undefined, steeringNormal);
+  await settle();
+  // session.idle arrives while steer-b2 is still in flight -> arms deferredIdle.
+  probeSession.emit({ type: 'session.idle', data: {} });
+  await settle();
+  assert.deepEqual(callsB.completed, []);
+
+  // Let steer-b2 fail -> settleImmediateSend() starts async queue.pendingItems() probe (blocked on probeGate).
+  failSendGate.resolve();
+  await settle();
+
+  // While the async probe is in flight, a new immediate send (#3) starts and stays in flight.
+  blockThirdSend = deferred();
+  workerB.pushUserTurn('Steer 3 during probe', meta('steer-b3', 'teams', { actorAadId: 'owner' }), undefined, steeringNormal);
+  await settle();
+
+  // Resolve the probe as empty ('accept'): must re-arm deferredIdle instead of finalizing prematurely!
+  probeGate.resolve();
+  await settle();
+  assert.deepEqual(callsB.completed, [], 'must not finalize while new immediate send started during async probe');
+  assert.equal(workerB.dispatcher.currentGeneration(), 1);
+
+  // Release Steer 3 -> succeeds, discards deferredIdle; final idle completes generation cleanly.
+  blockThirdSend.resolve();
+  await settle();
+  probeSession.emit({ type: 'user.message', data: { messageId: 'sdk-message-4', delivery: 'steering', content: 'Steer 3 during probe' } });
+  probeSession.emit({ type: 'session.idle', data: {} });
+  await settle();
+  assert.equal(workerB.dispatcher.currentGeneration(), undefined);
+});

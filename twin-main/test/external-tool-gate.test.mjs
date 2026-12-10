@@ -156,7 +156,29 @@ test('stale originatingMessageId mismatch against active queued/idle user.messag
     { id: 'h1', type: 'user.message', data: { messageId: 'owner-restore-0', delivery: 'idle', content: 'Owner' } },
     { id: 'h2', type: 'session.idle', data: {} },
     { id: 'h3', type: 'user.message', data: { messageId: 'person-restore-1', delivery: 'queued', content: 'Person' } },
+    // Same event.id in snapshot as liveMismatched (distinct object reference) — must still fail closed.
+    { id: 'live-stale-1', type: 'assistant.message', data: { messageId: 'asst-restore-1', originatingMessageId: 'owner-restore-0', content: 'stale' } },
   ]);
   await restored;
-  assert.equal(await pendingCaller, undefined, 'assistantMessageCaller must await restore() before checking mismatchedOriginEvents');
+  assert.equal(await pendingCaller, undefined, 'assistantMessageCaller must await restore() and match mismatchedOriginEventIds across object instances');
+
+  // Case E: Provisional fusion assistant.message with stale originatingMessageId still fails closed without binding tools.
+  const { gate: fusionGate } = makeGate();
+  await fusionGate.bind(owner, Promise.resolve('owner-fusion-0'));
+  fusionGate.observe({ type: 'user.message', data: { messageId: 'owner-fusion-0', delivery: 'idle', content: 'Owner' } });
+  fusionGate.observe({ type: 'session.idle', data: {} });
+  fusionGate.observe({ type: 'user.message', data: { messageId: 'person-fusion-1', delivery: 'queued', content: 'Person' } });
+  const staleProvisional = {
+    id: 'fusion-prov-1',
+    type: 'assistant.message',
+    data: {
+      messageId: 'asst-fusion-1',
+      originatingMessageId: 'owner-fusion-0',
+      fusion: { fusionId: 'f1', phaseId: 'p1' },
+      content: 'provisional',
+      toolRequests: [{ toolCallId: 'call-fusion-prov', name: 'view' }],
+    },
+  };
+  assert.equal(fusionGate.observe(staleProvisional), false, 'provisional fusion frame returns false');
+  assert.equal(await fusionGate.assistantMessageCaller(staleProvisional), undefined, 'provisional fusion stale origin must fail closed');
 });

@@ -3238,11 +3238,20 @@ export class ConversationWorker {
           });
           return;
         }
+        if (this.immediateCount(generation) > 0) {
+          this.deferredIdle = { generation, aborted: idle.aborted, successes: 0, failures: 0 };
+          return;
+        }
         if (deliveryDecision === 'defer') {
           this.armDeferredImmediateDeliveryIdle(session, generation, idle.aborted, pendingIds);
           return;
         }
         if (!this.done && this.session === session) void this.finishTurn(idle.aborted, generation);
+      }, err => {
+        this.flog.error('[msg-flow] pending immediate delivery probe failed after immediate settlement', {
+          generation: generation ?? null,
+          err: err instanceof Error ? err.message : String(err),
+        });
       });
       return;
     }
@@ -3423,6 +3432,14 @@ export class ConversationWorker {
       if (this.deferredImmediateDeliveryIdle?.timer !== timer) return;
       this.deferredImmediateDeliveryIdle = null;
       if (this.done || this.session !== session) return;
+      if (generation !== undefined && this.guardedStopGeneration === generation) {
+        if (this.guardedStopPhase === 'final-idle') {
+          void this.finishTurn(true, generation);
+        } else {
+          this.deferredGuardedStopIdle = { generation, aborted: false };
+        }
+        return;
+      }
       const stillCurrent = generation !== undefined
         ? this.dispatcher.currentGeneration() === generation && !this.dispatcher.isFinishing()
         : this.sdkTurnInFlight && !this.finishingTurn;

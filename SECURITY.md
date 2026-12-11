@@ -27,6 +27,27 @@ TwinX (`microsoft/TwinX`) is open-source software designed for **single-tenant, 
 - **Exploitable security or authorization bypasses** (for example, cross-tenant message routing bypasses, owner/non-owner identity spoofing, peer-receipt forgery, credential leakage in logs/diagnostics, or prompt-injection exploits that bypass enforced host/tool authorization boundaries) should be reported privately through **MSRC** at [https://msrc.microsoft.com/create-report](https://msrc.microsoft.com/create-report).
 - **Non-security Responsible AI or model-behavior feedback** (for example, inaccurate outputs, documentation gaps, or guardrail suggestions that do not expose a vulnerability or private data) may be filed as a GitHub issue in this repository with sanitized reproduction steps.
 
+### Maintainer Vulnerability Response & Coordinated Disclosure
+
+Repository maintainers (`.github/CODEOWNERS`) handle vulnerabilities reported in the TwinX source code through the following workflow, kept strictly separate from adopter-owned incident containment:
+
+1. **Intake & Triage:** Private reports submitted through MSRC (or GitHub Security Advisories when enabled) are routed to repository maintainers for initial triage, severity assessment, and scope confirmation (target initial maintainer acknowledgement within **3 business days** of MSRC referral).
+2. **Coordinated Fix & Verification:** Confirmed vulnerabilities are fixed in a private working branch or GitHub Security Advisory temporary private fork with regression tests. Fixes require independent non-author `.github/CODEOWNERS` review and passing `CI`, `CodeQL`, and `Security Scan (MSDO)` checks under `microsoft-production-ruleset`.
+3. **Adopter Notification & Release:** Once merged to `main`, maintainers coordinate disclosure with MSRC and publish a GitHub Security Advisory / release summary describing affected commits, impact, and upgrade guidance (pull updated source, rebuild, and redeploy).
+4. **Maintainer vs. Adopter Incident Boundary:** Maintainers investigate and patch defects in the `microsoft/TwinX` source code and publish advisories. Adopting organizations remain solely responsible for containing incidents, rotating tokens, auditing logs, and applying source updates inside their own Entra tenant, Azure subscription, and user endpoints.
+
+### Automated Security Scanning Triage & Remediation Targets
+
+Every pull request and push to `main` runs pinned-SHA **CodeQL**, **Microsoft Security DevOps (Trivy SCA + Secret Scanning)**, **GitHub Secret Scanning with Push Protection**, and **Dependabot**.
+
+- **Routing & Triage:** Pull-request checks block merges on new actionable findings. Post-merge alerts (newly published CVEs or advisories) surface in the repository **Security** tab and automated Dependabot PRs, which maintainers review at least **weekly** and track via GitHub issues or private advisories until resolved.
+- **Target Remediation Deadlines (by severity):**
+  - **Critical:** Triage within **2 business days**; target fix merged within **7 days** (blocks public releases).
+  - **High:** Triage within **5 business days**; target fix merged within **30 days**.
+  - **Medium:** Target fix merged within **90 days**.
+  - **Low:** Triaged and addressed during routine maintenance cycles.
+- **Exceptions & False Positives:** Actionable findings are fixed rather than suppressed via inline disables; any documented false positive or accepted risk is reviewed by a non-author `.github/CODEOWNERS` maintainer with recorded rationale.
+
 ### Local Execution Scope
 
 The TwinX local client (`twin-main`) executes AI-assisted tools inside the bot owner's local workstation environment and enables GitHub Copilot SDK native OS-level command and local stdio MCP sandboxing **by default** on supported hosts (`twin-main/src/agent/sandbox.ts`: `enabled: true`, `sandboxMcpServers: true`, `addCurrentWorkingDirectory: true`, `allowTempStorage: true`, `allowBypass: false`):

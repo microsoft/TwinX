@@ -27,7 +27,7 @@ import { buildAuth } from '../dist/portal/auth.js';
 import { buildPortalRouter } from '../dist/portal/routes.js';
 import { csrfHeaders, generation, sessionStore } from './fixtures/portal-session.mjs';
 
-const REPORT_URI = 'https://cspv2.core.microsoft/report/d085edc2-cc31-4f79-9c79-ab41974a3524/twin-relay-test0';
+const REPORT_URI = 'https://csp-reports.contoso.example/report/00000000-0000-4000-8000-000000000001/twin-relay-sample';
 
 test('injectScriptNonces adds nonce to executable scripts only and ignores strings inside script bodies', () => {
   const html = [

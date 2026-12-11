@@ -7,7 +7,7 @@ import { encodeSetting } from '../dist/registry/setting-entity.js';
 const tenant = '11111111-1111-1111-1111-111111111111';
 const alice = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
 const bob = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
-const owner = '299bb3da-d894-4a67-98af-537754e73e23';
+const owner = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 const key = email => `upn:${encodeURIComponent(email)}`;
 const args = [
   '--creators-only', '--table-endpoint', 'https://example.table.core.windows.net',

@@ -139,6 +139,27 @@ See [Optional Integrations](optional-integrations.md) for deploying optional **T
 
 ---
 
+## Monitoring, Alerting & Anomaly Detection (Adopter-Owned)
+
+TwinX ships built-in structured logging and optional telemetry hooks, **not** preconfigured production alerting or Microsoft-operated monitoring. Each adopting organization is responsible for configuring anomaly detection, alert routing, and operational escalation within its own Azure subscription and endpoint estate.
+
+### 1. Enabling Cloud Telemetry & Log Collection
+- **Application Insights (optional, disabled by default):** Set `APPLICATIONINSIGHTS_CONNECTION_STRING` on the `twin-relay` App Service to export structured console traces, HTTP request/dependency metrics, and non-PII `relay_usage` events (`twin-relay/src/shared/telemetry.ts`). Query strings and fragments are stripped automatically before export (`stripTelemetryQuery()`), and Teams message bodies are never logged or persisted in cloud storage.
+- **Azure App Service Diagnostic Settings:** Forward `AppServiceConsoleLogs` and `AppServiceHTTPLogs` from `twin-relay` (and optional `twin-peer-service` / `twin-identity-provider`) to your organization's Log Analytics workspace or SIEM with tenant-defined retention and Azure RBAC.
+
+### 2. Recommended Adopter Alert Rules
+Configure Azure Monitor alert rules and Action Groups (email, Teams, PagerDuty, or ITSM escalation) for:
+- **Authentication & authorization anomalies:** Spikes in HTTP `401`/`403` on `/api/messages`, `/twin`, or `/portal/*`, and `auth.rejected` / `auth.failed` / `provider.rejected` / `token.rejected` events on optional `twin-identity-provider` / `twin-peer-service`.
+- **Abuse & rate-limiting:** Sustained HTTP `429` responses from Relay/Portal/IDP rate limiters.
+- **Availability & token-broker faults:** Elevated HTTP `5xx` rates, `token.acquire.failed` events, or sustained WebSocket disconnect spikes.
+- **Local workstation telemetry (optional endpoint governance):** `twin-main` writes credential-redacted operational logs locally to `<dataDir>/logs/twin-<YYYYMMDD>.jsonl` (including non-owner risk detections and `ExternalToolPolicy` denials); adopting organizations manage any endpoint EDR/SIEM forwarding under their own device policies.
+
+### 3. Responsibility Boundary
+- **TwinX codebase:** Provides structured, sanitized logging/telemetry hooks and rate-limiting/auth rejection signals.
+- **Adopting organization:** Owns Azure Monitor / Log Analytics deployment, alert thresholds, alert routing, on-call escalation, and incident investigation inside its tenant.
+
+---
+
 ## Estimated Azure Cost
 
 The default core deployment provisioned by `provision-external.mjs` has a small Azure footprint (prices vary by region and agreement; check the [Azure Pricing Calculator](https://azure.microsoft.com/pricing/calculator/) for your region):

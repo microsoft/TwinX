@@ -450,6 +450,28 @@ test('error and persistent toasts stay visible past 4.5s, survive routine toasts
   assert.equal(toastEl.classList.contains('hidden'), true);
 });
 
+test('relay status distinguishes initial Starting… phase from Reconnecting… and Offline', () => {
+  const f = fixture();
+  f.context.setRelayStatus(f.ids['status-relay'], f.ids['status-summary-relay'], false, { starting: true, reconnecting: true });
+  f.context.renderRelayStatusNote({ connected: false, starting: true, reconnecting: true, relayError: null });
+  assert.equal(f.ids['status-relay'].textContent, 'Starting…');
+  assert.equal(f.ids['status-summary-relay'].textContent, 'Starting…');
+  assert.equal(f.ids['status-card'].className, 'status-card warn');
+  assert.equal(f.ids['settings-relay-status'].textContent, 'starting');
+  assert.equal(f.ids['settings-relay-status'].className, 'status-pill warn');
+  assert.equal(f.ids['status-relay-note'].hidden, false);
+  assert.match(f.ids['status-relay-note'].textContent, /Starting Twin and connecting to relay/i);
+  assert.equal(f.ids['settings-relay-note-label'].textContent, 'Startup status');
+
+  // Once startup completes and socket.io retries in the background, UI transitions to Reconnecting….
+  f.context.setRelayStatus(f.ids['status-relay'], f.ids['status-summary-relay'], false, { starting: false, reconnecting: true });
+  f.context.renderRelayStatusNote({ connected: false, starting: false, reconnecting: true, relayError: null });
+  assert.equal(f.ids['status-relay'].textContent, 'Reconnecting…');
+  assert.equal(f.ids['settings-relay-status'].textContent, 'reconnecting');
+  assert.equal(f.ids['settings-relay-note-label'].textContent, 'Reconnect status');
+  assert.match(f.ids['status-relay-note'].textContent, /Reconnecting to relay in the background/i);
+});
+
 test('frontend reconnect error record remains inspectable, copyable, and dismissible in status panel and settings', async () => {
   const f = fixture();
   f.context.fetch = async () => {

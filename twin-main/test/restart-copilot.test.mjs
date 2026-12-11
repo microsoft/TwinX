@@ -26,7 +26,8 @@ function emptyRestartable() {
 test('restartCopilotRuntime proceeds to CLI stop/start when a worker settles with 60s SESSION_INIT_TIMEOUT during shutdown', async () => {
   let now = 1_700_000_000_000;
   let scheduledDeadline = null;
-  let resumeSessionEntered = false;
+  const deadlineScheduled = deferred();
+  const resumeEntered = deferred();
   const resumeGate = deferred();
   let disconnectedLateSession = 0;
   const worker = new ConversationWorker({
@@ -35,14 +36,17 @@ test('restartCopilotRuntime proceeds to CLI stop/start when a worker settles wit
     systemPrompt: 'test',
     clock: () => now,
     setTimer: (fn, delayMs) => {
-      if (delayMs === 60_000) scheduledDeadline = fn;
+      if (delayMs === 60_000) {
+        scheduledDeadline = fn;
+        deadlineScheduled.resolve();
+      }
       return { delayMs };
     },
     clearTimer: () => {},
     clientFactory: async () => ({
       createSession: () => new Promise(() => {}),
       resumeSession: () => {
-        resumeSessionEntered = true;
+        resumeEntered.resolve();
         return resumeGate.promise;
       },
       listModels: async () => [],
@@ -53,10 +57,7 @@ test('restartCopilotRuntime proceeds to CLI stop/start when a worker settles wit
   });
 
   const warmPromise = worker.warmUp('stale-sdk-session').catch(err => err);
-  for (let i = 0; i < 40 && (!scheduledDeadline || !resumeSessionEntered); i += 1) {
-    await new Promise(resolve => setImmediate(resolve));
-  }
-  assert.equal(resumeSessionEntered, true);
+  await Promise.all([deadlineScheduled.promise, resumeEntered.promise]);
   assert.equal(typeof scheduledDeadline, 'function');
   now += 60_004;
   scheduledDeadline();
@@ -112,7 +113,8 @@ test('restartCopilotRuntime proceeds to CLI stop/start when a worker settles wit
 test('ConversationWorker.shutdownAndWait strictly rejects SESSION_INIT_TIMEOUT when allowRpcTimeout is false', async () => {
   let now = 1_700_000_000_000;
   let scheduledDeadline = null;
-  let resumeSessionEntered = false;
+  const deadlineScheduled = deferred();
+  const resumeEntered = deferred();
   const resumeGate = deferred();
   let disconnectedLateSession = 0;
   const worker = new ConversationWorker({
@@ -121,14 +123,17 @@ test('ConversationWorker.shutdownAndWait strictly rejects SESSION_INIT_TIMEOUT w
     systemPrompt: 'test',
     clock: () => now,
     setTimer: (fn, delayMs) => {
-      if (delayMs === 60_000) scheduledDeadline = fn;
+      if (delayMs === 60_000) {
+        scheduledDeadline = fn;
+        deadlineScheduled.resolve();
+      }
       return { delayMs };
     },
     clearTimer: () => {},
     clientFactory: async () => ({
       createSession: () => new Promise(() => {}),
       resumeSession: () => {
-        resumeSessionEntered = true;
+        resumeEntered.resolve();
         return resumeGate.promise;
       },
       listModels: async () => [],
@@ -139,15 +144,17 @@ test('ConversationWorker.shutdownAndWait strictly rejects SESSION_INIT_TIMEOUT w
   });
 
   const warmPromise = worker.warmUp('stale-sdk-session').catch(err => err);
-  for (let i = 0; i < 40 && (!scheduledDeadline || !resumeSessionEntered); i += 1) {
-    await new Promise(resolve => setImmediate(resolve));
-  }
+  await Promise.all([deadlineScheduled.promise, resumeEntered.promise]);
   now += 60_005;
   scheduledDeadline();
   const initErr = await warmPromise;
   assert.equal(initErr.code, SESSION_INIT_TIMEOUT_CODE);
+  assert.match(initErr.message, /Stage: resumeSession/);
 
-  const shutdownPromise = worker.shutdownAndWait(false);
+  const shutdownRejection = assert.rejects(
+    worker.shutdownAndWait(false),
+    /worker session cleanup failed \(session creation: Copilot session initialization timed out/,
+  );
   await new Promise(resolve => setImmediate(resolve));
   resumeGate.resolve({
     sessionId: 'stale-sdk-session',
@@ -158,10 +165,7 @@ test('ConversationWorker.shutdownAndWait strictly rejects SESSION_INIT_TIMEOUT w
     send: async () => 'msg-1',
   });
 
-  await assert.rejects(
-    shutdownPromise,
-    /worker session cleanup failed \(session creation: Copilot session initialization timed out/,
-  );
+  await shutdownRejection;
   assert.equal(disconnectedLateSession, 1);
 });
 
@@ -170,12 +174,12 @@ test('ConversationWorker.shutdownAndWait gates disconnected-client and unrelated
   for (const allowRpcTimeout of [true, false]) {
     let rejectGate;
     const gate = new Promise((_, reject) => { rejectGate = reject; });
-    let entered = false;
+    const createEntered = deferred();
     const worker = new ConversationWorker({
       conversationId: `conv-init-disc-${allowRpcTimeout}`,
       systemPrompt: 'test',
       clientFactory: async () => ({
-        createSession: () => { entered = true; return gate; },
+        createSession: () => { createEntered.resolve(); return gate; },
         resumeSession: () => new Promise(() => {}),
         listModels: async () => [],
       }),
@@ -184,17 +188,15 @@ test('ConversationWorker.shutdownAndWait gates disconnected-client and unrelated
       log: () => {},
     });
     const warm = worker.warmUp().catch(() => {});
-    for (let i = 0; i < 40 && !entered; i += 1) await new Promise(resolve => setImmediate(resolve));
-    assert.equal(entered, true);
+    await createEntered.promise;
 
     const shutdown = worker.shutdownAndWait(false, { allowRpcTimeout });
+    const assertion = allowRpcTimeout
+      ? shutdown
+      : assert.rejects(shutdown, /worker session cleanup failed \(session creation: Client not connected\)/);
     await new Promise(resolve => setImmediate(resolve));
     rejectGate(new Error(allowRpcTimeout ? 'Client disconnected during session initialization' : 'Client not connected'));
-    if (allowRpcTimeout) {
-      await shutdown;
-    } else {
-      await assert.rejects(shutdown, /worker session cleanup failed \(session creation: Client not connected\)/);
-    }
+    await assertion;
     await warm;
   }
 
@@ -202,12 +204,12 @@ test('ConversationWorker.shutdownAndWait gates disconnected-client and unrelated
   {
     let rejectGate;
     const gate = new Promise((_, reject) => { rejectGate = reject; });
-    let entered = false;
+    const createEntered = deferred();
     const worker = new ConversationWorker({
       conversationId: 'conv-init-unrelated',
       systemPrompt: 'test',
       clientFactory: async () => ({
-        createSession: () => { entered = true; return gate; },
+        createSession: () => { createEntered.resolve(); return gate; },
         resumeSession: () => new Promise(() => {}),
         listModels: async () => [],
       }),
@@ -216,11 +218,14 @@ test('ConversationWorker.shutdownAndWait gates disconnected-client and unrelated
       log: () => {},
     });
     const warm = worker.warmUp().catch(() => {});
-    for (let i = 0; i < 40 && !entered; i += 1) await new Promise(resolve => setImmediate(resolve));
-    const shutdown = worker.shutdownAndWait(false, { allowRpcTimeout: true });
+    await createEntered.promise;
+    const shutdownRejection = assert.rejects(
+      worker.shutdownAndWait(false, { allowRpcTimeout: true }),
+      /worker session cleanup failed \(session creation: unexpected init failure\)/,
+    );
     await new Promise(resolve => setImmediate(resolve));
     rejectGate(new Error('unexpected init failure'));
-    await assert.rejects(shutdown, /worker session cleanup failed \(session creation: unexpected init failure\)/);
+    await shutdownRejection;
     await warm;
   }
 

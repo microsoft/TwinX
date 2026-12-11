@@ -135,6 +135,7 @@ export interface BotProfileEvent {
 export interface RelayClientEvents {
   connected: () => void;
   disconnected: (reason: string) => void;
+  relayCapabilities: (caps: string[]) => void;
   activity: (a: ActivityEvent) => void;
   ownerTargetedCardAction: (a: ActivityEvent) => void;
   kicked: (reason: string) => void;
@@ -708,7 +709,10 @@ export class RelayClient extends EventEmitter {
     });
 
     this.socket.on('relayCapabilities', (caps: unknown) => {
-      this.relayCapabilities = new Set(Array.isArray(caps) ? caps.filter((cap): cap is string => typeof cap === 'string') : []);
+      const list = Array.isArray(caps) ? caps.filter((cap): cap is string => typeof cap === 'string') : [];
+      this.relayCapabilities = new Set(list);
+      log.info('[relay] capabilities received', { caps: list });
+      this.emit('relayCapabilities', list);
     });
 
     this.socket.on('botProfile', (raw: unknown) => {

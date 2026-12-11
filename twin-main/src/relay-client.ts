@@ -107,6 +107,8 @@ export interface RelayClientOptions {
   onSignInRequired?: (reason: string) => void;
   /** Socket connected. Fires for every (re)connect, not just the first. */
   onConnected?: () => void;
+  /** Relay advertised its capability list after (re)connect. */
+  onRelayCapabilities?: (caps: string[]) => void;
   onPeerDeliveryAccepted?: (event: PeerDeliveryAcceptedEvent) => void | Promise<void>;
   onPeerDeliveryFailed?: (event: PeerDeliveryFailedEvent) => void | Promise<void>;
   onPeerMessage?: (message: PeerMessageEvent) => void | Promise<void>;
@@ -143,6 +145,12 @@ export class RelayClient implements MessageOutput, ReactionOutput, PeerTransport
       this.log('[relay] connected');
       try { this.opts.onConnected?.(); } catch (err) {
         this.log(`[relay] onConnected threw: ${(err as Error).message}`);
+      }
+    });
+
+    this.inner.on('relayCapabilities', (caps: string[]) => {
+      try { this.opts.onRelayCapabilities?.(caps); } catch (err) {
+        this.log(`[relay] onRelayCapabilities threw: ${(err as Error).message}`);
       }
     });
 
@@ -451,6 +459,7 @@ export function createRelayClient(opts: {
   onKick?: (reason: string) => void;
   onSignInRequired?: (reason: string) => void;
   onConnected?: () => void;
+  onRelayCapabilities?: (caps: string[]) => void;
   onPeerDeliveryAccepted?: (event: PeerDeliveryAcceptedEvent) => void | Promise<void>;
   onPeerDeliveryFailed?: (event: PeerDeliveryFailedEvent) => void | Promise<void>;
   onPeerMessage?: (message: PeerMessageEvent) => void | Promise<void>;
@@ -478,6 +487,7 @@ export function createRelayClient(opts: {
     onKick: opts.onKick,
     onSignInRequired: opts.onSignInRequired,
     onConnected: opts.onConnected,
+    onRelayCapabilities: opts.onRelayCapabilities,
     onPeerDeliveryAccepted: opts.onPeerDeliveryAccepted,
     onPeerDeliveryFailed: opts.onPeerDeliveryFailed,
     onPeerMessage: opts.onPeerMessage,

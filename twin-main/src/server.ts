@@ -1900,6 +1900,10 @@ async function connectIfReady(state: RuntimeState, opts: ServerOptions, app: Exp
         });
       });
     },
+    onRelayCapabilities: (caps) => {
+      if (state.relay !== adapter || !state.relayConnected || caps.length === 0) return;
+      void bundle.orchestrator.reconcileMainAgentCards();
+    },
     onDisconnected: (reason) => {
       const prev = state.relayConnected;
       state.relayConnected = false;

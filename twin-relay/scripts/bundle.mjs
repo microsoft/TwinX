@@ -147,7 +147,12 @@ try {
     },
   );
   const stagedModules = join(sharpStage, 'node_modules');
-  const addon = join(stagedModules, '@img', 'sharp-linux-x64', 'lib', 'sharp-linux-x64.node');
+  const addonDir = join(stagedModules, '@img', 'sharp-linux-x64', 'lib');
+  const addonName = readdirSync(addonDir).find((name) => /^sharp-linux-x64(?:-[^/\\]+)?\.node$/.test(name));
+  if (!addonName) {
+    throw new Error(`staged sharp addon is missing: ${addonDir}`);
+  }
+  const addon = join(addonDir, addonName);
   const libvipsDir = join(stagedModules, '@img', 'sharp-libvips-linux-x64', 'lib');
   const elf = readFileSync(addon).subarray(0, 4);
   if (!elf.equals(Buffer.from([0x7f, 0x45, 0x4c, 0x46]))) {

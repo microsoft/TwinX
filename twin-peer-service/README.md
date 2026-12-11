@@ -333,7 +333,7 @@ environment variables; no `.env` file is required.
 | `PEER_WORKER_INTERVAL_MS` | Worker interval, default `1000` |
 | `PEER_WORKER_BATCH_SIZE` | Maximum claims per tick, default `25` |
 | `PEER_DELIVERY_LEASE_MS` | Claim lease, default `30000` |
-| `PEER_MAX_MESSAGE_CHARS` | Serialized A2A Message limit, default `30000` |
+| `PEER_MAX_MESSAGE_CHARS` | Serialized A2A Message limit, default `64000` |
 
 Inbound Relay bearer tokens are validated using standard Microsoft Entra RS256
 JWT verification (`jose` remote JWKS). Inbound requests reject any token with

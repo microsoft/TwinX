@@ -159,6 +159,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): PeerConfig {
     workerIntervalMs: integer(env, 'PEER_WORKER_INTERVAL_MS', 1_000, 50),
     workerBatchSize: integer(env, 'PEER_WORKER_BATCH_SIZE', 25, 1),
     deliveryLeaseMs: integer(env, 'PEER_DELIVERY_LEASE_MS', 30_000, 1_000),
-    maxMessageChars: integer(env, 'PEER_MAX_MESSAGE_CHARS', 30_000, 1),
+    maxMessageChars: integer(env, 'PEER_MAX_MESSAGE_CHARS', 64_000, 1),
   };
 }

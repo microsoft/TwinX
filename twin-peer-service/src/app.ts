@@ -34,7 +34,7 @@ export function createApp(options: {
 }): Express {
   const app = express();
   app.disable('x-powered-by');
-  app.use(express.json({ limit: '64kb' }));
+  app.use(express.json({ limit: '256kb' }));
   app.use((request, response, next) => {
     const startedAtMs = Date.now();
     response.once('finish', () => {

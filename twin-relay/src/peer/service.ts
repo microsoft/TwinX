@@ -45,7 +45,8 @@ import type { ChannelMetadataResult } from '../relay/channel-metadata.js';
 import { peerReadScope } from './read-scope.js';
 
 const BOT_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-const MAX_TEXT_CHARS = 8_000;
+const MAX_TEXT_CHARS = 28_000;
+const MAX_MESSAGE_JSON_CHARS = 64_000;
 const MAX_RESULT_TEXT_CHARS = 64_000;
 const MESSAGE_WINDOW_MS = 60 * 60_000;
 const TASK_RESULT_DISPLAY_RETRY_WINDOW_MS = 15 * 60_000;
@@ -250,10 +251,15 @@ function contentText(value: unknown, max: number): string {
   const result = value.trim();
   if (
     !result ||
-    result.length > max ||
     /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(result)
   ) {
     throw new PeerRequestError('BAD_REQUEST', 'text is invalid');
+  }
+  if (result.length > max) {
+    throw new PeerRequestError(
+      'BAD_REQUEST',
+      `text exceeds the ${max}-character limit (got ${result.length} characters)`,
+    );
   }
   return result;
 }
@@ -1319,8 +1325,11 @@ export class PeerRelayService {
       ? undefined
       : identifier(replyToValue, PEER_MESSAGE_METADATA.replyTo, 256);
     const messageJson = JSON.stringify(MessageCodec.toJSON(message));
-    if (messageJson.length > 30_000) {
-      throw new PeerRequestError('BAD_REQUEST', 'peer message is too large');
+    if (messageJson.length > MAX_MESSAGE_JSON_CHARS) {
+      throw new PeerRequestError(
+        'BAD_REQUEST',
+        `peer message exceeds the ${MAX_MESSAGE_JSON_CHARS}-character JSON limit (got ${messageJson.length} characters)`,
+      );
     }
     const ack = acknowledgement(message);
     const record: PeerInboxRecord = {
@@ -1794,8 +1803,11 @@ export class PeerRelayService {
     routing.requestId ??= messageId;
     const text = textFromMessage(message);
     const messageJson = JSON.stringify(MessageCodec.toJSON(message));
-    if (messageJson.length > 30_000) {
-      throw new PeerRequestError('BAD_REQUEST', 'peer task message is too large');
+    if (messageJson.length > MAX_MESSAGE_JSON_CHARS) {
+      throw new PeerRequestError(
+        'BAD_REQUEST',
+        `peer task message exceeds the ${MAX_MESSAGE_JSON_CHARS}-character JSON limit (got ${messageJson.length} characters)`,
+      );
     }
     if (!this.options.getBot(routing.targetBotId)) {
       throw new PeerRequestError('FORBIDDEN', 'target bot is not registered on this relay');

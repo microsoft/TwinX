@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -82,4 +83,15 @@ test('renderMarkdownNodes renders headings, GFM tables, lists, blockquotes, HRs,
   } finally {
     globalThis.document = prevDoc;
   }
+});
+
+test('app.js imports renderMarkdown from ./presentation.js for transcriptProps', async () => {
+  const { renderMarkdown } = await import(pathToFileURL(join(staticDir, 'presentation.js')));
+  assert.equal(typeof renderMarkdown, 'function');
+  const appSource = readFileSync(join(staticDir, 'app.js'), 'utf8');
+  assert.match(
+    appSource,
+    /import\s*\{[^}]*\brenderMarkdown\b[^}]*\}\s*from\s*['"]\.\/presentation\.js['"]/,
+    'app.js must import renderMarkdown from ./presentation.js when passing it in transcriptProps',
+  );
 });

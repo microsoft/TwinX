@@ -1,7 +1,7 @@
 // Twin Local Console — vanilla JS SPA.
 import { inferRelayEnvFromUrl, portalUrlFromStatus, portalBotUrlFromStatus, updatePortalLink, wireExternalLink } from './external-links.js';
 import { mountSettingsNavigation, configurationNote, updateConfigurationNote, setSettingState, setSettingOverview, conversationSettingState, settingsHash, SETTING_LABELS, SETTINGS_ENTRIES } from './settings-navigation.js';
-import { h, fmtTs, findScrollParent, formatRelative, truncate, renderMarkdownNodes, sortConversationRows, conversationTitle } from './presentation.js';
+import { h, fmtTs, findScrollParent, formatRelative, truncate, renderMarkdown, renderMarkdownNodes, sortConversationRows, conversationTitle } from './presentation.js';
 import { rawEvent, raiMetadata, isRaiAuxiliaryEvent, raiFooterChip, deliveryFooterChip, openRaiAudit } from './rai-metadata.js';
 import { openModal, confirmDialog, promptDialog } from './dialogs.js';
 import { installNetworkDiagnostics, openNetworkDiagnostics } from './network-diagnostics.js';

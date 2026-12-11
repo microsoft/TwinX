@@ -2756,7 +2756,7 @@ export function renderAdminCreators(opts: {
       <form method="POST" action="/portal/admin/creators/add">
         ${csrfInput(session.csrfToken)}
         <label for="creators">New creator(s)</label>
-        <input type="text" id="creators" name="creators" placeholder="alice@contoso.com, *@contoso.com, 299bb3da-d894-4a67-98af-537754e73e23">
+        <input type="text" id="creators" name="creators" placeholder="alice@contoso.com, *@contoso.com, 11111111-1111-4111-8111-111111111111">
         <div class="help">
           Each is one of: <code>user@domain</code> · <code>*@domain</code> · <code>&lt;aad-oid&gt;</code>. Appended to the allowlist; existing entries are kept.
         </div>
@@ -2771,7 +2771,7 @@ export function renderAdminCreators(opts: {
       <form method="POST" action="/portal/admin/creators">
         ${csrfInput(session.csrfToken)}
         <label for="allowedCreators">Entries (one per line)</label>
-        <textarea id="allowedCreators" name="allowedCreators" rows="12" placeholder="alice@contoso.com&#10;*@contoso.com&#10;299bb3da-d894-4a67-98af-537754e73e23" style="font-family: ui-monospace, SFMono-Regular, monospace; font-size: 13px;">${creatorsValue}</textarea>
+        <textarea id="allowedCreators" name="allowedCreators" rows="12" placeholder="alice@contoso.com&#10;*@contoso.com&#10;11111111-1111-4111-8111-111111111111" style="font-family: ui-monospace, SFMono-Regular, monospace; font-size: 13px;">${creatorsValue}</textarea>
         <div class="help">
           One of: <code>user@domain</code> · <code>*@domain</code> · <code>&lt;aad-oid&gt;</code>. Case-insensitive. Blanks/dupes stripped on save.
         </div>
@@ -2784,7 +2784,7 @@ export function renderAdminCreators(opts: {
         ${csrfInput(session.csrfToken)}
         <p class="muted">Who can see and use the Twin Peer Network portal. Saving auto-enables Peer reception once for all existing bots owned by matching users; new bots start enabled. A later owner opt-out is preserved. Admin status grants no bypass, and matching this list grants no admin role.</p>
         <label for="networkUsers">Entries (one per line)</label>
-        <textarea id="networkUsers" name="networkUsers" rows="8" placeholder="alice@contoso.com&#10;*@contoso.com&#10;299bb3da-d894-4a67-98af-537754e73e23" style="font-family: ui-monospace, SFMono-Regular, monospace; font-size: 13px;">${networkUsersValue}</textarea>
+        <textarea id="networkUsers" name="networkUsers" rows="8" placeholder="alice@contoso.com&#10;*@contoso.com&#10;11111111-1111-4111-8111-111111111111" style="font-family: ui-monospace, SFMono-Regular, monospace; font-size: 13px;">${networkUsersValue}</textarea>
         <div style="margin-top: 20px;">
           <button type="submit">Save Network allowlist</button>
         </div>
@@ -2816,7 +2816,7 @@ export function renderAdminAdmins(opts: {
       <form method="POST" action="/portal/admin/admins">
         ${csrfInput(session.csrfToken)}
         <label for="dbAdmins">Entries (one per line)</label>
-        <textarea id="dbAdmins" name="dbAdmins" rows="8" placeholder="admin@contoso.com&#10;*@contoso.com&#10;299bb3da-..." style="font-family: ui-monospace, SFMono-Regular, monospace; font-size: 13px;">${dbAdminsValue}</textarea>
+        <textarea id="dbAdmins" name="dbAdmins" rows="8" placeholder="admin@contoso.com&#10;*@contoso.com&#10;11111111-..." style="font-family: ui-monospace, SFMono-Regular, monospace; font-size: 13px;">${dbAdminsValue}</textarea>
         <div style="margin-top: 20px;">
           <button type="submit">Save</button>
         </div>
@@ -2914,8 +2914,8 @@ export function renderAdminSettings(opts: {
           <label><input type="radio" name="strongCspMode" value="enforce-nonce"${opts.strongCspMode === 'enforce-nonce' ? ' checked' : ''}> Enforce Script Nonces (M2: Nonces enforced, Trusted Types report-only)</label>
           <label><input type="radio" name="strongCspMode" value="enforce-all"${opts.strongCspMode === 'enforce-all' ? ' checked' : ''}> Enforce All (M2 + M3: Nonces + Trusted Types enforced)</label>
           <label for="cspReportUri">CSP report URI (optional, HTTPS)</label>
-          <input id="cspReportUri" name="cspReportUri" type="url" maxlength="${CSP_REPORT_URI_MAX_LENGTH}" value="${esc(opts.cspReportUri ?? '')}" placeholder="https://cspv2.core.microsoft/report/<ServiceTreeId>/<WorkloadName>">
-          <p class="help">Optional CREMSv2 reporting endpoint appended as <code>report-uri</code> when Strong CSP is not Off. Leave blank to fall back to <code>TWIN_CSP_REPORT_URI</code> or omit reporting.</p>
+          <input id="cspReportUri" name="cspReportUri" type="url" maxlength="${CSP_REPORT_URI_MAX_LENGTH}" value="${esc(opts.cspReportUri ?? '')}" placeholder="https://csp-reports.contoso.example/report/<workload>">
+          <p class="help">Optional CSP reporting endpoint appended as <code>report-uri</code> when Strong CSP is not Off. Leave blank to fall back to <code>TWIN_CSP_REPORT_URI</code> or omit reporting.</p>
         </div>
         <div class="settings-row">
           <h3>Presence notifications</h3>

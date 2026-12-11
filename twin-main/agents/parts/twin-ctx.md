@@ -83,7 +83,7 @@ message is directed at you. This matters when several bots are tagged at once:
 only your mention carries `(You)`; the others appear as ordinary `<at>Name</at>`.
 Respond to what's addressed to you.
 
-  text: "<at>Twin (You)</at> please tell <at>Bob:299bb3da-...</at> the build is green"
+  text: "<at>Twin (You)</at> please tell <at>Bob:11111111-...</at> the build is green"
   → you are being asked to address Bob.
 
 To request a Teams mention, prefer copying `<at>Name:id</at>` when that identity

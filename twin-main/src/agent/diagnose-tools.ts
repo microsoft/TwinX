@@ -15,7 +15,7 @@ export function buildDiagnoseTools(input: {
   actor: () => Actor | undefined;
   sessionId: () => string | undefined;
   enabled: () => boolean;
-  diagnose: (instruction: string, authorize: () => void) => Promise<string>;
+  diagnose: (instruction: string, authorize: () => void, parentToolCallId?: string) => Promise<string>;
 }): Tool[] {
   return [{
     name: 'twin_diagnose', defer: 'auto', skipPermission: true,
@@ -49,7 +49,7 @@ export function buildDiagnoseTools(input: {
         const { instruction } = schema.parse(raw);
         log.info('diagnosis started', { conversationId: input.conversationId,
           originEventId: actor!.turnId, toolCallId: invocation.toolCallId });
-        const receipt = await input.diagnose(instruction, authorize);
+        const receipt = await input.diagnose(instruction, authorize, invocation.toolCallId);
         authorize();
         if (!receipt.trim()) throw new Error('The diagnostic investigation returned no background-task receipt.');
         log.info('diagnosis dispatched', { conversationId: input.conversationId,

@@ -242,19 +242,36 @@ export interface TurnApiUsageSnapshot {
   model?: string;
 }
 
+export interface SessionErrorRecoveryContext {
+  model?: string;
+  contextTier?: ContextTierLevel | null;
+  providerErrorCode?: string;
+}
+
+const SAFE_MODEL_ID_RE = /^[A-Za-z0-9._:/-]+$/;
 const REQUEST_TOO_LARGE_RE = /\b(?:HTTP\s+413|(?:Request\s+Entity|Payload|Content)\s+Too\s+Large)\b/i;
+const MODEL_NOT_SUPPORTED_RE = /\b(?:requested\s+model\s+is\s+not\s+supported|model_not_supported)\b/i;
+const HTTP_400_MODEL_NOT_SUPPORTED_RE = /\b(?:HTTP\s+)?400\b[^\r\n]{0,80}\b(?:requested\s+model\s+is\s+not\s+supported|model_not_supported)\b/i;
+
+function normalizeContextTier(value: unknown): ContextTierLevel | null | undefined {
+  if (value === 'default' || value === 'long_context') return value;
+  if (value === null) return null;
+  return undefined;
+}
 
 /**
  * Append an actionable recovery hint when Copilot CLI surfaces a known
- * unauthenticated, HTTP 413 payload-too-large, or high-context
- * `finishReason: "error"` empty-response `session.error`. Returns ''
- * for all other errors so existing verbatim SDK error text stays unchanged.
+ * unauthenticated, HTTP 413 payload-too-large, HTTP 400 model-not-supported
+ * on `long_context`, or high-context `finishReason: "error"` empty-response
+ * `session.error`. Returns '' for all other errors so existing verbatim SDK
+ * error text stays unchanged.
  */
 export function sessionErrorRecoveryHint(
   rawMessage: string,
   lastUsage: TurnApiUsageSnapshot | null | undefined,
   errorCode?: string,
   statusCode?: number,
+  sessionContext?: SessionErrorRecoveryContext,
 ): string {
   if (errorCode === 'no_account' || /No GitHub OAuth token or Copilot HMAC key provided/i.test(rawMessage)) {
     return '\n\nRecovery hint: Copilot CLI is not signed in. Send `/login` in your Owner 1:1 chat or run `twin login` on this machine.';
@@ -262,13 +279,27 @@ export function sessionErrorRecoveryHint(
   if (statusCode === 413 || (statusCode == null && REQUEST_TOO_LARGE_RE.test(rawMessage))) {
     return '\n\nRecovery hint: The model request payload was too large (HTTP 413). Retrying immediately in the current session may keep failing — try `/restart` to reload the session from disk and drop in-memory bloat, `/compact` to shrink context, or send smaller attachments.';
   }
+  if (sessionContext?.contextTier === 'long_context') {
+    const is400ModelNotSupported = (statusCode === 400 && (
+      MODEL_NOT_SUPPORTED_RE.test(rawMessage)
+      || errorCode === 'model_not_supported'
+      || sessionContext.providerErrorCode === 'model_not_supported'
+    )) || (statusCode == null && HTTP_400_MODEL_NOT_SUPPORTED_RE.test(rawMessage));
+    if (is400ModelNotSupported) {
+      const safeModel = sessionContext.model && SAFE_MODEL_ID_RE.test(sessionContext.model)
+        ? sessionContext.model : '';
+      const modelContext = safeModel ? ` on \`${safeModel}\`` : '';
+      const switchCmd = safeModel ? `/model ${safeModel} tier=default` : '/model tier=default';
+      return `\n\nRecovery hint: This session is running with \`contextTier: long_context\`${modelContext}. If the Copilot API is rejecting the long-context tier, try \`${switchCmd}\` to switch this session to the default context tier, or set Context tier to \`default\` in Console Settings (Model & agent) for new sessions.`;
+    }
+  }
   if (!lastUsage || lastUsage.finishReason !== 'error') return '';
   if (typeof lastUsage.inputTokens !== 'number'
     || !Number.isFinite(lastUsage.inputTokens)
     || lastUsage.inputTokens < HIGH_CONTEXT_ERROR_TOKENS) return '';
   if (!/no response was returned/i.test(rawMessage)) return '';
   const approxK = Math.round(lastUsage.inputTokens / 1000);
-  const model = lastUsage.model && /^[A-Za-z0-9._:/-]+$/.test(lastUsage.model)
+  const model = lastUsage.model && SAFE_MODEL_ID_RE.test(lastUsage.model)
     ? ` on \`${lastUsage.model}\`` : '';
   return `\n\nRecovery hint: The last model call${model} ended with \`finishReason: error\` on a large context (~${approxK}K input tokens). Blindly retrying the same message may keep failing — try \`/compact\` to shrink context or \`/model\` to switch models.`;
 }
@@ -631,6 +662,8 @@ export class ConversationWorker {
     session: CopilotSession; event: Extract<SessionEvent, { type: 'system.message' }>;
   };
   private sourceConfig?: CreateSessionOptions;
+  private activeModel?: string;
+  private activeContextTier?: ContextTierLevel | null;
   private liveSessionEffort?: string | null;
   private liveSessionTier?: ContextTierLevel | null;
   private session: CopilotSession | null = null;
@@ -676,7 +709,7 @@ export class ConversationWorker {
     return !this.done && this.diagnosticTasks.has(callId);
   }
 
-  async runNativeDiagnosis(prompt: string, authorize?: () => void): Promise<string> {
+  async runNativeDiagnosis(prompt: string, authorize?: () => void, parentToolCallId?: string): Promise<string> {
     const session = this.session;
     if (!session) throw new Error('No live SDK session for diagnosis.');
     const metadata = await session.rpc.tools.getCurrentMetadata();
@@ -687,6 +720,7 @@ export class ConversationWorker {
     authorize?.();
     const callId = `diagnose-${randomUUID()}`;
     let releaseTracking: (() => void) | undefined;
+    let finishDerivedCall: ((succeeded: boolean) => void) | undefined;
     let agentId: string | undefined;
     let unsubscribe: (() => void) | undefined;
     try {
@@ -695,6 +729,10 @@ export class ConversationWorker {
       });
       releaseTracking = this.opts.onDiagnosticTask?.(callId);
       this.diagnosticTasks.set(callId, { accepted: false, finished: false });
+      finishDerivedCall = this.toolGate?.registerDerivedCall(callId, 'task', {
+        toolCallId: parentToolCallId ?? '',
+        expectedTool: 'custom:twin_diagnose',
+      });
       const result = await session.rpc.tools.execute({
         name: 'task', toolCallId: callId,
         arguments: { description: 'Diagnose the Twin issue', name: 'twin-diagnose',
@@ -712,8 +750,12 @@ export class ConversationWorker {
         task.accepted = true;
         this.opts.onDiagnosticAccepted?.(callId, session.sessionId);
       }
+      finishDerivedCall?.(true);
+      finishDerivedCall = undefined;
       return receipt;
     } catch (error) {
+      finishDerivedCall?.(false);
+      finishDerivedCall = undefined;
       this.diagnosticTasks.delete(callId);
       if (agentId) {
         try {
@@ -1130,6 +1172,29 @@ export class ConversationWorker {
 
   configuredModel(): string | undefined {
     return this.opts.model;
+  }
+
+  activeModelId(): string | undefined {
+    return this.activeModel ?? this.sourceConfig?.model ?? this.opts.model;
+  }
+
+  private recordActiveModel(model?: string | null, autoTier?: string | null): void {
+    const trimmed = typeof model === 'string' ? model.trim() : '';
+    if (!trimmed) return;
+    const display = trimmed === 'auto' && autoTier === 'hydrafusion' ? 'fusion' : trimmed;
+    if (this.activeModel === display) return;
+    this.activeModel = display;
+  }
+
+  private recordActiveContextTier(tier: ContextTierLevel | null): void {
+    this.activeContextTier = tier;
+  }
+
+  private effectiveContextTier(): ContextTierLevel | null {
+    if (this.activeContextTier !== undefined) return this.activeContextTier;
+    if (this.sourceConfig?.inference?.contextTier) return this.sourceConfig.inference.contextTier;
+    if (this.opts.preserveSdkModel) return this.liveSessionTier ?? null;
+    return this.opts.model === 'fusion' ? null : (this.opts.contextTier ?? null);
   }
 
   async createOwnerlessSession(request: Pick<SessionManagementCreateRequest, 'name' | 'prompt'>): Promise<{ sessionId: string }> {
@@ -1682,6 +1747,7 @@ export class ConversationWorker {
       'Worker shut down before a decision was made.',
     );
     this.nativeSchedules?.reset();
+    this.toolGate?.retireDerivedCalls();
     this.resetWorkiqTimeoutRetryState(true);
     this.deferredIdle = null;
     this.clearDeferredImmediateDeliveryIdle();
@@ -1746,6 +1812,8 @@ export class ConversationWorker {
         this.nativeGuardedStop = false;
         this.activeNativeScheduleCaller = undefined;
         this.toolOriginSession = undefined;
+        this.toolGate?.retireDerivedCalls();
+        this.diagnosticTasks.clear();
         this.observedUserMessageIds.clear();
         this.pendingImmediateDeliveries.clear();
         this.observedSessionDeliverySignals = false;
@@ -2155,6 +2223,7 @@ export class ConversationWorker {
           : null)
         : current.contextTier);
     this.recordLiveModelSelection(syncedEffort, syncedTier);
+    if (syncedTier !== undefined) this.recordActiveContextTier(syncedTier);
     this.syncSourceConfig({
       model: sdkModel,
       autoTier: sdkModel === 'auto' ? (modelId === 'fusion' ? 'hydrafusion' : null) : null,
@@ -2162,6 +2231,7 @@ export class ConversationWorker {
       ...(syncedTier !== undefined ? { contextTier: syncedTier } : {}),
     });
     this.geminiToolTurnReplay?.setModel(current.modelId);
+    this.recordActiveModel(current.modelId, autoTier);
     this.opts.onNativeModelSelected?.();
     this.flog.info('model switched by command', { model: modelId, current });
     return { ok: true, text: `Model set to ${modelId}.`
@@ -2191,6 +2261,7 @@ export class ConversationWorker {
         ...(tier !== undefined ? { contextTier: (tier ?? undefined) as SessionInferenceOptions['contextTier'] } : {}),
       });
       this.recordLiveModelSelection(effort, tier);
+      if (tier !== undefined) this.recordActiveContextTier(tier);
       this.syncSourceConfig({
         model: current.modelId,
         ...(effort !== undefined
@@ -2358,6 +2429,7 @@ export class ConversationWorker {
         ? null
         : current.contextTier ?? (clearTier ? null : undefined);
       this.recordLiveModelSelection(syncedEffort, syncedTier);
+      if (syncedTier !== undefined) this.recordActiveContextTier(syncedTier);
       this.syncSourceConfig({
         model: result.model,
         autoTier: result.model === 'auto' ? (result.autoTier ?? null) : null,
@@ -2365,6 +2437,10 @@ export class ConversationWorker {
         ...(syncedTier !== undefined ? { contextTier: syncedTier } : {}),
       });
       this.geminiToolTurnReplay?.setModel(current.modelId);
+      this.recordActiveModel(
+        current.modelId,
+        current.pendingAutoTier !== undefined ? current.pendingAutoTier : (current.autoTier ?? result.autoTier),
+      );
       this.opts.onNativeModelSelected?.();
       this.flog.info('model switched by command', { model: result.model, effort: result.reasoningEffort ?? null });
       const details = [
@@ -3857,9 +3933,22 @@ export class ConversationWorker {
         if (!session || typeof session.send !== 'function') {
           throw new Error('sessionFactory did not return a usable Session');
         }
+        const resumed = !!this.opts.resumeSessionId;
+        if (!resumed) {
+          this.activeModel = undefined;
+          this.activeContextTier = undefined;
+        }
         const inference = await step('model catalog', () => this.resolveConfiguredInference());
-        await step('model selection', () => this.applyConfiguredModelToResumedSession(session, !!this.opts.resumeSessionId, inference));
-        await step('agent selection', () => this.applySelectedAgentToSession(session, !!this.opts.resumeSessionId));
+        await step('model selection', () => this.applyConfiguredModelToResumedSession(session, resumed, inference));
+        await step('agent selection', () => this.applySelectedAgentToSession(session, resumed));
+        if (!resumed) {
+          this.recordActiveModel(this.opts.model);
+          this.recordActiveContextTier(
+            this.opts.preserveSdkModel || this.opts.model === 'fusion'
+              ? null
+              : (inference.contextTier ?? null),
+          );
+        }
         if (this.done) return session;
         this.session = session;
         this.hasPersistedSession = !!this.opts.resumeSessionId;
@@ -4046,9 +4135,17 @@ export class ConversationWorker {
       if (!session || typeof session.send !== 'function') {
         throw new Error('Copilot SDK did not return a usable Session');
       }
+      if (!resumed) {
+        this.activeModel = undefined;
+        this.activeContextTier = undefined;
+      }
       await step('model selection', () => this.applyConfiguredModelToResumedSession(session, resumed, inference));
       await step('agent selection', () => this.applySelectedAgentToSession(session, resumed));
       this.sourceConfig = cfg;
+      if (!resumed) {
+        this.recordActiveModel(this.opts.model);
+        this.recordActiveContextTier(cfg.inference?.contextTier ?? null);
+      }
       // shutdownAndWait() may have started while create/resume was awaiting.
       // Hand the un-attached session back to that teardown path; never install
       // callbacks or publish a session id from a worker that is already dead.
@@ -4263,7 +4360,24 @@ export class ConversationWorker {
       contextTier: this.opts.contextTier,
     },
   ): Promise<void> {
-    if (!resumed || !this.opts.model || this.opts.preserveSdkModel) return;
+    if (!resumed) return;
+    if (this.opts.preserveSdkModel || !this.opts.model) {
+      try {
+        const current = await session.rpc?.model?.getCurrent?.();
+        const currentAutoTier = current?.pendingAutoTier !== undefined ? current.pendingAutoTier : current?.autoTier;
+        this.recordActiveModel(current?.modelId, currentAutoTier);
+        const currentTier = normalizeContextTier(current?.contextTier);
+        if (currentTier !== undefined) {
+          this.recordActiveContextTier(currentTier);
+          if (this.liveSessionTier === undefined) this.liveSessionTier = currentTier;
+        }
+      } catch (err) {
+        this.flog.warn('resumed session model readback unavailable', {
+          err: err instanceof Error ? err.message : String(err),
+        });
+      }
+      return;
+    }
     const { reasoningEffort, contextTier } = inference;
     const autoTier = this.opts.model === 'fusion' ? 'hydrafusion' : undefined;
     await session.setModel(autoTier ? 'auto' : this.opts.model, autoTier ? {
@@ -4282,6 +4396,8 @@ export class ConversationWorker {
       }
     }
     this.geminiToolTurnReplay?.setModel(autoTier ? 'auto' : this.opts.model);
+    this.recordActiveModel(autoTier ? 'auto' : this.opts.model, autoTier);
+    this.recordActiveContextTier(autoTier ? null : (contextTier ?? null));
     this.flog.info('resumed session model applied', {
       model: this.opts.model,
       reasoningEffort: reasoningEffort ?? '(model-default)',
@@ -5098,13 +5214,29 @@ export class ConversationWorker {
     }
 
     if (type === 'session.start' || type === 'session.resume') {
-      const data = (event as { data?: { sessionId?: string } }).data;
+      const data = (event as {
+        data?: { sessionId?: string; selectedModel?: string; autoTier?: string | null; contextTier?: ContextTierLevel | null };
+      }).data;
+      this.recordActiveModel(data?.selectedModel, data?.autoTier);
+      const eventTier = normalizeContextTier(data?.contextTier);
+      if (eventTier !== undefined) this.recordActiveContextTier(eventTier);
       const sid = data?.sessionId || this.session?.sessionId;
       if (sid) {
         try { this.opts.onSessionId(sid); } catch (err) {
           this.flog.error('onSessionId threw on start', { err: (err as Error).message });
         }
       }
+      return;
+    }
+
+    if (type === 'session.model_change') {
+      const data = (event as {
+        data?: { newModel?: string; autoTier?: string | null; contextTier?: ContextTierLevel | null };
+      }).data;
+      this.recordActiveModel(data?.newModel, data?.autoTier);
+      const eventTier = normalizeContextTier(data?.contextTier);
+      if (eventTier !== undefined) this.recordActiveContextTier(eventTier);
+      else if (data?.newModel === 'auto') this.recordActiveContextTier(null);
       return;
     }
 
@@ -5309,15 +5441,25 @@ export class ConversationWorker {
     }
 
     if (type === 'session.error') {
-      const data = (event as { data?: { message?: string; errorType?: string; errorCode?: string; statusCode?: number } }).data;
+      const data = (event as {
+        data?: { message?: string; errorType?: string; errorCode?: string; providerErrorCode?: string; statusCode?: number };
+      }).data;
       const raw = data?.message ?? 'Copilot session error';
       const remapped = remapToUserError(raw);
       const lastUsage = this.lastTurnApiUsage;
       this.lastTurnApiUsage = null;
-      const hint = sessionErrorRecoveryHint(raw, lastUsage, data?.errorCode, data?.statusCode);
+      const activeModel = this.activeModelId();
+      const activeContextTier = this.effectiveContextTier();
+      const hint = sessionErrorRecoveryHint(raw, lastUsage, data?.errorCode, data?.statusCode, {
+        model: activeModel,
+        contextTier: activeContextTier,
+        providerErrorCode: data?.providerErrorCode,
+      });
       this.flog.error('session.error', {
         errorType: data?.errorType,
         ...(typeof data?.statusCode === 'number' ? { statusCode: data.statusCode } : {}),
+        ...(activeModel ? { activeModel } : {}),
+        ...(activeContextTier ? { activeContextTier } : {}),
         raw, remapped,
         ...(lastUsage ? {
           lastApiFinishReason: lastUsage.finishReason ?? null,

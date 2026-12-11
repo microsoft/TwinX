@@ -12,7 +12,7 @@ const schema = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('start_task'),
     targetBotId: z.string().uuid(),
-    text: z.string().trim().min(1).max(8_000),
+    text: z.string().trim().min(1).max(28_000),
   }).strict(),
   z.object({
     action: z.literal('get_task'),

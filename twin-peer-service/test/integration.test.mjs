@@ -18,6 +18,7 @@ import {
 import { createAgentCard } from '../dist/a2a-handler.js';
 import { createApp } from '../dist/app.js';
 import { EntraBearerAuthenticator } from '../dist/auth.js';
+import { loadConfig } from '../dist/config.js';
 import { A2ARelayDeliveryClient } from '../dist/delivery.js';
 import { InMemoryPeerStore } from '../dist/memory-store.js';
 import {
@@ -175,7 +176,7 @@ before(async () => {
   const directoryCalls = [];
   const service = new PeerService(store, {
     messageTtlMs: 10_000,
-    maxMessageChars: 30_000,
+    maxMessageChars: 64_000,
     allowInsecureRelayUrls: true,
   }, {
     async probeMembership() { return false; },
@@ -774,5 +775,74 @@ test('peer-to-relay delivery mints the configured audience token and uses A2A Me
   assert.equal(
     (await harness.store.getMessage('outbound-sdk-message')).messageId,
     'outbound-sdk-message',
+  );
+});
+
+test('PEER_MAX_MESSAGE_CHARS defaults to 64,000, accepts 28,000-char CJK messages over HTTP, and reports exact over-limit lengths', async () => {
+  const cfg = loadConfig({
+    PEER_PUBLIC_URL: 'https://peer.example.test',
+    PEER_AAD_TENANT_ID: tenantId,
+    PEER_AAD_AUDIENCE: audience,
+    PEER_ALLOWED_RELAY_OIDS: relayOne,
+    PEER_ALLOWED_RELAY_ORIGINS: 'https://relay.example.test',
+    PEER_TABLES_ENDPOINT: 'https://account.table.core.windows.net',
+    PEER_TABLE_PREFIX: 'TwinPeerTest',
+    PEER_RELAY_AUDIENCE: 'api://relay-audience',
+  });
+  assert.equal(cfg.maxMessageChars, 64_000);
+
+  const tokenOne = await harness.token(relayOne);
+  const authFetch = (input, init = {}) => {
+    const headers = new Headers(init.headers);
+    headers.set('authorization', `Bearer ${tokenOne}`);
+    return fetch(input, { ...init, headers });
+  };
+  const client = await new ClientFactory({
+    transports: [new JsonRpcTransportFactory({ fetchImpl: authFetch })],
+  }).createFromAgentCard(createAgentCard(harness.baseUrl, tenantId));
+
+  // 28,000 CJK chars is ~84 KB in UTF-8 JSON (exceeds old 64kb Express limit and old 30,000 default).
+  const largeCjk = '界'.repeat(28_000);
+  const ack = await client.sendMessage({
+    tenant: '',
+    message: textMessage('large-cjk-message-1', largeCjk),
+    configuration: undefined,
+    metadata: {
+      [ROUTING_METADATA.senderBotId]: botOne,
+      [ROUTING_METADATA.targetBotId]: botTwo,
+      [ROUTING_METADATA.scopeId]: 'scope-a',
+    },
+  });
+  assert.equal(ack.role, Role.ROLE_AGENT);
+  const stored = await harness.store.getMessage('large-cjk-message-1');
+  assert.ok(stored && stored.payloadJson.length > 28_000);
+
+  // Over-limit immediate message and task report actual vs. maximum length.
+  const oversizedText = 'x'.repeat(64_000);
+  await assert.rejects(
+    client.sendMessage({
+      tenant: '',
+      message: textMessage('oversized-message-1', oversizedText),
+      configuration: undefined,
+      metadata: {
+        [ROUTING_METADATA.senderBotId]: botOne,
+        [ROUTING_METADATA.targetBotId]: botTwo,
+        [ROUTING_METADATA.scopeId]: 'scope-a',
+      },
+    }),
+    /message exceeds the 64000-character limit \(got \d+ characters\)/,
+  );
+  await assert.rejects(
+    client.sendMessage({
+      tenant: '',
+      message: textMessage('oversized-task-1', oversizedText),
+      configuration: { returnImmediately: true, acceptedOutputModes: [], historyLength: 0, blocking: false },
+      metadata: {
+        [ROUTING_METADATA.senderBotId]: botOne,
+        [ROUTING_METADATA.targetBotId]: botTwo,
+        [ROUTING_METADATA.scopeId]: 'scope-a',
+      },
+    }),
+    /task message exceeds the 64000-character limit \(got \d+ characters\)/,
   );
 });

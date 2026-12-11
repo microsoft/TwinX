@@ -792,7 +792,10 @@ export class PeerService {
       }
       const payloadJson = JSON.stringify(MessageCodec.toJSON(message));
       if (payloadJson.length > this.options.maxMessageChars) {
-        throw new HttpError(413, 'task message is too large');
+        throw new HttpError(
+          413,
+          `task message exceeds the ${this.options.maxMessageChars}-character limit (got ${payloadJson.length} characters)`,
+        );
       }
       const contextId = message.contextId ||
         `peer-context-${stableKey(`${scopeId}\0${senderBotId}\0${targetBotId}`).slice(0, 48)}`;
@@ -1018,7 +1021,10 @@ export class PeerService {
 
     const payloadJson = JSON.stringify(MessageCodec.toJSON(message));
     if (payloadJson.length > this.options.maxMessageChars) {
-      throw new HttpError(413, 'message is too large');
+      throw new HttpError(
+        413,
+        `message exceeds the ${this.options.maxMessageChars}-character limit (got ${payloadJson.length} characters)`,
+      );
     }
     const nowMs = this.now();
     const contextId = message.contextId || randomUUID();

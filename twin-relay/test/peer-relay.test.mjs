@@ -1851,7 +1851,7 @@ test('destination tasks are durable, ordered, idempotent, and never blindly re-e
     state: 'working',
   });
   assert.equal(task.status.state, TaskState.TASK_STATE_WORKING);
-  const modelResult = `Model-produced analysis result.\n\n${'evidence '.repeat(1_100)}`.trim();
+  const modelResult = `Model-produced analysis result.\n\n${'evidence '.repeat(3_500)}`.trim();
   task = await fixture.service.updateTaskFromLaptop(TARGET, {
     taskId: first.id,
     sequence: 2,
@@ -1868,7 +1868,7 @@ test('destination tasks are durable, ordered, idempotent, and never blindly re-e
   assert.deepEqual(resultMentions[0].taskDisplay, {
     kind: 'result', senderName: 'Target Twin', taskId: 'central-task-1',
   });
-  assert.equal(resultMentions[0].text.length, 8_000);
+  assert.equal(resultMentions[0].text.length, 28_000);
   assert.match(resultMentions[0].text, /standard Task Artifact for the full result/);
   assert.equal((await fixture.tasks.get(first.id)).resultTeamsMessageId, 'teams-message-1');
   await fixture.service.updateTaskFromLaptop(TARGET, {
@@ -2846,4 +2846,71 @@ test('ws sendPeerMessage preserves peerStatus, teamsMessageId, accepted peerMess
     client.close();
     await new Promise((resolve) => io.close(resolve));
   }
+});
+
+test('Peer message text limit accepts up to 28,000 chars end-to-end and reports exact over-limit length', async () => {
+  const fixture = serviceFixture();
+
+  // 18.8 KB Markdown message (between old 8,000 limit and Teams ~28 KB limit) succeeds.
+  const mediumText = 'x'.repeat(18_800);
+  const mediumOutcome = await fixture.service.sendMentionsFromOutbound(SOURCE, {
+    clientMessageId: 'limit-medium-1',
+    conversationId: CONVERSATION,
+    text: mediumText,
+    targets: [{ requestId: 'limit-medium-1:target', targetBotId: TARGET }],
+  });
+  assert.equal(mediumOutcome.accepted.length, 1);
+
+  // 28,000-char message with heavy JSON escaping (serialized JSON > 30,000 chars) succeeds
+  // on both outbound send and destination inbox acceptance.
+  const escapedBoundary = `${'"\n'.repeat(13_999)}ab`;
+  assert.equal(escapedBoundary.length, 28_000);
+  const boundaryOutcome = await fixture.service.sendMentionsFromOutbound(SOURCE, {
+    clientMessageId: 'limit-boundary-1',
+    conversationId: CONVERSATION,
+    text: escapedBoundary,
+    targets: [{ requestId: 'limit-boundary-1:target', targetBotId: TARGET }],
+  });
+  assert.equal(boundaryOutcome.accepted.length, 1);
+  const sentBoundary = fixture.calls.filter((call) => call.kind === 'send').at(-1);
+  assert.ok(JSON.stringify(sentBoundary.message).length > 30_000);
+
+  const accepted = await fixture.service.acceptFromPeer({
+    tenant: '',
+    message: sentBoundary.message,
+    configuration: undefined,
+    metadata: {
+      [PEER_ROUTING_METADATA.senderBotId]: SOURCE,
+      [PEER_ROUTING_METADATA.targetBotId]: TARGET,
+      [PEER_ROUTING_METADATA.scopeId]: CONVERSATION,
+      [PEER_ROUTING_METADATA.requestId]: 'limit-boundary-1:target',
+    },
+  }, PEER_OID);
+  assert.equal(accepted.role, Role.ROLE_AGENT);
+
+  // Over-limit text returns a clear error with actual vs. maximum length, not generic "text is invalid".
+  await assert.rejects(
+    fixture.service.sendMentionsFromOutbound(SOURCE, {
+      clientMessageId: 'limit-over-1',
+      conversationId: CONVERSATION,
+      text: 'a'.repeat(28_001),
+      targets: [{ requestId: 'limit-over-1:target', targetBotId: TARGET }],
+    }),
+    (error) => error instanceof PeerRequestError
+      && error.code === 'BAD_REQUEST'
+      && error.message === 'text exceeds the 28000-character limit (got 28001 characters)',
+  );
+
+  // Disallowed control characters still report "text is invalid".
+  await assert.rejects(
+    fixture.service.sendMentionsFromOutbound(SOURCE, {
+      clientMessageId: 'limit-ctrl-1',
+      conversationId: CONVERSATION,
+      text: 'bad\u0000text',
+      targets: [{ requestId: 'limit-ctrl-1:target', targetBotId: TARGET }],
+    }),
+    (error) => error instanceof PeerRequestError
+      && error.code === 'BAD_REQUEST'
+      && error.message === 'text is invalid',
+  );
 });

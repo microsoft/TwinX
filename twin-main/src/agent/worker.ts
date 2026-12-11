@@ -48,6 +48,7 @@ import {
   hasLongContextTier,
   isClosedConnectionError,
   isDefinitelyUnsentConnectionError,
+  isDisconnectedClientError,
   remapToUserError,
   toCopilotModelCatalog,
   withCopilotFusion,
@@ -335,9 +336,14 @@ const DEFAULT_CONTROL_RPC_TIMEOUT_MS = 10_000;
 const DEFAULT_QUEUED_IMMEDIATE_IDLE_GRACE_MS = 5_000;
 const PENDING_QUEUE_PROBE_TIMEOUT_MS = 2_000;
 export const RPC_CONTROL_TIMEOUT_CODE = 'RPC_CONTROL_TIMEOUT';
+export const SESSION_INIT_TIMEOUT_CODE = 'SESSION_INIT_TIMEOUT';
 
 export function isRpcControlTimeoutError(error: unknown): boolean {
   return !!error && typeof error === 'object' && (error as { code?: unknown }).code === RPC_CONTROL_TIMEOUT_CODE;
+}
+
+export function isSessionInitTimeoutError(error: unknown): boolean {
+  return !!error && typeof error === 'object' && (error as { code?: unknown }).code === SESSION_INIT_TIMEOUT_CODE;
 }
 
 class WorkerClosedBeforeSessionInitError extends Error {
@@ -1830,8 +1836,12 @@ export class ConversationWorker {
           target = null;
           if (err instanceof WorkerClosedBeforeSessionInitError) {
             // Worker shut down before opening an SDK session; nothing to disconnect.
-          } else if (allowRpcTimeout && isRpcControlTimeoutError(err)) {
-            this.flog.warn('shutdown pending initialization timed out during runtime restart; proceeding to shared CLI disposal', {
+          } else if (allowRpcTimeout && (
+            isRpcControlTimeoutError(err)
+            || isSessionInitTimeoutError(err)
+            || isDisconnectedClientError(err)
+          )) {
+            this.flog.warn('shutdown pending initialization failed during runtime restart; proceeding to shared CLI disposal', {
               err: (err as Error).message,
             });
           } else {
@@ -1849,8 +1859,8 @@ export class ConversationWorker {
               this.flog.warn('shutdown abort not sent: SDK connection already closed; prior effects remain unknown', {
                 sessionId: target.sessionId, err: (err as Error).message,
               });
-            } else if (allowRpcTimeout && isRpcControlTimeoutError(err)) {
-              this.flog.warn('shutdown abort timed out during runtime restart; proceeding to shared CLI disposal', {
+            } else if (allowRpcTimeout && (isRpcControlTimeoutError(err) || isDisconnectedClientError(err))) {
+              this.flog.warn('shutdown abort timed out or disconnected during runtime restart; proceeding to shared CLI disposal', {
                 sessionId: target.sessionId, err: (err as Error).message,
               });
             } else {
@@ -1873,8 +1883,8 @@ export class ConversationWorker {
             this.flog.warn('shutdown detached locally: SDK connection already closed', {
               sessionId: target.sessionId, err: (err as Error).message,
             });
-          } else if (allowRpcTimeout && isRpcControlTimeoutError(err)) {
-            this.flog.warn('shutdown disconnect timed out during runtime restart; proceeding to shared CLI disposal', {
+          } else if (allowRpcTimeout && (isRpcControlTimeoutError(err) || isDisconnectedClientError(err))) {
+            this.flog.warn('shutdown disconnect timed out or disconnected during runtime restart; proceeding to shared CLI disposal', {
               sessionId: target.sessionId, err: (err as Error).message,
             });
           } else {
@@ -3813,7 +3823,8 @@ export class ConversationWorker {
         const error = new Error('Copilot session initialization timed out. Retry after cleanup, or restart Twin if it stays stuck. '
           + 'Queued input was canceled and will not be replayed. Prior native activity may have unknown outcomes. '
           + 'The pending SDK operation remains isolated until cleanup completes. '
-          + `Stage: ${stage}; elapsed: ${this.now() - startedAt} ms.`);
+          + `Stage: ${stage}; elapsed: ${this.now() - startedAt} ms.`) as Error & { code?: string };
+        error.code = SESSION_INIT_TIMEOUT_CODE;
         const hadNativeTurn = !this.dispatcher.isActive()
           && (this.nativeTurnStarted || this.sdkTurnInFlight || this.nativeSteeredEventIds.length > 0);
         this.initializationError = error;

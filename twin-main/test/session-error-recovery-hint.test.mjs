@@ -8,17 +8,19 @@ import {
 
 const NO_RESPONSE_ERROR = 'No response was returned. Send your message again to retry.';
 
-function createWorker(t) {
+function createWorker(t, opts = {}) {
   let emit;
   const replies = [];
+  const setModelCalls = [];
   const session = {
-    sessionId: 'sess-recovery-hint',
+    sessionId: opts.sessionId ?? 'sess-recovery-hint',
     on: cb => { emit = cb; return () => {}; },
     getEvents: async () => [],
     send: async () => {},
     abort: async () => {},
     disconnect: async () => {},
-    rpc: {},
+    setModel: async (...args) => { setModelCalls.push(args); },
+    rpc: opts.rpc ?? {},
   };
   const worker = new ConversationWorker({
     conversationId: 'conv-recovery-hint',
@@ -27,11 +29,14 @@ function createWorker(t) {
     sessionFactory: async () => session,
     onSessionId() {},
     onReply: async text => { replies.push(text); },
+    ...opts.workerOpts,
   });
   t.after(() => worker.shutdownAndWait());
   return {
     worker,
+    session,
     replies,
+    setModelCalls,
     emit: async event => {
       emit(event);
       await worker.managedEventTail;
@@ -253,4 +258,215 @@ test('ConversationWorker appends HTTP 413 recovery hint on session.error via sta
     },
   });
   assert.equal(f.replies.at(-1), 'Sorry — Copilot hit an error: Internal server error');
+});
+
+const MODEL_NOT_SUPPORTED_400_ERROR = 'Execution failed: 400 The requested model is not supported. (Request ID: 5E3A:39E1DD:3313E:3A429:6B1ADE2A)';
+
+test('sessionErrorRecoveryHint appends tier=default guidance only for HTTP 400 model-not-supported on long_context', () => {
+  // Reported API 400 message without explicit statusCode
+  const byMessage = sessionErrorRecoveryHint(MODEL_NOT_SUPPORTED_400_ERROR, null, undefined, undefined, {
+    model: 'gemini-4-neon',
+    contextTier: 'long_context',
+  });
+  assert.match(byMessage, /contextTier: long_context/);
+  assert.match(byMessage, /on `gemini-4-neon`/);
+  assert.match(byMessage, /`\/model gemini-4-neon tier=default`/);
+  assert.match(byMessage, /Console Settings/);
+
+  // Explicit statusCode 400 with message omitting the number 400
+  const byStatus = sessionErrorRecoveryHint('The requested model is not supported.', null, undefined, 400, {
+    model: 'gemini-4-neon',
+    contextTier: 'long_context',
+  });
+  assert.match(byStatus, /`\/model gemini-4-neon tier=default`/);
+
+  // Explicit statusCode 400 with structured providerErrorCode
+  const byProviderCode = sessionErrorRecoveryHint('Upstream request rejected', null, undefined, 400, {
+    model: 'gemini-4-neon',
+    contextTier: 'long_context',
+    providerErrorCode: 'model_not_supported',
+  });
+  assert.match(byProviderCode, /`\/model gemini-4-neon tier=default`/);
+
+  // Explicit statusCode 400 with errorCode
+  const byErrorCode = sessionErrorRecoveryHint('Upstream request rejected', null, 'model_not_supported', 400, {
+    model: 'gemini-4-neon',
+    contextTier: 'long_context',
+  });
+  assert.match(byErrorCode, /`\/model gemini-4-neon tier=default`/);
+
+  // Missing or unsafe model id falls back cleanly to /model tier=default
+  const noModel = sessionErrorRecoveryHint(MODEL_NOT_SUPPORTED_400_ERROR, null, undefined, 400, {
+    contextTier: 'long_context',
+  });
+  assert.match(noModel, /`\/model tier=default`/);
+  assert.doesNotMatch(noModel, /on `/);
+
+  const unsafeModel = sessionErrorRecoveryHint(MODEL_NOT_SUPPORTED_400_ERROR, null, undefined, 400, {
+    model: 'bad `model`\nname',
+    contextTier: 'long_context',
+  });
+  assert.match(unsafeModel, /`\/model tier=default`/);
+  assert.doesNotMatch(unsafeModel, /bad/);
+
+  // Negative cases: non-long_context tiers must never trigger
+  for (const tier of ['default', null, undefined]) {
+    assert.equal(sessionErrorRecoveryHint(MODEL_NOT_SUPPORTED_400_ERROR, null, undefined, 400, {
+      model: 'gemini-4-neon',
+      contextTier: tier,
+    }), '', `unexpected hint for tier=${String(tier)}`);
+  }
+  assert.equal(sessionErrorRecoveryHint(MODEL_NOT_SUPPORTED_400_ERROR, null, undefined, 400), '');
+
+  // Negative cases: explicit non-400 statusCode must never trigger
+  for (const code of [404, 429, 500, 503]) {
+    assert.equal(sessionErrorRecoveryHint(MODEL_NOT_SUPPORTED_400_ERROR, null, undefined, code, {
+      model: 'gemini-4-neon',
+      contextTier: 'long_context',
+    }), '', `unexpected hint for statusCode=${code}`);
+  }
+
+  // Negative cases: missing 400 signal or unrelated 400 errors must never trigger
+  for (const [msg, code] of [
+    ['The requested model is not supported.', undefined],
+    ['400 Bad Request: invalid JSON payload', 400],
+    ['Execution failed: 400 invalid_request_error', undefined],
+    ['Error 4000 The requested model is not supported.', undefined],
+    ['Request ID 400:abc failed', undefined],
+  ]) {
+    assert.equal(sessionErrorRecoveryHint(msg, null, undefined, code, {
+      model: 'gemini-4-neon',
+      contextTier: 'long_context',
+    }), '', `unexpected hint for message=${msg} statusCode=${String(code)}`);
+  }
+
+  // Authentication failure still takes precedence over 400 model-not-supported.
+  const noAccount = sessionErrorRecoveryHint(MODEL_NOT_SUPPORTED_400_ERROR, null, 'no_account', 400, {
+    model: 'gemini-4-neon',
+    contextTier: 'long_context',
+  });
+  assert.match(noAccount, /\/login/);
+  assert.doesNotMatch(noAccount, /tier=default/);
+});
+
+test('ConversationWorker appends tier=default recovery hint on 400 model-not-supported only when live tier is long_context', async t => {
+  const f = createWorker(t, {
+    workerOpts: { model: 'gemini-4-neon', contextTier: 'long_context' },
+    rpc: {
+      model: {
+        getCurrent: async () => ({ modelId: 'gemini-4-neon', contextTier: 'long_context' }),
+      },
+    },
+  });
+  await f.worker.warmUp();
+
+  // 1. Active long_context session -> preserves verbatim error, appends hint, and does not mutate tier
+  await f.emit({
+    type: 'session.error',
+    data: { message: MODEL_NOT_SUPPORTED_400_ERROR, errorType: 'query', statusCode: 400 },
+  });
+  assert.equal(f.replies.length, 1);
+  assert.ok(f.replies[0].startsWith(`Sorry — Copilot hit an error: ${MODEL_NOT_SUPPORTED_400_ERROR}`));
+  assert.match(f.replies[0], /`\/model gemini-4-neon tier=default`/);
+  assert.match(f.replies[0], /Console Settings/);
+  assert.equal(f.setModelCalls.length, 0);
+
+  // 2. Switching live session to tier=default clears the hint
+  assert.equal(await f.worker.applySessionSettings({ contextTier: 'default' }), true);
+  await f.emit({
+    type: 'session.error',
+    data: { message: MODEL_NOT_SUPPORTED_400_ERROR, errorType: 'query', statusCode: 400 },
+  });
+  assert.equal(f.replies.at(-1), `Sorry — Copilot hit an error: ${MODEL_NOT_SUPPORTED_400_ERROR}`);
+
+  // 3. SDK session.model_change updates live model and tier
+  await f.emit({
+    type: 'session.model_change',
+    data: { newModel: 'gemini-4-pro', contextTier: 'long_context' },
+  });
+  await f.emit({
+    type: 'session.error',
+    data: { message: MODEL_NOT_SUPPORTED_400_ERROR, errorType: 'query' },
+  });
+  assert.match(f.replies.at(-1), /`\/model gemini-4-pro tier=default`/);
+
+  await f.emit({
+    type: 'session.model_change',
+    data: { newModel: 'gemini-4-pro', contextTier: null },
+  });
+  await f.emit({
+    type: 'session.error',
+    data: { message: MODEL_NOT_SUPPORTED_400_ERROR, errorType: 'query', statusCode: 400 },
+  });
+  assert.equal(f.replies.at(-1), `Sorry — Copilot hit an error: ${MODEL_NOT_SUPPORTED_400_ERROR}`);
+});
+
+test('ConversationWorker tracks effective tier on default config, session.start, and preserveSdkModel resume', async t => {
+  // 1. Worker configured with tier=default never appends hint
+  const defWorker = createWorker(t, {
+    workerOpts: { model: 'gemini-4-neon', contextTier: 'default' },
+  });
+  await defWorker.worker.warmUp();
+  await defWorker.emit({
+    type: 'session.error',
+    data: { message: MODEL_NOT_SUPPORTED_400_ERROR, errorType: 'query', statusCode: 400 },
+  });
+  assert.equal(defWorker.replies.at(-1), `Sorry — Copilot hit an error: ${MODEL_NOT_SUPPORTED_400_ERROR}`);
+
+  // 2. Resumed preserveSdkModel session with live tier=default does not inherit opts.contextTier='long_context'
+  const resumedDefault = createWorker(t, {
+    workerOpts: {
+      model: 'gemini-4-neon',
+      contextTier: 'long_context',
+      resumeSessionId: 'sess-resumed-default',
+      preserveSdkModel: true,
+    },
+    rpc: {
+      model: {
+        getCurrent: async () => ({ modelId: 'gemini-4-neon', contextTier: 'default' }),
+      },
+    },
+  });
+  await resumedDefault.worker.warmUp();
+  await resumedDefault.emit({
+    type: 'session.error',
+    data: { message: MODEL_NOT_SUPPORTED_400_ERROR, errorType: 'query', statusCode: 400 },
+  });
+  assert.equal(resumedDefault.replies.at(-1), `Sorry — Copilot hit an error: ${MODEL_NOT_SUPPORTED_400_ERROR}`);
+
+  // 3. Resumed preserveSdkModel session with live tier=long_context appends hint
+  const resumedLong = createWorker(t, {
+    workerOpts: {
+      model: 'gpt-6.1-sol',
+      contextTier: 'default',
+      resumeSessionId: 'sess-resumed-long',
+      preserveSdkModel: true,
+    },
+    rpc: {
+      model: {
+        getCurrent: async () => ({ modelId: 'gemini-4-neon', contextTier: 'long_context' }),
+      },
+    },
+  });
+  await resumedLong.worker.warmUp();
+  await resumedLong.emit({
+    type: 'session.error',
+    data: { message: MODEL_NOT_SUPPORTED_400_ERROR, errorType: 'query', statusCode: 400 },
+  });
+  assert.match(resumedLong.replies.at(-1), /`\/model gemini-4-neon tier=default`/);
+
+  // 4. session.start with contextTier: null clears configured long_context
+  const clearedByStart = createWorker(t, {
+    workerOpts: { model: 'gemini-4-neon', contextTier: 'long_context' },
+  });
+  await clearedByStart.worker.warmUp();
+  await clearedByStart.emit({
+    type: 'session.start',
+    data: { sessionId: 'sess-recovery-hint', selectedModel: 'gemini-4-neon', contextTier: null },
+  });
+  await clearedByStart.emit({
+    type: 'session.error',
+    data: { message: MODEL_NOT_SUPPORTED_400_ERROR, errorType: 'query', statusCode: 400 },
+  });
+  assert.equal(clearedByStart.replies.at(-1), `Sorry — Copilot hit an error: ${MODEL_NOT_SUPPORTED_400_ERROR}`);
 });

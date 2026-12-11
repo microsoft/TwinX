@@ -7567,7 +7567,7 @@ export class Orchestrator {
       actor: () => isCurrent() ? worker?.currentSingleOriginActor() : undefined,
       sessionId: () => isCurrent() ? worker?.currentSessionId() ?? undefined : undefined,
       enabled: () => isCurrent() && !!this.opts.conversations.getEffective(conv.id)?.enabled,
-      diagnose: (instruction, authorize) => {
+      diagnose: (instruction, authorize, parentToolCallId) => {
         const source = this.opts.conversations.getEffective(conv.id);
         if (!source?.enabled || isPendingChannelThread(conv.id) || isTestChatConversationId(conv.id) || !worker) {
           throw new Error('Diagnosis requires an enabled source conversation.');
@@ -7581,7 +7581,7 @@ export class Orchestrator {
             ?? conversationSessionConfigDirectory(this.opts.botAppId, source, this.opts.conversations, fm.configDir) ?? null,
           configuredModel: worker.configuredModel() ?? effectiveModel ?? null,
           history: this.opts.events.recent(conv.id, 50),
-        }), authorize);
+        }), authorize, parentToolCallId);
       },
     }));
     if (this.opts.users && riskProtection.enabled) {

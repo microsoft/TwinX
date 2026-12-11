@@ -172,12 +172,23 @@ export class ExternalToolPolicy {
 export class ExternalToolGate<T extends ToolCaller> {
   private readonly callers = new Map<string, T>();
   private readonly calls = new Map<string, { input?: string; tool?: string; agentId?: string } | undefined>();
+  private readonly derivedCalls = new Map<string, { released: boolean; agentId?: string }>();
   private readonly agents = new Map<string, string | undefined>();
   private readonly waitingForFrames = new Map<string, () => void>();
   private readonly customNames = new Set<string>();
   private readonly hostBookkeepingIds = new Set<string>();
   // null marks an unattributed tool scope, not the absence of a tool scope.
-  private readonly context = new AsyncLocalStorage<T | null>();
+  private readonly context = new AsyncLocalStorage<{
+    caller: T | null;
+    call?: {
+      epoch: number;
+      callId: string;
+      entry: { input?: string; tool?: string; agentId?: string };
+      input: string;
+      tool: string;
+      agentId?: string;
+    };
+  }>();
   private readonly pendingBindings = new Set<Promise<void>>();
   private readonly hostInputs = new Set<string>();
   private readonly userInputs = new Set<string>();
@@ -307,12 +318,14 @@ export class ExternalToolGate<T extends ToolCaller> {
     this.userInputs.clear();
     this.liveUserInputs.clear();
     this.localBindings.clear();
+    this.derivedCalls.clear();
     this.mismatchedOriginEventIds.clear();
     this.activeRunMessageId = undefined;
     this.hostBindingFailed = false;
     this.ready = snapshot.then(async events => {
       this.callers.clear();
       this.calls.clear();
+      this.derivedCalls.clear();
       this.agents.clear();
       this.completionCalls.clear();
       this.completionInputs.clear();
@@ -365,8 +378,22 @@ export class ExternalToolGate<T extends ToolCaller> {
       const input = this.calls.get(event.data.toolCallId)?.input;
       log.info('native child tool origin linked', { agentId: event.agentId, parentToolCallId: event.data.toolCallId, input });
       this.agents.set(event.agentId, this.agents.has(event.agentId) ? undefined : input);
-    } else if ((event.type === 'subagent.completed' || event.type === 'subagent.failed') && event.agentId) {
-      this.agents.set(event.agentId, undefined);
+      const derived = this.derivedCalls.get(event.data.toolCallId);
+      if (derived) {
+        derived.agentId = event.agentId;
+        this.calls.set(event.data.toolCallId, undefined);
+        if (derived.released) this.derivedCalls.delete(event.data.toolCallId);
+      }
+    } else if (event.type === 'subagent.completed' || event.type === 'subagent.failed') {
+      if (event.agentId) this.agents.set(event.agentId, undefined);
+      const toolCallId = event.data?.toolCallId;
+      if (toolCallId && this.derivedCalls.has(toolCallId)) {
+        const derived = this.derivedCalls.get(toolCallId);
+        this.derivedCalls.delete(toolCallId);
+        this.calls.set(toolCallId, undefined);
+        if (derived?.agentId) this.agents.set(derived.agentId, undefined);
+        this.waitingForFrames.get(toolCallId)?.();
+      }
     } else if (event.type === 'assistant.message') {
       let input = event.agentId ? this.agents.get(event.agentId) : event.data.originatingMessageId;
       if (!event.agentId && input && this.activeRunMessageId && input !== this.activeRunMessageId) {
@@ -383,7 +410,10 @@ export class ExternalToolGate<T extends ToolCaller> {
       if (event.data.fusion && !event.data.fusion.commitId) return false;
       if (event.agentId) log.info('native child tool frame', { agentId: event.agentId, input, sdkOrigin: event.data.originatingMessageId });
       for (const call of event.data.toolRequests ?? []) {
-        if (this.calls.has(call.toolCallId)) this.completionCalls.delete(call.toolCallId);
+        if (this.calls.has(call.toolCallId)) {
+          this.completionCalls.delete(call.toolCallId);
+          this.derivedCalls.delete(call.toolCallId);
+        }
         this.calls.set(call.toolCallId, this.calls.has(call.toolCallId)
           ? undefined : { input, agentId: event.agentId });
       }
@@ -397,6 +427,7 @@ export class ExternalToolGate<T extends ToolCaller> {
             expectedAgent: call.agentId, actualAgent: event.agentId, expectedTool: call.tool, actualTool: tool });
           this.waitingForFrames.get(event.data.toolCallId)?.();
           this.completionCalls.delete(event.data.toolCallId);
+          this.derivedCalls.delete(event.data.toolCallId);
           this.calls.set(event.data.toolCallId, undefined); return false;
         }
         call.tool = tool;
@@ -412,6 +443,8 @@ export class ExternalToolGate<T extends ToolCaller> {
       this.waitingForFrames.get(event.data.toolCallId)?.();
     } else if (event.type === 'tool.execution_complete') {
       if (event.data.success === false) this.completionCalls.delete(event.data.toolCallId);
+      const derived = this.derivedCalls.get(event.data.toolCallId);
+      if (derived?.released) this.derivedCalls.delete(event.data.toolCallId);
       this.calls.set(event.data.toolCallId, undefined); // Retired IDs cannot bind to another input.
     } else if (event.type === 'session.task_complete' && !event.agentId) {
       const matches = [...this.completionCalls].filter(([, call]) => call.summary === event.data.summary);
@@ -422,7 +455,93 @@ export class ExternalToolGate<T extends ToolCaller> {
     return true;
   }
 
-  caller(): T | null | undefined { return this.context.getStore(); }
+  caller(): T | null | undefined {
+    const store = this.context.getStore();
+    return store ? store.caller : undefined;
+  }
+
+  /** Register a host-invoked synthetic tool call derived strictly from the
+   *  currently executing, verified root tool call (e.g. `custom:twin_diagnose`
+   *  -> `builtin:task`). Never accepts an external caller or input. */
+  registerDerivedCall(
+    callId: string,
+    toolName: string,
+    parent: { toolCallId: string; expectedTool: string },
+  ): (succeeded: boolean) => void {
+    if (!callId || this.calls.has(callId)) {
+      throw new Error('TOOL_ORIGIN_UNAVAILABLE: Synthetic tool call identity is invalid or already used.');
+    }
+    const store = this.context.getStore();
+    const active = store?.call;
+    const parentCall = active ? this.calls.get(active.callId) : undefined;
+    const validParent = !!active
+      && active.epoch === this.epoch
+      && active.callId === parent.toolCallId
+      && active.tool === parent.expectedTool
+      && active.agentId === undefined
+      && !!active.input
+      && parentCall !== undefined
+      && parentCall === active.entry
+      && parentCall.input === active.input
+      && parentCall.tool === parent.expectedTool
+      && parentCall.agentId === undefined;
+    if (!validParent) {
+      if (this.allCallersUnrestricted?.()) return () => {};
+      log.warn('derived tool call origin unavailable', {
+        toolCallId: callId, toolName, parentToolCallId: parent.toolCallId,
+        expectedParentTool: parent.expectedTool,
+      });
+      throw new Error('TOOL_ORIGIN_UNAVAILABLE: The original caller could not be verified. Submit a new request.');
+    }
+    const caller = this.lookupCaller(active.input);
+    if (!caller) {
+      if (this.allCallersUnrestricted?.()) return () => {};
+      log.warn('derived tool call caller missing', {
+        toolCallId: callId, toolName, parentToolCallId: parent.toolCallId, input: active.input,
+      });
+      throw new Error('TOOL_ORIGIN_UNAVAILABLE: The original caller could not be verified. Submit a new request.');
+    }
+    const tool = externalToolId(toolName, this.customNames);
+    if (!this.allCallersUnrestricted?.() && !this.allowed(caller, tool)) {
+      log.warn('derived tool call denied', {
+        toolCallId: callId, tool, parentToolCallId: parent.toolCallId, source: caller.source,
+      });
+      throw new Error('Tool execution is not permitted for this request.');
+    }
+    const epoch = this.epoch;
+    const entry = { input: active.input, tool, agentId: undefined };
+    const state: { released: boolean; agentId?: string } = { released: false };
+    this.calls.set(callId, entry);
+    this.derivedCalls.set(callId, state);
+    log.info('derived tool call registered', {
+      toolCallId: callId, tool, parentToolCallId: parent.toolCallId,
+      input: active.input, source: caller.source,
+    });
+    return (succeeded: boolean) => {
+      if (epoch !== this.epoch) return;
+      if (!succeeded) {
+        this.derivedCalls.delete(callId);
+        if (this.calls.get(callId) === entry) this.calls.set(callId, undefined);
+        if (state.agentId !== undefined) this.agents.set(state.agentId, undefined);
+        this.waitingForFrames.get(callId)?.();
+        return;
+      }
+      state.released = true;
+      if (state.agentId !== undefined) {
+        this.derivedCalls.delete(callId);
+        if (this.calls.get(callId) === entry) this.calls.set(callId, undefined);
+      }
+    };
+  }
+
+  retireDerivedCalls(): void {
+    for (const [callId, state] of this.derivedCalls) {
+      if (this.calls.has(callId)) this.calls.set(callId, undefined);
+      if (state.agentId !== undefined) this.agents.set(state.agentId, undefined);
+      this.waitingForFrames.get(callId)?.();
+    }
+    this.derivedCalls.clear();
+  }
 
   async originalCaller(callId: string | undefined, toolName: string, agentId?: string): Promise<T | undefined> {
     const epoch = this.epoch;
@@ -437,8 +556,21 @@ export class ExternalToolGate<T extends ToolCaller> {
 
   isHostBookkeepingCall(tool?: string): boolean { return this.hostBookkeepingIds.has(tool ?? ''); }
 
-  private async authorize<R>(callId: string | undefined, expectedTool: string | undefined,
-    execute: (caller: T | undefined) => R): Promise<R> {
+  private async authorize<R>(
+    callId: string | undefined,
+    expectedTool: string | undefined,
+    execute: (
+      caller: T | undefined,
+      activeCall?: {
+        epoch: number;
+        callId: string;
+        entry: { input?: string; tool?: string; agentId?: string };
+        input: string;
+        tool: string;
+        agentId?: string;
+      },
+    ) => R,
+  ): Promise<R> {
     const epoch = this.epoch;
     if (this.allCallersUnrestricted?.()) {
       const call = callId ? this.calls.get(callId) : undefined;
@@ -453,11 +585,20 @@ export class ExternalToolGate<T extends ToolCaller> {
           ? this.unrestrictedHostCaller?.(caller) : undefined;
         // Keep active anonymous turns anonymous, but retain the bound caller after idle.
         const executionCaller = current && legacyCaller !== null ? legacyCaller ?? caller : undefined;
+        const legacyMatchesOrigin = legacyCaller === undefined
+          || (caller !== undefined
+            && legacyCaller !== null
+            && legacyCaller.source === caller.source
+            && legacyCaller.actorAadId === caller.actorAadId
+            && legacyCaller.actorBotId === caller.actorBotId);
+        const activeCall = current && call?.input && call.tool && executionCaller && legacyMatchesOrigin
+          ? { epoch, callId, entry: call, input: call.input, tool: call.tool, agentId: call.agentId }
+          : undefined;
         log.info('unrestricted All tool policy passthrough', {
           toolCallId: callId, tool, source: executionCaller?.source ?? 'unattributed',
           callerContext: legacyCaller !== undefined ? 'legacy-host' : 'original-input',
         });
-        return execute(executionCaller && structuredClone(executionCaller));
+        return execute(executionCaller && structuredClone(executionCaller), activeCall);
       }
     }
     try {
@@ -499,13 +640,16 @@ export class ExternalToolGate<T extends ToolCaller> {
       throw new Error('Tool execution is not permitted for this request.');
     }
     // Keep the final authorization check and dispatch in one continuation.
-    return execute(caller);
+    return execute(caller, call.input ? {
+      epoch, callId, entry: call, input: call.input, tool: call.tool, agentId: call.agentId,
+    } : undefined);
   }
 
   hooks(): SessionHooks {
     return { onPreToolUse: async input => {
       if (this.allCallersUnrestricted?.()) {
         if (input.toolCallId && this.calls.get(input.toolCallId)?.agentId !== input.agentId) {
+          this.derivedCalls.delete(input.toolCallId);
           this.calls.set(input.toolCallId, undefined);
           this.completionCalls.delete(input.toolCallId);
         }
@@ -537,8 +681,18 @@ export class ExternalToolGate<T extends ToolCaller> {
       if (input.toolCallId && this.calls.get(input.toolCallId)?.agentId !== input.agentId) {
         log.warn('tool hook scope mismatch', { toolCallId: input.toolCallId,
           expected: this.calls.get(input.toolCallId)?.agentId, actual: input.agentId, sessionId: input.sessionId });
+        this.derivedCalls.delete(input.toolCallId);
         this.calls.set(input.toolCallId, undefined);
         this.completionCalls.delete(input.toolCallId);
+      }
+      if (id && this.derivedCalls.has(id) && input.toolName !== undefined
+        && externalToolId(input.toolName, this.customNames) !== this.calls.get(id)?.tool) {
+        log.warn('derived tool hook tool mismatch', {
+          toolCallId: id, expectedTool: this.calls.get(id)?.tool, actualToolName: input.toolName,
+          sessionId: input.sessionId,
+        });
+        this.derivedCalls.delete(id);
+        this.calls.set(id, undefined);
       }
       try {
         return await this.authorize(id, undefined, caller => {
@@ -615,7 +769,7 @@ export class ExternalToolGate<T extends ToolCaller> {
     else this.hostBookkeepingIds.delete(id);
     const wrapped: Tool = handler ? { ...tool, handler: (args, invocation) =>
       this.authorize(invocation.toolCallId, id,
-        caller => this.context.run(caller ?? null, () => handler(args, invocation))) } : tool;
+        (caller, activeCall) => this.context.run({ caller: caller ?? null, call: activeCall }, () => handler(args, invocation))) } : tool;
     return preserveNativeSessionToolOverride(tool, required ? hostBookkeepingTool(wrapped) : wrapped);
   }
 

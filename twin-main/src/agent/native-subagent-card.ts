@@ -367,6 +367,7 @@ export class NativeSubAgentCardTracker {
   private readonly now: () => number;
   private disposed = false;
   private reconcilingMainCards: Promise<number> | null = null;
+  private reconcileMainCardsAgain = false;
   private readonly unreconcilableMainMessageIds = new Set<string>();
   private readonly uncleanedMainMessageIds = new Set<string>();
   private readonly priorCardCleanups = new Map<string, Promise<void>>();
@@ -779,6 +780,7 @@ export class NativeSubAgentCardTracker {
 
   dispose(): void {
     this.disposed = true;
+    this.reconcileMainCardsAgain = false;
     for (const card of this.calls.values()) {
       clearInterval(card.timer);
       if (card.retryTimer) clearTimeout(card.retryTimer);
@@ -786,6 +788,7 @@ export class NativeSubAgentCardTracker {
     this.calls.clear();
     this.descriptions.clear();
     this.agents.clear();
+    this.unreconcilableMainMessageIds.clear();
     this.uncleanedMainMessageIds.clear();
     this.priorCardCleanups.clear();
   }
@@ -806,93 +809,114 @@ export class NativeSubAgentCardTracker {
 
   async reconcileRunningMainCards(): Promise<number> {
     if (this.disposed || typeof this.deps.botMessages.listRunningMainAgentCards !== 'function') return 0;
-    if (this.reconcilingMainCards) return this.reconcilingMainCards;
-    const run = (async () => {
-      const rows = this.deps.botMessages.listRunningMainAgentCards(
-        Math.max(0, this.now() - MAIN_CARD_RECONCILE_MAX_AGE_MS),
-        50,
-      );
-      if (rows.length === 0) return 0;
-      const activeMessageIds = new Set<string>();
-      const activeCallIds = new Set<string>();
-      for (const active of this.calls.values()) {
-        if (active.messageId) activeMessageIds.add(active.messageId);
-        if (active.main) activeCallIds.add(active.callId);
-      }
-      let reconciled = 0;
-      for (const row of rows) {
-        if (this.disposed) break;
-        if (this.unreconcilableMainMessageIds.has(row.messageId)) continue;
-        const meta = parseMainAgentCardMeta(row.ref);
-        if (!meta || activeMessageIds.has(row.messageId) || activeCallIds.has(meta.callId)) continue;
-        const editRelay = meta.audience === 'public'
-          ? this.deps.publicRelay
-          : meta.audience === 'owner'
-            ? (this.deps.relay.ownerAadId && this.deps.relay.ownerAadId !== meta.ownerAadId ? undefined : this.deps.relay)
-            : (this.deps.relay.ownerAadId ? this.deps.publicRelay : this.deps.relay);
-        if (!editRelay) continue;
-        const conv = this.deps.conversations.get(row.conversationId);
-        const effective = this.deps.conversations.getEffective(row.conversationId);
-        if (!conv || !conv.serviceUrl.trim() || effective?.enabled !== 1) continue;
-        const { name, model } = extractReconcileCardMeta(row, this.deps.events);
-        const activity = composeNativeAgentCard({
-          conversationId: row.conversationId,
-          callId: meta.callId,
-          name,
-          description: 'Main agent',
-          model,
-          status: 'aborted',
-          output: 'Turn stopped.',
-          visibility: meta.audience === 'public' ? 'public' : meta.audience === 'owner' ? 'owner' : undefined,
-          main: { startedAt: row.sentAt, lastActivityAt: row.editedAt ?? row.sentAt, stopping: false },
-        });
-        try {
-          const result = await editRelay.updateActivity({
-            conversationId: row.conversationId,
-            messageId: row.messageId,
-            serviceUrl: conv.serviceUrl,
-            tenantId: conv.tenantId ?? undefined,
-            conversationName: conv.displayName?.trim() || undefined,
-            activity,
-          });
-          if (!result.error) {
-            const storedText = editRelay.ownerAadId ? `${name}: aborted` : 'Turn stopped.';
-            this.deps.botMessages.recordEdit(row.messageId, storedText);
-            reconciled++;
-            log.info('reconciled lingering main agent card', {
-              conversationId: row.conversationId, callId: meta.callId, messageId: row.messageId,
-            });
-          } else if (result.error.code === 'NOT_CONNECTED') {
-            log.info('main agent card reconcile deferred (relay disconnected)', {
-              conversationId: row.conversationId, messageId: row.messageId,
-            });
-            break;
-          } else if (SKIPPABLE_CARD_POST_ERRORS.has(result.error.code)) {
-            this.unreconcilableMainMessageIds.add(row.messageId);
-            log.info('lingering main agent card reconcile skipped', {
-              conversationId: row.conversationId, messageId: row.messageId,
-              code: result.error.code, err: result.error.message,
-            });
-          } else {
-            log.warn('lingering main agent card reconcile failed', {
-              conversationId: row.conversationId, messageId: row.messageId,
-              code: result.error.code, err: result.error.message,
-            });
-          }
-        } catch (err) {
-          log.warn('lingering main agent card reconcile threw', {
-            conversationId: row.conversationId, messageId: row.messageId,
-            err: (err as Error).message,
-          });
-        }
-      }
-      return reconciled;
-    })();
-    this.reconcilingMainCards = run;
-    try { return await run; }
-    finally {
-      if (this.reconcilingMainCards === run) this.reconcilingMainCards = null;
+    if (this.reconcilingMainCards) {
+      this.reconcileMainCardsAgain = true;
+      return this.reconcilingMainCards;
     }
+    let finished = false;
+    let run: Promise<number> | null = null;
+    run = (async () => {
+      try {
+        let totalReconciled = 0;
+        do {
+          this.reconcileMainCardsAgain = false;
+          const rows = this.deps.botMessages.listRunningMainAgentCards(
+            Math.max(0, this.now() - MAIN_CARD_RECONCILE_MAX_AGE_MS),
+            50,
+          );
+          if (rows.length === 0) break;
+          const activeMessageIds = new Set<string>();
+          const activeCallIds = new Set<string>();
+          for (const active of this.calls.values()) {
+            if (active.messageId) activeMessageIds.add(active.messageId);
+            if (active.main) activeCallIds.add(active.callId);
+          }
+          const unavailableScopes = new Set<string>();
+          for (const row of rows) {
+            if (this.disposed) break;
+            if (this.unreconcilableMainMessageIds.has(row.messageId)) continue;
+            const meta = parseMainAgentCardMeta(row.ref);
+            if (!meta || activeMessageIds.has(row.messageId) || activeCallIds.has(meta.callId)) continue;
+            const editRelay = meta.audience === 'public'
+              ? this.deps.publicRelay
+              : meta.audience === 'owner'
+                ? (this.deps.relay.ownerAadId && this.deps.relay.ownerAadId !== meta.ownerAadId ? undefined : this.deps.relay)
+                : (this.deps.relay.ownerAadId ? this.deps.publicRelay : this.deps.relay);
+            if (!editRelay) continue;
+            const conv = this.deps.conversations.get(row.conversationId);
+            const effective = this.deps.conversations.getEffective(row.conversationId);
+            if (!conv || !conv.serviceUrl.trim() || effective?.enabled !== 1) continue;
+            const scopeKey = `${meta.audience}:${conv.chatParentId ? 'chatThread' : 'direct'}`;
+            if (unavailableScopes.has(scopeKey)) continue;
+            const { name, model } = extractReconcileCardMeta(row, this.deps.events);
+            const activity = composeNativeAgentCard({
+              conversationId: row.conversationId,
+              callId: meta.callId,
+              name,
+              description: 'Main agent',
+              model,
+              status: 'aborted',
+              output: 'Turn stopped.',
+              visibility: meta.audience === 'public' ? 'public' : meta.audience === 'owner' ? 'owner' : undefined,
+              main: { startedAt: row.sentAt, lastActivityAt: row.editedAt ?? row.sentAt, stopping: false },
+            });
+            try {
+              const result = await editRelay.updateActivity({
+                conversationId: row.conversationId,
+                messageId: row.messageId,
+                serviceUrl: conv.serviceUrl,
+                tenantId: conv.tenantId ?? undefined,
+                conversationName: conv.displayName?.trim() || undefined,
+                activity,
+              });
+              if (this.disposed) break;
+              if (!result.error) {
+                const storedText = editRelay.ownerAadId ? `${name}: aborted` : 'Turn stopped.';
+                this.deps.botMessages.recordEdit(row.messageId, storedText);
+                totalReconciled++;
+                log.info('reconciled lingering main agent card', {
+                  conversationId: row.conversationId, callId: meta.callId, messageId: row.messageId,
+                });
+              } else if (result.error.code === 'NOT_CONNECTED') {
+                log.info('main agent card reconcile deferred (relay disconnected)', {
+                  conversationId: row.conversationId, messageId: row.messageId,
+                });
+                break;
+              } else if (result.error.code === 'RELAY_UPGRADE_REQUIRED') {
+                unavailableScopes.add(scopeKey);
+                log.info('main agent card reconcile deferred (relay capability unavailable)', {
+                  conversationId: row.conversationId, messageId: row.messageId,
+                  code: result.error.code, err: result.error.message,
+                });
+              } else if (SKIPPABLE_CARD_POST_ERRORS.has(result.error.code)) {
+                this.unreconcilableMainMessageIds.add(row.messageId);
+                log.info('lingering main agent card reconcile skipped', {
+                  conversationId: row.conversationId, messageId: row.messageId,
+                  code: result.error.code, err: result.error.message,
+                });
+              } else {
+                log.warn('lingering main agent card reconcile failed', {
+                  conversationId: row.conversationId, messageId: row.messageId,
+                  code: result.error.code, err: result.error.message,
+                });
+              }
+            } catch (err) {
+              if (this.disposed) break;
+              log.warn('lingering main agent card reconcile threw', {
+                conversationId: row.conversationId, messageId: row.messageId,
+                err: (err as Error).message,
+              });
+            }
+          }
+        } while (!this.disposed && this.reconcileMainCardsAgain);
+        return totalReconciled;
+      } finally {
+        finished = true;
+        if (this.reconcilingMainCards === run) this.reconcilingMainCards = null;
+      }
+    })();
+    if (!finished) this.reconcilingMainCards = run;
+    return run;
   }
 
   private finishCard(key: string, card: TrackedAgentCard, status: 'completed' | 'failed' | 'aborted'): void {

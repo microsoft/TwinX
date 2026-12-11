@@ -974,7 +974,7 @@ let localReconnectError = null;
 let lastObservedRelayError = null;
 const RELAY_RECONNECT_TOAST_KEY = 'relay-reconnect';
 
-function relayStatusNoteDescriptor({ connected, reconnecting, relayError }) {
+function relayStatusNoteDescriptor({ connected, reconnecting, starting, relayError }) {
   if (relayError) {
     return {
       kind: 'error',
@@ -993,6 +993,15 @@ function relayStatusNoteDescriptor({ connected, reconnecting, relayError }) {
       dismissible: true,
     };
   }
+  if (!connected && starting) {
+    return {
+      kind: 'warn',
+      label: 'Startup status',
+      noteText: 'Starting Twin and connecting to relay…',
+      copyText: null,
+      dismissible: false,
+    };
+  }
   if (!connected && reconnecting) {
     return {
       kind: 'warn',
@@ -1007,13 +1016,13 @@ function relayStatusNoteDescriptor({ connected, reconnecting, relayError }) {
   return null;
 }
 
-function renderRelayStatusNote({ connected, reconnecting, relayError, labelEl = null, valueEl = null }) {
-  const desc = relayStatusNoteDescriptor({ connected, reconnecting, relayError });
+function renderRelayStatusNote({ connected, reconnecting, starting, relayError, labelEl = null, valueEl = null }) {
+  const desc = relayStatusNoteDescriptor({ connected, reconnecting, starting, relayError });
   const copyFn = typeof copyToClipboard === 'function' ? copyToClipboard : null;
   const dismissLocalError = () => {
     localReconnectError = null;
     if (typeof dismissToast === 'function') dismissToast(RELAY_RECONNECT_TOAST_KEY);
-    renderRelayStatusNote({ connected, reconnecting, relayError });
+    renderRelayStatusNote({ connected, reconnecting, starting, relayError });
   };
   const makeActions = () => {
     const actions = [];
@@ -1157,11 +1166,12 @@ async function reconnectRelay() {
       const status = await get('/api/status');
       lastStatus = status;
       const reconnecting = status.relayReconnecting === true;
+      const starting = status.relayStarting === true;
       setRelayStatus(
         document.getElementById('status-relay'),
         document.getElementById('status-summary-relay'),
         status.relayConnected,
-        { reconnecting },
+        { reconnecting, starting },
       );
       if (status.relayConnected) {
         relayWaitTimedOut = false;
@@ -1234,13 +1244,15 @@ async function refreshStatus() {
       syncConsoleTheme(status.consoleTheme);
     }
     const relayConnected = !!status.relay?.connected;
+    const relayStarting = !relayConnected
+      && (status.relay?.starting === true || status.relay?.details?.starting === true);
     const relayReconnecting = !relayConnected
       && (status.relay?.reconnecting === true || status.relay?.details?.reconnecting === true);
     const relayError = status.relay?.details?.lastConnectError || null;
     if (typeof syncRelayRecoveryState === 'function') {
       syncRelayRecoveryState({ connected: relayConnected, reconnecting: relayReconnecting, relayError });
     }
-    setRelayStatus(relay, summaryRelay, relayConnected, { reconnecting: relayReconnecting });
+    setRelayStatus(relay, summaryRelay, relayConnected, { reconnecting: relayReconnecting, starting: relayStarting });
     document.getElementById('status-owner').textContent = status.owner?.upn ?? '—';
     document.getElementById('status-conversations').textContent = status.conversationCount ?? '—';
     document.getElementById('status-main-agents').textContent = status.mainAgentCount ?? '—';
@@ -1249,7 +1261,7 @@ async function refreshStatus() {
     countRows.forEach((row) => { row.hidden = false; });
     repliesRow.hidden = true;
     if (typeof renderRelayStatusNote === 'function') {
-      renderRelayStatusNote({ connected: relayConnected, reconnecting: relayReconnecting, relayError });
+      renderRelayStatusNote({ connected: relayConnected, reconnecting: relayReconnecting, starting: relayStarting, relayError });
     } else {
       const relayNote = document.getElementById('status-relay-note');
       relayNote.textContent = relayError ? `Last relay error: ${relayError}` : '';
@@ -1281,13 +1293,14 @@ async function refreshStatus() {
     document.getElementById('status-replies').textContent = s.replyCount ?? 0;
     document.getElementById('status-owner').textContent = s.ownerUpn ?? '—';
     const relayConnected = !!s.relayConnected;
+    const relayStarting = !relayConnected && s.relayStarting === true;
     const relayReconnecting = !relayConnected && s.relayReconnecting === true;
     const relayError = s.lastConnectError || null;
     if (typeof syncRelayRecoveryState === 'function') {
       syncRelayRecoveryState({ connected: relayConnected, reconnecting: relayReconnecting, relayError });
     }
     if (typeof renderRelayStatusNote === 'function') {
-      renderRelayStatusNote({ connected: relayConnected, reconnecting: relayReconnecting, relayError });
+      renderRelayStatusNote({ connected: relayConnected, reconnecting: relayReconnecting, starting: relayStarting, relayError });
     } else {
       const relayNote = document.getElementById('status-relay-note');
       relayNote.textContent = relayError ? `Last relay error: ${relayError}` : '';
@@ -1305,7 +1318,7 @@ async function refreshStatus() {
       }
     } else {
       if (typeof setUnconfiguredChrome === 'function') setUnconfiguredChrome(false);
-      setRelayStatus(relay, summaryRelay, relayConnected, { reconnecting: relayReconnecting });
+      setRelayStatus(relay, summaryRelay, relayConnected, { reconnecting: relayReconnecting, starting: relayStarting });
     }
     updateLatencyPill(latencyEl);
   } catch (err) {
@@ -1328,17 +1341,20 @@ function setSettingsShortcutSummary(text) {
   if (card.dataset) card.dataset.shortcutSummary = text || '';
   const relaySummary = pill.textContent === 'connected'
     ? 'Connected'
-    : pill.textContent === 'reconnecting'
-      ? 'Reconnecting…'
-      : 'Offline';
+    : pill.textContent === 'starting'
+      ? 'Starting…'
+      : pill.textContent === 'reconnecting'
+        ? 'Reconnecting…'
+        : 'Offline';
   setSettingsValue(card, [relaySummary, text]
     .filter(Boolean).join(' · '));
 }
 
 function setRelayStatus(detail, summary, connected, opts = {}) {
-  const reconnecting = !connected && opts?.reconnecting === true;
-  const label = connected ? 'Connected' : reconnecting ? 'Reconnecting…' : 'Offline';
-  const stateClass = connected ? 'ok' : reconnecting ? 'warn' : 'bad';
+  const starting = !connected && opts?.starting === true;
+  const reconnecting = !connected && !starting && opts?.reconnecting === true;
+  const label = connected ? 'Connected' : starting ? 'Starting…' : reconnecting ? 'Reconnecting…' : 'Offline';
+  const stateClass = connected ? 'ok' : (starting || reconnecting) ? 'warn' : 'bad';
   detail.textContent = label;
   detail.className = stateClass;
   summary.textContent = label;
@@ -1346,7 +1362,7 @@ function setRelayStatus(detail, summary, connected, opts = {}) {
   syncRelayReconnectButtons();
   const settingsRelay = document.getElementById('settings-relay-status');
   if (settingsRelay) {
-    settingsRelay.textContent = connected ? 'connected' : reconnecting ? 'reconnecting' : 'offline';
+    settingsRelay.textContent = connected ? 'connected' : starting ? 'starting' : reconnecting ? 'reconnecting' : 'offline';
     settingsRelay.className = `status-pill ${stateClass}`;
     const card = settingsRelay.closest('.settings-card');
     setSettingsValue(card, [label, card?.dataset?.shortcutSummary].filter(Boolean).join(' · '));
@@ -12835,8 +12851,15 @@ async function renderSettings() {
 
   // --- STATUS CARD ----------------------------------------------------
   if (status.cfgLoaded) {
-    const relayReconnecting = !status.relayConnected && status.relayReconnecting === true;
-    const relayCardSummary = status.relayConnected ? 'Connected' : relayReconnecting ? 'Reconnecting…' : 'Offline';
+    const relayStarting = !status.relayConnected && status.relayStarting === true;
+    const relayReconnecting = !status.relayConnected && !relayStarting && status.relayReconnecting === true;
+    const relayCardSummary = status.relayConnected
+      ? 'Connected'
+      : relayStarting
+        ? 'Starting…'
+        : relayReconnecting
+          ? 'Reconnecting…'
+          : 'Offline';
     const sc = settingsCard('Status', relayCardSummary, false, 'status');
     sc.classList.add('settings-status-card');
     const quotaBox = h('div', { class: 'copilot-quota-wrap', role: 'status', 'aria-live': 'polite' });
@@ -12854,9 +12877,9 @@ async function renderSettings() {
     sdl.appendChild(signinValue);
     sdl.appendChild(h('dt', {}, 'Relay connection'));
     const relayPill = h('span', {
-      class: `status-pill ${status.relayConnected ? 'ok' : relayReconnecting ? 'warn' : 'bad'}`,
+      class: `status-pill ${status.relayConnected ? 'ok' : (relayStarting || relayReconnecting) ? 'warn' : 'bad'}`,
       id: 'settings-relay-status',
-    }, status.relayConnected ? 'connected' : relayReconnecting ? 'reconnecting' : 'offline');
+    }, status.relayConnected ? 'connected' : relayStarting ? 'starting' : relayReconnecting ? 'reconnecting' : 'offline');
     sdl.appendChild(h('dd', { class: 'relay-connection-actions' },
       relayPill, relayReconnectButton()));
     sdl.appendChild(h('dt', {}, 'Replies sent'));
@@ -13017,6 +13040,7 @@ async function renderSettings() {
     renderRelayStatusNote({
       connected: !!status.relayConnected,
       reconnecting: relayReconnecting,
+      starting: relayStarting,
       relayError: status.lastConnectError || null,
       labelEl: relayNoteLabel,
       valueEl: relayNoteValue,

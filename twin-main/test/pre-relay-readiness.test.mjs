@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -10,6 +11,12 @@ import { BrokerTokenSource, ChainedTokenSource } from '../dist/auth/interactive-
 import { checkEnvReadiness } from '../dist/env/readiness.js';
 import { resolveConfigPaths } from '../dist/config.js';
 import { startServer } from '../dist/server.js';
+import { migrate, openDb } from '../dist/db.js';
+import { ConversationsRepo } from '../dist/repo/conversations.js';
+import { SessionsRepo } from '../dist/repo/sessions.js';
+import { conversationSessionConfigDirectory } from '../dist/agent/peer-v2.js';
+import { sessionDirFor } from '../dist/agent/sdk-transcript-repair.js';
+import { ConversationWorker } from '../dist/agent/worker.js';
 import { disposeCopilotClient } from '../dist/agent/copilot-client.js';
 import { waitForActivation } from '../scripts/auto-update-restart.mjs';
 
@@ -220,9 +227,11 @@ test('startServer exposes pre-Relay auth failures on healthz/status/readiness an
   const reconnectBody = await reconnectRes.json();
   assert.equal(reconnectBody.status.relayConnected, false);
   assert.equal(reconnectBody.status.relayReconnecting, true, 'active connect attempt reports relayReconnecting=true');
+  assert.equal(reconnectBody.status.relayStarting, true, 'initial connect attempt before first Relay connect reports relayStarting=true');
   assert.equal(reconnectBody.status.lastConnectError, null);
   const whileConnecting = await (await fetch(`${base}/api/status`)).json();
   assert.equal(whileConnecting.relayReconnecting, true);
+  assert.equal(whileConnecting.relayStarting, true);
   releasePendingAuth();
   let afterReconnect;
   for (let i = 0; i < 40; i++) {
@@ -231,9 +240,11 @@ test('startServer exposes pre-Relay auth failures on healthz/status/readiness an
     await new Promise(resolve => setTimeout(resolve, 25));
   }
   assert.equal(afterReconnect.ready, false);
+  assert.equal(afterReconnect.relayStarting, false);
   assert.match(afterReconnect.lastConnectError, /sign-in required:.*az login/i);
   const statusAfterFailure = await (await fetch(`${base}/api/status`)).json();
   assert.equal(statusAfterFailure.relayReconnecting, false, 'terminal sign-in error clears relayReconnecting');
+  assert.equal(statusAfterFailure.relayStarting, false, 'terminal sign-in error clears relayStarting');
 });
 
 test('waitForActivation preserves lastConnectError on timeout and requires uiMounted and clean errors for success', async () => {
@@ -309,4 +320,151 @@ test('onboarding mode returns structured 503 NOT_CONFIGURED on /api/twin/convers
   const body = await convRes.json();
   assert.equal(body.error, 'NOT_CONFIGURED');
   assert.match(body.message, /Settings/i);
+});
+
+test('startup skips full-history transcript repair before Relay connect while ConversationWorker lazily repairs on resume', async (t) => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'twin-lazy-repair-'));
+  let transcriptDir;
+  let relayStub;
+  let handle;
+  let worker;
+  t.after(async () => {
+    try { await worker?.shutdown(); } catch { /* ignore */ }
+    try { await handle?.close(); } catch { /* ignore */ }
+    try { await disposeCopilotClient(true); } catch { /* ignore */ }
+    if (relayStub) {
+      await new Promise(resolve => {
+        relayStub.closeAllConnections?.();
+        relayStub.close(resolve);
+      });
+    }
+    if (transcriptDir) await rm(transcriptDir, { recursive: true, force: true });
+    await rm(dataDir, { recursive: true, force: true });
+  });
+
+  const botAppId = '55555555-5555-4555-8555-555555555555';
+  const convId = '19:cold-history@thread.v2';
+  const sessionId = `cold-orphaned-session-${randomUUID()}`;
+  const paths = resolveConfigPaths(dataDir);
+
+  // Seed a cold historical conversation with an orphaned tool_use transcript.
+  const db = openDb(paths.dbPath);
+  migrate(db);
+  const conversations = new ConversationsRepo(db);
+  const sessions = new SessionsRepo(db);
+  const coldTs = Date.now() - 30 * 24 * 60 * 60 * 1000;
+  conversations.upsertOnActivity({
+    id: convId,
+    kind: 'personal',
+    serviceUrl: 'https://smba.trafficmanager.net/amer/',
+    displayNameHint: 'Cold History',
+  });
+  db.prepare('UPDATE conversations SET last_event_at = ? WHERE id = ?').run(coldTs, convId);
+  sessions.upsert(convId, sessionId);
+  const configDir = conversationSessionConfigDirectory(botAppId, conversations.get(convId), conversations);
+  db.close();
+
+  transcriptDir = sessionDirFor(sessionId, configDir);
+  await mkdir(transcriptDir, { recursive: true });
+  const transcriptPath = join(transcriptDir, 'events.jsonl');
+  const orphanedRaw = `${JSON.stringify({
+    type: 'assistant.message',
+    timestamp: '2026-01-01T00:00:00Z',
+    data: { toolRequests: [{ toolCallId: 'toolu_orphan_lazy_repair', name: 'slow_tool' }] },
+  })}\n`;
+  await writeFile(transcriptPath, orphanedRaw, 'utf8');
+
+  let relayHit = false;
+  relayStub = createServer((req, res) => {
+    if (req.url?.startsWith('/socket.io/')) relayHit = true;
+    res.writeHead(503).end();
+  });
+  await new Promise(resolve => relayStub.listen(0, '127.0.0.1', resolve));
+  const relayBase = `http://127.0.0.1:${relayStub.address().port}`;
+
+  await writeFile(join(dataDir, 'config.json'), JSON.stringify({
+    botAppId,
+    displayName: 'Lazy Repair Bot',
+    ownerOid: '22222222-2222-4222-8222-222222222222',
+    ownerUpn: 'owner@example.test',
+    aadTenantId: '33333333-3333-4333-8333-333333333333',
+    aadAudience: 'api://44444444-4444-4444-8444-444444444444',
+    aadScope: 'api://44444444-4444-4444-8444-444444444444/twin.connect',
+    relayUrl: relayBase,
+    relayPublicBaseUrl: 'https://relay.example.test',
+  }));
+  await writeFile(join(dataDir, 'local-overrides.json'), JSON.stringify({
+    autoUpdate: false,
+    devTunnel: { enabled: false },
+    terminus: { enabled: false },
+    shortcutsBootstrappedAt: Date.now(),
+  }));
+
+  const reservation = createServer();
+  await new Promise(resolve => reservation.listen(0, '127.0.0.1', resolve));
+  const reservedPort = reservation.address().port;
+  await new Promise(resolve => reservation.close(resolve));
+
+  const validToken = { accessToken: 'stub-token', expiresOnTimestamp: Date.now() + 3600_000, upn: 'owner@example.test' };
+  handle = await startServer({
+    port: reservedPort,
+    paths,
+    botAppId,
+    tokenSourceFactory: () => ({
+      async getToken() { return validToken; },
+      async ensureToken() { return validToken; },
+      async clearCache() {},
+    }),
+  });
+  const base = `http://127.0.0.1:${handle.port}`;
+
+  // Wait for connectIfReady to mount UI and reach adapter.start() (socket.io connect attempt).
+  let health;
+  for (let i = 0; i < 80; i++) {
+    health = await (await fetch(`${base}/api/healthz`)).json();
+    if (health.uiMounted && relayHit) break;
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  assert.equal(health.uiMounted, true, 'Console UI must mount during startup');
+  assert.equal(relayHit, true, 'connectIfReady must reach adapter.start() without waiting for full-history repair');
+
+  // Cold historical transcript must remain untouched during boot.
+  assert.equal(await readFile(transcriptPath, 'utf8'), orphanedRaw, 'boot must not rewrite cold historical transcripts');
+  assert.deepEqual(await readdir(transcriptDir), ['events.jsonl'], 'boot must not create backup files for cold transcripts');
+
+  // When a worker actually resumes that session, ConversationWorker.ensureSession() repairs it before resumeSession().
+  let sawRepairedBeforeResume = false;
+  const stubSession = {
+    sessionId,
+    on: () => () => {},
+    send: async () => {},
+    abort: async () => {},
+    disconnect: async () => {},
+  };
+  worker = new ConversationWorker({
+    conversationId: convId,
+    ownerUpn: 'owner@example.test',
+    workspaceDir: dataDir,
+    configDir,
+    systemPrompt: 'test',
+    resumeSessionId: sessionId,
+    onSessionId: () => {},
+    onReply: async () => {},
+    clientFactory: async () => ({
+      async listModels() { return []; },
+      async createSession() { return stubSession; },
+      async resumeSession(id) {
+        assert.equal(id, sessionId);
+        const contents = await readFile(transcriptPath, 'utf8');
+        const lines = contents.trim().split('\n').map(l => JSON.parse(l));
+        sawRepairedBeforeResume = lines.some(
+          e => e.type === 'tool.execution_complete' && e.data?.toolCallId === 'toolu_orphan_lazy_repair',
+        );
+        return stubSession;
+      },
+    }),
+  });
+
+  await worker.warmUp();
+  assert.equal(sawRepairedBeforeResume, true, 'ConversationWorker must lazily repair orphaned transcript before resumeSession');
 });

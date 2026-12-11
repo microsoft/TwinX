@@ -123,7 +123,6 @@ import { Orchestrator } from './agent/orchestrator.js';
 import { ExternalToolPolicy } from './agent/external-tool-gate.js';
 import { disposeCopilotClient, getOrCreateCopilotClient, getOwnedCopilotCliPids } from './agent/copilot-client.js';
 import { restartCopilotRuntime, type CopilotRestartResult } from './agent/restart-copilot.js';
-import { repairSessionTranscript } from './agent/sdk-transcript-repair.js';
 import { conversationSessionConfigDirectory } from './agent/peer-v2.js';
 import { migrateBotIsolatedSessions } from './agent/session-store-migration.js';
 import { loadEffectiveMainAgent } from './agent-files/index.js';
@@ -233,6 +232,8 @@ interface RuntimeState {
   signedInAs: string | null;
   relayConnected: boolean;
   relayConnecting?: boolean;
+  relayStarting?: boolean;
+  relayEverConnected?: boolean;
   uiMounted: boolean;
   lastConnectError: string | null;
   latestTeamsAppVersion?: string | null;
@@ -416,6 +417,8 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
     inboundActivities: 0,
     relayConnected: false,
     relayConnecting: false,
+    relayStarting: false,
+    relayEverConnected: false,
     uiMounted: false,
     lastConnectError: null,
     latestTeamsAppVersion: null,
@@ -778,6 +781,7 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
       /* healthz must never throw — fall back to busy=false, idleMs=null */
     }
     const relayConnected = currentRelayConnected(state);
+    const relayStarting = currentRelayStarting(state);
     const uiMounted = state.uiMounted;
     const ready = !!state.cfg && relayConnected && uiMounted && !restartError && !state.lastConnectError;
     res.json({
@@ -791,6 +795,7 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
       cfgLoaded: !!state.cfg,
       onboarding: !!opts.onboarding && !state.cfg,
       relayConnected,
+      relayStarting,
       uiMounted,
       lastConnectError: state.lastConnectError,
       restartError,
@@ -1141,6 +1146,7 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
     state.relay = null;
     state.relayConnected = false;
     state.relayConnecting = false;
+    state.relayStarting = false;
     state.lastConnectError = null;
     if (respondJson) {
       // Kick off connect, then respond with fresh status. The connect is
@@ -1244,6 +1250,8 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
     state.signedInAs = null;
     state.relayConnected = false;
     state.relayConnecting = false;
+    state.relayStarting = false;
+    state.relayEverConnected = false;
     state.lastConnectError = null;
     state.latestTeamsAppVersion = null;
     state.acknowledgedTeamsAppVersion = null;
@@ -1590,6 +1598,7 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
       state.relay?.stop();
       state.relayConnected = false;
       state.relayConnecting = false;
+      state.relayStarting = false;
       state.bundle?.inactiveConversations.stop();
       await state.channelMetadata?.close();
       try { state.bundle?.scheduleScanner.stop(); } catch { /* ignore */ }
@@ -1714,6 +1723,7 @@ async function connectIfReady(state: RuntimeState, opts: ServerOptions, app: Exp
   state.connectAttempt = attempt;
   state.lastConnectError = null;
   state.relayConnecting = true;
+  state.relayStarting = !state.relayEverConnected;
   let bundle: OrchestratorBundle;
   try {
     try {
@@ -1865,6 +1875,8 @@ async function connectIfReady(state: RuntimeState, opts: ServerOptions, app: Exp
     onConnected: () => {
       const prev = state.relayConnected;
       state.relayConnected = true;
+      state.relayEverConnected = true;
+      state.relayStarting = false;
       state.lastConnectError = null;
       blog.info('relay state -> connected', { prev, now: true });
       void bundle.workingHoursScanner.triggerScan('reconnect');
@@ -1967,13 +1979,9 @@ async function connectIfReady(state: RuntimeState, opts: ServerOptions, app: Exp
   // Mount UI routes onto the same Express app (idempotent guard inside).
   await mountTwinUi(app, opts, state, bundle);
 
-  // Repair any SDK transcripts that were left with orphaned tool_use
-  // blocks by a prior crash / kill / SDK turn race.
-  try {
-    await repairKnownSdkTranscripts(bundle, state.cfg!.botAppId);
-  } catch (err) {
-    blog.error('repairKnownSdkTranscripts failed', { err: (err as Error).message });
-  }
+  // SDK transcript orphan repair runs lazily per session in
+  // ConversationWorker.ensureSession() immediately before client.resumeSession(),
+  // avoiding a full-history disk scan that blocks adapter.start() on startup.
   try {
     await surveyOwnedSdkSessions(bundle, state.cfg!.botAppId);
   } catch (err) {
@@ -2009,7 +2017,10 @@ async function connectIfReady(state: RuntimeState, opts: ServerOptions, app: Exp
       note: liveAfterStart ? 'online' : 'socket.io will keep retrying — see [relay] reconnect_* lines',
     });
     state.relayConnected = liveAfterStart;
-    if (liveAfterStart) state.lastConnectError = null;
+    if (liveAfterStart) {
+      state.relayEverConnected = true;
+      state.lastConnectError = null;
+    }
   } catch (err) {
     if (createdAdapter && state.relay === createdAdapter) {
       try { createdAdapter.stop(); } catch { /* ignore */ }
@@ -2022,7 +2033,10 @@ async function connectIfReady(state: RuntimeState, opts: ServerOptions, app: Exp
     throw err;
   }
   } finally {
-    if (state.connectAttempt === attempt) state.relayConnecting = false;
+    if (state.connectAttempt === attempt) {
+      state.relayConnecting = false;
+      state.relayStarting = false;
+    }
   }
 
   try {
@@ -2541,10 +2555,12 @@ async function mountTwinUi(app: Express, opts: ServerOptions, state: RuntimeStat
     describeRelay: async () => {
       const live = currentRelayConnected(state);
       const reconnecting = currentRelayReconnecting(state);
+      const starting = currentRelayStarting(state);
       return {
         connected: live,
         reconnecting,
-        details: { connected: live, reconnecting, lastConnectError: state.lastConnectError },
+        starting,
+        details: { connected: live, reconnecting, starting, lastConnectError: state.lastConnectError },
       };
     },
   });
@@ -3083,73 +3099,6 @@ function inferKind(activity: { conversation?: Record<string, unknown> | undefine
   return 'unknown';
 }
 
-/**
- * Boot-time recovery for the on-disk Copilot SDK transcript files.
- *
- * The Copilot CLI persists every SDK event for a session to
- * `~/.copilot/session-state/<sessionId>/events.jsonl`. When twin-main
- * restarts mid-tool or when a tool blocks long enough to race the SDK's
- * turn loop, that file can be left with `assistant.message` events that
- * have unmatched `tool_use` blocks — the matching `tool.execution_complete`
- * either never landed or landed after the next `assistant.message`. When
- * the SDK rebuilds the Anthropic-format message array from the file on
- * the next resume, the orphaned `tool_use` block triggers an Anthropic
- * 400 (`messages.<N>: `tool_use` ids were found without `tool_result`
- * blocks immediately after: <toolu_id>`) and the conv goes silent until
- * someone manually nukes the binding.
- *
- * Twin-main enumerates the sessions it owns (every `conversation_sessions`
- * row + every `test_chats.sdk_session_id`) and runs the repair on each.
- * Foreign sessions in the same directory are untouched. Healthy
- * transcripts are read once and not rewritten.
- *
- * MUST run before any worker can call `resumeSession`. The boot order in
- * `connectIfReady` ensures this — we call this before the boot queue sweep.
- */
-async function repairKnownSdkTranscripts(bundle: OrchestratorBundle, botAppId: string): Promise<void> {
-  const { sessions, testChats, stores } = ownedSdkSessionStores(bundle, botAppId);
-  if (stores.size === 0) {
-    blog.info('repair transcripts: no owned SDK sessions');
-    return;
-  }
-  const rlog = blog.child({ phase: 'repair-transcripts' });
-  rlog.info('repair transcripts: scanning', {
-    convSessions: sessions.length,
-    testChatSessions: testChats.filter((t) => t.sdkSessionId).length,
-    totalUnique: stores.size,
-  });
-  let scanned = 0;
-  let changed = 0;
-  let skipped = 0;
-  let totalRepairs = 0;
-  for (const [sessionId, configDirectory] of stores) {
-    scanned++;
-    try {
-      const result = await repairSessionTranscript(sessionId, rlog, configDirectory);
-      if (result.skipped) {
-        skipped++;
-        continue;
-      }
-      if (result.changed) {
-        changed++;
-        totalRepairs += result.repairs.length;
-      }
-    } catch (err) {
-      rlog.warn('repair transcripts: per-session error', {
-        sessionId,
-        err: (err as Error).message,
-      });
-    }
-  }
-  rlog.info('repair transcripts: done', {
-    scanned,
-    changed,
-    skipped,
-    totalRepairs,
-    note: changed === 0 ? 'all transcripts healthy' : 'see per-session WARN lines above for orphan details',
-  });
-}
-
 function ownedSdkSessionStores(bundle: OrchestratorBundle, botAppId: string) {
   const sessions = bundle.sessions.listAll();
   const testChats = bundle.testChats.listAll();
@@ -3380,6 +3329,7 @@ function snapshot(state: RuntimeState, port: number): PortalState {
     signedInAs: state.signedInAs,
     relayConnected: currentRelayConnected(state),
     relayReconnecting: currentRelayReconnecting(state),
+    relayStarting: currentRelayStarting(state),
     uiMounted: state.uiMounted,
     lastConnectError: state.lastConnectError,
     replyCount: 0,
@@ -3437,4 +3387,9 @@ function currentRelayReconnecting(state: RuntimeState): boolean {
   } catch {
     return false;
   }
+}
+
+function currentRelayStarting(state: RuntimeState): boolean {
+  if (currentRelayConnected(state) || state.lastConnectError || state.closing) return false;
+  return state.relayStarting === true;
 }

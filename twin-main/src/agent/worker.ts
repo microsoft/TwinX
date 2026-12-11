@@ -3936,12 +3936,9 @@ export class ConversationWorker {
               });
             }
           }
-          // Lazy belt-and-braces: re-run transcript repair right before
-          // resume. Boot-time `repairKnownSdkTranscripts` (server.ts)
-          // already covers the cold-start path, but a worker can be
-          // (re)created mid-life — e.g. via the conv detail page's
-          // `Restart running instance` button — and the transcript may
-          // have been corrupted by something that happened since boot.
+          // Lazy pre-resume transcript repair: patch any orphaned tool_use
+          // blocks left by a prior crash, kill, or SDK turn race right before
+          // calling resumeSession (avoids full-history boot scans on startup).
           // Healthy sessions need only a bounded-memory scan, no write.
           try {
             const result = await step('transcript preparation', () => repairSessionTranscript(this.opts.resumeSessionId!, this.flog, cfg.configDirectory));

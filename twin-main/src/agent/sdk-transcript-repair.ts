@@ -458,8 +458,8 @@ export function sessionDirFor(sessionId: string, configDirectory = join(homedir(
  * file `inuse.<pid>.lock` while a CopilotSession is hot. Live holders,
  * overlapping local repairs and detected file changes abort recovery.
  * These advisory checks cannot exclude an uncooperative writer: callers
- * must still confine repair to (a) boot before workers spawn, or (b)
- * `worker.ensureSession()` before the first `resumeSession`.
+ * must still confine repair to `worker.ensureSession()` before calling
+ * `resumeSession`.
  */
 export async function repairSessionTranscript(
   sessionId: string,

@@ -9,7 +9,7 @@ import { getAuthStatus, hasLongContextTier } from './copilot-client.js';
 import { ReviewCredits, type IncrementalCredits } from '../repo/user-telemetry.js';
 import type { AuthorizationRecord } from './authorization-records.js';
 import { loadPart } from '../agent-files/index.js';
-import { ReviewFault, reviewFailureReason, reviewPublicFailure, type ReviewPublicFailure } from './review-errors.js';
+import { ReviewFault, reviewFailureReason, reviewPublicFailure, type PublicFailureCode, type ReviewPublicFailure } from './review-errors.js';
 import type { PeerReplyReceipt } from './peer-receipts.js';
 import { ReviewCacheRequestHandler, supportsReviewCacheBoundaries } from './review-prompt-cache.js';
 
@@ -21,6 +21,8 @@ export const REVIEW_LIMITS = Object.freeze({
   maxReasonChars: 4000,
   timeoutMs: 180_000,
   cleanupMs: 5_000,
+  // Isolated fresh-runtime recoveries allowed per business turn after REVIEW_TOOL_ATTEMPTED.
+  maxToolAttemptRecoveries: 2,
 });
 
 export const ReviewVerdict = z.object({
@@ -43,6 +45,8 @@ export interface ReviewResult extends ReviewVerdict {
   publicFailure?: ReviewPublicFailure;
   /** Service classification, not a permission grant or provider error-code interpretation. */
   technicalFailure?: boolean;
+  /** Sanitized tool names blocked during this check (never tool arguments). */
+  attemptedTools?: string[];
   attemptId: string;
   model: string;
   direction: 'outbound';
@@ -146,8 +150,31 @@ interface ReviewOptions {
   onUsageComplete?: (credits: IncrementalCredits, cache: ReviewCacheUsage) => void;
 }
 
+export interface ReviewToolAttempt {
+  source: 'tool_handler' | 'pre_tool_use' | 'permission_request' | 'user_input_request' | 'tool_execution_start';
+  toolName?: string;
+}
+
+function safeToolName(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 128) return undefined;
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$/.test(trimmed)) return undefined;
+  if (/^(?:gh[pousr]_|github_pat_|eyJ|sk-)/i.test(trimmed) || /^(?:https?|wss?):\/\//i.test(trimmed)) return undefined;
+  return trimmed;
+}
+
+interface ReviewTurnClosure {
+  code: PublicFailureCode;
+  stage: string;
+  attemptId?: string;
+  attemptedTools?: readonly string[];
+}
+
 interface ReviewTurnState {
   closed: boolean;
+  closedBy?: ReviewTurnClosure;
+  activeAttemptId?: string;
   tail: Promise<void>;
   client?: ReviewClient;
   session?: ReviewSession;
@@ -162,7 +189,7 @@ interface ReviewTurnState {
   billingAttemptId?: string;
   credits: ReviewCredits;
   cacheCalls: Map<string, { inputTokens: number; cacheReadTokens: number } | undefined>;
-  flags: { toolAttempted: boolean; modelChanged: boolean };
+  flags: { toolAttempted: boolean; modelChanged: boolean; attemptedTools: string[] };
 }
 
 export interface ReviewRuntime {
@@ -202,11 +229,11 @@ function compatibleResumeReasoningEffort(model: ReviewListedModel | undefined): 
 }
 
 export function reviewSessionConfig(
-  source: CreateSessionOptions, model: string, toolAttempted: () => void, resolved: ReviewSystemMessage,
+  source: CreateSessionOptions, model: string, toolAttempted: (attempt?: ReviewToolAttempt) => void, resolved: ReviewSystemMessage,
   legacySession = false, independentModel = false, selectedModel?: ReviewListedModel,
 ): CreateSessionOptions {
-  const denyTool = () => {
-    toolAttempted();
+  const denyTool = (toolName?: string) => (_args: unknown, invocation?: { toolName?: string }) => {
+    toolAttempted({ source: 'tool_handler', toolName: safeToolName(invocation?.toolName ?? toolName) });
     return { resultType: 'failure' as const, error: 'REVIEW_TOOL_BLOCKED',
       textResultForLlm: 'Review is read-only. No tool was executed.' };
   };
@@ -255,25 +282,35 @@ export function reviewSessionConfig(
       limits: { ...inference.capabilities?.limits, max_output_tokens: REVIEW_LIMITS.maxOutputTokens } } },
     state: { ...source.state, infiniteSessions: { ...source.state?.infiniteSessions, enabled: true } },
     // Keep model-visible schemas intact; only child execution handlers change.
-    tools: { ...source.tools, definitions: source.tools?.definitions?.map(tool => ({ ...tool, handler: denyTool })) },
+    tools: { ...source.tools, definitions: source.tools?.definitions?.map(tool => ({ ...tool, handler: denyTool(tool.name) })) },
     hooks: {
       enableRepositoryHooks: false,
       directories: [],
       handlers: {
         ...(source.hooks?.handlers?.onAgentStop ? { onAgentStop: () => {} } : {}),
-        onPreToolUse: () => {
-          toolAttempted();
+        onPreToolUse: (input?: { toolName?: unknown }) => {
+          toolAttempted({ source: 'pre_tool_use', toolName: safeToolName(input?.toolName) });
           return { permissionDecision: 'deny', permissionDecisionReason: 'Review cannot execute tools.' };
         },
       },
     },
     permissions: { ...source.permissions,
-      onRequest: () => { toolAttempted(); return { kind: 'reject', feedback: 'Review is read-only.' }; } },
+      onRequest: (request?: { kind?: unknown; toolName?: unknown; serverName?: unknown }) => {
+        const server = safeToolName(request?.serverName);
+        const tool = safeToolName(request?.toolName);
+        const kind = safeToolName(request?.kind);
+        const toolName = server && tool ? `${server}/${tool}` : tool ?? (kind ? `permission:${kind}` : undefined);
+        toolAttempted({ source: 'permission_request', toolName });
+        return { kind: 'reject', feedback: 'Review is read-only.' };
+      } },
     ...(source.interaction ? {
       interaction: {
         ...source.interaction,
         ...(source.interaction.onUserInputRequest ? {
-          onUserInputRequest: () => { toolAttempted(); return { answer: 'Review cannot request user input.', wasFreeform: true }; },
+          onUserInputRequest: () => {
+            toolAttempted({ source: 'user_input_request', toolName: 'user_input_request' });
+            return { answer: 'Review cannot request user input.', wasFreeform: true };
+          },
         } : {}),
       },
     } : {}),
@@ -407,6 +444,7 @@ export class MessageReviewer {
   private readonly pendingReviews = new Set<Promise<ReviewResult>>();
   private closing = false;
   private readonly turns = new Map<AbortSignal, ReviewTurnState>();
+  private readonly toolAttemptRecoveries = new WeakMap<AbortSignal, number>();
 
   constructor(
     private readonly makeClient: (model: string) => Promise<ReviewClient> = createReviewClient,
@@ -510,7 +548,7 @@ export class MessageReviewer {
     let turn = this.turns.get(scope.signal);
     if (!turn) {
       turn = { closed: false, tail: Promise.resolve(), credits: new ReviewCredits(),
-        cacheCalls: new Map(), flags: { toolAttempted: false, modelChanged: false } };
+        cacheCalls: new Map(), flags: { toolAttempted: false, modelChanged: false, attemptedTools: [] } };
       this.turns.set(scope.signal, turn);
       const current = turn;
       const onAbort = (): void => {
@@ -558,6 +596,7 @@ export class MessageReviewer {
     current.tail = review.then(() => { this.pendingReviews.delete(review); }, error => {
       this.pendingReviews.delete(review);
       current.closed = true;
+      current.closedBy ??= { code: 'REVIEW_RUNTIME_FAILURE', stage: 'review_validation' };
       current.cleanup?.();
       log.error('turn review failed', { turnId: scope.id, error: String(error) });
     });
@@ -608,6 +647,9 @@ export class MessageReviewer {
     const publicContext = { stage: 'review_validation', model: options.model,
       businessModel: options.businessModel, attemptId };
     let publicFailure: ReviewPublicFailure | undefined;
+    let closureFailure: ReviewPublicFailure | undefined;
+    let enteredClosedGuard = false;
+    const flags = turn?.flags ?? { toolAttempted: false, modelChanged: false, attemptedTools: [] };
     const result = (verdict: ReviewVerdict['verdict'], code: ReviewResult['code'], reason: string,
       publicReasonCode?: ReviewVerdict['publicReasonCode']): ReviewResult => ({
       attemptId, model: options.model, direction: 'outbound',
@@ -617,13 +659,28 @@ export class MessageReviewer {
         ? { status: 'unknown', requests: 0, hitRequests: 0, inputTokens: 0, cacheReadTokens: 0 } : cache(),
       ...(turn?.billingAttemptId ? { billingAttemptId: turn.billingAttemptId } : {}),
       ...(publicReasonCode ? { publicReasonCode } : {}),
+      ...(!enteredClosedGuard && flags.toolAttempted && flags.attemptedTools.length
+        ? { attemptedTools: [...flags.attemptedTools] } : {}),
       ...(code !== 'completed' ? { publicFailure: publicFailure ?? reviewPublicFailure(new ReviewFault(
         code === 'deadline' ? 'REVIEW_DEADLINE' : code === 'invalid_candidate' ? 'REVIEW_INVALID_CANDIDATE'
           : code === 'invalid_result' ? 'REVIEW_INVALID_RESULT' : 'REVIEW_RUNTIME_FAILURE'), publicContext) } : {}),
     });
     if (this.closing || turn?.closed || options.source?.turn?.signal.aborted) {
-      publicFailure = reviewPublicFailure(new ReviewFault('REVIEW_TURN_CLOSED'), publicContext);
-      return result('check_unknown', 'provider_error', 'The review turn is closed.');
+      enteredClosedGuard = true;
+      const prior = !this.closing && !options.source?.turn?.signal.aborted ? turn?.closedBy : undefined;
+      publicFailure = reviewPublicFailure(new ReviewFault('REVIEW_TURN_CLOSED'), {
+        ...publicContext,
+        ...(prior ? { causeCode: prior.code } : {}),
+      });
+      if (!prior) return result('check_unknown', 'provider_error', 'The review turn is closed.');
+      const details = [
+        `stage: ${prior.stage}`,
+        ...(prior.attemptId ? [`attempt: ${prior.attemptId}`] : []),
+        ...(prior.attemptedTools?.length ? [`attempted tools: ${prior.attemptedTools.join(', ')}`] : []),
+      ].join(', ');
+      return result('check_unknown', 'provider_error', reviewFailureReason(new ReviewFault('REVIEW_TURN_CLOSED', {
+        cause: new Error(`The review turn was closed earlier due to ${prior.code} (${details}).`),
+      }), { stage: 'review_validation', model: options.model, businessModel: options.businessModel, attemptId }));
     }
     if (timeoutMs <= 0)
       return result('check_unknown', 'deadline', 'The review deadline expired before the check could start.');
@@ -638,11 +695,37 @@ export class MessageReviewer {
     }
     // Review wrapping is separate from the business session's wrapPrompt.
     if (turn && !turn.billingAttemptId) turn.billingAttemptId = attemptId;
-    const flags = turn?.flags ?? { toolAttempted: false, modelChanged: false };
+    if (turn) turn.activeAttemptId = attemptId;
+    const recordToolAttempt = (attempt?: ReviewToolAttempt): void => {
+      flags.toolAttempted = true;
+      const name = safeToolName(attempt?.toolName);
+      if (name) {
+        const unknownIdx = flags.attemptedTools.indexOf('unknown');
+        if (unknownIdx !== -1) flags.attemptedTools.splice(unknownIdx, 1);
+        if (!flags.attemptedTools.includes(name) && flags.attemptedTools.length < 8) flags.attemptedTools.push(name);
+      } else if (!flags.attemptedTools.length) {
+        flags.attemptedTools.push('unknown');
+      }
+      log.warn('review tool attempt blocked', {
+        attemptId: turn?.activeAttemptId ?? attemptId,
+        sessionId: turn?.session?.sessionId ?? null,
+        source: attempt?.source ?? 'unknown',
+        toolName: name ?? 'unknown',
+        attemptedToolCount: flags.attemptedTools.length,
+      });
+    };
+    const toolAttemptCause = (cause?: unknown): Error => {
+      const tools = flags.attemptedTools.length ? flags.attemptedTools.join(', ') : 'unknown';
+      return new Error(`The Reviewer attempted a blocked tool action (attempted tools: ${tools}).`,
+        cause !== undefined ? { cause } : undefined);
+    };
     const reused = !!turn?.session;
     let reusable = false;
     // Deadline exits can beat the timer; known guard faults below still disable recovery.
     let recoverable = true;
+    let toolAttemptRecoverable = false;
+    let enteredModelResponse = false;
+    let countedToolAttempt = false;
     let closed = false;
     let unsubscribe: (() => void) | undefined;
     let client: ReviewClient | undefined = turn?.client;
@@ -682,7 +765,7 @@ export class MessageReviewer {
       this.pendingCleanups.add(tracked);
     };
     if (turn && !turn.cleanup) turn.cleanup = release;
-    const retire = (allowRecovery = false): void => {
+    const retire = (allowRecovery = false, allowToolAttemptRecovery = false): void => {
       if (!turn) { release(); return; }
       turn.closed = true;
       turn.cleanup?.();
@@ -694,6 +777,45 @@ export class MessageReviewer {
         log.warn('failed Reviewer retired; later candidates can acquire a fresh runtime', {
           attemptId, turnId: scope.id, code: publicFailure?.code ?? 'REVIEW_DEADLINE',
         });
+        return;
+      }
+      const usedToolRecoveries = scope ? this.toolAttemptRecoveries.get(scope.signal) ?? 0 : 0;
+      if (allowToolAttemptRecovery && !countedToolAttempt && scope && !scope.signal.aborted && !this.closing
+        && flags.toolAttempted && !flags.modelChanged && enteredModelResponse
+        && this.turns.get(scope.signal) === turn
+        && usedToolRecoveries < REVIEW_LIMITS.maxToolAttemptRecoveries) {
+        countedToolAttempt = true;
+        const nextCount = usedToolRecoveries + 1;
+        this.toolAttemptRecoveries.set(scope.signal, nextCount);
+        turn.removeAbortListener?.();
+        this.turns.delete(scope.signal);
+        log.warn('Reviewer retired after blocked tool attempt; later candidates can acquire a fresh runtime', {
+          attemptId, turnId: scope.id, code: 'REVIEW_TOOL_ATTEMPTED',
+          attemptedTools: [...flags.attemptedTools],
+          toolAttemptRecoveries: nextCount,
+          maxToolAttemptRecoveries: REVIEW_LIMITS.maxToolAttemptRecoveries,
+        });
+        return;
+      }
+      if (!this.closing && scope && !scope.signal.aborted && this.turns.get(scope.signal) === turn) {
+        const cause = closureFailure ?? publicFailure;
+        if (cause && cause.code !== 'REVIEW_TURN_CLOSED') {
+          turn.closedBy ??= {
+            code: cause.code,
+            stage: cause.stage,
+            attemptId: cause.attemptId ?? attemptId,
+            ...(flags.toolAttempted && flags.attemptedTools.length ? { attemptedTools: [...flags.attemptedTools] } : {}),
+          };
+        }
+        if (!countedToolAttempt && flags.toolAttempted && scope && usedToolRecoveries >= REVIEW_LIMITS.maxToolAttemptRecoveries) {
+          countedToolAttempt = true;
+          log.warn('Reviewer turn closed after reaching tool-attempt recovery limit', {
+            attemptId, turnId: scope.id, code: 'REVIEW_TOOL_ATTEMPTED',
+            attemptedTools: [...flags.attemptedTools],
+            toolAttemptRecoveries: usedToolRecoveries,
+            maxToolAttemptRecoveries: REVIEW_LIMITS.maxToolAttemptRecoveries,
+          });
+        }
       }
     };
     const current = (): boolean => !closed && !turn?.closed && !options.source?.turn?.signal.aborted
@@ -720,7 +842,7 @@ export class MessageReviewer {
         const systemMessage = source.systemMessage?.bind(source);
         if (!systemMessage) throw new ReviewFault('REVIEW_SOURCE_PREFIX_UNAVAILABLE');
         const prefix = await stage('source_prefix', () => systemMessage(options.legacySession === true));
-        const config = reviewSessionConfig(source.config, options.model, () => { flags.toolAttempted = true; },
+        const config = reviewSessionConfig(source.config, options.model, recordToolAttempt,
           prefix, options.legacySession === true, options.independentModel === true, selection.listed);
         const fingerprint = createHash('sha256').update(JSON.stringify(config)).digest('hex');
         if (!current()) return result('check_unknown', 'deadline', 'Review ended while reading the source prefix.');
@@ -759,7 +881,13 @@ export class MessageReviewer {
         const unsubscribeEvents = unsubscribe;
         if (!reused) {
           const unsubscribeUsage = session.on(event => {
-            if (event.type === 'tool.execution_start') flags.toolAttempted = true;
+            if (event.type === 'tool.execution_start') {
+              const data = event.data as { toolName?: unknown; mcpServerName?: unknown; mcpToolName?: unknown };
+              const server = safeToolName(data.mcpServerName);
+              const mcpTool = safeToolName(data.mcpToolName);
+              const toolName = server && mcpTool ? `${server}/${mcpTool}` : safeToolName(data.toolName);
+              recordToolAttempt({ source: 'tool_execution_start', toolName });
+            }
             if (event.type !== 'assistant.usage' || event.agentId) return;
             if (event.data.accounting?.sourceSessionId && event.data.accounting.sourceSessionId !== sourceSessionId) return;
             if (event.data.model && !reportedModels.has(event.data.model)
@@ -808,6 +936,7 @@ export class MessageReviewer {
         log.info('review context prepared', { attemptId, sessionId: reviewSession.sessionId,
           sourceSessionId: options.businessSessionId, eventCount: businessContext.length,
           contextBytes: Buffer.byteLength(JSON.stringify(businessContext)), promptBytes: Buffer.byteLength(prompt) });
+        enteredModelResponse = true;
         const response = await stage('model_response', async () => {
           const remaining = deadlineAt - Date.now();
           if (remaining <= 0 || !current()) throw new ReviewFault('REVIEW_DEADLINE');
@@ -839,16 +968,25 @@ export class MessageReviewer {
           }
         });
         if (!current()) {
+          if (flags.toolAttempted && !flags.modelChanged && enteredModelResponse) {
+            toolAttemptRecoverable = true;
+            closureFailure = reviewPublicFailure(new ReviewFault('REVIEW_TOOL_ATTEMPTED'),
+              { ...publicContext, stage: 'model_response' });
+            publicFailure = closureFailure;
+            return result('check_unknown', 'provider_error', reviewFailureReason(
+              new ReviewFault('REVIEW_TOOL_ATTEMPTED', { cause: toolAttemptCause() }),
+              { stage: 'model_response', model: options.model, businessModel: options.businessModel, attemptId }));
+          }
           recoverable = Date.now() >= deadlineAt;
           return result('check_unknown', 'deadline', 'Review ended before the result could be used.');
         }
-        if (flags.toolAttempted) throw new ReviewFault('REVIEW_TOOL_ATTEMPTED');
-        if (await session.rpc.mode.get() !== 'interactive') throw new ReviewFault('REVIEW_MODE_CHANGED');
         if (flags.modelChanged || (response?.data.model && !reportedModels.has(response.data.model))) {
           throw new ReviewFault('REVIEW_MODEL_SELECTION_CHANGED');
         }
+        if (flags.toolAttempted) throw new ReviewFault('REVIEW_TOOL_ATTEMPTED', { cause: toolAttemptCause() });
+        if (await session.rpc.mode.get() !== 'interactive') throw new ReviewFault('REVIEW_MODE_CHANGED');
         const latestPrefix = await stage('source_prefix_verify', () => systemMessage(options.legacySession === true));
-        const latestConfig = reviewSessionConfig(source.config, options.model, () => { flags.toolAttempted = true; },
+        const latestConfig = reviewSessionConfig(source.config, options.model, () => {},
           latestPrefix, options.legacySession === true, options.independentModel === true, selection.listed);
         if (createHash('sha256').update(JSON.stringify(latestConfig)).digest('hex') !== fingerprint)
           throw new ReviewFault('REVIEW_TURN_CONTEXT_CHANGED');
@@ -872,42 +1010,74 @@ export class MessageReviewer {
         reusable = true;
         return result(parsed.data.verdict, 'completed', parsed.data.reason, parsed.data.publicReasonCode);
       } catch (error) {
-        recoverable = error instanceof ReviewFault
-          ? error.code === 'REVIEW_COMPACTION_FAILED' || error.code === 'REVIEW_DEADLINE'
-            || failedStage === 'source_prefix' && !reused && !session && error.code === 'REVIEW_SOURCE_PREFIX_UNAVAILABLE'
-          : !(error instanceof Error && /^REVIEW_[A-Z_]+$/.test(error.message));
-        if (Date.now() >= deadlineAt) {
-          publicFailure = reviewPublicFailure(new ReviewFault('REVIEW_DEADLINE'),
-            { ...publicContext, stage: failedStage ?? 'review_validation' });
-          log.warn('review deadline exhausted before result', diagnostic());
-          return result('check_unknown', 'deadline', 'The review deadline expired before a result could be used.');
-        }
         const sourceFilesLocked = failedStage === 'source_fork' && error instanceof Error
           && 'code' in error && error.code === -32603
           && /^Request sessions\.fork failed with message: Failed to copy fork file: [^\r\n]+ \(os error 32\)$/.test(error.message);
-        const failure = sourceFilesLocked ? new ReviewFault('REVIEW_SOURCE_FILES_LOCKED', { cause: error }) : error;
-        publicFailure = reviewPublicFailure(failure, { ...publicContext, stage: failedStage ?? 'review_validation' });
+        const rawGuard = error instanceof ReviewFault || (error instanceof Error && /^REVIEW_[A-Z_]+$/.test(error.message));
+        const inModelResponse = enteredModelResponse && (!failedStage || failedStage === 'model_response');
+        const failure = sourceFilesLocked ? new ReviewFault('REVIEW_SOURCE_FILES_LOCKED', { cause: error })
+          : !rawGuard && flags.modelChanged ? new ReviewFault('REVIEW_MODEL_SELECTION_CHANGED', { cause: error })
+          : !rawGuard && flags.toolAttempted && failedStage === 'context_compaction'
+            ? new ReviewFault('REVIEW_TURN_CONTEXT_CHANGED', { cause: toolAttemptCause(error) })
+          : !rawGuard && flags.toolAttempted && inModelResponse
+            ? new ReviewFault('REVIEW_TOOL_ATTEMPTED', { cause: toolAttemptCause(error) })
+          : error;
+        const failureStage = failedStage ?? (failure instanceof ReviewFault && failure.code === 'REVIEW_TOOL_ATTEMPTED'
+          && inModelResponse ? 'model_response' : 'review_validation');
+        recoverable = failure instanceof ReviewFault
+          ? failure.code === 'REVIEW_COMPACTION_FAILED' || failure.code === 'REVIEW_DEADLINE'
+            || failure.code === 'REVIEW_SOURCE_FILES_LOCKED'
+            || failedStage === 'source_prefix' && !reused && !session && failure.code === 'REVIEW_SOURCE_PREFIX_UNAVAILABLE'
+          : !(failure instanceof Error && /^REVIEW_[A-Z_]+$/.test(failure.message));
+        toolAttemptRecoverable = failure instanceof ReviewFault && failure.code === 'REVIEW_TOOL_ATTEMPTED'
+          && inModelResponse && !flags.modelChanged;
+        closureFailure = reviewPublicFailure(failure, { ...publicContext, stage: failureStage });
+        if (Date.now() >= deadlineAt && !(failure instanceof ReviewFault && failure.code === 'REVIEW_TOOL_ATTEMPTED')) {
+          publicFailure = reviewPublicFailure(new ReviewFault('REVIEW_DEADLINE'),
+            { ...publicContext, stage: failureStage });
+          log.warn('review deadline exhausted before result', diagnostic());
+          return result('check_unknown', 'deadline', 'The review deadline expired before a result could be used.');
+        }
+        publicFailure = closureFailure;
         log.error('independent review failed', { ...diagnostic(),
+          ...(flags.toolAttempted && flags.attemptedTools.length ? { attemptedTools: [...flags.attemptedTools] } : {}),
           error: error instanceof Error ? error.stack : String(error),
           code: failure instanceof Error && failure.message.startsWith('REVIEW_') ? failure.message : 'provider_error' });
         return result('check_unknown', 'provider_error', reviewFailureReason(failure, {
-          stage: failedStage ?? 'review_validation', model: options.model,
+          stage: failureStage, model: options.model,
           businessModel: options.businessModel, attemptId,
           privateValues: [candidate.text, candidate.context, ...candidate.authorizationRecords?.map(row => row.quote) ?? []],
         }));
       } finally {
-        if (!turn || !reusable || !current()) retire(recoverable);
+        if (!turn || !reusable || !current()) retire(recoverable, toolAttemptRecoverable);
       }
     })();
     const deadline = new Promise<ReviewResult>(resolve => {
       timer = setTimeout(() => {
         closed = true;
         const expiredStage = [...pendingStages.keys()].join(', ') || 'review_validation';
+        if (flags.toolAttempted && !flags.modelChanged && enteredModelResponse && !pendingStages.has('context_compaction')) {
+          toolAttemptRecoverable = true;
+          closureFailure = reviewPublicFailure(new ReviewFault('REVIEW_TOOL_ATTEMPTED'),
+            { ...publicContext, stage: expiredStage });
+          publicFailure = closureFailure;
+          log.warn('independent review timed out after blocked tool attempt', { ...diagnostic(), direction: candidate.direction,
+            attemptedTools: [...flags.attemptedTools],
+            usage: credits.snapshot().status, requests: cacheCalls.size });
+          retire(false, true);
+          resolve(result('check_unknown', 'provider_error', reviewFailureReason(new ReviewFault('REVIEW_TOOL_ATTEMPTED', {
+            cause: toolAttemptCause(new Error(`The review deadline expired after ${timeoutMs} ms following a blocked tool attempt.`)),
+          }), {
+            stage: expiredStage,
+            model: options.model, businessModel: options.businessModel, attemptId,
+          })));
+          return;
+        }
         publicFailure = reviewPublicFailure(new ReviewFault('REVIEW_DEADLINE'),
           { ...publicContext, stage: expiredStage });
         log.warn('independent review deadline expired', { ...diagnostic(), direction: candidate.direction,
           usage: credits.snapshot().status, requests: cacheCalls.size });
-        retire(true);
+        retire(true, false);
         resolve(result('check_unknown', 'deadline', reviewFailureReason(new Error('REVIEW_DEADLINE', {
           cause: new Error(`The review deadline expired after ${timeoutMs} ms. No late result can approve or deliver the draft.`),
         }), {
@@ -920,7 +1090,7 @@ export class MessageReviewer {
     const canceled = new Promise<ReviewResult>(resolve => {
       cancel = () => {
         closed = true;
-        retire();
+        retire(false, false);
         resolve(result('check_unknown', 'deadline', 'The business review turn ended.'));
       };
       options.source?.turn?.signal.addEventListener('abort', cancel, { once: true });

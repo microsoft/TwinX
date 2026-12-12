@@ -17,7 +17,8 @@
 
 - **Node/native-module error:** Node 26 LTS is recommended; Node 24 remains supported. Current Twin versions detect a native SQLite ABI mismatch at startup and attempt one repair without changing your bot data. Older versions can be repaired without reinstalling: stop instances using the affected version, run `npm --prefix "<installation directory from the error>" rebuild better-sqlite3`, then start Twin again. Keep npm's error output if repair fails; check network access, file locks and any required C++ build tools. Do not downgrade a company-managed Node installation.
 - **Interrupted SQLite repair:** a `.twin-sqlite-repair.lock` in the affected installation prevents concurrent repairs. Wait for an active repair to finish. If it was interrupted, confirm its npm/compiler processes have exited before removing that exact lock file and retrying.
-- **`twin` not recognized:** open a new terminal.
+- **`twin` not recognized:** open a new terminal (or `source ~/.bashrc` / `source ~/.zshrc` in an interactive shell on Linux/macOS).
+- **Linux Node.js version `< 24`:** Ubuntu/Debian's default `apt install nodejs` installs Node 22 or older. Install Node 26 LTS via NodeSource (`setup_26.x`), `nvm`, `fnm`, or `nodejs.org`, then rerun `npm ci && npm run build`.
 - **SHA256 mismatch:** retry; never skip validation.
 - **Azure / Relay sign-in (`INVALID_TOKEN`):** run `az login` (or `twin auth login` while Twin is running). This authenticates Azure Relay only, not GitHub Copilot.
 - **GitHub / Copilot CLI sign-in:** on Twin `0.8.40` or later, send `/login` in your Owner 1:1 chat (to sign in with a device code or switch accounts) or run `twin login` on your computer. On earlier versions (`0.8.39` and older), `twin login` and `/login` are not available — run `copilot login` (or `gh auth login --web` for `github.com`), or upgrade to `0.8.40+` once available on your update channel.

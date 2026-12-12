@@ -205,15 +205,17 @@ export class EventsRepo {
 
   finishMessageCheck(id: string, outcome: {
     verdict: string; code: string; reason?: string; publicReasonCode?: string; attemptId?: string; cache?: unknown;
-    publicFailure?: unknown;
+    publicFailure?: unknown; attemptedTools?: string[];
   }): void {
+    const tools = outcome.attemptedTools?.length ? outcome.attemptedTools : null;
     this.db.prepare(`UPDATE events SET raw_json = json_set(raw_json,
       '$.messageCheck.verdict', ?, '$.messageCheck.code', ?, '$.messageCheck.reason', ?,
       '$.messageCheck.publicReasonCode', ?,
-      '$.messageCheck.attemptId', ?, '$.messageCheck.cache', json(?), '$.messageCheck.publicFailure', json(?))
+      '$.messageCheck.attemptId', ?, '$.messageCheck.cache', json(?), '$.messageCheck.publicFailure', json(?),
+      '$.messageCheck.attemptedTools', json(?))
       WHERE id = ? AND kind = 'messageCheck'`).run(outcome.verdict, outcome.code, outcome.reason ?? null,
         outcome.publicReasonCode ?? null, outcome.attemptId ?? null, JSON.stringify(outcome.cache ?? null),
-        JSON.stringify(outcome.publicFailure ?? null), id);
+        JSON.stringify(outcome.publicFailure ?? null), JSON.stringify(tools), id);
   }
 
   updateMessageCheckCredits(id: string, credits: unknown): void {

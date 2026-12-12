@@ -31,9 +31,9 @@ const PUBLIC_FAILURES = {
   REVIEW_INVALID_RESULT: 'The model response did not match the required review-result schema.',
   REVIEW_DEADLINE: 'The review deadline expired. No late result can authorize publication.',
 } as const;
-type PublicFailureCode = keyof typeof PUBLIC_FAILURES;
+export type PublicFailureCode = keyof typeof PUBLIC_FAILURES;
 export interface ReviewPublicFailure {
-  code: PublicFailureCode; stage: string; model?: string; businessModel?: string; attemptId?: string;
+  code: PublicFailureCode; stage: string; causeCode?: PublicFailureCode; model?: string; businessModel?: string; attemptId?: string;
 }
 export class ReviewFault extends Error {
   constructor(readonly code: PublicFailureCode, options?: ErrorOptions) { super(code, options); }
@@ -50,15 +50,24 @@ function publicModel(value: unknown): string | undefined {
 }
 // Codes come from host guards, never provider message/name/code. Models come from selected configuration.
 export function reviewPublicFailure(error: unknown, context: Omit<ReviewPublicFailure, 'code'>): ReviewPublicFailure {
-  return { code: error instanceof ReviewFault && Object.hasOwn(PUBLIC_FAILURES, error.code) ? error.code : 'REVIEW_RUNTIME_FAILURE',
+  const code: PublicFailureCode = error instanceof ReviewFault && Object.hasOwn(PUBLIC_FAILURES, error.code)
+    ? error.code : 'REVIEW_RUNTIME_FAILURE';
+  const causeCode: PublicFailureCode | undefined = typeof context.causeCode === 'string'
+    && Object.hasOwn(PUBLIC_FAILURES, context.causeCode) && context.causeCode !== code
+    ? context.causeCode : undefined;
+  return { code,
     stage: context.stage.split(', ').filter(stage => PUBLIC_STAGES.has(stage)).join(', ') || 'review_validation',
+    ...(causeCode ? { causeCode } : {}),
     model: publicModel(context.model), businessModel: publicModel(context.businessModel),
     attemptId: typeof context.attemptId === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(context.attemptId) ? context.attemptId : undefined };
 }
 export function publicReviewFailureText(value: ReviewPublicFailure | undefined): string | undefined {
   if (!value || typeof value.stage !== 'string' || !Object.hasOwn(PUBLIC_FAILURES, value.code)) return undefined;
   const safe = reviewPublicFailure(new ReviewFault(value.code), value);
-  return [`Stage: ${safe.stage}`, `Error code: ${safe.code}`, PUBLIC_FAILURES[safe.code],
+  return [`Stage: ${safe.stage}`, `Error code: ${safe.code}`,
+    ...(safe.causeCode ? [`Originating error code: ${safe.causeCode}`] : []),
+    PUBLIC_FAILURES[safe.code],
+    ...(safe.causeCode ? [`Previous trigger: ${PUBLIC_FAILURES[safe.causeCode]}`] : []),
     ...(safe.businessModel ? [`Business model: ${safe.businessModel}`] : []),
     ...(safe.model ? [`Reviewer model: ${safe.model}`] : []),
     ...(safe.attemptId ? [`Attempt: ${safe.attemptId}`] : [])].join('\n');

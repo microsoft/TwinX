@@ -20,6 +20,7 @@ import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { configureLogDir, createProcessErrorHandler, getLogger, log } from './log.js';
 import { configureRepoDataDir, readConfig, readAutoStart, resolveConfigPaths, type ConfigPaths } from './config.js';
+import { openUrlInBrowser } from './env/open-browser.js';
 import { openDb, migrate as migrateDb, SCHEMA_VERSION } from './db.js';
 import { ConversationsRepo } from './repo/conversations.js';
 import { findPackageRoot } from './agent/sdk-manager.js';
@@ -69,23 +70,7 @@ function maybeOpenPortal(port: number): void {
   // Small delay so the "ready" line + URL is visible in the console first —
   // the user can still read the address if the browser fails to open.
   setTimeout(() => {
-    try {
-      const [cmd, args] =
-        process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url]]
-        : process.platform === 'darwin' ? ['open', [url]]
-        : ['xdg-open', [url]];
-      // windowsHide matters here: `detached` asks Windows for a new console,
-      // which flashes an empty borderless window next to the browser. The
-      // relaunch path below already passes it.
-      spawn(cmd as string, args as string[], {
-        detached: true,
-        stdio: 'ignore',
-        windowsHide: true,
-      }).unref();
-      blog.info('[boot] opened portal in browser', { url });
-    } catch (err) {
-      blog.warn('[boot] could not open browser — open it manually', { url, err: (err as Error).message });
-    }
+    openUrlInBrowser(url, blog);
   }, 1200);
 }
 

@@ -29,6 +29,7 @@ const PreviousMessageCheckConfig = StoredMessageCheckConfig.extend({
 export interface MessageCheckOutcome {
   publicFailure?: ReviewPublicFailure;
   technicalFailure?: boolean;
+  attemptedTools?: string[];
   verdict: 'pass' | 'needs_review' | 'check_unknown';
   code: string;
   reason?: string;
@@ -281,6 +282,7 @@ export class MessageChecks {
     return { verdict: result.verdict, code: result.code, cache: result.cache,
       ...(result.technicalFailure && ['provider_error', 'deadline', 'invalid_result'].includes(result.code)
         ? { technicalFailure: true } : {}),
+      ...(result.attemptedTools?.length ? { attemptedTools: result.attemptedTools } : {}),
       ...(result.publicFailure ? { publicFailure: result.publicFailure } : {}),
       ...(result.billingAttemptId ? { billingAttemptId: result.billingAttemptId } : {}),
       ...(result.reason ? { reason: result.reason } : {}),

@@ -15,6 +15,9 @@
 //   * Repos load at boot and write through.
 
 import type { BotRow } from './db.js';
+import type { UserBotLimitRow } from './user-bot-limits.js';
+
+export type { UserBotLimitKeyKind, UserBotLimitRow } from './user-bot-limits.js';
 
 export type BotPeerPolicy = Pick<BotRow,
   'botAppId' | 'ownerOid' | 'ownerUpn' | 'status' | 'adminPeerSendEnabled' | 'adminPeerReceiveEnabled'>;
@@ -121,6 +124,12 @@ export interface RegistryBackend {
   // ── Users ───────────────────────────────────────────────────────────────
   loadUsers(): Promise<UserRow[]>;
   upsertUser(row: UserRow): Promise<void>;
+
+  // ── Per-user bot registration limits ────────────────────────────────────
+  loadUserBotLimits(): Promise<UserBotLimitRow[]>;
+  getUserBotLimit(key: string): Promise<UserBotLimitRow | null>;
+  upsertUserBotLimit(row: UserBotLimitRow): Promise<void>;
+  deleteUserBotLimit(key: string): Promise<boolean>;
 
   close(): Promise<void>;
 }

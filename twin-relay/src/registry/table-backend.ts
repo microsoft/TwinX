@@ -31,13 +31,19 @@ import { TableServiceClient } from '@azure/data-tables';
 import { log } from '../shared/log.js';
 import { networkTableOptions } from '../shared/network-diagnostics.js';
 import type { BotRow, BotStatus } from './db.js';
-import type { BotAuthPolicy, BotPeerPolicy, RegistryBackend, SettingKey, UserRow } from './backend.js';
+import type { BotAuthPolicy, BotPeerPolicy, RegistryBackend, SettingKey, UserBotLimitRow, UserRow } from './backend.js';
 import { presenceStateRow, validatePresenceState, type PresenceStateRow } from './backend.js';
 import { decodeSetting, encodeSetting } from './setting-entity.js';
+import {
+  normalizeUserBotLimitKey,
+  userBotLimitRowKey,
+  validateUserBotLimitRow,
+} from './user-bot-limits.js';
 
 const PK_BOT = 'bot';
 const PK_SETTING = 'setting';
 const PK_USER = 'user';
+const PK_USER_BOT_LIMIT = 'user_bot_limit';
 const PK_PRESENCE = 'presence';
 
 interface BotEntity extends TableEntity {
@@ -77,6 +83,14 @@ interface UserEntity extends TableEntity {
   firstSeen: number;
   lastSeen: number;
   signInCount: number;
+}
+
+interface UserBotLimitEntity extends TableEntity {
+  key: string;
+  kind: string;
+  limit: number;
+  updatedAt: number;
+  updatedBy?: string;
 }
 
 /**
@@ -367,6 +381,79 @@ export class TableBackend implements RegistryBackend {
       signInCount: row.signInCount,
     };
     await c.upsertEntity(entity, 'Replace');
+  }
+
+  // ── Per-user bot registration limits ────────────────────────────────────
+  // Stored in this instance's registry table (registry / registryI<id>) under
+  // PartitionKey='user_bot_limit' with RowKey='oid:<guid>' or 'upn:<encoded>'.
+
+  async loadUserBotLimits(): Promise<UserBotLimitRow[]> {
+    const c = this.mustClient();
+    const out: UserBotLimitRow[] = [];
+    const iter = c.listEntities<UserBotLimitEntity>({
+      queryOptions: { filter: `PartitionKey eq '${PK_USER_BOT_LIMIT}'` },
+    });
+    for await (const e of iter) {
+      try {
+        out.push(validateUserBotLimitRow({
+          key: String(e.key ?? ''),
+          kind: e.kind as UserBotLimitRow['kind'],
+          limit: typeof e.limit === 'number' ? e.limit : Number(e.limit),
+          updatedAt: coerceMs(e.updatedAt),
+          ...(typeof e.updatedBy === 'string' && e.updatedBy ? { updatedBy: e.updatedBy } : {}),
+        }));
+      } catch (err) {
+        log.warn('[registry/table] skipping invalid user bot limit row', {
+          rowKey: e.rowKey,
+          err: (err as Error).message,
+        });
+      }
+    }
+    return out;
+  }
+
+  async getUserBotLimit(key: string): Promise<UserBotLimitRow | null> {
+    const normalized = normalizeUserBotLimitKey(key);
+    const rowKey = userBotLimitRowKey(normalized.key, normalized.kind);
+    try {
+      const e = await this.mustClient().getEntity<UserBotLimitEntity>(PK_USER_BOT_LIMIT, rowKey);
+      return validateUserBotLimitRow({
+        key: String(e.key ?? normalized.key),
+        kind: (e.kind ?? normalized.kind) as UserBotLimitRow['kind'],
+        limit: typeof e.limit === 'number' ? e.limit : Number(e.limit),
+        updatedAt: coerceMs(e.updatedAt),
+        ...(typeof e.updatedBy === 'string' && e.updatedBy ? { updatedBy: e.updatedBy } : {}),
+      });
+    } catch (err) {
+      if ((err as { statusCode?: number }).statusCode === 404) return null;
+      throw err;
+    }
+  }
+
+  async upsertUserBotLimit(row: UserBotLimitRow): Promise<void> {
+    const validated = validateUserBotLimitRow(row);
+    const entity: UserBotLimitEntity = {
+      partitionKey: PK_USER_BOT_LIMIT,
+      rowKey: userBotLimitRowKey(validated.key, validated.kind),
+      key: validated.key,
+      kind: validated.kind,
+      limit: validated.limit,
+      updatedAt: validated.updatedAt,
+      ...(validated.updatedBy ? { updatedBy: validated.updatedBy } : {}),
+    };
+    await this.mustClient().upsertEntity(entity, 'Replace');
+  }
+
+  async deleteUserBotLimit(key: string): Promise<boolean> {
+    const normalized = normalizeUserBotLimitKey(key);
+    const rowKey = userBotLimitRowKey(normalized.key, normalized.kind);
+    try {
+      await this.mustClient().deleteEntity(PK_USER_BOT_LIMIT, rowKey);
+      return true;
+    } catch (err) {
+      if ((err as { statusCode?: number }).statusCode === 404) return false;
+      throw err;
+    }
   }
 
   async close(): Promise<void> {

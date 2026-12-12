@@ -129,7 +129,7 @@ async function main(): Promise<void> {
   });
 
   // 1. Open the registry backend (Azure Table or JSON files; selected by env).
-  const { backend, repo, settings, adminSettings, users } = await openRelayData(cfg);
+  const { backend, repo, settings, adminSettings, users, userBotLimits } = await openRelayData(cfg);
   const identities = new IdentityManager(await openIdentityStore(cfg), cfg, new AzureOps(cfg), repo);
   log.info('[boot] registry opened', { backend: backend.describe(), bots: repo.listAll().length });
 
@@ -173,7 +173,7 @@ async function main(): Promise<void> {
       createPeerCredential(cfg.uamiClientId, Boolean(process.env.WEBSITE_INSTANCE_ID)),
       cfg.peer.audience,
     );
-    peerService = createRelayPeer(cfg, { backend, repo, settings, adminSettings, users },
+    peerService = createRelayPeer(cfg, { backend, repo, settings, adminSettings, users, userBotLimits },
       () => teamsLayer, { central, inbox, tasks });
     const migrateLegacyCapabilityCards = async (): Promise<void> => {
       let migratedCapabilityCards = 0;
@@ -411,6 +411,7 @@ async function main(): Promise<void> {
       peerRouting,
       identities,
       users,
+      userBotLimits,
       onPresenceSettingsChanged: (botAppId) => presence.settingsChanged(botAppId),
       get presenceHistory() { return presenceHistory; },
       onPresenceRetentionChanged: () => { void prunePresence(); },

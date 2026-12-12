@@ -173,6 +173,17 @@ uploads. Registration allows up to 100 bots per user on TEST portals
 (`TWIN_ENVIRONMENT=test`), including normal browser submissions by creators.
 Production and unconfigured environments retain the 10-bot limit.
 
+Portal admins can configure **per-user bot limit overrides** (`0–1000`) from
+`/portal/admin/users` (and JSON endpoints `GET /portal/admin/users/bot-limits`
+and `POST /portal/admin/users/bot-limit`). Overrides accept an exact AAD object
+ID (GUID) or exact work email/UPN (case-insensitive; `*@domain` wildcards are
+rejected), persist in local JSON (`user-bot-limits.json`) or the instance-scoped
+Azure Table (`registry` / `registryI<id>`, `PartitionKey='user_bot_limit'`),
+and are point-read on `GET`/`POST /portal/register` with OID-over-UPN precedence
+(`override(oid) ?? override(upn) ?? default`) so updates take effect immediately
+without a restart. Setting `0` blocks new registrations for that user; lowering
+or clearing an override never deletes or disables existing bots.
+
 Outline is optional and can be uploaded manually with transparency validation.
 When omitted, uploaded registrations leave the outline unset; ZIP downloads use
 the bundled default derived from the portal favicon (`public/favicon.svg`).

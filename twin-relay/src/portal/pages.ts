@@ -8,6 +8,12 @@ import { PRESENCE_PANEL_SCRIPT, PRESENCE_TOAST_HTML } from './presence-panel.js'
 import { localTimestampScript } from './local-timestamp.js';
 import { COLUMN_FILTER_SCRIPT } from './column-filters.js';
 import { BOT_DISPLAY_NAME_MAX_LENGTH, type BotRecord } from '../registry/bots-repo.js';
+import {
+  USER_BOT_LIMIT_MAX,
+  USER_BOT_LIMIT_MIN,
+  tryNormalizeUserBotLimitKey,
+  type UserBotLimitRow,
+} from '../registry/user-bot-limits.js';
 import type { PortalSession, UserRole } from './auth.js';
 import { log } from '../shared/log.js';
 import { classifyAgentVersion, compareAgentVersions } from '../agent-versions.js';
@@ -153,6 +159,14 @@ const CSS = `
   table.dense-admin code { font: inherit; overflow-wrap: anywhere; }
   table.dense-admin select, table.dense-admin button { box-sizing: border-box; min-height: 26px; border-radius: 6px; font: inherit; font-size: 11px; line-height: 1; vertical-align: middle; }
   table.dense-admin button { min-width: 26px; padding: 3px 6px; }
+  table.dense-admin input[type="number"].bot-limit-input { width: 68px; min-height: 26px; padding: 2px 6px; margin: 0 4px 0 0; font-size: 12px; vertical-align: middle; }
+  .bot-limit-cell { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+  .bot-limit-preset-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; margin-top: 12px; }
+  .bot-limit-preset-form .field { display: flex; flex-direction: column; min-width: 160px; }
+  .bot-limit-preset-form .field-key { flex: 1 1 280px; }
+  .bot-limit-preset-form .field-limit { width: 140px; min-width: 120px; }
+  .bot-limit-preset-form label { margin-top: 0; }
+  .bot-limit-preset-form input { margin-bottom: 0; }
   table.dense-admin .inline-form { vertical-align: middle; }
   .policy-stack { display: grid; gap: 6px; min-width: 150px; }
   table.dense-admin .policy-stack select { field-sizing: content; width: auto; min-width: 72px; max-width: 84px; padding: 1px 16px 1px 5px; border: 1px solid #d0d7de; background: #fff; color: #1f2328; }
@@ -2027,10 +2041,19 @@ export function renderRegisterForm(opts: {
             signal: AbortSignal.timeout(60000)
           }).then(async function(r){
             if (!r.ok || !(r.headers.get('content-type') || '').includes('application/json')) {
-              var text = await r.text();
-              var doc = new DOMParser().parseFromString(text, 'text/html');
-              var error = doc.querySelector('.flash.error');
-              var message = error ? error.textContent : 'Creation request was not accepted. Please check your sign-in.';
+              var ct = (r.headers.get('content-type') || '').toLowerCase();
+              var message = 'Creation request was not accepted. Please check your sign-in.';
+              if (ct.includes('application/json')) {
+                try {
+                  var payload = await r.json();
+                  if (payload && typeof payload.error === 'string' && payload.error) message = payload.error;
+                } catch (_) {}
+              } else {
+                var text = await r.text();
+                var doc = new DOMParser().parseFromString(text, 'text/html');
+                var error = doc.querySelector('.flash.error');
+                if (error && error.textContent) message = error.textContent;
+              }
               fail(message);
               if (r.status >= 400 && r.status < 500) {
                 registrationBusy = false;
@@ -2988,9 +3011,26 @@ export function renderUsersList(opts: {
   patterns: UserPatternRow[];
   list: AdminListView;
   flash?: { type: 'ok' | 'error'; msg: string };
+  botLimitOverrides?: readonly UserBotLimitRow[];
+  defaultBotLimit?: number;
+  botLimitsConfigurable?: boolean;
 }): string {
-  const { session, rows, patterns, list, flash } = opts;
+  const {
+    session,
+    rows,
+    patterns,
+    list,
+    flash,
+    botLimitOverrides = [],
+    defaultBotLimit = isTestEnvironment() ? 100 : 10,
+    botLimitsConfigurable = true,
+  } = opts;
   const flashBlock = flash ? html`<div class="flash ${flash.type}">${esc(flash.msg)}</div>` : '';
+
+  const overrideByKey = new Map<string, UserBotLimitRow>();
+  for (const ov of botLimitOverrides) {
+    overrideByKey.set(`${ov.kind}:${ov.key}`, ov);
+  }
 
   const roleBadge = (r: 'admin' | 'creator' | 'owner' | 'viewer'): string => {
     if (r === 'admin') return `<span class="badge role-admin">admin</span>`;
@@ -3006,12 +3046,63 @@ export function renderUsersList(opts: {
     return fmtDateUtc(ms, 19);
   };
 
+  const renderBotLimitCell = (r: UserListRow): string => {
+    const oidParsed = tryNormalizeUserBotLimitKey(r.oid);
+    const upnParsed = tryNormalizeUserBotLimitKey(r.upn);
+    const oidKey = oidParsed?.kind === 'oid' ? oidParsed.key : null;
+    const upnKey = upnParsed?.kind === 'upn' ? upnParsed.key : null;
+    const oidOverride = oidKey ? overrideByKey.get(`oid:${oidKey}`) ?? null : null;
+    const upnOverride = upnKey ? overrideByKey.get(`upn:${upnKey}`) ?? null : null;
+    const active = oidOverride ?? upnOverride;
+    const saveKey = oidKey ?? upnKey;
+    const userLabel = r.displayName ?? r.upn ?? r.oid ?? 'user';
+
+    if (!botLimitsConfigurable || !saveKey) {
+      return active
+        ? html`<span>${active.limit}</span> <span class="muted">(override)</span>`
+        : html`<span class="muted">${defaultBotLimit} (default)</span>`;
+    }
+
+    const supersedeInput = oidKey && upnOverride
+      ? html`<input type="hidden" name="supersedeUpn" value="${esc(upnOverride.key)}">`
+      : '';
+    const clearKey = active ? active.key : saveKey;
+    const alsoClearInput = oidOverride && upnOverride
+      ? html`<input type="hidden" name="alsoClearUpn" value="${esc(upnOverride.key)}">`
+      : '';
+    const statusHint = active
+      ? (active.limit === 0
+        ? '<span class="badge disabled">blocked</span>'
+        : (active.kind === 'upn' && oidKey ? '<span class="muted" title="Matched by UPN; saving switches to OID">via email</span>' : ''))
+      : '';
+
+    return html`<div class="bot-limit-cell">
+      <form method="POST" action="/portal/admin/users/bot-limit" class="inline-form">
+        ${csrfInput(session.csrfToken)}
+        <input type="hidden" name="action" value="set">
+        <input type="hidden" name="key" value="${esc(saveKey)}">
+        ${supersedeInput}
+        <input type="number" name="limit" class="bot-limit-input" min="${USER_BOT_LIMIT_MIN}" max="${USER_BOT_LIMIT_MAX}" step="1" required value="${active ? String(active.limit) : ''}" placeholder="${defaultBotLimit}" aria-label="Bot limit for ${esc(userLabel)}">
+        <button type="submit">Save</button>
+      </form>
+      ${active ? html`<form method="POST" action="/portal/admin/users/bot-limit" class="inline-form">
+        ${csrfInput(session.csrfToken)}
+        <input type="hidden" name="action" value="clear">
+        <input type="hidden" name="key" value="${esc(clearKey)}">
+        ${alsoClearInput}
+        <button type="submit" class="btn-neutral">Clear</button>
+      </form>` : ''}
+      ${statusHint}
+    </div>`;
+  };
+
   const usersTable = html`<table class="dense-admin">
         <thead><tr>
           <th>User</th>
           <th>Email</th>
           <th>Roles ${columnFilter('/portal/admin/users', list, 'role')}</th>
           <th>Owned bots</th>
+          <th>Bot limit</th>
           <th>Last sign-in</th>
           <th>Sign-ins</th>
         </tr></thead>
@@ -3031,6 +3122,7 @@ export function renderUsersList(opts: {
             const botCell = r.botCount > 0
               ? html`<a href="/portal/admin/bots?q=${encodeURIComponent(r.upn ?? r.oid ?? '')}" title="Filter the Bots list to this owner">${r.botCount}</a>`
               : '<span class="muted">0</span>';
+            const botLimitCell = renderBotLimitCell(r);
             const lastSeenCell = fmtLastSeen(r.lastSeen);
             const countCell = r.signInCount ? String(r.signInCount) : '<span class="muted">—</span>';
             return html`<tr>
@@ -3038,12 +3130,62 @@ export function renderUsersList(opts: {
               <td>${upnCell}</td>
               <td>${rolesCell}</td>
               <td>${botCell}</td>
+              <td>${botLimitCell}</td>
               <td>${lastSeenCell}</td>
               <td>${countCell}</td>
             </tr>`;
-          }).join('') || '<tr><td colspan="6" class="muted">No users match these filters.</td></tr>'}
+          }).join('') || '<tr><td colspan="7" class="muted">No users match these filters.</td></tr>'}
         </tbody>
       </table>`;
+
+  const overridesCard = !botLimitsConfigurable
+    ? ''
+    : html`<div class="card">
+        <h2>Per-user bot limit overrides (${botLimitOverrides.length})</h2>
+        <p class="muted">Default limit: <b>${defaultBotLimit}</b> bots per user. Set an integer from <code>${USER_BOT_LIMIT_MIN}</code> to <code>${USER_BOT_LIMIT_MAX}</code> by exact email (UPN) or AAD object ID (wildcards are not allowed; OID takes precedence over UPN). Setting <code>0</code> blocks new registrations without deleting existing bots.</p>
+        <form method="POST" action="/portal/admin/users/bot-limit" class="bot-limit-preset-form">
+          ${csrfInput(session.csrfToken)}
+          <input type="hidden" name="action" value="set">
+          <div class="field field-key">
+            <label for="botLimitKey">User email (UPN) or AAD OID</label>
+            <input type="text" id="botLimitKey" name="key" required placeholder="alice@contoso.com or 11111111-1111-4111-8111-111111111111">
+          </div>
+          <div class="field field-limit">
+            <label for="botLimitValue">Bot limit (${USER_BOT_LIMIT_MIN}–${USER_BOT_LIMIT_MAX})</label>
+            <input type="number" id="botLimitValue" name="limit" min="${USER_BOT_LIMIT_MIN}" max="${USER_BOT_LIMIT_MAX}" step="1" required placeholder="${defaultBotLimit}">
+          </div>
+          <div>
+            <button type="submit">Save override</button>
+          </div>
+        </form>
+        ${botLimitOverrides.length > 0 ? html`<div class="table-scroll" role="region" aria-label="Active bot limit overrides" tabindex="0" style="margin-top: 16px;">
+          <table class="dense-admin">
+            <thead><tr>
+              <th>Target</th>
+              <th>Key type</th>
+              <th>Limit</th>
+              <th>Updated</th>
+              <th class="col-actions">Actions</th>
+            </tr></thead>
+            <tbody>
+              ${botLimitOverrides.map((ov) => html`<tr>
+                <td><code>${esc(ov.key)}</code></td>
+                <td><span class="badge">${esc(ov.kind)}</span></td>
+                <td>${ov.limit === 0 ? html`<b>0</b> <span class="badge disabled">blocked</span>` : String(ov.limit)}</td>
+                <td>${fmtLastSeen(ov.updatedAt)}</td>
+                <td class="col-actions">
+                  <form method="POST" action="/portal/admin/users/bot-limit" class="inline-form">
+                    ${csrfInput(session.csrfToken)}
+                    <input type="hidden" name="action" value="clear">
+                    <input type="hidden" name="key" value="${esc(ov.key)}">
+                    <button type="submit" class="btn-neutral">Clear</button>
+                  </form>
+                </td>
+              </tr>`).join('')}
+            </tbody>
+          </table>
+        </div>` : ''}
+      </div>`;
 
   const patternsCard = patterns.length === 0 || list.signedInOnly === true
     ? ''
@@ -3067,6 +3209,7 @@ export function renderUsersList(opts: {
       <div class="table-scroll" role="region" aria-label="Users table" tabindex="0">${usersTable}</div>
       ${renderAdminPager('/portal/admin/users', list)}
     </div>
+    ${overridesCard}
     ${patternsCard}
     ${COLUMN_FILTER_SCRIPT}
   `;

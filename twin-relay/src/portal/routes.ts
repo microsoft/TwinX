@@ -41,6 +41,15 @@ import {
 } from './admin-settings.js';
 import { PresenceHistoryCursorError, type PresenceHistoryStore } from '../registry/presence-history.js';
 import type { UsersRepo } from '../registry/users.js';
+import {
+  USER_BOT_LIMIT_MAX,
+  USER_BOT_LIMIT_MIN,
+  UserBotLimitValidationError,
+  normalizeUserBotLimitKey,
+  normalizeUserBotLimitValue,
+  type UserBotLimitRow,
+  type UserBotLimitsStore,
+} from '../registry/user-bot-limits.js';
 import { AzureOps, uamiNameFor, azureBotNameFor } from './azure-ops.js';
 import type { IdentityManager } from '../identity/manager.js';
 import { identityRouter, identityFormBody } from '../identity/routes.js';
@@ -209,6 +218,13 @@ function registrationBotLimit(): number {
   return isTestEnvironment() ? 100 : 10;
 }
 
+function botLimitReachedMessage(limit: number): string {
+  if (limit === 0) {
+    return 'Bot registration is disabled for your account (limit: 0 bots). Contact a Portal administrator to request access.';
+  }
+  return `Soft cap reached (${limit} bots per user). Deprovision one first.`;
+}
+
 export interface PortalDeps {
   authFactory?: typeof buildAuth;
   azureOperations?: Pick<AzureOps,
@@ -221,6 +237,7 @@ export interface PortalDeps {
   adminSettings: AdminSettingsStore;
   peerRouting?: PeerRoutingStore;
   users: UsersRepo;
+  userBotLimits?: UserBotLimitsStore;
   /** Called after register/deprovision so the relay rebuilds connections + adapters. */
   onRegistryChange: () => void;
   /** Cancel/reconcile pending presence notifications after a durable settings write. */
@@ -321,6 +338,12 @@ export function buildPortalRouter(deps: PortalDeps): Router {
   const networkEligible = (s: PortalSession): boolean =>
     networkUsersNow().some((entry) => matchesCreatorEntry(entry, s.upn, s.oid));
   const errArgs = (s: PortalSession) => ({ role: roleOf(s), isAdmin: isAdminNow(s) });
+  const effectiveBotLimitForSession = async (s: PortalSession): Promise<number> => {
+    const defaultLimit = registrationBotLimit();
+    if (!deps.userBotLimits) return defaultLimit;
+    const { override } = await deps.userBotLimits.resolveForUser({ oid: s.oid, upn: s.upn });
+    return override ? override.limit : defaultLimit;
+  };
   const scalar = (raw: unknown): unknown => Array.isArray(raw) ? raw[raw.length - 1] : raw;
   const presenceEnabledValue = (raw: unknown): boolean | null => {
     const value = scalar(raw);
@@ -1208,7 +1231,7 @@ export function buildPortalRouter(deps: PortalDeps): Router {
     res.json(operation);
   });
 
-  router.get('/register', portalRouting.page, (req, res) => {
+  router.get('/register', portalRouting.page, async (req, res) => {
     const session = (req as { session?: PortalSession }).session!;
     if (!sessionCanCreate(session)) {
       if (res.locals.creatorOptIn) {
@@ -1225,9 +1248,9 @@ export function buildPortalRouter(deps: PortalDeps): Router {
       }));
       return;
     }
-    const limit = registrationBotLimit();
+    const limit = await effectiveBotLimitForSession(session);
     if (repo.listByOwnerOid(session.oid).length >= limit) {
-      res.redirect('/portal?flash=' + encodeURIComponent(`Soft cap reached (${limit} bots per user). Deprovision one first.`) + '&flash_kind=error');
+      res.redirect('/portal?flash=' + encodeURIComponent(botLimitReachedMessage(limit)) + '&flash_kind=error');
       return;
     }
     res.send(renderRegisterForm({ session, role: roleOf(session), publicBaseUrl: cfg.publicBaseUrl, azureResourceGroup: cfg.azureResourceGroup, presets: presetManifest }));
@@ -1242,7 +1265,9 @@ export function buildPortalRouter(deps: PortalDeps): Router {
     ]),
     async (req, res) => {
       const session = (req as { session?: PortalSession }).session!;
+      const asyncCreation = req.get('X-Twin-Registration') === 'async';
       if (!sessionCanCreate(session)) {
+        releaseIconUpload(req);
         res.status(403).send(renderAccessDenied({
           session,
           title: 'Cannot register a bot',
@@ -1261,6 +1286,7 @@ export function buildPortalRouter(deps: PortalDeps): Router {
       try {
         displayName = normalizeBotDisplayName(String(body.displayName ?? ''));
       } catch (err) {
+        releaseIconUpload(req);
         res.status(400).send(renderRegisterForm({
           session, role: roleOf(session), publicBaseUrl: cfg.publicBaseUrl, azureResourceGroup: cfg.azureResourceGroup, presets: presetManifest, mode,
           error: (err as Error).message,
@@ -1272,15 +1298,23 @@ export function buildPortalRouter(deps: PortalDeps): Router {
       // by the confirm dialog, or the visible required checkbox when JS is off).
       // No consent -> bounce back to the form; nothing is provisioned.
       if (String(body.consent ?? '') !== '1') {
+        releaseIconUpload(req);
         res.status(400).send(renderRegisterForm({
           session, role: roleOf(session), publicBaseUrl: cfg.publicBaseUrl, azureResourceGroup: cfg.azureResourceGroup, presets: presetManifest, mode,
           error: 'Please confirm the data-collection notice to create a bot.',
         }));
         return;
       }
-      const limit = registrationBotLimit();
-      if (repo.listByOwnerOid(session.oid).length >= limit) {
-        res.redirect('/portal?flash=' + encodeURIComponent(`Soft cap reached (${limit} bots per user)`) + '&flash_kind=error');
+      const limit = await effectiveBotLimitForSession(session);
+      const ownedCount = repo.listByOwnerOid(session.oid).length;
+      if (ownedCount >= limit) {
+        releaseIconUpload(req);
+        const message = botLimitReachedMessage(limit);
+        if (asyncCreation) {
+          res.status(409).json({ error: message, code: 'BOT_LIMIT_REACHED', limit, ownedCount });
+          return;
+        }
+        res.redirect('/portal?flash=' + encodeURIComponent(message) + '&flash_kind=error');
         return;
       }
 
@@ -1416,7 +1450,6 @@ export function buildPortalRouter(deps: PortalDeps): Router {
       }
 
       // ── Auto mode: portal provisions everything in our subscription.
-      const asyncCreation = req.get('X-Twin-Registration') === 'async';
       const requestId = String(body.requestId ?? '');
       if (requestId && !GUID_RE.test(requestId)) {
         res.status(400).json({ error: 'Invalid registration request ID.' });
@@ -3282,14 +3315,12 @@ export function buildPortalRouter(deps: PortalDeps): Router {
     res.redirect('/portal/admin/bots?flash=' + encodeURIComponent(msg) + '&flash_kind=' + (rr.ok ? 'ok' : 'error'));
   });
 
-  // ---- admin: full user list ----
-  router.get('/admin/users', portalRouting.page, (req, res) => {
-    const session = (req as { session?: PortalSession }).session!;
-    if (!isAdminNow(session)) {
-      res.status(403).send(renderErrorPage({ session, status: 403, message: 'Admin only', ...errArgs(session) }));
-      return;
-    }
-    const flash = parseFlash(req.query.flash, req.query.flash_kind);
+  // ---- admin: full user list & per-user bot limit overrides ----
+  const renderAdminUsersPage = async (
+    session: PortalSession,
+    query: Record<string, unknown>,
+    flash?: { type: 'ok' | 'error'; msg: string },
+  ): Promise<string> => {
     const built = buildUserList(
       repo.listAll(),
       users.listAll(),
@@ -3297,9 +3328,175 @@ export function buildPortalRouter(deps: PortalDeps): Router {
       settings.get().dbAdmins,
       settings.get().allowedCreators,
     );
-    const { rows, list } = queryAdminUsers(built.rows, req.query);
-    res.send(renderUsersList({ session, rows, patterns: built.patterns, list, flash }));
+    const { rows, list } = queryAdminUsers(built.rows, query);
+    const botLimitOverrides: UserBotLimitRow[] = deps.userBotLimits
+      ? await deps.userBotLimits.list()
+      : [];
+    return renderUsersList({
+      session,
+      rows,
+      patterns: built.patterns,
+      list,
+      flash,
+      botLimitOverrides,
+      defaultBotLimit: registrationBotLimit(),
+      botLimitsConfigurable: Boolean(deps.userBotLimits),
+    });
+  };
+
+  router.get('/admin/users', portalRouting.page, async (req, res) => {
+    const session = (req as { session?: PortalSession }).session!;
+    if (!isAdminNow(session)) {
+      res.status(403).send(renderErrorPage({ session, status: 403, message: 'Admin only', ...errArgs(session) }));
+      return;
+    }
+    const flash = parseFlash(req.query.flash, req.query.flash_kind);
+    res.send(await renderAdminUsersPage(session, req.query as Record<string, unknown>, flash));
   });
+
+  router.get('/admin/users/bot-limits', async (req, res) => {
+    const session = (req as { session?: PortalSession }).session!;
+    if (!isAdminNow(session)) {
+      res.status(403).json({ ok: false, error: 'Admin only' });
+      return;
+    }
+    if (!deps.userBotLimits) {
+      res.status(503).json({ ok: false, error: 'Per-user bot limits are not configured on this Relay.' });
+      return;
+    }
+    const overrides = await deps.userBotLimits.list();
+    res.set('Cache-Control', 'private, no-store').json({
+      ok: true,
+      defaultLimit: registrationBotLimit(),
+      min: USER_BOT_LIMIT_MIN,
+      max: USER_BOT_LIMIT_MAX,
+      overrides,
+    });
+  });
+
+  router.post(
+    '/admin/users/bot-limit',
+    express.json({ limit: '8kb' }),
+    express.urlencoded({ extended: false, limit: '8kb' }),
+    async (req, res) => {
+      const session = (req as { session?: PortalSession }).session!;
+      const accept = String(req.headers.accept ?? '');
+      const contentType = String(req.headers['content-type'] ?? '');
+      const wantsJson =
+        req.query.format === 'json' ||
+        accept.includes('application/json') ||
+        contentType.includes('application/json');
+
+      if (!isAdminNow(session)) {
+        if (wantsJson) {
+          res.status(403).json({ ok: false, error: 'Admin only' });
+          return;
+        }
+        res.status(403).send(renderErrorPage({ session, status: 403, message: 'Admin only', ...errArgs(session) }));
+        return;
+      }
+
+      if (!deps.userBotLimits) {
+        const msg = 'Per-user bot limits are not configured on this Relay.';
+        if (wantsJson) {
+          res.status(503).json({ ok: false, error: msg });
+          return;
+        }
+        res.status(503).send(await renderAdminUsersPage(session, {}, { type: 'error', msg }));
+        return;
+      }
+
+      const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+      const rawAction = String(scalar(body.action) ?? 'set').trim().toLowerCase();
+      const oidOwnsUpn = (oid: string, upn: string): boolean => {
+        const target = upn.toLowerCase();
+        const userRow = users.get(oid);
+        if (userRow?.upn && userRow.upn.trim().toLowerCase() === target) return true;
+        return repo.listByOwnerOid(oid).some((b) => b.ownerUpn.trim().toLowerCase() === target);
+      };
+      const sendError = async (status: number, msg: string): Promise<void> => {
+        if (wantsJson) {
+          res.status(status).json({ ok: false, error: msg });
+          return;
+        }
+        res.status(status).send(await renderAdminUsersPage(session, {}, { type: 'error', msg }));
+      };
+
+      if (rawAction !== 'set' && rawAction !== 'clear') {
+        await sendError(400, 'Action must be "set" or "clear".');
+        return;
+      }
+
+      try {
+        const normalizedKey = normalizeUserBotLimitKey(scalar(body.key));
+        if (rawAction === 'clear') {
+          const rawAlsoClearUpn = scalar(body.alsoClearUpn);
+          const alsoClearAlias = normalizedKey.kind === 'oid' && typeof rawAlsoClearUpn === 'string' && rawAlsoClearUpn.trim()
+            ? normalizeUserBotLimitKey(rawAlsoClearUpn)
+            : null;
+          if (alsoClearAlias && alsoClearAlias.kind !== 'upn') {
+            throw new UserBotLimitValidationError('Alias key must be a valid email address.');
+          }
+          const removedPrimary = await deps.userBotLimits.remove(normalizedKey.key);
+          let removedAlias = false;
+          if (alsoClearAlias && oidOwnsUpn(normalizedKey.key, alsoClearAlias.key)) {
+            removedAlias = await deps.userBotLimits.remove(alsoClearAlias.key);
+          }
+          const removed = removedPrimary || removedAlias;
+          log.info('[portal] user bot limit cleared', {
+            by: session.oid.slice(0, 8),
+            targetKind: normalizedKey.kind,
+            target: normalizedKey.kind === 'oid' ? normalizedKey.key.slice(0, 8) : normalizedKey.key,
+            removed,
+          });
+          if (wantsJson) {
+            res.json({ ok: true, removed, key: normalizedKey.key, kind: normalizedKey.kind });
+            return;
+          }
+          const msg = removed
+            ? `Cleared custom bot limit for ${normalizedKey.key} (reverted to default ${registrationBotLimit()}).`
+            : `No custom bot limit was set for ${normalizedKey.key}.`;
+          res.redirect('/portal/admin/users?flash=' + encodeURIComponent(msg) + '&flash_kind=ok');
+          return;
+        }
+
+        const limit = normalizeUserBotLimitValue(scalar(body.limit));
+        const rawSupersedeUpn = scalar(body.supersedeUpn);
+        const supersedeAlias = normalizedKey.kind === 'oid' && typeof rawSupersedeUpn === 'string' && rawSupersedeUpn.trim()
+          ? normalizeUserBotLimitKey(rawSupersedeUpn)
+          : null;
+        if (supersedeAlias && supersedeAlias.kind !== 'upn') {
+          throw new UserBotLimitValidationError('Superseded alias key must be a valid email address.');
+        }
+        const saved = await deps.userBotLimits.set({
+          key: normalizedKey.key,
+          limit,
+          updatedBy: session.upn || session.oid,
+        });
+        if (supersedeAlias && oidOwnsUpn(saved.key, supersedeAlias.key)) {
+          await deps.userBotLimits.remove(supersedeAlias.key);
+        }
+        log.info('[portal] user bot limit updated', {
+          by: session.oid.slice(0, 8),
+          targetKind: saved.kind,
+          target: saved.kind === 'oid' ? saved.key.slice(0, 8) : saved.key,
+          limit: saved.limit,
+        });
+        if (wantsJson) {
+          res.json({ ok: true, override: saved });
+          return;
+        }
+        const msg = `Saved bot limit ${saved.limit} for ${saved.key}.`;
+        res.redirect('/portal/admin/users?flash=' + encodeURIComponent(msg) + '&flash_kind=ok');
+      } catch (err) {
+        if (err instanceof UserBotLimitValidationError) {
+          await sendError(400, err.message);
+          return;
+        }
+        throw err;
+      }
+    },
+  );
 
   // Catch-all error handler. Logs the route, params, session identity, and
   // full error stack so future 500s identify themselves in one log line

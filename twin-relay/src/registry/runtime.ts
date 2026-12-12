@@ -3,6 +3,7 @@ import { openAdminSettings } from '../portal/admin-settings.js';
 import { BotsRepo } from './bots-repo.js';
 import { openRegistryBackend } from './boot.js';
 import { openSettings } from './settings.js';
+import { createUserBotLimitsStore } from './user-bot-limits.js';
 import { createUsersRepo } from './users.js';
 
 /** The same repositories and initialization order serve cloud and local hosts. */
@@ -15,7 +16,8 @@ export async function openRelayData(cfg: AppConfig) {
     const adminSettings = await openAdminSettings(cfg);
     const users = createUsersRepo(backend);
     await users.init();
-    return { backend, repo, settings, adminSettings, users };
+    const userBotLimits = createUserBotLimitsStore(backend);
+    return { backend, repo, settings, adminSettings, users, userBotLimits };
   } catch (error) {
     await backend.close();
     throw error;

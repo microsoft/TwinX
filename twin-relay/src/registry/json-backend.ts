@@ -13,10 +13,12 @@ import { mkdirSync, readFileSync, writeFileSync, existsSync, renameSync } from '
 import { dirname, join } from 'node:path';
 import { log } from '../shared/log.js';
 import type { BotRow } from './db.js';
-import type { BotAuthPolicy, BotPeerPolicy, RegistryBackend, SettingKey, UserRow } from './backend.js';
+import type { BotAuthPolicy, BotPeerPolicy, RegistryBackend, SettingKey, UserBotLimitRow, UserRow } from './backend.js';
 import { presenceStateRow, validatePresenceState, type PresenceStateRow } from './backend.js';
+import { normalizeUserBotLimitKey, userBotLimitRowKey, validateUserBotLimitRow } from './user-bot-limits.js';
 
 const USERS_FILE = 'users.json';
+const USER_BOT_LIMITS_FILE = 'user-bot-limits.json';
 
 interface BotsFile {
   version: number;
@@ -35,6 +37,11 @@ interface SettingsFile {
 interface UsersFile {
   version: number;
   users: UserRow[];
+}
+
+interface UserBotLimitsFile {
+  version: number;
+  limits: Record<string, UserBotLimitRow>;
 }
 
 function readJson<T>(path: string, fallback: T): T {
@@ -57,13 +64,16 @@ export class JsonBackend implements RegistryBackend {
   private readonly botsPath: string;
   private readonly settingsPath: string;
   private readonly usersPath: string;
+  private readonly userBotLimitsPath: string;
 
-  constructor(opts: { botsPath: string; settingsPath: string; usersPath?: string }) {
+  constructor(opts: { botsPath: string; settingsPath: string; usersPath?: string; userBotLimitsPath?: string }) {
     this.botsPath = opts.botsPath;
     this.settingsPath = opts.settingsPath;
-    // Default users.json next to the settings file.
+    // Default users.json / user-bot-limits.json next to the settings file.
     this.usersPath =
       opts.usersPath ?? join(dirname(opts.settingsPath), USERS_FILE);
+    this.userBotLimitsPath =
+      opts.userBotLimitsPath ?? join(dirname(opts.settingsPath), USER_BOT_LIMITS_FILE);
   }
 
   describe(): string {
@@ -74,6 +84,7 @@ export class JsonBackend implements RegistryBackend {
     mkdirSync(dirname(this.botsPath), { recursive: true });
     mkdirSync(dirname(this.settingsPath), { recursive: true });
     mkdirSync(dirname(this.usersPath), { recursive: true });
+    mkdirSync(dirname(this.userBotLimitsPath), { recursive: true });
 
     if (!existsSync(this.botsPath)) {
       writeJsonAtomic(this.botsPath, { version: 1, bots: [] } satisfies BotsFile);
@@ -87,11 +98,15 @@ export class JsonBackend implements RegistryBackend {
     if (!existsSync(this.usersPath)) {
       writeJsonAtomic(this.usersPath, { version: 1, users: [] } satisfies UsersFile);
     }
+    if (!existsSync(this.userBotLimitsPath)) {
+      writeJsonAtomic(this.userBotLimitsPath, { version: 1, limits: {} } satisfies UserBotLimitsFile);
+    }
 
     log.info('[registry/json] initialized', {
       bots: this.botsPath,
       settings: this.settingsPath,
       users: this.usersPath,
+      userBotLimits: this.userBotLimitsPath,
     });
   }
 
@@ -219,6 +234,55 @@ export class JsonBackend implements RegistryBackend {
     if (idx >= 0) users[idx] = row;
     else users.push(row);
     writeJsonAtomic(this.usersPath, { version: data.version ?? 1, users });
+  }
+
+  async loadUserBotLimits(): Promise<UserBotLimitRow[]> {
+    const data = readJson<UserBotLimitsFile>(this.userBotLimitsPath, { version: 1, limits: {} });
+    const rawMap = data.limits && typeof data.limits === 'object' && !Array.isArray(data.limits) ? data.limits : {};
+    const out: UserBotLimitRow[] = [];
+    for (const entry of Object.values(rawMap)) {
+      try {
+        out.push(validateUserBotLimitRow(entry));
+      } catch (err) {
+        log.warn('[registry/json] skipping invalid user bot limit row', { err: (err as Error).message });
+      }
+    }
+    return out;
+  }
+
+  async getUserBotLimit(key: string): Promise<UserBotLimitRow | null> {
+    const normalized = normalizeUserBotLimitKey(key);
+    const data = readJson<UserBotLimitsFile>(this.userBotLimitsPath, { version: 1, limits: {} });
+    const rawMap = data.limits && typeof data.limits === 'object' && !Array.isArray(data.limits) ? data.limits : {};
+    const rowKey = userBotLimitRowKey(normalized.key, normalized.kind);
+    const entry = rawMap[rowKey];
+    if (!entry) return null;
+    return validateUserBotLimitRow(entry);
+  }
+
+  async upsertUserBotLimit(row: UserBotLimitRow): Promise<void> {
+    const validated = validateUserBotLimitRow(row);
+    mkdirSync(dirname(this.userBotLimitsPath), { recursive: true });
+    const data = readJson<UserBotLimitsFile>(this.userBotLimitsPath, { version: 1, limits: {} });
+    const limits = data.limits && typeof data.limits === 'object' && !Array.isArray(data.limits)
+      ? { ...data.limits }
+      : {};
+    limits[userBotLimitRowKey(validated.key, validated.kind)] = validated;
+    writeJsonAtomic(this.userBotLimitsPath, { version: data.version ?? 1, limits });
+  }
+
+  async deleteUserBotLimit(key: string): Promise<boolean> {
+    const normalized = normalizeUserBotLimitKey(key);
+    const rowKey = userBotLimitRowKey(normalized.key, normalized.kind);
+    if (!existsSync(this.userBotLimitsPath)) return false;
+    const data = readJson<UserBotLimitsFile>(this.userBotLimitsPath, { version: 1, limits: {} });
+    const limits = data.limits && typeof data.limits === 'object' && !Array.isArray(data.limits)
+      ? { ...data.limits }
+      : {};
+    if (!Object.hasOwn(limits, rowKey)) return false;
+    delete limits[rowKey];
+    writeJsonAtomic(this.userBotLimitsPath, { version: data.version ?? 1, limits });
+    return true;
   }
 
   async close(): Promise<void> {

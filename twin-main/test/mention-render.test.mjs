@@ -87,6 +87,15 @@ test('mention policy keeps allowed people and downgrades other people and bots t
   assert.equal(r.text, '<at>Ada Lovelace</at> <at>Requester</at> @Other Person @Peer Bot');
   assert.deepEqual(r.entities.map(entity => entity.mentioned.id), [ADA.mri, requester.mri]);
   assert.deepEqual(r.unresolved, []);
+  assert.deepEqual(r.suppressedBots, [peer.mri]);
+
+  const unrestricted = renderMentions(
+    `@[Peer Bot](${peer.mri})`,
+    CONV,
+    makeMembers([peer]),
+  );
+  assert.equal(unrestricted.text, '<at>Peer Bot</at>');
+  assert.equal(unrestricted.suppressedBots, undefined);
 });
 
 // ── the fix: bare `@Display Name:<guid>` now notifies (and strips the id) ──────

@@ -4131,14 +4131,22 @@ export class Orchestrator {
         });
         await this.refreshPeerMentionTargets(peerScope);
         const senderMention = `@[${senderName.replace(/[\[\]]/g, '')}](28:${message.senderBotId})`;
+        const allowPeerReplyMentions = this.canExecuteTools({ source: 'bot', actorBotId: message.senderBotId });
         const admitted = await this.handle({
           conversationId: message.conversationId,
           serviceUrl: channelContext?.serviceUrl ?? conversation?.serviceUrl ?? '',
           tenantId: channelContext?.tenantId ?? conversation?.tenantId ?? undefined,
           text: [
             'A verified peer Twin sent this text through the central A2A Peer service.',
-            `Verified sender: ${senderName}; exact reply mention: ${senderMention}.`,
-            ...this.peerV2.incomingGuidance(message.conversationId, channelContext?.kind ?? conversation?.kind),
+            ...(allowPeerReplyMentions
+              ? [
+                `Verified sender: ${senderName}; exact reply mention: ${senderMention}.`,
+                ...this.peerV2.incomingGuidance(message.conversationId, channelContext?.kind ?? conversation?.kind),
+              ]
+              : [
+                `Verified sender: ${senderName}.`,
+                'Outbound Peer bot mentions are disabled for this turn by the current tool policy. Your reply will be posted as an ordinary Teams message and will not be delivered through Peer; do not rely on @-mentioning a peer bot to send a Peer reply.',
+              ]),
             ...(options?.workingHoursArrivalNotice ? ['', `Working-hours queue note: ${options.workingHoursArrivalNotice}`] : []),
             '',
             message.text,
@@ -10085,10 +10093,30 @@ export class Orchestrator {
       if (rendered.unresolved.length > 0) {
         this.log(`[orchestrator] unresolved @ tokens conv=${conversationId.slice(0, 14)} count=${rendered.unresolved.length}`);
       }
+      if (rendered.suppressedBots?.length) {
+        olog.warn('outbound bot mention suppressed by restricted reply policy', {
+          event: 'outbound.bot_mention_suppressed',
+          reason: 'allow_bot_mentions_disabled',
+          conversationId,
+          count: rendered.suppressedBots.length,
+          targets: rendered.suppressedBots,
+        });
+        this.log(`[orchestrator] suppressed bot @ mentions conv=${conversationId.slice(0, 14)} reason=allow_bot_mentions_disabled count=${rendered.suppressedBots.length}`);
+      }
       return activity;
     }
     // Card content. We still allow @-mentions in fallbackText.
     const rendered = renderMentions(content.fallbackText, conversationId, this.opts.members, renderOptions);
+    if (rendered.suppressedBots?.length) {
+      olog.warn('outbound bot mention suppressed by restricted reply policy', {
+        event: 'outbound.bot_mention_suppressed',
+        reason: 'allow_bot_mentions_disabled',
+        conversationId,
+        count: rendered.suppressedBots.length,
+        targets: rendered.suppressedBots,
+      });
+      this.log(`[orchestrator] suppressed bot @ mentions conv=${conversationId.slice(0, 14)} reason=allow_bot_mentions_disabled count=${rendered.suppressedBots.length}`);
+    }
     return {
       type: 'message',
       text: rendered.text,

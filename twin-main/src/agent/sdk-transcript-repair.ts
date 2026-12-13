@@ -45,14 +45,14 @@
 //   TestChatsRepo). Foreign sessions (e.g. the user's own Copilot CLI
 //   chats) live in the same directory and must not be modified.
 // - Backup `events.jsonl` to a unique `events.jsonl.bak.<unix-ts>.<uuid>` before every
-//   write. Repair is purely additive (inject) + a small number of late-
-//   complete deletions; the backup makes any rollback trivial.
+//   write, then prune older backups to a bounded retention cap (best-effort;
+//   pruning errors never block recovery or touch `events.jsonl`).
 // - Skip if there's nothing to repair so a healthy session pays no IO
-//   cost beyond a single read.
+//   cost beyond a single read (still pruning excess legacy `.bak.*` files).
 // - Best-effort: any IO or parse error is logged at WARN and the session
 //   is left untouched.
 
-import { promises as fs, type BigIntStats } from 'node:fs';
+import { promises as fs, type BigIntStats, type Stats } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
@@ -138,6 +138,10 @@ export interface TranscriptRepairResult {
   /** Path to the backup we wrote before rewriting. Undefined when
    *  changed === false. */
   backupPath?: string;
+  /** Observed byte size of `events.jsonl` when stat succeeded. */
+  fileSizeBytes?: number;
+  /** Number of stale `events.jsonl.bak.*` files removed by bounded retention. */
+  prunedBackups?: number;
   /** Whether the read-only scan read the full file, only newly appended tail
    *  bytes after a verified prefix, or verified a cached clean prefix with no
    *  appended bytes. */
@@ -154,14 +158,25 @@ export interface TranscriptRepairResult {
 }
 
 export interface TranscriptRepairOptions {
+  /** Maximum number of valid `events.jsonl.bak.*` files to retain in the
+   *  session directory (default: DEFAULT_MAX_TRANSCRIPT_BACKUPS). When a
+   *  repair writes a new backup, that backup is always retained (minimum 1). */
+  maxBackups?: number;
+  /** File size threshold in bytes above which a structured large-transcript
+   *  warning is logged (default: LARGE_TRANSCRIPT_WARN_BYTES). */
+  largeTranscriptWarnBytes?: number;
   /** Optional AbortSignal to cancel an in-flight transcript scan promptly. */
   signal?: AbortSignal;
 }
 
+export const DEFAULT_MAX_TRANSCRIPT_BACKUPS = 2;
+export const LARGE_TRANSCRIPT_WARN_BYTES = 256 * 1024 * 1024;
 export const SCAN_HIGH_WATER_MARK = 1024 * 1024;
 export const VERIFIED_PREFIX_ANCHOR_BYTES = 4096;
 export const MAX_VERIFIED_PREFIX_CACHE_ENTRIES = 256;
 
+const BACKUP_PREFIX = 'events.jsonl.bak.';
+const BACKUP_TS_PATTERN = /^events\.jsonl\.bak\.(\d+)(?:\.|$)/;
 const MAX_LINE_BYTES = 64 * 1024 * 1024;
 const MAX_REPAIR_RECORDS = 10_000;
 const MAX_METADATA_CHARS = 8 * 1024 * 1024;
@@ -796,6 +811,106 @@ export function sessionDirFor(sessionId: string, configDirectory = join(homedir(
  * must still confine repair to `worker.ensureSession()` before calling
  * `resumeSession`.
  */
+function normalizedPath(p: string): string {
+  return process.platform === 'win32' ? resolve(p).toLowerCase() : resolve(p);
+}
+
+async function pruneTranscriptBackups(
+  dir: string,
+  keepPath: string | undefined,
+  maxBackups: number,
+  slog: Logger,
+  signal?: AbortSignal,
+): Promise<number> {
+  if (signal?.aborted) return 0;
+  const normalizedKeep = keepPath ? normalizedPath(keepPath) : undefined;
+  const minKeep = normalizedKeep ? 1 : 0;
+  const retain = Number.isFinite(maxBackups)
+    ? Math.max(minKeep, Math.floor(maxBackups))
+    : DEFAULT_MAX_TRANSCRIPT_BACKUPS;
+  try {
+    const entries = await fs.readdir(dir, { withFileTypes: true });
+    if (signal?.aborted) return 0;
+    const valid: Array<{
+      name: string;
+      fullPath: string;
+      mtimeMs: number;
+      embeddedTs: number;
+      size: number;
+      pinned: boolean;
+    }> = [];
+    const staleEmpty: Array<{ fullPath: string; size: number }> = [];
+    for (const entry of entries) {
+      if (entry.name === 'events.jsonl' || !entry.name.startsWith(BACKUP_PREFIX)) continue;
+      if (!entry.isFile() || entry.isSymbolicLink()) continue;
+      const fullPath = join(dir, entry.name);
+      let st: Stats;
+      try {
+        st = await fs.lstat(fullPath);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+          slog.warn('repair: failed to inspect transcript backup during pruning', {
+            backupPath: fullPath, err: (err as Error).message,
+          });
+        }
+        continue;
+      }
+      if (!st.isFile() || st.isSymbolicLink()) continue;
+      const pinned = normalizedKeep !== undefined && normalizedPath(fullPath) === normalizedKeep;
+      if (st.size === 0 && !pinned) {
+        staleEmpty.push({ fullPath, size: st.size });
+        continue;
+      }
+      const match = BACKUP_TS_PATTERN.exec(entry.name);
+      const embeddedTs = match ? Number(match[1]) : 0;
+      valid.push({
+        name: entry.name,
+        fullPath,
+        mtimeMs: st.mtimeMs,
+        embeddedTs: Number.isFinite(embeddedTs) ? embeddedTs : 0,
+        size: st.size,
+        pinned,
+      });
+    }
+    valid.sort((a, b) => {
+      if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+      if (b.mtimeMs !== a.mtimeMs) return b.mtimeMs - a.mtimeMs;
+      if (b.embeddedTs !== a.embeddedTs) return b.embeddedTs - a.embeddedTs;
+      return b.name.localeCompare(a.name);
+    });
+    const toDelete = [...valid.slice(retain), ...staleEmpty];
+    if (toDelete.length === 0) return 0;
+    let pruned = 0;
+    let freedBytes = 0;
+    for (const candidate of toDelete) {
+      if (signal?.aborted) break;
+      try {
+        await fs.rm(candidate.fullPath, { force: true });
+        pruned++;
+        freedBytes += candidate.size;
+      } catch (err) {
+        slog.warn('repair: failed to prune stale transcript backup', {
+          backupPath: candidate.fullPath, err: (err as Error).message,
+        });
+      }
+    }
+    if (pruned > 0) {
+      slog.info('repair: pruned stale transcript backups', {
+        pruned,
+        kept: Math.min(valid.length, retain),
+        maxBackups: retain,
+        freedBytes,
+      });
+    }
+    return pruned;
+  } catch (err) {
+    slog.warn('repair: transcript backup pruning failed; continuing normally', {
+      err: (err as Error).message,
+    });
+    return 0;
+  }
+}
+
 export async function repairSessionTranscript(
   sessionId: string,
   log: Logger,
@@ -805,6 +920,8 @@ export async function repairSessionTranscript(
   const dir = sessionDirFor(sessionId, configDirectory);
   const filePath = join(dir, 'events.jsonl');
   const slog = log.child({ sessionId, file: filePath });
+  const maxBackups = options?.maxBackups ?? DEFAULT_MAX_TRANSCRIPT_BACKUPS;
+  const largeTranscriptWarnBytes = options?.largeTranscriptWarnBytes ?? LARGE_TRANSCRIPT_WARN_BYTES;
   const signal = options?.signal;
 
   const result: TranscriptRepairResult = {
@@ -814,7 +931,7 @@ export async function repairSessionTranscript(
     slog.warn('repair: recovery aborted before start', { reason: 'aborted' });
     return { ...result, skipped: 'aborted' };
   }
-  const key = process.platform === 'win32' ? resolve(filePath).toLowerCase() : resolve(filePath);
+  const key = normalizedPath(filePath);
   if (activeRepairs.has(key)) {
     slog.warn('repair: another local recovery is scanning this session');
     return { ...result, skipped: 'in-use' };
@@ -837,11 +954,20 @@ export async function repairSessionTranscript(
       }
       throw err;
     }
-    await assertIdleSnapshot(dir, filePath, snapshot, signal);
     const fileSize = Number(snapshot.size);
+    result.fileSizeBytes = fileSize;
+    await assertIdleSnapshot(dir, filePath, snapshot, signal);
     if (fileSize === 0) {
       verifiedPrefixCache.delete(key);
       return { ...result, skipped: 'empty-file' };
+    }
+    if (Number.isFinite(largeTranscriptWarnBytes) && largeTranscriptWarnBytes > 0
+      && fileSize >= largeTranscriptWarnBytes) {
+      slog.warn('repair: large session transcript detected; consider starting a fresh session (/new-session) to avoid slow cold resumes', {
+        sizeBytes: fileSize,
+        sizeMiB: Math.round((fileSize / (1024 * 1024)) * 10) / 10,
+        warnThresholdMiB: Math.round((largeTranscriptWarnBytes / (1024 * 1024)) * 10) / 10,
+      });
     }
 
     const cached = getCachedPrefix(key);
@@ -849,6 +975,7 @@ export async function repairSessionTranscript(
       if (await verifyCachedPrefix(filePath, snapshot, cached, signal)) {
         if (fileSize === cached.verifiedBytes) {
           await assertIdleSnapshot(dir, filePath, snapshot, signal);
+          const pruned = await pruneTranscriptBackups(dir, undefined, maxBackups, slog, signal);
           return {
             ...result,
             eventsRead: cached.eventsRead,
@@ -856,6 +983,7 @@ export async function repairSessionTranscript(
             scanMode: 'cached',
             incremental: true,
             bytesScanned: 0,
+            ...(pruned > 0 ? { prunedBackups: pruned } : {}),
           };
         }
         try {
@@ -875,6 +1003,7 @@ export async function repairSessionTranscript(
               const updated = await captureVerifiedPrefix(filePath, snapshot, totalEvents, signal);
               if (updated) setCachedPrefix(key, updated);
             }
+            const pruned = await pruneTranscriptBackups(dir, undefined, maxBackups, slog, signal);
             return {
               ...result,
               eventsRead: totalEvents,
@@ -882,6 +1011,7 @@ export async function repairSessionTranscript(
               scanMode: 'incremental',
               incremental: true,
               bytesScanned: tail.bytesRead,
+              ...(pruned > 0 ? { prunedBackups: pruned } : {}),
             };
           }
           // Appended tail needs repair; invalidate cached prefix and fall back
@@ -923,7 +1053,12 @@ export async function repairSessionTranscript(
       } else {
         verifiedPrefixCache.delete(key);
       }
-      return { ...result, eventsWritten: scanned.eventsRead };
+      const pruned = await pruneTranscriptBackups(dir, undefined, maxBackups, slog, signal);
+      return {
+        ...result,
+        eventsWritten: scanned.eventsRead,
+        ...(pruned > 0 ? { prunedBackups: pruned } : {}),
+      };
     }
 
     verifiedPrefixCache.delete(key);
@@ -955,6 +1090,8 @@ export async function repairSessionTranscript(
       eventsBefore: result.eventsRead, eventsAfter: result.eventsWritten,
       repairs: result.repairs.length, backupPath,
     });
+    const pruned = await pruneTranscriptBackups(dir, backupPath, maxBackups, slog, signal);
+    if (pruned > 0) result.prunedBackups = pruned;
     return result;
   } catch (err) {
     const reason = err instanceof RepairSkipped

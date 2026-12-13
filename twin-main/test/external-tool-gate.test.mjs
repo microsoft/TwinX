@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { ExternalToolGate, ExternalToolPolicy } from '../dist/agent/external-tool-gate.js';
 import { buildDiagnoseTools } from '../dist/agent/diagnose-tools.js';
+import { Orchestrator } from '../dist/agent/orchestrator.js';
 import { ConversationWorker } from '../dist/agent/worker.js';
 
 const OWNER = '11111111-1111-4111-8111-111111111111';
@@ -630,4 +631,100 @@ test('non-owner callers and forged synthetic registrations remain fail-closed', 
   // Direct call to runNativeDiagnosis outside wrapped twin_diagnose fails closed before rpc.tools.execute.
   await assert.rejects(worker.runNativeDiagnosis('Direct forged call'), /TOOL_ORIGIN_UNAVAILABLE/);
   assert.equal(executeCount, 0);
+});
+
+test('restricted activity logs suppressed bot mentions separately from unresolved tokens', () => {
+  const BOT_APP = '44444444-4444-4444-8444-444444444444';
+  const THIRD = '55555555-5555-4555-8555-555555555555';
+  const members = [
+    { mri: '29:owner', aadOid: OWNER, displayName: 'Owner' },
+    { mri: '29:requester', aadOid: OTHER, displayName: 'Requester' },
+    { mri: '29:third', aadOid: THIRD, displayName: 'Other Person' },
+    { mri: `28:${PEER_BOT}`, aadOid: PEER_BOT, displayName: 'Peer Bot' },
+  ];
+  const orchestrator = Object.create(Orchestrator.prototype);
+  orchestrator.opts = {
+    ownerAadId: OWNER,
+    conversations: { get: () => ({ id: 'conv', kind: 'groupChat' }) },
+    members: {
+      listForConversation: () => members,
+      getByMri: (_c, mri) => members.find(m => m.mri === mri) ?? null,
+    },
+    mentionCompose: { botAppId: BOT_APP, displayName: 'Test Bot' },
+  };
+  orchestrator.getSuggestedActionsMode = () => 'ai';
+  const logs = [];
+  orchestrator.log = line => logs.push(line);
+
+  const activity = orchestrator.buildRestrictedActivity(
+    'conv',
+    `**Ready** @[Owner](${OWNER}) @[Requester](${OTHER}) @[Other Person](${THIRD}) @[Peer Bot](28:${PEER_BOT})`,
+    ['Request owner approval'],
+    { source: 'teams', actorAadId: OTHER },
+  );
+  assert.deepEqual(activity.entities.map(entity => entity.mentioned.id), ['29:owner', '29:requester']);
+  assert.ok(
+    logs.some(line => line.includes('suppressed bot @ mentions') && line.includes('reason=allow_bot_mentions_disabled') && line.includes('count=1')),
+    `expected structured bot mention suppression log, got: ${logs.join('; ')}`,
+  );
+  assert.ok(
+    !logs.some(line => line.includes('unresolved @ tokens')),
+    `suppressed bot mention must not be logged as unresolved, got: ${logs.join('; ')}`,
+  );
+});
+
+test('inbound Peer prompt aligns when external-tool-policy disables outbound Peer bot mentions', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'twin-peer-prompt-policy-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const policy = new ExternalToolPolicy(join(dir, 'policy.json'));
+  policy.set('custom', ['builtin:view'], true);
+
+  const BOT_A = PEER_BOT;
+  const BOT_B = '44444444-4444-4444-8444-444444444444';
+  const conversation = { id: '19:approved@thread.v2', kind: 'groupChat', serviceUrl: 'https://smba.example' };
+  const orchestrator = new Orchestrator({
+    twinPeerNetworkEnabled: true,
+    botAppId: BOT_B,
+    ownerAadId: OWNER,
+    externalToolPolicy: policy,
+    conversations: { get: () => conversation, getEffective: () => conversation },
+    events: { get: () => undefined },
+    members: { getByMri: () => null, upsert: () => {}, listForConversation: () => [] },
+    schedules: {},
+  });
+  const admitted = [];
+  orchestrator.handle = async (event) => { admitted.push(event); return true; };
+
+  const makePeerMessage = (messageId) => ({
+    messageId,
+    requestId: `req-${messageId}`,
+    correlationId: `corr-${messageId}`,
+    conversationId: conversation.id,
+    senderBotId: BOT_A,
+    targetBotId: BOT_B,
+    text: 'Please answer this',
+    createdAt: Date.now(),
+  });
+
+  // Under default.mode: 'custom', outbound Peer bot mentions will be stripped by sendRestrictedReply().
+  await orchestrator.handlePeerMessage(makePeerMessage('peer-msg-custom'));
+  assert.equal(admitted.length, 1);
+  assert.doesNotMatch(admitted[0].text, /exact reply mention:/);
+  assert.doesNotMatch(admitted[0].text, /Mention that bot explicitly only when you intend to send it a Peer message/);
+  assert.match(admitted[0].text, /Outbound Peer bot mentions are disabled for this turn by the current tool policy/);
+  assert.match(admitted[0].text, /Please answer this/);
+
+  // Under default.mode: 'none', the same restricted framing applies.
+  policy.set('none', undefined, true);
+  await orchestrator.handlePeerMessage(makePeerMessage('peer-msg-none'));
+  assert.equal(admitted.length, 2);
+  assert.doesNotMatch(admitted[1].text, /exact reply mention:/);
+  assert.match(admitted[1].text, /Outbound Peer bot mentions are disabled for this turn by the current tool policy/);
+
+  // Granting the verified Peer bot an explicit identity override of mode: 'all' restores normal reply framing.
+  policy.setIdentity(`bot:${BOT_A}`, { mode: 'all' });
+  await orchestrator.handlePeerMessage(makePeerMessage('peer-msg-all'));
+  assert.equal(admitted.length, 3);
+  assert.match(admitted[2].text, new RegExp(`exact reply mention: @\\[Peer Twin 33333333\\]\\(28:${BOT_A}\\)`));
+  assert.match(admitted[2].text, /Respond through the normal reply path/);
 });

@@ -55,6 +55,7 @@ export interface RenderedContent {
   text: string;
   entities: { type: 'mention'; text: string; mentioned: { id: string; name: string } }[];
   unresolved: string[]; // names/handles the LLM wrote that we couldn't resolve
+  suppressedBots?: string[]; // bot MRIs downgraded because allowBotMentions === false
 }
 
 export interface RenderMentionsOptions {
@@ -147,6 +148,7 @@ export function renderMentions(
   const protectedCode = protectMarkdownCode(text);
   const entities: RenderedContent['entities'] = [];
   const unresolved: string[] = [];
+  const suppressedBots: string[] = [];
   let roster: ReturnType<ConversationMembersRepo['listForConversation']> | undefined;
   let scopedCandidates: RosterCandidate[] | undefined;
   let globalCandidates: RosterCandidate[] | undefined;
@@ -194,7 +196,11 @@ export function renderMentions(
       // a bare id (model dropped the name) we have nothing readable to show, so
       // drop the token entirely rather than leak a raw guid/mri to the user.
       if (name) result += protectedCode.protect(`@${name}`);
-      if (!member || !id) unresolved.push(handle || name);
+      if (!member || !id) {
+        unresolved.push(handle || name);
+      } else if (options.allowBotMentions === false && member.mri?.toLowerCase().startsWith('28:')) {
+        suppressedBots.push(member.mri);
+      }
       continue;
     }
     const markup = `<at>${escapeXml(member.displayName)}</at>`;
@@ -213,7 +219,12 @@ export function renderMentions(
   // is disturbed. Net effect can only upgrade a previously-plain `@Name` into a
   // correct notify — never flip an already-correct mention.
   const withBareNames = resolveBareRosterNames(result, getScopedCandidates, getGlobalCandidates, entities, options);
-  return { text: protectedCode.restore(withBareNames), entities, unresolved };
+  return {
+    text: protectedCode.restore(withBareNames),
+    entities,
+    unresolved,
+    ...(suppressedBots.length > 0 ? { suppressedBots } : {}),
+  };
 }
 
 /**

@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import {
+  DEFAULT_MAX_TRANSCRIPT_BACKUPS,
+  LARGE_TRANSCRIPT_WARN_BYTES,
   MAX_VERIFIED_PREFIX_CACHE_ENTRIES,
   SCAN_HIGH_WATER_MARK,
   repairSessionTranscript,
@@ -411,4 +413,143 @@ test('ConversationWorker aborts transcript preparation and releases activeRepair
   assert.equal(followUp.changed, false);
   assert.equal(followUp.skipped, undefined, 'activeRepairs lock must be released after deadline abort');
   assert.equal(followUp.eventsRead, 2);
+});
+
+test('bounded backup retention keeps only the newest N valid backups across repeated repairs and pins the fresh backup', async (t) => {
+  assert.equal(DEFAULT_MAX_TRANSCRIPT_BACKUPS, 2);
+  const f = await fixture(t, encode([request('r1')]));
+  const baseMs = 1_700_000_000_000;
+  // Seed older backups, including a 0-byte stale file and a backup with a future mtime to verify pinning.
+  const oldest = join(f.dir, `events.jsonl.bak.${baseMs}.old-1`);
+  const middle = join(f.dir, `events.jsonl.bak.${baseMs + 1000}.old-2`);
+  const futureMtime = join(f.dir, `events.jsonl.bak.${baseMs + 2000}.old-3`);
+  const emptyStale = join(f.dir, `events.jsonl.bak.${baseMs + 3000}.empty`);
+  await fs.writeFile(oldest, 'older-1\n');
+  await fs.writeFile(middle, 'older-2\n');
+  await fs.writeFile(futureMtime, 'older-3\n');
+  await fs.writeFile(emptyStale, '');
+  await fs.utimes(oldest, new Date(baseMs), new Date(baseMs));
+  await fs.utimes(middle, new Date(baseMs + 1000), new Date(baseMs + 1000));
+  await fs.utimes(futureMtime, new Date(Date.now() + 3_600_000), new Date(Date.now() + 3_600_000));
+
+  const result = await repairSessionTranscript(sessionId, logger().log, f.root, { maxBackups: 2 });
+  assert.equal(result.changed, true);
+  assert.equal(result.prunedBackups, 3);
+  const remaining = (await fs.readdir(f.dir)).filter((name) => name.startsWith('events.jsonl.bak.'));
+  assert.equal(remaining.length, 2);
+  assert.ok(remaining.includes(result.backupPath.split(/[\\/]/).pop()), 'freshly written backup must always be retained');
+  assert.ok(remaining.includes(`events.jsonl.bak.${baseMs + 2000}.old-3`));
+  assert.equal(await fs.readFile(f.file, 'utf8').then((s) => s.includes('_twinRecover')), true);
+});
+
+test('healthy scan prunes accumulated legacy .bak.* files while leaving events.jsonl and non-backup entries untouched', async (t) => {
+  const healthyRaw = encode([request('ok'), completion('ok')]);
+  const f = await fixture(t, healthyRaw);
+  const baseMs = 1_700_000_000_000;
+  for (let i = 0; i < 6; i++) {
+    const p = join(f.dir, `events.jsonl.bak.${baseMs + i * 1000}.id-${i}`);
+    await fs.writeFile(p, `backup-${i}\n`);
+    await fs.utimes(p, new Date(baseMs + i * 1000), new Date(baseMs + i * 1000));
+  }
+  // Unrelated file and a directory sharing the prefix must never be deleted.
+  await fs.writeFile(join(f.dir, 'workspace.yaml'), 'id: test\n');
+  await fs.mkdir(join(f.dir, 'events.jsonl.bak.dir'));
+
+  const result = await repairSessionTranscript(sessionId, logger().log, f.root);
+  assert.equal(result.changed, false);
+  assert.equal(result.skipped, undefined);
+  assert.equal(result.prunedBackups, 4);
+  assert.equal(await fs.readFile(f.file, 'utf8'), healthyRaw);
+  const entries = await fs.readdir(f.dir);
+  const baks = entries.filter((name) => name.startsWith('events.jsonl.bak.') && name !== 'events.jsonl.bak.dir').sort();
+  assert.deepEqual(baks, [
+    `events.jsonl.bak.${baseMs + 4000}.id-4`,
+    `events.jsonl.bak.${baseMs + 5000}.id-5`,
+  ]);
+  assert.ok(entries.includes('workspace.yaml'));
+  assert.ok(entries.includes('events.jsonl.bak.dir'));
+});
+
+test('backup pruning failures log a warning without blocking repair or corrupting events.jsonl', async (t) => {
+  const raw = encode([request('a')]);
+  const f = await fixture(t, raw);
+  const baseMs = 1_700_000_000_000;
+  const locked = join(f.dir, `events.jsonl.bak.${baseMs}.locked`);
+  const removable = join(f.dir, `events.jsonl.bak.${baseMs + 1000}.removable`);
+  const newest = join(f.dir, `events.jsonl.bak.${baseMs + 2000}.newest`);
+  for (const [idx, p] of [locked, removable, newest].entries()) {
+    await fs.writeFile(p, `bak-${idx}\n`);
+    await fs.utimes(p, new Date(baseMs + idx * 1000), new Date(baseMs + idx * 1000));
+  }
+  const originalRm = fs.rm.bind(fs);
+  t.mock.method(fs, 'rm', async (target, opts) => {
+    if (String(target).endsWith('.locked')) throw Object.assign(new Error('synthetic EBUSY'), { code: 'EBUSY' });
+    return originalRm(target, opts);
+  });
+  const { log, entries } = logger();
+  const result = await repairSessionTranscript(sessionId, log, f.root, { maxBackups: 2 });
+  assert.equal(result.changed, true);
+  assert.equal(result.skipped, undefined);
+  assert.equal(result.prunedBackups, 1, 'remaining stale backup should still be pruned despite one EBUSY failure');
+  assert.ok(entries.some((entry) => entry.message.includes('failed to prune stale transcript backup')));
+  const after = await fs.readFile(f.file, 'utf8');
+  assert.ok(after.includes('"_twinRecover":true'));
+  const dirEntries = await fs.readdir(f.dir);
+  assert.ok(dirEntries.includes(`events.jsonl.bak.${baseMs}.locked`));
+  assert.ok(!dirEntries.includes(`events.jsonl.bak.${baseMs + 1000}.removable`));
+});
+
+test('large transcript warning fires at or above the configured threshold and records fileSizeBytes', async (t) => {
+  assert.equal(LARGE_TRANSCRIPT_WARN_BYTES, 256 * 1024 * 1024);
+  const raw = encode([request('a'), completion('a')]);
+  const f = await fixture(t, raw);
+  const size = Buffer.byteLength(raw);
+
+  const below = logger();
+  const r1 = await repairSessionTranscript(sessionId, below.log, f.root, { largeTranscriptWarnBytes: size + 1 });
+  assert.equal(r1.fileSizeBytes, size);
+  assert.equal(below.entries.some((e) => e.message.includes('large session transcript detected')), false);
+
+  const above = logger();
+  const r2 = await repairSessionTranscript(sessionId, above.log, f.root, { largeTranscriptWarnBytes: size });
+  assert.equal(r2.fileSizeBytes, size);
+  const warn = above.entries.find((e) => e.message.includes('large session transcript detected'));
+  assert.ok(warn, 'expected structured warning when transcript size meets threshold');
+  assert.equal(warn.context.sizeBytes, size);
+});
+
+test('cached and incremental scan paths prune excess backups and warn on large transcripts', async (t) => {
+  const initial = encode([request('a'), completion('a')]);
+  const f = await fixture(t, initial);
+  const first = await repairSessionTranscript(sessionId, logger().log, f.root);
+  assert.equal(first.scanMode, 'full');
+
+  const baseMs = 1_700_000_000_000;
+  for (let i = 0; i < 4; i++) {
+    const p = join(f.dir, `events.jsonl.bak.${baseMs + i * 1000}.c-${i}`);
+    await fs.writeFile(p, `bak-${i}\n`);
+    await fs.utimes(p, new Date(baseMs + i * 1000), new Date(baseMs + i * 1000));
+  }
+  const cachedLog = logger();
+  const cached = await repairSessionTranscript(sessionId, cachedLog.log, f.root, {
+    maxBackups: 2,
+    largeTranscriptWarnBytes: Buffer.byteLength(initial),
+  });
+  assert.equal(cached.scanMode, 'cached');
+  assert.equal(cached.prunedBackups, 2);
+  assert.equal(cached.fileSizeBytes, Buffer.byteLength(initial));
+  assert.ok(cachedLog.entries.some((e) => e.message.includes('large session transcript detected')));
+
+  await fs.appendFile(f.file, encode([user]));
+  const extraBak = join(f.dir, `events.jsonl.bak.${baseMs + 5000}.inc`);
+  await fs.writeFile(extraBak, 'bak-inc\n');
+  const incLog = logger();
+  const inc = await repairSessionTranscript(sessionId, incLog.log, f.root, {
+    maxBackups: 2,
+    largeTranscriptWarnBytes: Buffer.byteLength(initial),
+  });
+  assert.equal(inc.scanMode, 'incremental');
+  assert.equal(inc.prunedBackups, 1);
+  assert.ok(incLog.entries.some((e) => e.message.includes('large session transcript detected')));
+  assert.equal((await fs.readdir(f.dir)).filter((n) => n.startsWith('events.jsonl.bak.')).length, 2);
 });

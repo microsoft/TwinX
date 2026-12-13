@@ -338,6 +338,74 @@ const PENDING_QUEUE_PROBE_TIMEOUT_MS = 2_000;
 export const RPC_CONTROL_TIMEOUT_CODE = 'RPC_CONTROL_TIMEOUT';
 export const SESSION_INIT_TIMEOUT_CODE = 'SESSION_INIT_TIMEOUT';
 
+export const TOOL_ORIGIN_PAGE_SIZE = 128;
+export const MAX_TOOL_ORIGIN_TAIL_PAGES = 16;
+export const MAX_PRIMARY_BOUNDARY_PAGES = 16;
+
+const NATIVE_SCHEDULE_ORIGIN_EVENT_TYPES: [string, ...string[]] = [
+  'session.schedule_created',
+  'session.schedule_cancelled',
+];
+const NATIVE_SCHEDULE_ORIGIN_EVENT_SET = new Set<string>(NATIVE_SCHEDULE_ORIGIN_EVENT_TYPES);
+const TOOL_ORIGIN_TAIL_EVENT_TYPES: [string, ...string[]] = [
+  'user.message',
+  'assistant.turn_start',
+  'assistant.message',
+  'tool.execution_start',
+  'tool.execution_complete',
+  'subagent.started',
+  'subagent.completed',
+  'subagent.failed',
+  'session.task_complete',
+  'session.idle',
+  'session.error',
+  'session.shutdown',
+];
+const TOOL_ORIGIN_TAIL_EVENT_SET = new Set<string>(TOOL_ORIGIN_TAIL_EVENT_TYPES);
+const TOOL_ORIGIN_ALL_EVENT_TYPES: [string, ...string[]] = [
+  ...NATIVE_SCHEDULE_ORIGIN_EVENT_TYPES,
+  ...TOOL_ORIGIN_TAIL_EVENT_TYPES,
+];
+const PRIMARY_RUN_BOUNDARY_EVENT_TYPES: [string, ...string[]] = [
+  'user.message',
+  'session.idle',
+  'session.error',
+  'session.shutdown',
+];
+interface ToolOriginRestoreStats {
+  eventsRead: number;
+  pagesRead: number;
+  schedulePagesRead: number;
+  tailPagesRead: number;
+  strategy: 'fresh' | 'legacy-getEvents' | 'delegated-forward' | 'bounded-tail';
+  truncated: boolean;
+}
+
+const INIT_TIMING_LOG_STAGES = new Set<string>([
+  'transcript preparation',
+  'resumeSession',
+  'createSession',
+  'caller origin history',
+  'session policy',
+]);
+
+function isPrimaryIdleBoundary(event: SessionEvent): boolean {
+  return !event.agentId && (
+    event.type === 'session.idle'
+    || event.type === 'session.error'
+    || event.type === 'session.shutdown'
+  );
+}
+
+function isPrimaryRunStart(event: SessionEvent): boolean {
+  return event.type === 'user.message'
+    && !event.agentId
+    && !event.data.isAutopilotContinuation
+    && !!event.data.messageId
+    && (event.data.delivery === 'idle' || event.data.delivery === 'queued')
+    && !event.data.source?.startsWith('skill-');
+}
+
 export function isRpcControlTimeoutError(error: unknown): boolean {
   return !!error && typeof error === 'object' && (error as { code?: unknown }).code === RPC_CONTROL_TIMEOUT_CODE;
 }
@@ -3802,6 +3870,8 @@ export class ConversationWorker {
     }));
     const startedAt = this.now();
     let stage = 'starting';
+    let stageStartedAt = startedAt;
+    const stageDurations: Record<string, number> = {};
     let openedSession: CopilotSession | null = null;
     let cleanupSucceeded = true;
     const checkDeadline = () => {
@@ -3810,8 +3880,19 @@ export class ConversationWorker {
     const step = async <T>(name: string, operation: () => Promise<T>, acquired?: (value: T) => void): Promise<T> => {
       checkDeadline();
       stage = name;
-      this.flog.info('session initialization stage', { stage, elapsedMs: this.now() - startedAt });
+      stageStartedAt = this.now();
+      this.flog.info('session initialization stage', { stage, elapsedMs: stageStartedAt - startedAt });
       const value = await operation();
+      const finishedAt = this.now();
+      const durationMs = finishedAt - stageStartedAt;
+      stageDurations[name] = (stageDurations[name] ?? 0) + durationMs;
+      if (INIT_TIMING_LOG_STAGES.has(name)) {
+        this.flog.info('session initialization stage completed', {
+          stage: name,
+          durationMs,
+          elapsedMs: finishedAt - startedAt,
+        });
+      }
       acquired?.(value);
       checkDeadline();
       return value;
@@ -3864,7 +3945,14 @@ export class ConversationWorker {
         const timedOutAtMs = this.now();
         const elapsedMs = timedOutAtMs - startedAt;
         this.flog.error('session initialization deadline exceeded', {
-          stage, elapsedMs, resumeSessionId: this.opts.resumeSessionId,
+          stage,
+          elapsedMs,
+          stageElapsedMs: timedOutAtMs - stageStartedAt,
+          ...(stageDurations['transcript preparation'] !== undefined ? { transcriptPrepMs: stageDurations['transcript preparation'] } : {}),
+          ...(stageDurations['resumeSession'] !== undefined ? { resumeSessionMs: stageDurations['resumeSession'] } : {}),
+          ...(stageDurations['caller origin history'] !== undefined ? { callerOriginHistoryMs: stageDurations['caller origin history'] } : {}),
+          stageDurations: { ...stageDurations },
+          resumeSessionId: this.opts.resumeSessionId,
           err: error.stack,
         });
         {
@@ -3887,16 +3975,26 @@ export class ConversationWorker {
     });
     const restoreToolOrigins = async (session: CopilotSession, resumed: boolean): Promise<void> => {
       if (!resolveSnapshot) return;
-      const read = this.readSessionEventBatches(session);
+      const restoreStartedAt = this.now();
       const enforcing = !!this.toolGate;
       const unrestricted = this.opts.allCallersUnrestricted;
       const log = this.flog;
-      let eventsRead = 0;
+      const stats: ToolOriginRestoreStats = {
+        eventsRead: 0,
+        pagesRead: 0,
+        schedulePagesRead: 0,
+        tailPagesRead: 0,
+        strategy: resumed ? 'bounded-tail' : 'fresh',
+        truncated: false,
+      };
       let complete = true;
+      const self = this;
       async function* events(): AsyncGenerator<SessionEvent> {
         try {
-          if (resumed) for await (const batch of read) {
-            for (const event of batch) { eventsRead++; yield event; }
+          if (resumed) {
+            for await (const event of self.readToolOriginEvents(session, stats)) {
+              yield event;
+            }
           }
         } catch (error) {
           if (enforcing && !unrestricted?.()) throw error;
@@ -3908,7 +4006,29 @@ export class ConversationWorker {
       }
       resolveSnapshot(events());
       await restored;
-      this.flog.info('tool origin history restored', { sessionId: session.sessionId, eventsRead, complete });
+      const durationMs = this.now() - restoreStartedAt;
+      if (stats.truncated) {
+        this.flog.warn('tool origin history tail truncated at bounded page cap; older uncompleted calls/agents fail closed', {
+          sessionId: session.sessionId,
+          eventsRead: stats.eventsRead,
+          pagesRead: stats.pagesRead,
+          schedulePagesRead: stats.schedulePagesRead,
+          tailPagesRead: stats.tailPagesRead,
+          maxTailPages: MAX_TOOL_ORIGIN_TAIL_PAGES,
+          durationMs,
+        });
+      }
+      this.flog.info('tool origin history restored', {
+        sessionId: session.sessionId,
+        eventsRead: stats.eventsRead,
+        pagesRead: stats.pagesRead,
+        schedulePagesRead: stats.schedulePagesRead,
+        tailPagesRead: stats.tailPagesRead,
+        durationMs,
+        strategy: stats.strategy,
+        truncated: stats.truncated,
+        complete,
+      });
     };
     const initialization = (async () => {
       if (refresh && this.session) {
@@ -4229,7 +4349,15 @@ export class ConversationWorker {
       this.pendingSuperTurn = false;
       this.toolOriginSession = undefined;
       this.nativeSchedules?.reset();
-      this.flog.error('session initialization failed', { stage, elapsedMs: this.now() - startedAt, err: (err as Error).stack });
+      this.flog.error('session initialization failed', {
+        stage,
+        elapsedMs: this.now() - startedAt,
+        ...(stageDurations['transcript preparation'] !== undefined ? { transcriptPrepMs: stageDurations['transcript preparation'] } : {}),
+        ...(stageDurations['resumeSession'] !== undefined ? { resumeSessionMs: stageDurations['resumeSession'] } : {}),
+        ...(stageDurations['caller origin history'] !== undefined ? { callerOriginHistoryMs: stageDurations['caller origin history'] } : {}),
+        stageDurations: { ...stageDurations },
+        err: (err as Error).stack,
+      });
       stage = 'cleanup';
       if (failedSession) {
         try { this.unsubscribe?.(); }
@@ -5130,6 +5258,216 @@ export class ConversationWorker {
     await completion;
   }
 
+  private async *readToolOriginEvents(
+    session: CopilotSession,
+    stats: ToolOriginRestoreStats,
+  ): AsyncGenerator<SessionEvent> {
+    if (!session.rpc?.eventLog?.read) {
+      stats.strategy = 'legacy-getEvents';
+      this.flog.warn('SDK adapter has no paged event API; using its legacy history reader', { sessionId: session.sessionId });
+      for (const event of await session.getEvents()) {
+        stats.eventsRead++;
+        yield event;
+      }
+      return;
+    }
+
+    const readPage = async (params: Parameters<typeof session.rpc.eventLog.read>[0]) => {
+      if (this.initializationError) throw this.initializationError;
+      const page = await session.rpc.eventLog.read(params);
+      if (this.initializationError) throw this.initializationError;
+      if (page.cursorStatus !== 'ok') {
+        throw new Error('SDK history cursor expired during recovery; authority restoration is incomplete.');
+      }
+      if (page.hasMore && page.cursor === params.cursor) {
+        throw new Error('SDK history cursor did not advance during recovery.');
+      }
+      return page;
+    };
+
+    // Delegated collaboration sessions rely on complete `userInputs` history so
+    // an older unbound `user.message` can never inherit `delegatedToolCaller`.
+    if (this.opts.delegatedToolCaller) {
+      stats.strategy = 'delegated-forward';
+      let cursor: string | undefined;
+      while (true) {
+        const page = await readPage({
+          view: 'history',
+          direction: 'forward',
+          types: TOOL_ORIGIN_ALL_EVENT_TYPES,
+          max: TOOL_ORIGIN_PAGE_SIZE,
+          includeEphemeral: false,
+          ...(cursor ? { cursor } : {}),
+        });
+        stats.pagesRead++;
+        for (const event of page.events) {
+          stats.eventsRead++;
+          yield event;
+        }
+        if (!page.hasMore) return;
+        cursor = page.cursor;
+      }
+    }
+
+    stats.strategy = 'bounded-tail';
+
+    // Pass A: native schedule lifecycle events across full history so active
+    // timers stay attributed and cancelled timers can never be resurrected.
+    if (this.nativeSchedules) {
+      let scheduleCursor: string | undefined;
+      while (true) {
+        const page = await readPage({
+          view: 'history',
+          direction: 'forward',
+          types: NATIVE_SCHEDULE_ORIGIN_EVENT_TYPES,
+          max: TOOL_ORIGIN_PAGE_SIZE,
+          includeEphemeral: false,
+          ...(scheduleCursor ? { cursor: scheduleCursor } : {}),
+        });
+        stats.pagesRead++;
+        stats.schedulePagesRead++;
+        for (const event of page.events) {
+          if (!NATIVE_SCHEDULE_ORIGIN_EVENT_SET.has(event.type)) continue;
+          stats.eventsRead++;
+          yield event;
+        }
+        if (!page.hasMore) break;
+        scheduleCursor = page.cursor;
+      }
+    }
+
+    // Pass B: tail-first bounded read for active turn state, open calls, and
+    // open subagents. Stops as soon as a primary idle/error/shutdown boundary
+    // is reached with no unresolved post-boundary calls or agents, or at
+    // MAX_TOOL_ORIGIN_TAIL_PAGES (older un-restored calls/agents fail closed).
+    const tailPages: SessionEvent[][] = [];
+    let sawPrimaryBoundary = false;
+    let sawPrimaryRunStart = false;
+    const closedCalls = new Set<string>();
+    const unresolvedCalls = new Set<string>();
+    const closedAgents = new Set<string>();
+    const unresolvedAgents = new Set<string>();
+    let tailCursor: string | undefined;
+    let hasMore = false;
+
+    while (stats.tailPagesRead < MAX_TOOL_ORIGIN_TAIL_PAGES) {
+      const page = await readPage({
+        view: 'history',
+        direction: 'backward',
+        types: TOOL_ORIGIN_TAIL_EVENT_TYPES,
+        max: TOOL_ORIGIN_PAGE_SIZE,
+        includeEphemeral: false,
+        ...(tailCursor ? { cursor: tailCursor } : {}),
+      });
+      stats.pagesRead++;
+      stats.tailPagesRead++;
+      tailPages.push(page.events);
+
+      for (let i = page.events.length - 1; i >= 0; i--) {
+        const event = page.events[i];
+        if (!event || !TOOL_ORIGIN_TAIL_EVENT_SET.has(event.type)) continue;
+        if (!sawPrimaryBoundary) {
+          if (isPrimaryIdleBoundary(event)) {
+            sawPrimaryBoundary = true;
+          } else if (isPrimaryRunStart(event)) {
+            sawPrimaryRunStart = true;
+          }
+        }
+        if (event.type === 'tool.execution_complete' && event.data.toolCallId) {
+          closedCalls.add(event.data.toolCallId);
+          unresolvedCalls.delete(event.data.toolCallId);
+        } else if (event.type === 'tool.execution_start' && event.data.toolCallId) {
+          const isOpenSubagentCall = !!event.agentId && !closedAgents.has(event.agentId);
+          if ((!sawPrimaryBoundary || isOpenSubagentCall) && !closedCalls.has(event.data.toolCallId)) {
+            unresolvedCalls.add(event.data.toolCallId);
+          }
+          if (isOpenSubagentCall) {
+            unresolvedAgents.add(event.agentId!);
+          }
+        } else if (event.type === 'assistant.message') {
+          for (const tr of event.data.toolRequests ?? []) {
+            unresolvedCalls.delete(tr.toolCallId);
+          }
+          if (event.agentId && !closedAgents.has(event.agentId)) {
+            unresolvedAgents.add(event.agentId);
+          }
+        } else if (event.type === 'subagent.completed' || event.type === 'subagent.failed') {
+          if (event.agentId) {
+            closedAgents.add(event.agentId);
+            unresolvedAgents.delete(event.agentId);
+          }
+        } else if (event.type === 'subagent.started' && event.agentId) {
+          const wasNeeded = unresolvedAgents.delete(event.agentId) || !closedAgents.has(event.agentId);
+          // subagent.started links agentId to its parent toolCallId's input
+          // even when the spawning tool call already emitted tool.execution_complete.
+          if (wasNeeded && event.data.toolCallId) {
+            unresolvedCalls.add(event.data.toolCallId);
+          }
+        }
+      }
+
+      hasMore = page.hasMore;
+      tailCursor = page.cursor;
+      if (!hasMore) break;
+      if (sawPrimaryBoundary && unresolvedCalls.size === 0 && unresolvedAgents.size === 0) break;
+    }
+
+    if (hasMore && !(sawPrimaryBoundary && unresolvedCalls.size === 0 && unresolvedAgents.size === 0)) {
+      stats.truncated = true;
+      // Preserve activeRunMessageId fail-closed mismatch detection even when
+      // a single turn exceeded MAX_TOOL_ORIGIN_TAIL_PAGES without an idle event.
+      if (!sawPrimaryBoundary && !sawPrimaryRunStart) {
+        let boundaryCursor: string | undefined;
+        let boundaryPages = 0;
+        let boundaryResolved = false;
+        while (boundaryPages < MAX_PRIMARY_BOUNDARY_PAGES) {
+          const boundaryPage = await readPage({
+            view: 'history',
+            direction: 'backward',
+            types: PRIMARY_RUN_BOUNDARY_EVENT_TYPES,
+            agentScope: 'primary',
+            max: TOOL_ORIGIN_PAGE_SIZE,
+            includeEphemeral: false,
+            ...(boundaryCursor ? { cursor: boundaryCursor } : {}),
+          });
+          stats.pagesRead++;
+          stats.tailPagesRead++;
+          boundaryPages++;
+          for (let i = boundaryPage.events.length - 1; i >= 0; i--) {
+            const ev = boundaryPage.events[i];
+            if (!ev) continue;
+            if (isPrimaryIdleBoundary(ev)) {
+              boundaryResolved = true;
+              break;
+            }
+            if (isPrimaryRunStart(ev)) {
+              stats.eventsRead++;
+              yield ev;
+              boundaryResolved = true;
+              break;
+            }
+          }
+          if (boundaryResolved || !boundaryPage.hasMore) {
+            boundaryResolved = true;
+            break;
+          }
+          boundaryCursor = boundaryPage.cursor;
+        }
+        if (!boundaryResolved) {
+          throw new Error('SDK active run boundary exceeded bounded recovery window; authority restoration is incomplete.');
+        }
+      }
+    }
+
+    for (let p = tailPages.length - 1; p >= 0; p--) {
+      for (const event of tailPages[p]) {
+        if (!event || !TOOL_ORIGIN_TAIL_EVENT_SET.has(event.type)) continue;
+        stats.eventsRead++;
+        yield event;
+      }
+    }
+  }
+
   private async *readSessionEventBatches(session: CopilotSession): AsyncGenerator<SessionEvent[]> {
     if (!session.rpc?.eventLog?.read) {
       this.flog.warn('SDK adapter has no paged event API; using its legacy history reader', { sessionId: session.sessionId });
@@ -5139,7 +5477,7 @@ export class ConversationWorker {
     let cursor: string | undefined;
     while (true) {
       const page = await session.rpc.eventLog.read({
-        view: 'history', max: 128, includeEphemeral: false, ...(cursor ? { cursor } : {}),
+        view: 'history', max: TOOL_ORIGIN_PAGE_SIZE, includeEphemeral: false, ...(cursor ? { cursor } : {}),
       });
       if (page.cursorStatus !== 'ok') throw new Error('SDK history cursor expired during recovery; authority restoration is incomplete.');
       if (page.hasMore && page.cursor === cursor) throw new Error('SDK history cursor did not advance during recovery.');

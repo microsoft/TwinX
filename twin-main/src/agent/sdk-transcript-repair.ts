@@ -52,13 +52,13 @@
 // - Best-effort: any IO or parse error is logged at WARN and the session
 //   is left untouched.
 
-import { promises as fs, createReadStream, type Stats } from 'node:fs';
+import { promises as fs, type BigIntStats } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import type { Writable } from 'node:stream';
+import type { Readable, Writable } from 'node:stream';
 import type { Logger } from '../log.js';
 import { isPidAlive } from './sdk-session-locks.js';
 
@@ -138,20 +138,76 @@ export interface TranscriptRepairResult {
   /** Path to the backup we wrote before rewriting. Undefined when
    *  changed === false. */
   backupPath?: string;
+  /** Whether the read-only scan read the full file, only newly appended tail
+   *  bytes after a verified prefix, or verified a cached clean prefix with no
+   *  appended bytes. */
+  scanMode?: 'full' | 'incremental' | 'cached';
+  /** True when a previously verified clean prefix was reused instead of
+   *  rescanning from byte 0 (`scanMode === 'incremental' || 'cached'`). */
+  incremental?: boolean;
+  /** Total transcript bytes read during the read-only verification pass. */
+  bytesScanned?: number;
   /** Set when the repair was skipped for a structural reason
    *  (e.g. file missing). */
   skipped?: 'file-missing' | 'empty-file' | 'parse-error' | 'in-use'
-    | 'resource-limit' | 'source-changed' | 'io-error';
+    | 'resource-limit' | 'source-changed' | 'io-error' | 'aborted';
 }
+
+export interface TranscriptRepairOptions {
+  /** Optional AbortSignal to cancel an in-flight transcript scan promptly. */
+  signal?: AbortSignal;
+}
+
+export const SCAN_HIGH_WATER_MARK = 1024 * 1024;
+export const VERIFIED_PREFIX_ANCHOR_BYTES = 4096;
+export const MAX_VERIFIED_PREFIX_CACHE_ENTRIES = 256;
 
 const MAX_LINE_BYTES = 64 * 1024 * 1024;
 const MAX_REPAIR_RECORDS = 10_000;
 const MAX_METADATA_CHARS = 8 * 1024 * 1024;
 const activeRepairs = new Set<string>();
 
+interface VerifiedPrefixEntry {
+  dev: bigint;
+  ino: bigint;
+  verifiedBytes: number;
+  mtimeNs: bigint;
+  ctimeNs: bigint;
+  eventsRead: number;
+  headHash: string;
+  tailHash: string;
+  midHash?: string;
+}
+
+const verifiedPrefixCache = new Map<string, VerifiedPrefixEntry>();
+
+function getCachedPrefix(key: string): VerifiedPrefixEntry | undefined {
+  const entry = verifiedPrefixCache.get(key);
+  if (!entry) return undefined;
+  verifiedPrefixCache.delete(key);
+  verifiedPrefixCache.set(key, entry);
+  return entry;
+}
+
+function setCachedPrefix(key: string, entry: VerifiedPrefixEntry): void {
+  verifiedPrefixCache.delete(key);
+  verifiedPrefixCache.set(key, entry);
+  while (verifiedPrefixCache.size > MAX_VERIFIED_PREFIX_CACHE_ENTRIES) {
+    const oldest = verifiedPrefixCache.keys().next().value;
+    if (oldest === undefined) break;
+    verifiedPrefixCache.delete(oldest);
+  }
+}
+
 class RepairSkipped extends Error {
   constructor(readonly reason: NonNullable<TranscriptRepairResult['skipped']>, message: string) {
     super(message);
+  }
+}
+
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    throw new RepairSkipped('aborted', 'Transcript scan aborted');
   }
 }
 
@@ -198,10 +254,9 @@ export function repairEvents(events: SdkEvent[]): {
 } {
   const repair = new TranscriptRepair();
   const out: SdkEvent[] = [];
-  for (const event of events) {
-    for (const repaired of repair.accept(event)) out.push(repaired);
-  }
-  for (const repaired of repair.finish()) out.push(repaired);
+  const push = (repaired: SdkEvent) => { out.push(repaired); };
+  for (const event of events) repair.process(event, push);
+  repair.finish(push);
   return { events: out, repairs: repair.repairs };
 }
 
@@ -213,6 +268,12 @@ class TranscriptRepair {
   private repairChars = 0;
 
   constructor(private readonly bounded = false) {}
+
+  isCleanInitialState(): boolean {
+    return this.openTools.size === 0
+      && this.synthesizedCallIds.size === 0
+      && this.repairs.length === 0;
+  }
 
   private checkBounds(): void {
     if (this.bounded && (
@@ -230,17 +291,17 @@ class TranscriptRepair {
     this.checkBounds();
   }
 
-  private *flush(kind: OrphanKind): Generator<SdkEvent> {
+  private flush(kind: OrphanKind, emit?: (event: SdkEvent) => void): void {
     for (const [callId, info] of this.openTools) {
       this.openTools.delete(callId);
       this.openChars -= JSON.stringify([callId, info]).length;
       this.record({ callId, toolName: info.toolName, kind, originalTs: info.ts });
       this.synthesizedCallIds.add(callId);
-      yield makeSyntheticCompletion(callId, info);
+      if (emit) emit(makeSyntheticCompletion(callId, info));
     }
   }
 
-  *accept(event: SdkEvent): Generator<SdkEvent> {
+  process(event: SdkEvent, emit?: (event: SdkEvent) => void): void {
     if (
       event.type === 'assistant.message' &&
       Array.isArray(event.data?.toolRequests) &&
@@ -252,9 +313,9 @@ class TranscriptRepair {
       // this places the tool_result in the user-message slot immediately
       // after the originating tool_use, which is exactly what Anthropic's
       // reconstructor expects.
-      yield* this.flush('missing-completion-before-next-turn');
+      this.flush('missing-completion-before-next-turn', emit);
 
-      yield event;
+      emit?.(event);
 
       for (const tr of event.data!.toolRequests!) {
         const previous = this.openTools.get(tr.toolCallId);
@@ -292,8 +353,8 @@ class TranscriptRepair {
     // (assistant tool_use) -> (user tool_result) -> (user text) which
     // Anthropic accepts.
     if (event.type === 'user.message' && this.openTools.size > 0) {
-      yield* this.flush('missing-completion-before-user-message');
-      yield event;
+      this.flush('missing-completion-before-user-message', emit);
+      emit?.(event);
       return;
     }
 
@@ -303,7 +364,7 @@ class TranscriptRepair {
       if (info) {
         this.openTools.delete(callId);
         this.openChars -= JSON.stringify([callId, info]).length;
-        yield event;
+        emit?.(event);
         return;
       }
       if (this.synthesizedCallIds.has(callId)) {
@@ -321,113 +382,386 @@ class TranscriptRepair {
       // Completion for a callId we never saw requested. Pass through —
       // this can happen for sub-agent / hook events that the SDK emits
       // outside the assistant.message flow.
-      yield event;
+      emit?.(event);
       return;
     }
 
-    yield event;
+    emit?.(event);
   }
 
   // Anything still open at end-of-stream: tool started, worker died.
   // Append synthetics at EOF so that when the SDK resumes the session and
   // the next user.message arrives, the reconstructed prompt has a
   // tool_result for every tool_use.
-  *finish(): Generator<SdkEvent> {
-    yield* this.flush('open-at-eof');
+  finish(emit?: (event: SdkEvent) => void): void {
+    this.flush('open-at-eof', emit);
   }
 }
 
-async function* transcriptLines(
+function sha256Hex(buf: Buffer): string {
+  return createHash('sha256').update(buf).digest('hex');
+}
+
+async function readExact(fh: FileHandle, length: number, position: number): Promise<Buffer | null> {
+  const buf = Buffer.allocUnsafe(length);
+  let offset = 0;
+  while (offset < length) {
+    const { bytesRead } = await fh.read(buf, offset, length - offset, position + offset);
+    if (bytesRead === 0) return null;
+    offset += bytesRead;
+  }
+  return buf;
+}
+
+interface PrefixAnchors {
+  headHash: string;
+  tailHash: string;
+  midHash?: string;
+}
+
+async function readPrefixAnchors(
+  fh: FileHandle,
+  verifiedBytes: number,
+  signal?: AbortSignal,
+): Promise<PrefixAnchors | null> {
+  throwIfAborted(signal);
+  if (verifiedBytes <= 0) return null;
+  const headLen = Math.min(VERIFIED_PREFIX_ANCHOR_BYTES, verifiedBytes);
+  const headBuf = await readExact(fh, headLen, 0);
+  if (!headBuf) return null;
+  throwIfAborted(signal);
+
+  let tailBuf: Buffer;
+  if (verifiedBytes <= VERIFIED_PREFIX_ANCHOR_BYTES) {
+    tailBuf = headBuf;
+  } else {
+    const tailRead = await readExact(
+      fh,
+      VERIFIED_PREFIX_ANCHOR_BYTES,
+      verifiedBytes - VERIFIED_PREFIX_ANCHOR_BYTES,
+    );
+    if (!tailRead) return null;
+    tailBuf = tailRead;
+  }
+  if (tailBuf[tailBuf.length - 1] !== 10) return null;
+
+  const headHash = sha256Hex(headBuf);
+  const tailHash = tailBuf === headBuf ? headHash : sha256Hex(tailBuf);
+
+  let midHash: string | undefined;
+  if (verifiedBytes > VERIFIED_PREFIX_ANCHOR_BYTES * 2) {
+    throwIfAborted(signal);
+    const midOffset = Math.floor((verifiedBytes - VERIFIED_PREFIX_ANCHOR_BYTES) / 2);
+    const midBuf = await readExact(fh, VERIFIED_PREFIX_ANCHOR_BYTES, midOffset);
+    if (!midBuf) return null;
+    midHash = sha256Hex(midBuf);
+  }
+  return { headHash, tailHash, midHash };
+}
+
+async function verifyCachedPrefix(
   filePath: string,
-  onChunk: (chunk: Buffer) => Promise<void>,
-): AsyncGenerator<Buffer> {
-  let fragments: Buffer[] = [];
-  let length = 0;
-  for await (const chunk of createReadStream(filePath)) {
-    await onChunk(chunk);
-    let start = 0;
-    while (start < chunk.length) {
-      const newline = chunk.indexOf(10, start);
-      const end = newline === -1 ? chunk.length : newline + 1;
-      const fragment = chunk.subarray(start, end);
-      length += fragment.length;
-      if (length > MAX_LINE_BYTES) {
-        throw new RepairSkipped('resource-limit', 'Transcript record exceeds the 64 MiB recovery limit');
-      }
-      fragments.push(fragment);
-      if (newline !== -1) {
-        yield fragments.length === 1 ? fragments[0] : Buffer.concat(fragments, length);
-        fragments = [];
-        length = 0;
-      }
-      start = end;
+  snapshot: BigIntStats,
+  entry: VerifiedPrefixEntry,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  throwIfAborted(signal);
+  const size = Number(snapshot.size);
+  if (snapshot.dev !== entry.dev || snapshot.ino !== entry.ino) return false;
+  if (entry.verifiedBytes <= 0 || size < entry.verifiedBytes) return false;
+  if (size === entry.verifiedBytes
+    && (snapshot.mtimeNs !== entry.mtimeNs || snapshot.ctimeNs !== entry.ctimeNs)) {
+    return false;
+  }
+  const fh = await fs.open(filePath, 'r');
+  try {
+    throwIfAborted(signal);
+    if (!sameFile(snapshot, await fh.stat({ bigint: true }))) return false;
+    const anchors = await readPrefixAnchors(fh, entry.verifiedBytes, signal);
+    if (!anchors) return false;
+    return anchors.headHash === entry.headHash
+      && anchors.tailHash === entry.tailHash
+      && anchors.midHash === entry.midHash;
+  } finally {
+    await fh.close();
+  }
+}
+
+async function captureVerifiedPrefix(
+  filePath: string,
+  snapshot: BigIntStats,
+  eventsRead: number,
+  signal?: AbortSignal,
+): Promise<VerifiedPrefixEntry | null> {
+  const verifiedBytes = Number(snapshot.size);
+  if (verifiedBytes <= 0) return null;
+  const fh = await fs.open(filePath, 'r');
+  try {
+    throwIfAborted(signal);
+    if (!sameFile(snapshot, await fh.stat({ bigint: true }))) return null;
+    const anchors = await readPrefixAnchors(fh, verifiedBytes, signal);
+    if (!anchors) return null;
+    if (!sameFile(snapshot, await fh.stat({ bigint: true }))) return null;
+    return {
+      dev: snapshot.dev,
+      ino: snapshot.ino,
+      verifiedBytes,
+      mtimeNs: snapshot.mtimeNs,
+      ctimeNs: snapshot.ctimeNs,
+      eventsRead,
+      headHash: anchors.headHash,
+      tailHash: anchors.tailHash,
+      midHash: anchors.midHash,
+    };
+  } finally {
+    await fh.close();
+  }
+}
+
+function parseEventLine(line: Buffer, lineNo: number): SdkEvent | null {
+  if (line.length === 1 && line[0] === 10) return null;
+  const text = line.toString('utf8');
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (!parsed || typeof parsed !== 'object' || !('type' in parsed) || typeof parsed.type !== 'string') {
+      throw new Error('Invalid SDK event');
     }
+    return parsed as SdkEvent;
+  } catch {
+    throw new RepairSkipped('parse-error', `Malformed SDK event at line ${lineNo}`);
   }
-  if (length > 0) yield Buffer.concat(fragments, length);
 }
 
-async function scanTranscript(
+interface ReadOnlyScanResult {
+  eventsRead: number;
+  repairs: OrphanRepairRecord[];
+  digest: string;
+  bytesRead: number;
+  endsWithNewline: boolean;
+  isClean: boolean;
+}
+
+async function scanTranscriptReadOnly(
   filePath: string,
-  rewrite?: { output: Writable; backup: FileHandle },
+  opts: { startOffset: number; computeDigest: boolean; signal?: AbortSignal },
+): Promise<ReadOnlyScanResult> {
+  const { startOffset, computeDigest, signal } = opts;
+  throwIfAborted(signal);
+  const hash = computeDigest ? createHash('sha256') : undefined;
+  const repair = new TranscriptRepair(true);
+  let eventsRead = 0;
+  let lineNo = 0;
+  let bytesRead = 0;
+  let endsWithNewline = true;
+  let fragments: Buffer[] = [];
+  let pendingLength = 0;
+
+  const handleLine = (line: Buffer): void => {
+    lineNo++;
+    if ((lineNo & 63) === 0) throwIfAborted(signal);
+    const event = parseEventLine(line, lineNo);
+    if (!event) return;
+    eventsRead++;
+    repair.process(event);
+  };
+
+  let fh: FileHandle | undefined;
+  let stream: Readable | undefined;
+  const onAbort = () => { stream?.destroy(); };
+  try {
+    fh = await fs.open(filePath, 'r');
+    throwIfAborted(signal);
+    stream = fh.createReadStream({
+      highWaterMark: SCAN_HIGH_WATER_MARK,
+      autoClose: false,
+      ...(startOffset > 0 ? { start: startOffset } : {}),
+    });
+    if (signal) {
+      if (signal.aborted) {
+        stream.destroy();
+        throw new RepairSkipped('aborted', 'Transcript scan aborted');
+      }
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+    for await (const rawChunk of stream) {
+      throwIfAborted(signal);
+      const chunk = Buffer.isBuffer(rawChunk) ? rawChunk : Buffer.from(rawChunk);
+      bytesRead += chunk.length;
+      if (chunk.length > 0) endsWithNewline = chunk[chunk.length - 1] === 10;
+      if (hash) hash.update(chunk);
+      let start = 0;
+      while (start < chunk.length) {
+        const newline = chunk.indexOf(10, start);
+        const end = newline === -1 ? chunk.length : newline + 1;
+        if (fragments.length === 0 && newline !== -1) {
+          const line = chunk.subarray(start, end);
+          if (line.length > MAX_LINE_BYTES) {
+            throw new RepairSkipped('resource-limit', 'Transcript record exceeds the 64 MiB recovery limit');
+          }
+          handleLine(line);
+        } else {
+          const fragment = chunk.subarray(start, end);
+          pendingLength += fragment.length;
+          if (pendingLength > MAX_LINE_BYTES) {
+            throw new RepairSkipped('resource-limit', 'Transcript record exceeds the 64 MiB recovery limit');
+          }
+          fragments.push(fragment);
+          if (newline !== -1) {
+            const line = fragments.length === 1 ? fragments[0] : Buffer.concat(fragments, pendingLength);
+            fragments = [];
+            pendingLength = 0;
+            handleLine(line);
+          }
+        }
+        start = end;
+      }
+    }
+    throwIfAborted(signal);
+    if (pendingLength > 0) {
+      handleLine(fragments.length === 1 ? fragments[0] : Buffer.concat(fragments, pendingLength));
+    }
+    repair.finish();
+    return {
+      eventsRead,
+      repairs: repair.repairs,
+      digest: hash ? hash.digest('hex') : '',
+      bytesRead,
+      endsWithNewline,
+      isClean: repair.isCleanInitialState(),
+    };
+  } catch (err) {
+    if (signal?.aborted) throw new RepairSkipped('aborted', 'Transcript scan aborted');
+    throw err;
+  } finally {
+    signal?.removeEventListener('abort', onAbort);
+    if (stream && !stream.destroyed) stream.destroy();
+    if (fh) await fh.close();
+  }
+}
+
+async function scanTranscriptRewrite(
+  filePath: string,
+  rewrite: { output: Writable; backup: FileHandle },
+  signal?: AbortSignal,
 ): Promise<{ eventsRead: number; eventsWritten: number; repairs: OrphanRepairRecord[]; digest: string }> {
+  throwIfAborted(signal);
   const hash = createHash('sha256');
   const repair = new TranscriptRepair(true);
   let eventsRead = 0;
   let eventsWritten = 0;
-  async function* output(): AsyncGenerator<Buffer> {
-    let lineNo = 0;
-    let endsWithNewline = true;
-    for await (const line of transcriptLines(filePath, async (chunk) => {
-      hash.update(chunk);
-      if (rewrite) await rewrite.backup.writeFile(chunk);
-    })) {
-      lineNo++;
-      const text = line.toString('utf8');
-      if (text === '\n') {
-        endsWithNewline = true;
-        yield line;
-        continue;
+  let fh: FileHandle | undefined;
+  let stream: Readable | undefined;
+  const onAbort = () => { stream?.destroy(); };
+  try {
+    fh = await fs.open(filePath, 'r');
+    throwIfAborted(signal);
+    stream = fh.createReadStream({ highWaterMark: SCAN_HIGH_WATER_MARK, autoClose: false });
+    if (signal) {
+      if (signal.aborted) {
+        stream.destroy();
+        throw new RepairSkipped('aborted', 'Transcript scan aborted');
       }
-      let event: SdkEvent;
-      try {
-        const parsed: unknown = JSON.parse(text);
-        if (!parsed || typeof parsed !== 'object' || !('type' in parsed) || typeof parsed.type !== 'string') {
-          throw new Error('Invalid SDK event');
-        }
-        event = parsed as SdkEvent;
-      } catch {
-        throw new RepairSkipped('parse-error', `Malformed SDK event at line ${lineNo}`);
-      }
-      eventsRead++;
-      for (const repaired of repair.accept(event)) {
-        eventsWritten++;
-        if (repaired === event) {
-          endsWithNewline = line[line.length - 1] === 10;
-          yield line;
-        } else {
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+    const readStream = stream;
+    async function* output(): AsyncGenerator<Buffer> {
+      let lineNo = 0;
+      let endsWithNewline = true;
+      let fragments: Buffer[] = [];
+      let pendingLength = 0;
+      const handleLine = function* (line: Buffer): Generator<Buffer> {
+        lineNo++;
+        if ((lineNo & 63) === 0) throwIfAborted(signal);
+        const event = parseEventLine(line, lineNo);
+        if (!event) {
           endsWithNewline = true;
-          yield Buffer.from(`${JSON.stringify(repaired)}\n`);
+          yield line;
+          return;
+        }
+        eventsRead++;
+        const emitted: SdkEvent[] = [];
+        repair.process(event, (repaired) => emitted.push(repaired));
+        for (const repaired of emitted) {
+          eventsWritten++;
+          if (repaired === event) {
+            endsWithNewline = line[line.length - 1] === 10;
+            yield line;
+          } else {
+            endsWithNewline = true;
+            yield Buffer.from(`${JSON.stringify(repaired)}\n`);
+          }
+        }
+      };
+      for await (const rawChunk of readStream) {
+        throwIfAborted(signal);
+        const chunk = Buffer.isBuffer(rawChunk) ? rawChunk : Buffer.from(rawChunk);
+        hash.update(chunk);
+        await rewrite.backup.writeFile(chunk);
+        let start = 0;
+        while (start < chunk.length) {
+          const newline = chunk.indexOf(10, start);
+          const end = newline === -1 ? chunk.length : newline + 1;
+          if (fragments.length === 0 && newline !== -1) {
+            const line = chunk.subarray(start, end);
+            if (line.length > MAX_LINE_BYTES) {
+              throw new RepairSkipped('resource-limit', 'Transcript record exceeds the 64 MiB recovery limit');
+            }
+            yield* handleLine(line);
+          } else {
+            const fragment = chunk.subarray(start, end);
+            pendingLength += fragment.length;
+            if (pendingLength > MAX_LINE_BYTES) {
+              throw new RepairSkipped('resource-limit', 'Transcript record exceeds the 64 MiB recovery limit');
+            }
+            fragments.push(fragment);
+            if (newline !== -1) {
+              const line = fragments.length === 1 ? fragments[0] : Buffer.concat(fragments, pendingLength);
+              fragments = [];
+              pendingLength = 0;
+              yield* handleLine(line);
+            }
+          }
+          start = end;
         }
       }
+      throwIfAborted(signal);
+      if (pendingLength > 0) {
+        yield* handleLine(fragments.length === 1 ? fragments[0] : Buffer.concat(fragments, pendingLength));
+      }
+      const trailing: SdkEvent[] = [];
+      repair.finish((repaired) => trailing.push(repaired));
+      for (const repaired of trailing) {
+        eventsWritten++;
+        if (!endsWithNewline) yield Buffer.from('\n');
+        endsWithNewline = true;
+        yield Buffer.from(`${JSON.stringify(repaired)}\n`);
+      }
     }
-    for (const repaired of repair.finish()) {
-      eventsWritten++;
-      if (!endsWithNewline) yield Buffer.from('\n');
-      endsWithNewline = true;
-      yield Buffer.from(`${JSON.stringify(repaired)}\n`);
-    }
+    await pipeline(output(), rewrite.output, signal ? { signal } : {});
+    throwIfAborted(signal);
+    return { eventsRead, eventsWritten, repairs: repair.repairs, digest: hash.digest('hex') };
+  } catch (err) {
+    if (signal?.aborted) throw new RepairSkipped('aborted', 'Transcript scan aborted');
+    throw err;
+  } finally {
+    signal?.removeEventListener('abort', onAbort);
+    if (stream && !stream.destroyed) stream.destroy();
+    if (fh) await fh.close();
   }
-  if (rewrite) await pipeline(output(), rewrite.output);
-  else for await (const _ of output()) { /* Drain without retaining history. */ }
-  return { eventsRead, eventsWritten, repairs: repair.repairs, digest: hash.digest('hex') };
 }
 
-function sameFile(before: Stats, after: Stats): boolean {
+function sameFile(before: BigIntStats, after: BigIntStats): boolean {
   return before.dev === after.dev && before.ino === after.ino && before.size === after.size
-    && before.mtimeMs === after.mtimeMs && before.ctimeMs === after.ctimeMs;
+    && before.mtimeNs === after.mtimeNs && before.ctimeNs === after.ctimeNs;
 }
 
-async function assertIdleSnapshot(dir: string, filePath: string, snapshot: Stats): Promise<void> {
+async function assertIdleSnapshot(
+  dir: string,
+  filePath: string,
+  snapshot: BigIntStats,
+  signal?: AbortSignal,
+): Promise<void> {
+  throwIfAborted(signal);
   // SDK lock files are advisory hints, not an exclusive OS lock.
   for (const name of await fs.readdir(dir)) {
     if (!name.startsWith('inuse.') || !name.endsWith('.lock')) continue;
@@ -436,7 +770,8 @@ async function assertIdleSnapshot(dir: string, filePath: string, snapshot: Stats
       throw new RepairSkipped('in-use', 'An active SDK process holds this session; leaving its transcript alone');
     }
   }
-  if (!sameFile(snapshot, await fs.stat(filePath))) {
+  throwIfAborted(signal);
+  if (!sameFile(snapshot, await fs.stat(filePath, { bigint: true }))) {
     throw new RepairSkipped('source-changed', 'Transcript changed during recovery; leaving it alone');
   }
 }
@@ -465,14 +800,20 @@ export async function repairSessionTranscript(
   sessionId: string,
   log: Logger,
   configDirectory?: string,
+  options?: TranscriptRepairOptions,
 ): Promise<TranscriptRepairResult> {
   const dir = sessionDirFor(sessionId, configDirectory);
   const filePath = join(dir, 'events.jsonl');
   const slog = log.child({ sessionId, file: filePath });
+  const signal = options?.signal;
 
   const result: TranscriptRepairResult = {
     filePath, changed: false, eventsRead: 0, eventsWritten: 0, repairs: [],
   };
+  if (signal?.aborted) {
+    slog.warn('repair: recovery aborted before start', { reason: 'aborted' });
+    return { ...result, skipped: 'aborted' };
+  }
   const key = process.platform === 'win32' ? resolve(filePath).toLowerCase() : resolve(filePath);
   if (activeRepairs.has(key)) {
     slog.warn('repair: another local recovery is scanning this session');
@@ -486,32 +827,116 @@ export async function repairSessionTranscript(
   let backup: FileHandle | undefined;
   let backupReady = false;
   try {
-    let snapshot: Stats;
+    let snapshot: BigIntStats;
     try {
-      snapshot = await fs.stat(filePath);
+      snapshot = await fs.stat(filePath, { bigint: true });
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { ...result, skipped: 'file-missing' };
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+        verifiedPrefixCache.delete(key);
+        return { ...result, skipped: 'file-missing' };
+      }
       throw err;
     }
-    await assertIdleSnapshot(dir, filePath, snapshot);
-    if (snapshot.size === 0) return { ...result, skipped: 'empty-file' };
-    const scanned = await scanTranscript(filePath);
+    await assertIdleSnapshot(dir, filePath, snapshot, signal);
+    const fileSize = Number(snapshot.size);
+    if (fileSize === 0) {
+      verifiedPrefixCache.delete(key);
+      return { ...result, skipped: 'empty-file' };
+    }
+
+    const cached = getCachedPrefix(key);
+    if (cached) {
+      if (await verifyCachedPrefix(filePath, snapshot, cached, signal)) {
+        if (fileSize === cached.verifiedBytes) {
+          await assertIdleSnapshot(dir, filePath, snapshot, signal);
+          return {
+            ...result,
+            eventsRead: cached.eventsRead,
+            eventsWritten: cached.eventsRead,
+            scanMode: 'cached',
+            incremental: true,
+            bytesScanned: 0,
+          };
+        }
+        try {
+          const tail = await scanTranscriptReadOnly(filePath, {
+            startOffset: cached.verifiedBytes,
+            computeDigest: false,
+            signal,
+          });
+          if (tail.bytesRead !== fileSize - cached.verifiedBytes) {
+            verifiedPrefixCache.delete(key);
+            throw new RepairSkipped('source-changed', 'Transcript size changed during incremental scan; leaving it alone');
+          }
+          if (tail.repairs.length === 0 && tail.isClean) {
+            await assertIdleSnapshot(dir, filePath, snapshot, signal);
+            const totalEvents = cached.eventsRead + tail.eventsRead;
+            if (tail.endsWithNewline) {
+              const updated = await captureVerifiedPrefix(filePath, snapshot, totalEvents, signal);
+              if (updated) setCachedPrefix(key, updated);
+            }
+            return {
+              ...result,
+              eventsRead: totalEvents,
+              eventsWritten: totalEvents,
+              scanMode: 'incremental',
+              incremental: true,
+              bytesScanned: tail.bytesRead,
+            };
+          }
+          // Appended tail needs repair; invalidate cached prefix and fall back
+          // to a full two-pass scan, backup, and atomic rewrite.
+          verifiedPrefixCache.delete(key);
+        } catch (tailErr) {
+          if ((tailErr instanceof RepairSkipped && tailErr.reason === 'aborted') || signal?.aborted) {
+            throw tailErr;
+          }
+          verifiedPrefixCache.delete(key);
+          if (tailErr instanceof RepairSkipped
+            && (tailErr.reason === 'in-use' || tailErr.reason === 'source-changed')) {
+            throw tailErr;
+          }
+          // Any parse/resource/read anomaly on an incremental tail falls back
+          // to a full scan from byte 0 so reporting and recovery stay exact.
+        }
+      } else {
+        verifiedPrefixCache.delete(key);
+      }
+    }
+
+    const scanned = await scanTranscriptReadOnly(filePath, {
+      startOffset: 0,
+      computeDigest: true,
+      signal,
+    });
     result.eventsRead = scanned.eventsRead;
-    await assertIdleSnapshot(dir, filePath, snapshot);
-    if (scanned.repairs.length === 0) {
+    result.scanMode = 'full';
+    result.bytesScanned = scanned.bytesRead;
+    await assertIdleSnapshot(dir, filePath, snapshot, signal);
+    if (scanned.bytesRead !== fileSize) {
+      throw new RepairSkipped('source-changed', 'Transcript size changed during scan; leaving it alone');
+    }
+    if (scanned.repairs.length === 0 && scanned.isClean) {
+      if (scanned.endsWithNewline) {
+        const entry = await captureVerifiedPrefix(filePath, snapshot, scanned.eventsRead, signal);
+        if (entry) setCachedPrefix(key, entry);
+      } else {
+        verifiedPrefixCache.delete(key);
+      }
       return { ...result, eventsWritten: scanned.eventsRead };
     }
 
+    verifiedPrefixCache.delete(key);
     slog.warn('repair: orphaned tool_use blocks detected; staging recovery', {
       eventsRead: scanned.eventsRead, repairCount: scanned.repairs.length,
     });
-    await assertIdleSnapshot(dir, filePath, snapshot);
+    await assertIdleSnapshot(dir, filePath, snapshot, signal);
     backup = await fs.open(backupPath, 'wx', 0o600);
-    candidate = await fs.open(tmpPath, 'wx', snapshot.mode);
-    const rewritten = await scanTranscript(filePath, {
+    candidate = await fs.open(tmpPath, 'wx', Number(snapshot.mode));
+    const rewritten = await scanTranscriptRewrite(filePath, {
       output: candidate.createWriteStream({ autoClose: true, flush: true }),
       backup,
-    });
+    }, signal);
     if (rewritten.digest !== scanned.digest) {
       throw new RepairSkipped('source-changed', 'Recovery passes saw different transcript bytes');
     }
@@ -520,7 +945,8 @@ export async function repairSessionTranscript(
     await candidate.close();
     backupReady = true;
     result.backupPath = backupPath;
-    await assertIdleSnapshot(dir, filePath, snapshot);
+    await assertIdleSnapshot(dir, filePath, snapshot, signal);
+    throwIfAborted(signal);
     await fs.rename(tmpPath, filePath);
     result.changed = true;
     result.eventsWritten = rewritten.eventsWritten;
@@ -531,7 +957,10 @@ export async function repairSessionTranscript(
     });
     return result;
   } catch (err) {
-    const reason = err instanceof RepairSkipped ? err.reason : 'io-error';
+    const reason = err instanceof RepairSkipped
+      ? err.reason
+      : (signal?.aborted ? 'aborted' : 'io-error');
+    if (reason !== 'aborted' && reason !== 'in-use') verifiedPrefixCache.delete(key);
     slog.warn('repair: recovery aborted; original transcript not replaced', {
       reason, err: (err as Error).message,
     });

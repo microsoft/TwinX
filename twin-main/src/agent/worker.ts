@@ -3817,6 +3817,7 @@ export class ConversationWorker {
       return value;
     };
     const captureSession = (session: CopilotSession) => { openedSession = session; };
+    const transcriptRepairAbort = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const deadline = new Promise<never>((_, reject) => {
       timer = this.setTimer(() => {
@@ -3828,6 +3829,7 @@ export class ConversationWorker {
         const hadNativeTurn = !this.dispatcher.isActive()
           && (this.nativeTurnStarted || this.sdkTurnInFlight || this.nativeSteeredEventIds.length > 0);
         this.initializationError = error;
+        transcriptRepairAbort.abort(error);
         void this.opts.nativePermissions?.clearSession(
           this.opts.conversationId,
           this.session?.sessionId,
@@ -4041,7 +4043,13 @@ export class ConversationWorker {
           // calling resumeSession (avoids full-history boot scans on startup).
           // Healthy sessions need only a bounded-memory scan, no write.
           try {
-            const result = await step('transcript preparation', () => repairSessionTranscript(this.opts.resumeSessionId!, this.flog, cfg.configDirectory));
+            const result = await step('transcript preparation', () =>
+              repairSessionTranscript(
+                this.opts.resumeSessionId!,
+                this.flog,
+                cfg.configDirectory,
+                { signal: transcriptRepairAbort.signal },
+              ));
             if (result.changed) {
               this.flog.warn('ensureSession: transcript was patched before resume', {
                 sessionId: this.opts.resumeSessionId,

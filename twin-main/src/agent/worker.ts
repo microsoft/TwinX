@@ -1097,7 +1097,7 @@ export class ConversationWorker {
   /** Whether session initialization failed or timed out while its underlying
    *  SDK operation is still unsettled and isolated. */
   hasIsolatedSessionInitialization(): boolean {
-    return this.sessionInitialization !== null && this.initializationError !== null;
+    return this.hasPendingSessionInitialization() && this.initializationError !== null;
   }
 
   /** Wait until any currently-tracked session initialization and late-session
@@ -1928,12 +1928,18 @@ export class ConversationWorker {
       return this.withControlRpcTimeout(start(), operation, budget);
     };
     const trackLateSessionCleanup = (latePending: Promise<CopilotSession>): void => {
+      let cleanupSucceeded = true;
       const cleanup = latePending.then(
         async lateSession => {
           if (!lateSession) return;
           try {
             await this.withControlRpcTimeout(lateSession.disconnect(), 'late session.disconnect');
           } catch (cleanupErr) {
+            if (!isDefinitelyUnsentConnectionError(cleanupErr)) {
+              // A settled wait does not prove the live CLI released this session.
+              cleanupSucceeded = false;
+              this.initializationError ??= new Error('Late session cleanup failed. Restart Copilot before resubmitting.', { cause: cleanupErr });
+            }
             this.flog.warn('late session initialization disconnect failed', {
               sessionId: lateSession.sessionId,
               err: cleanupErr instanceof Error ? cleanupErr.message : String(cleanupErr),
@@ -1944,7 +1950,7 @@ export class ConversationWorker {
       );
       this.pendingLateSessionCleanup = cleanup;
       void cleanup.finally(() => {
-        if (this.pendingLateSessionCleanup === cleanup) this.pendingLateSessionCleanup = null;
+        if (cleanupSucceeded && this.pendingLateSessionCleanup === cleanup) this.pendingLateSessionCleanup = null;
       });
     };
 

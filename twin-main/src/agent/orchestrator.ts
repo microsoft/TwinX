@@ -5313,14 +5313,11 @@ export class Orchestrator {
     conversationId: string,
     context: WorkerRestartContext = {},
   ): Promise<WorkerShutdownOutcome> {
-    let lockKey = conversationId;
-    if (this.opts.externalToolPolicy?.enabled())
-      lockKey = resolveThreadRoute({ conversationId }, this.threadRouteStores).logicalThreadId;
+    const workerKey = resolveThreadRoute({ conversationId }, this.threadRouteStores).logicalThreadId;
     const outcome = await this.lifecycle.runExclusive(
-      lockKey,
+      workerKey,
       () => this.busyError(),
       async () => {
-        const workerKey = resolveThreadRoute({ conversationId }, this.threadRouteStores).logicalThreadId;
         const entry = this.workers.get(workerKey);
         if (!entry) {
           return { hadRunningWorker: false, conversationId: workerKey, interrupted: null };

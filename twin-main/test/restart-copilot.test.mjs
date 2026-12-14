@@ -8,6 +8,7 @@ import {
 import { Orchestrator } from '../dist/agent/orchestrator.js';
 import { ConversationWorker, SESSION_INIT_TIMEOUT_CODE } from '../dist/agent/worker.js';
 import { TestChatRegistry, TestChatLifecycleError } from '../dist/test-chats/registry.js';
+import { pendingChannelThreadId } from '../dist/repo/conversations.js';
 import { parsePeerToolArgs } from '../dist/agent/peer-tools.js';
 
 function deferred() {
@@ -586,6 +587,80 @@ test('/restart bounds pre-timeout wedged pendingSession, preserves ownership unt
     assert.equal(host.workers.has(convId), false, 'dead worker must auto-detach once late cleanup settles');
   }
 });
+
+test('shutdown of a bound channel post locks its provisional worker before cancelling queued work', async () => {
+  const { host } = familyHost();
+  const channelScopeId = '19:channel@thread.tacv2';
+  const threadId = `${channelScopeId};messageid=123`;
+  const owner = pendingChannelThreadId(channelScopeId, 'post');
+  host.opts.externalToolPolicy = { enabled: () => false };
+  host.threadRouteStores = {
+    conversations: { get: id => ({ id, kind: 'channel' }), promotePendingThread() {} },
+    occurrences: { findOccurrenceByThread: () => ({ id: 'post', channelScopeId, threadId }) },
+  };
+  let cancelled = 0, drained = 0;
+  host.cancelMessageQueue = () => { cancelled++; return []; };
+  const worker = {
+    hasPendingSessionInitialization: () => true,
+    shutdownAndWait: async () => {
+      drained++;
+      assert.equal(host.lifecycle.isLocked(owner), true);
+      throw Object.assign(new Error('initialization timed out'), { code: 'RPC_CONTROL_TIMEOUT' });
+    },
+  };
+  host.workers = new Map([[owner, { worker }]]);
+  await host.lifecycle.runExclusive(owner, () => Error('busy'), async () => {
+    await assert.rejects(host.shutdownWorkerDetailed(threadId), { code: 'CONVERSATION_BUSY' });
+    assert.equal(cancelled, 0);
+  });
+  await assert.rejects(host.shutdownWorkerDetailed(threadId), { code: 'CONVERSATION_BUSY' });
+  assert.equal(drained, 1);
+  assert.equal(host.workers.get(owner)?.worker, worker);
+  assert.equal(host.lifecycle.hasMaintenance(), false);
+});
+
+for (const outcome of ['rejected', 'timeout', 'closed']) {
+  test(`late disconnect after shutdown timeout: ${outcome}`, async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const { host } = familyHost();
+    const entered = deferred(), opened = deferred(), disconnecting = deferred();
+    const worker = new ConversationWorker({
+      conversationId: 'parent', systemPrompt: 'test', controlRpcTimeoutMs: 40,
+      sessionFactory: () => { entered.resolve(); return opened.promise; },
+      onSessionId() {}, onReply: async () => {}, log() {},
+    });
+    host.workers = new Map([['parent', { worker }]]);
+    const warm = worker.warmUp();
+    await entered.promise;
+    const shutdown = assert.rejects(host.shutdownWorkerDetailed('parent'), { code: 'CONVERSATION_BUSY' });
+    await new Promise(resolve => setImmediate(resolve));
+    t.mock.timers.tick(40);
+    await shutdown;
+    opened.resolve({
+      sessionId: 'parent-session', send: async () => 'message',
+      disconnect: async () => {
+        disconnecting.resolve();
+        if (outcome === 'timeout') return new Promise(() => {});
+        if (outcome === 'closed') throw Object.assign(new Error('Connection is closed.'), { code: 1 });
+        throw new Error('disconnect failed');
+      },
+    });
+    await Promise.all([warm, disconnecting.promise]);
+    t.mock.timers.tick(40);
+    await worker.waitForPendingSessionInitialization();
+    await new Promise(resolve => setImmediate(resolve));
+    const isolated = outcome !== 'closed';
+    assert.equal(worker.hasIsolatedSessionInitialization(), isolated);
+    assert.equal(host.workers.has('parent'), isolated);
+    if (!isolated) return;
+    await assert.rejects(host.shutdownWorkerDetailed('parent'), { code: 'CONVERSATION_BUSY' });
+    host.getOrCreateWorker = () => ({ warmUp: async () => {} });
+    const result = await restartCopilotRuntime({
+      conversations: host, testChats: emptyRestartable(), stop: async () => {}, start: async () => {},
+    });
+    assert.equal(result.resumedConvWorkers, 1);
+  });
+}
 
 test('warmUp({ waitForInitialization: true }) bounds post-timeout wait, releases restoration fences, and keeps isolated worker ownership', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });

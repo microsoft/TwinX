@@ -890,6 +890,7 @@ export class ConversationWorker {
   private taskCompletionMeta: TurnMeta | undefined;
   private lastAssistantMessage = '';
   private turnEmittedAssistantEnvelope = false;
+  private sameStepTaskCompleteEnvelope = false;
   private retryCompletionHandled?: string;
   private reviewTurn?: {
     id: string; controller: AbortController; events?: SessionEvent[]; sourcePrefix?: string;
@@ -4666,6 +4667,7 @@ export class ConversationWorker {
             this.taskCompletionMeta = undefined;
             this.lastAssistantMessage = '';
             this.turnEmittedAssistantEnvelope = false;
+            this.sameStepTaskCompleteEnvelope = false;
             this.lastAssistantReplyKey = undefined;
             this.completionEchoes.clear();
             this.geminiToolTurnReplay?.clearPending();
@@ -5624,6 +5626,7 @@ export class ConversationWorker {
       }).data;
       if (event.type === 'user.message' && !event.checkpoint && !event.data.isAutopilotContinuation) {
         this.turnEmittedAssistantEnvelope = false;
+        this.sameStepTaskCompleteEnvelope = false;
         this.lastTurnApiUsage = null;
       }
       this.flog.info('[msg-flow] sdk user message', {
@@ -5677,17 +5680,27 @@ export class ConversationWorker {
         }
       }
       if (data.model) this.completionModelId = data.model;
+      const hasTaskCompleteRequest = (data.toolRequests ?? []).some(req => req.name === 'task_complete');
+      const parsedAssistant = text && text.length > 0 ? parseAssistantMessages(text) : [];
+      const hasExplicitEnvelope = parsedAssistant.some(op => op.parseMode === 'envelope');
+      const hasVisibleEnvelope = parsedAssistant.some(
+        op => op.parseMode === 'envelope' && op.envelope.type !== 'silent',
+      );
+      this.sameStepTaskCompleteEnvelope = hasTaskCompleteRequest && hasVisibleEnvelope;
       // AssistantMessageData.content is `string` in the current SDK shape;
       // older / future shapes that used a block array land here too — handle
       // both defensively (matches terminus copilot-conductor's behavior).
       if (text && text.length > 0) {
         this.lastAssistantMessage = text;
-        if (parseAssistantMessages(text).some(op => op.parseMode === 'envelope')) {
+        if (hasExplicitEnvelope) {
           this.turnEmittedAssistantEnvelope = true;
         }
         const key = this.replyKey(text, await meta);
         this.lastAssistantReplyKey = key;
-        if (key && this.completionEchoes.delete(key)) return;
+        if (key && this.completionEchoes.delete(key)) {
+          this.sameStepTaskCompleteEnvelope = false;
+          return;
+        }
         this.textBlocksThisTurn += 1;
         this.flog.info('flush assistant message', { blockNo: this.textBlocksThisTurn, len: text.length });
         try {
@@ -5732,9 +5745,17 @@ export class ConversationWorker {
           || previous.personalHandoffId !== meta.personalHandoffId) this.taskCompletionMeta = undefined;
       }
       let suppressed: string | undefined;
+      const sameStepEnvelope = decision === 'accepted' && this.sameStepTaskCompleteEnvelope;
+      if (decision === 'accepted') this.sameStepTaskCompleteEnvelope = false;
       if (decision === 'accepted' && completion && !completion.usesMessageFallback) {
         const parsed = parseAssistantMessages(completion.text);
-        if (parsed.some(op => op.parseMode === 'envelope' && op.envelope.type === 'send')) {
+        if (sameStepEnvelope && parsed.some(op => op.parseMode === 'envelope' && op.envelope.type === 'send')) {
+          // The same assistant step that requested task_complete already emitted an
+          // explicit visible reply (<reply>); suppress the duplicate completion reply
+          // even when wording or surrounding text differs from assistant.message.content.
+          this.handledCompletions.add(completion);
+          suppressed = 'same-step-after-assistant-envelope';
+        } else if (parsed.some(op => op.parseMode === 'envelope' && op.envelope.type === 'send')) {
           const meta = this.toolGate ? caller
             : this.dispatcher.currentItem()?.meta
               ?? (this.sdkTurnInFlight ? this.activeNativeScheduleCaller : undefined);
@@ -6251,6 +6272,7 @@ export class ConversationWorker {
     this.taskCompletionMeta = undefined;
     this.lastAssistantMessage = '';
     this.turnEmittedAssistantEnvelope = false;
+    this.sameStepTaskCompleteEnvelope = false;
     this.lastAssistantReplyKey = undefined;
     this.completionEchoes.clear();
     this.retryCompletionHandled = undefined;

@@ -21,6 +21,8 @@ export const COMMAND_SUGGESTIONS = [
   ['restart-copilot', "Restart this bot's main TUI servers and shared Copilot", '[confirm]'],
   ['new-session', 'Reset model context', '[confirm]'],
   ['login', 'Copilot sign-in & accounts (Owner 1:1)', '[github|host|switch N|logout|cancel]'],
+  ['enable', 'Enable this chat/channel (or a target)', '[target]'],
+  ['disable', 'Disable this chat/channel (or a target)', '[target]'],
   ['workspace', 'Channel workspace file tools', '[status|on|off]'],
   ['memory', 'Review memory proposals in your Owner 1:1', '[list|show ID|approve ID|reject ID]'],
   ['dream', 'Review daily knowledge changes in your Owner 1:1', ''],

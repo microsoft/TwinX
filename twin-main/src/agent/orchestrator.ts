@@ -26,7 +26,14 @@ import { marked } from 'marked';
 import { z } from 'zod';
 import { messageCheckCard, messageCheckViewSchema, type MessageCheckNoticeLifecycle } from './message-check-card.js';
 import { ReviewFault, publicReviewFailureText, redactReviewError, reviewFailureReason, reviewPublicFailure } from './review-errors.js';
-import { isManualSettingsConversation, teamsCommandHelp, type CommandReply, type OwnerCommandContext } from '../teams-commands.js';
+import {
+  formatConversationToggleReply,
+  isManualSettingsConversation,
+  resolveConversationToggleTarget,
+  teamsCommandHelp,
+  type CommandReply,
+  type OwnerCommandContext,
+} from '../teams-commands.js';
 import { resolveSuggestedActionsMode, type SuggestedActionsMode, resolveProgressVisibility,
   type ProgressVisibility, type ProgressTrackerSetting } from '../config.js';
 import { resolveSandboxPolicy, type SandboxOverride } from './sandbox.js';
@@ -5803,6 +5810,59 @@ export class Orchestrator {
         };
       }
       return this.copilotLogin().execute(key, input);
+    }
+    if (name === 'enable' || name === 'disable') {
+      if (!actor || actor.actorOid.toLowerCase() !== this.opts.ownerAadId.toLowerCase()) {
+        return { ok: false, text: 'Commands are available only to this bot owner.' };
+      }
+      const wantEnabled = name === 'enable';
+      const targetArg = input.trim();
+      const expectedTenant = this.opts.tenantId ?? conv?.tenantId ?? null;
+      if (isChannelScopeId(key, conv?.kind) || isPersonalChatScopeId(key) || isPendingChannelThread(key) || key.startsWith('test.')) {
+        return { ok: false, text: 'Commands require a conversation or channel thread, not channel settings.' };
+      }
+      if (!conv) {
+        if (!wantEnabled || targetArg || actor.source !== 'teams') {
+          return { ok: false, text: 'No known conversation matches this command.' };
+        }
+        const parentScopeId = channelScopeId(key);
+        const parent = parentScopeId ? this.opts.conversations.get(parentScopeId) : null;
+        if (!parent || parent.kind !== 'channel' || !parent.tenantId
+          || (this.opts.tenantId && parent.tenantId.toLowerCase() !== this.opts.tenantId.toLowerCase())) {
+          return { ok: false, text: 'No known conversation matches this command.' };
+        }
+        const wasEnabled = Number(parent.enabled) === 1;
+        if (!wasEnabled) this.opts.conversations.setEnabled(parent.id, true);
+        return formatConversationToggleReply(parent, true, wasEnabled);
+      }
+      if (this.opts.tenantId && (!conv.tenantId || conv.tenantId.toLowerCase() !== this.opts.tenantId.toLowerCase())) {
+        return { ok: false, text: 'No known conversation matches this command.' };
+      }
+      if (!conv.enabled && (!wantEnabled || targetArg)) {
+        return { ok: false, text: 'Commands require an enabled conversation or channel thread, not channel settings.' };
+      }
+      if (!targetArg) {
+        const scopeId = this.opts.conversations.configScopeId(key);
+        const scope = this.opts.conversations.get(scopeId);
+        if (!scope || (expectedTenant && (!scope.tenantId || scope.tenantId.toLowerCase() !== expectedTenant.toLowerCase()))) {
+          return { ok: false, text: 'No known conversation matches this command.' };
+        }
+        const wasEnabled = Number(scope.enabled) === 1;
+        if (wasEnabled !== wantEnabled) this.opts.conversations.setEnabled(scope.id, wantEnabled);
+        return formatConversationToggleReply(scope, wantEnabled, wasEnabled);
+      }
+      if (actor.source !== 'console' && conv.kind !== 'personal') {
+        return {
+          ok: false, markdown: true,
+          text: `Use \`/${name}\` without a target here, or run \`/${name} <target>\` from your Owner 1:1 chat or Console.`,
+        };
+      }
+      const resolved = resolveConversationToggleTarget(this.opts.conversations, targetArg, expectedTenant);
+      if (!resolved.ok) return resolved;
+      const scope = resolved.scope;
+      const wasEnabled = Number(scope.enabled) === 1;
+      if (wasEnabled !== wantEnabled) this.opts.conversations.setEnabled(scope.id, wantEnabled);
+      return formatConversationToggleReply(scope, wantEnabled, wasEnabled);
     }
     if (!conv?.enabled || isChannelScopeId(key, conv.kind) || isPersonalChatScopeId(key))
       return { ok: false, text: 'Commands require an enabled conversation or channel thread, not channel settings.' };

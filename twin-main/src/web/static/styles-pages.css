@@ -151,7 +151,7 @@ table td.mono { font-family: var(--mono); font-size: var(--fs-xs); word-break: b
 /* Per-chat enable/disable toggle in the conversations list (issue #71). "On"
  * uses the success palette; "off" is muted. Pill shape, fixed min-width
  * so On/Off don't reflow the column. */
-table .pill-toggle { font-size: var(--fs-xs); padding: 2px 12px; border-radius: 999px; min-width: 44px; font-weight: 600; letter-spacing: 0.02em; }
+table .pill-toggle { font-size: var(--fs-xs); padding: 2px 12px; border-radius: 999px; min-width: 44px; font-weight: 600; letter-spacing: 0.02em; white-space: nowrap; overflow-wrap: normal; }
 table .pill-toggle.on { background: var(--ok-bg); border-color: var(--ok-fg); color: var(--ok-fg); }
 table .pill-toggle.off { background: var(--bg-elev2); border-color: var(--border); color: var(--text-muted); }
 table .pill-toggle.on:hover:not(:disabled) { background: var(--ok-bg); border-color: var(--ok-fg); }
@@ -4195,10 +4195,13 @@ code.err {
   .conversations-table > tbody { width: 100%; }
   .schedules-table > thead,
   .schedules-table > tbody { width: max(100%, 580px); }
-  .conversations-table .col-primary { width: 36%; }
-  .conversations-table .col-children { width: 22%; }
-  .conversations-table .col-status { width: 16%; }
-  .conversations-table .col-time { width: 26%; }
+  .conversations-table .col-primary { width: 35%; }
+  .conversations-table .col-children { width: 21%; }
+  .conversations-table .col-status { width: 19%; }
+  .conversations-table .col-time { width: 25%; }
+  .conversations-table th.col-status,
+  .conversations-table td.col-status { padding-inline: var(--sp-1); }
+  .conversations-table .pill-toggle { padding-inline: var(--sp-2); }
   .conversations-table th { word-break: normal; overflow-wrap: normal; letter-spacing: 0; }
 }
 

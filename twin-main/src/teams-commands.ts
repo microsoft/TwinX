@@ -3,7 +3,7 @@ import type { Database } from 'better-sqlite3';
 import { z } from 'zod';
 import type { TeamsCommandReply } from '../../protocol/relay.js';
 import type { AgentConfig } from './config.js';
-import { isChannelScopeId, isPersonalChatScopeId, isPendingChannelThread, type ConversationRow, type ConversationsRepo } from './repo/conversations.js';
+import { channelScopeId, isChannelScopeId, isPersonalChatScopeId, isPendingChannelThread, type ConversationRow, type ConversationsRepo } from './repo/conversations.js';
 import type { GlobalUsersRepo } from './repo/global-users.js';
 import { getLogger } from './log.js';
 import { isModelCommandInput } from './agent/model-command.js';
@@ -81,7 +81,7 @@ const Request = z.object({
 export const TEAMS_COMMANDS = [
   'usage', 'context', 'session', 'env', 'model', 'autopilot', 'plan', 'compact', 'mcp', 'skills',
   'help', 'status', 'todos', 'stop', 'new-session', 'restart', 'restart-copilot', 'login',
-  'setting', 'diagnose', 'btw', 'ask',
+  'enable', 'disable', 'setting', 'diagnose', 'btw', 'ask',
 ] as const;
 
 export function teamsCommandHelp(nativeCommands?: readonly string[]): CommandReply {
@@ -105,11 +105,12 @@ export function teamsCommandHelp(nativeCommands?: readonly string[]): CommandRep
     '- `/btw <question>` / `/ask <question>` - Side question',
     '- `/stop` - Stop current turn',
     '- `/restart` - Restart worker',
-    '- `/restart-copilot confirm` - Restart bot runtime',
+    '- `/restart-copilot confirm` - Restart runtime',
     '- `/new-session confirm` - Reset context',
     '- `/login` - Copilot accounts (1:1)',
-    '- `/setting list` - Console settings',
-    '- `/diagnose [instruction]` - New diagnostic thread',
+    '- `/enable` / `/disable [target]` - Toggle chat',
+    '- `/setting list` - Settings',
+    '- `/diagnose [instruction]` - Diagnose thread',
     ...(nativeCommands ? [] : ['', 'Copilot commands need an active session.']),
   ].join('\n') };
 }
@@ -145,6 +146,8 @@ export function unsupportedCommandReply(text: string, botAppId?: string): Comman
     skills: 'Use `/skills [list|info <name>]`.',
     model: 'Use `/model [id] [effort=...] [tier=default|long_context]`.',
     login: 'Use `/login`, `/login github`, `/login <host.ghe.com>`, `/login switch <number|login>`, `/login logout`, or `/login cancel` in your Owner 1:1.',
+    enable: 'Use `/enable` for the current chat or channel, or `/enable <target>` from your Owner 1:1 or Console.',
+    disable: 'Use `/disable` for the current chat or channel, or `/disable <target>` from your Owner 1:1 or Console.',
   };
   const hint = usage[name];
   if (!hint) return { ok: false, text: 'Unsupported command or arguments. Use /help. Nothing was sent to the model.' };
@@ -184,7 +187,160 @@ export function parseTeamsCommand(text: string, botAppId?: string): { name: stri
     const norm = input.replace(/\s+/g, ' ');
     return parseLoginCommand(norm) ? { name, input: norm } : null;
   }
+  if (name === 'enable' || name === 'disable') {
+    if (/[\r\n]/.test(input)) return null;
+    return { name, input };
+  }
   return { name, input };
+}
+
+export function extractTeamsConversationIdFromUrl(raw: string): string | null {
+  const trimmed = raw.trim().replace(/^<(.+)>$/, '$1').trim();
+  if (!/^https?:\/\//i.test(trimmed)) return null;
+  let url: URL;
+  try { url = new URL(trimmed); } catch { return null; }
+  if (!/(?:^|\.)teams\.(?:microsoft\.com|cloud\.microsoft|live\.com|microsoft\.us)$/i.test(url.hostname)) return null;
+  const pathMatch = /^\/l\/(?:message|channel|chat)\/([^/?#]+)/i.exec(url.pathname);
+  if (pathMatch) {
+    try {
+      const decoded = decodeURIComponent(pathMatch[1]).trim();
+      if (decoded) return decoded;
+    } catch { /* fall through */ }
+  }
+  for (const key of ['channelId', 'chatId']) {
+    const val = url.searchParams.get(key)?.trim();
+    if (val) return val;
+  }
+  return null;
+}
+
+function conversationScopeLabel(row: ConversationRow): string {
+  if (row.portalDisplayName?.trim()) return row.portalDisplayName.trim();
+  if (row.displayName?.trim()) return row.displayName.trim();
+  const team = row.channelMetadata?.teamName?.trim();
+  const channel = row.channelMetadata?.channelName?.trim();
+  if (team && channel) return `${team} / ${channel}`;
+  if (channel) return channel;
+  return row.id;
+}
+
+function scopeDisplayNames(row: ConversationRow): string[] {
+  const names = new Set<string>();
+  const team = row.channelMetadata?.teamName?.trim();
+  const channel = row.channelMetadata?.channelName?.trim();
+  for (const value of [row.portalDisplayName, row.displayName, channel]) {
+    const trimmed = value?.trim();
+    if (trimmed) names.add(trimmed.toLowerCase());
+  }
+  if (team && channel) {
+    names.add(`${team} / ${channel}`.toLowerCase());
+    names.add(`${team} - ${channel}`.toLowerCase());
+  }
+  return [...names];
+}
+
+export function resolveConversationToggleTarget(
+  conversations: Pick<ConversationsRepo, 'get' | 'list' | 'listTopLevel' | 'configScopeId'>,
+  rawTarget: string,
+  expectedTenantId?: string | null,
+): { ok: true; scope: ConversationRow } | { ok: false; text: string; markdown?: boolean } {
+  const sameTenant = (row: ConversationRow | null | undefined): row is ConversationRow =>
+    !!row && !row.id.startsWith('test.')
+    && (!expectedTenantId || (!!row.tenantId && row.tenantId.toLowerCase() === expectedTenantId.toLowerCase()));
+
+  const resolveById = (candidateId: string): { ok: true; scope: ConversationRow } | { ok: false; ambiguous?: ConversationRow[] } => {
+    const direct = conversations.get(candidateId);
+    if (sameTenant(direct)) {
+      const scope = conversations.get(conversations.configScopeId(direct.id));
+      if (sameTenant(scope)) return { ok: true, scope };
+    }
+    if (!isPendingChannelThread(candidateId)) {
+      const parentId = channelScopeId(candidateId);
+      if (parentId) {
+        const parent = conversations.get(parentId);
+        if (sameTenant(parent) && parent.kind === 'channel') return { ok: true, scope: parent };
+      }
+    }
+    const chatMatches = new Map<string, ConversationRow>();
+    for (const row of conversations.list()) {
+      if (!sameTenant(row) || row.teamsChatId !== candidateId) continue;
+      const scope = conversations.get(conversations.configScopeId(row.id));
+      if (sameTenant(scope)) chatMatches.set(scope.id, scope);
+    }
+    if (chatMatches.size === 1) return { ok: true, scope: [...chatMatches.values()][0] };
+    if (chatMatches.size > 1) return { ok: false, ambiguous: [...chatMatches.values()] };
+    return { ok: false };
+  };
+
+  const trimmed = rawTarget.trim().replace(/^<(.+)>$/, '$1').trim();
+  if (!trimmed) return { ok: false, text: 'Provide a conversation ID, Teams link, or known chat/channel name.' };
+
+  // 1. Exact ID (conversation ID, scope ID, channel thread ID, or Teams chat ID)
+  const byId = resolveById(trimmed);
+  if (byId.ok) return byId;
+  if (byId.ambiguous) {
+    const lines = byId.ambiguous.slice(0, 8).map(row => `- **${conversationScopeLabel(row)}** (\`${row.id}\`)`);
+    return {
+      ok: false, markdown: true,
+      text: `Multiple conversations match \`${trimmed}\`. Re-run with an exact scope ID:\n${lines.join('\n')}`,
+    };
+  }
+
+  // 2. Teams URL
+  if (/^https?:\/\//i.test(trimmed)) {
+    const extracted = extractTeamsConversationIdFromUrl(trimmed);
+    if (!extracted) {
+      return { ok: false, text: 'Could not extract a Teams chat or channel ID from that link.' };
+    }
+    const byUrl = resolveById(extracted);
+    if (byUrl.ok) return byUrl;
+    if (byUrl.ambiguous) {
+      const lines = byUrl.ambiguous.slice(0, 8).map(row => `- **${conversationScopeLabel(row)}** (\`${row.id}\`)`);
+      return {
+        ok: false, markdown: true,
+        text: `Multiple conversations match that Teams link. Re-run with an exact scope ID:\n${lines.join('\n')}`,
+      };
+    }
+    return { ok: false, text: `No known chat or channel matches the Teams link (\`${extracted}\`).`, markdown: true };
+  }
+
+  // 3. Unambiguous root-scope display name (exact match preferred, then substring)
+  const needle = trimmed.toLowerCase();
+  const roots = conversations.listTopLevel().filter(sameTenant);
+  const exact: ConversationRow[] = [];
+  const partial: ConversationRow[] = [];
+  for (const row of roots) {
+    const names = scopeDisplayNames(row);
+    if (names.includes(needle)) exact.push(row);
+    else if (names.some(n => n.includes(needle))) partial.push(row);
+  }
+  const matches = exact.length > 0 ? exact : partial;
+  if (matches.length === 1) return { ok: true, scope: matches[0] };
+  if (matches.length > 1) {
+    const lines = matches.slice(0, 8).map(row => `- **${conversationScopeLabel(row)}** (\`${row.id}\`)`);
+    const extra = matches.length > 8 ? `\n- …and ${matches.length - 8} more` : '';
+    return {
+      ok: false, markdown: true,
+      text: `Multiple chats or channels match "${trimmed}". Re-run with an exact ID:\n${lines.join('\n')}${extra}`,
+    };
+  }
+  return { ok: false, text: `No known chat or channel matches "${trimmed}". Provide a conversation ID, Teams link, or known chat/channel name.` };
+}
+
+export function formatConversationToggleReply(scope: ConversationRow, wantEnabled: boolean, wasEnabled: boolean): CommandReply {
+  const label = conversationScopeLabel(scope);
+  if (wasEnabled === wantEnabled) {
+    return {
+      ok: true, markdown: true,
+      text: `**${label}** (\`${scope.id}\`) is already ${wantEnabled ? 'enabled' : 'disabled'}.`,
+    };
+  }
+  return {
+    ok: true, markdown: true,
+    text: wantEnabled
+      ? `Enabled **${label}** (\`${scope.id}\`). Twin will respond to the next message.`
+      : `Disabled **${label}** (\`${scope.id}\`). Twin will ignore new messages here until re-enabled with \`/enable\`.`,
+  };
 }
 
 export class TeamsCommands {
@@ -316,15 +472,23 @@ export class TeamsCommands {
         }
       }
     }
+    const command = parseTeamsCommand(request.command, config.botAppId);
     const conversation = this.deps.conversations.getEffective(request.conversationId);
     const firstPersonalContact = source === 'teams' && request.conversationId.startsWith('a:') && !conversation;
-    if (firstPersonalContact) this.assertAccountAvailable();
+    const parentChannelId = source === 'teams' && !conversation && command?.name === 'enable' && !command.input
+      && !isPendingChannelThread(request.conversationId)
+      ? channelScopeId(request.conversationId) : null;
+    const parentChannel = parentChannelId ? this.deps.conversations.getEffective(parentChannelId) : null;
+    const unseenChannelEnable = !!(parentChannel && parentChannel.kind === 'channel'
+      && parentChannel.tenantId && same(parentChannel.tenantId, request.tenantId));
+    if (firstPersonalContact || unseenChannelEnable) this.assertAccountAvailable();
     else {
       this.assertConversation(request.conversationId);
-      if (!conversation?.enabled || !conversation.tenantId || !same(conversation.tenantId, request.tenantId))
+      const allowDisabledEnable = command?.name === 'enable' && !command.input;
+      if ((!conversation?.enabled && !allowDisabledEnable)
+        || !conversation?.tenantId || !same(conversation.tenantId, request.tenantId))
         throw new CommandRequestError(409, 'No enabled, known conversation matches this command. Send a normal message first.');
     }
-    const command = parseTeamsCommand(request.command, config.botAppId);
     const authorizeSetting = command?.name === 'setting' ? () => {
       const current = this.deps.config();
       if (source !== 'teams' || !request.ownerManualSetting || request.deadline < Date.now()
@@ -390,7 +554,7 @@ export class TeamsCommands {
           if (images && images.length !== imageCount) result = {
             ok: false, text: `Could only download ${images.length} of ${imageCount} diagnosis images. No diagnosis was started. Resend the command with the images.`,
           };
-          else result = ['memory', 'dream', 'diagnose', 'login'].includes(command.name) || authorizeSetting
+          else result = ['memory', 'dream', 'diagnose', 'login', 'enable', 'disable'].includes(command.name) || authorizeSetting
             ? await this.deps.run(request.conversationId, command.name, command.input, {
               actorOid: request.actorOid, commandId: id, source, authorizeSetting,
               ...(['memory', 'dream'].includes(command.name) && memoryCardId ? { memoryCardId } : {}),

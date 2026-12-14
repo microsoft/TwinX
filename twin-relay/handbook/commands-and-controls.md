@@ -65,6 +65,7 @@ The switch applies to this conversation while its worker is running. Reloading t
 ## Settings and sign-in
 
 - `/setting list`: lists bot-wide and chat/channel-scoped Console settings you can manage from Teams (such as built-in MCP servers, message processing, Peer Network, working hours, default agent mode and update channel). Use `--scope ID` from your 1:1 chat to target another chat or channel.
+- `/enable [target]` and `/disable [target]`: enables or disables Twin for the current chat or channel (no target), or for another known chat or channel when run with a conversation ID, Teams link, or unambiguous chat/channel name from your Owner 1:1 or Console. Takes effect on the next message without restarting workers. You can run `/enable` directly inside a disabled chat or channel — including a new thread in a known disabled channel — to re-enable it.
 - `/login` (Twin `0.8.40+`): lists signed-in GitHub Copilot CLI accounts in your Owner 1:1 chat (separate from Azure Relay `az login` / `twin auth login`). Use `/login switch <number|login>` to switch accounts, `/login github` or `/login <host.ghe.com>` to sign in with a GitHub OAuth device code, `/login logout` to sign out, or `/login cancel` to stop a pending sign-in. In shared chats or channels, `/login` redirects you to your Owner 1:1 or `twin login` on your computer.
 
 ## Change a setting from Teams

@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
 import { migrate } from '../dist/db.js';
 import { TeamsCommands, parseTeamsCommand, teamsCommandHelp } from '../dist/teams-commands.js';
+import { Orchestrator } from '../dist/agent/orchestrator.js';
+import { ConversationsRepo } from '../dist/repo/conversations.js';
 import { ConversationWorker } from '../dist/agent/worker.js';
 import { SessionLifecycleError } from '../dist/agent/session-lifecycle.js';
 import { SessionsRepo } from '../dist/repo/sessions.js';
@@ -635,5 +637,190 @@ test('known commands normalize benign argument case and spacing while rejecting 
 
   const help = teamsCommandHelp();
   assert.match(help.text, /`\/session /);
+  assert.match(help.text, /`\/enable` \/ `\/disable \[target\]`/);
   assert.ok(help.text.length < 1000);
+});
+
+test('/enable and /disable: disabled-chat gate, unseen channel fallback, configScopeId resolution, target lookup, and owner-only boundaries', async t => {
+  const db = new Database(':memory:');
+  migrate(db);
+  t.after(() => db.close());
+
+  const conversations = new ConversationsRepo(db);
+  conversations.setOwnerOid(OWNER);
+
+  // Seed Owner 1:1
+  const ownerPersonal = 'a:owner-personal';
+  conversations.upsertOnActivity({
+    id: ownerPersonal, kind: 'personal', serviceUrl: 'https://smba.example/', tenantId: TENANT,
+    displayNameHint: 'Owner 1:1',
+    personalIdentity: { tenantId: TENANT, botAppId: BOT, userId: OWNER },
+  });
+  conversations.recordChatAddress(ownerPersonal, '19:owner_bot@unq.gbl.spaces');
+
+  // Seed a channel with a known thread
+  const channelScope = '19:alpha@thread.tacv2';
+  const channelThread = `${channelScope};messageid=100`;
+  const unseenThread = `${channelScope};messageid=999`;
+  conversations.upsertOnActivity({
+    id: channelThread, kind: 'channel', serviceUrl: 'https://smba.example/', tenantId: TENANT,
+    displayNameHint: 'Alpha Channel',
+  });
+  db.prepare('UPDATE conversations SET display_name = ? WHERE id = ?').run('Alpha Channel', channelScope);
+
+  // Seed two channels with overlapping names to test ambiguity
+  const dupA = '19:dup-a@thread.tacv2';
+  const dupB = '19:dup-b@thread.tacv2';
+  conversations.upsertOnActivity({
+    id: `${dupA};messageid=1`, kind: 'channel', serviceUrl: 'https://smba.example/', tenantId: TENANT,
+  });
+  conversations.upsertOnActivity({
+    id: `${dupB};messageid=1`, kind: 'channel', serviceUrl: 'https://smba.example/', tenantId: TENANT,
+  });
+  db.prepare('UPDATE conversations SET display_name = ? WHERE id = ?').run('Project Beta', dupA);
+  db.prepare('UPDATE conversations SET display_name = ? WHERE id = ?').run('Project Beta Ops', dupB);
+
+  // Seed a group chat and a cross-tenant channel
+  const groupChat = '19:team-chat@thread.v2';
+  conversations.upsertOnActivity({
+    id: groupChat, kind: 'groupChat', serviceUrl: 'https://smba.example/', tenantId: TENANT,
+    displayNameHint: 'Launch War Room',
+  });
+  const foreignChannel = '19:foreign@thread.tacv2';
+  conversations.upsertOnActivity({
+    id: `${foreignChannel};messageid=1`, kind: 'channel', serviceUrl: 'https://smba.example/', tenantId: OTHER,
+  });
+  db.prepare('UPDATE conversations SET display_name = ? WHERE id = ?').run('Foreign Channel', foreignChannel);
+
+  const commandRuntime = {
+    opts: { conversations, ownerAadId: OWNER, tenantId: TENANT },
+    threadRouteStores: { conversations },
+  };
+  const completedWaiters = new Map();
+  const waitForCommandDone = (id) => new Promise((resolve) => {
+    const existing = completedWaiters.get(id);
+    if (existing?.done) return resolve(existing.record);
+    completedWaiters.set(id, { resolve });
+  });
+  const service = new TeamsCommands({
+    db,
+    config: () => ({ botAppId: BOT, aadTenantId: TENANT, ownerOid: OWNER }),
+    conversations,
+    users: { getByStableId: () => null },
+    run: Orchestrator.prototype.runTeamsCommand.bind(commandRuntime),
+    onChange: (record) => {
+      if (record.status === 'running') return;
+      const entry = completedWaiters.get(record.id);
+      if (entry?.resolve) entry.resolve(record);
+      else completedWaiters.set(record.id, { done: true, record });
+    },
+  });
+
+  let seq = 1;
+  const send = (conversationId, command, overrides = {}) => service.handle({
+    botAppId: BOT, tenantId: TENANT, actorOid: OWNER,
+    conversationId, activityId: `act-${seq++}`, command, deadline: Date.now() + 120_000,
+    ...overrides,
+  });
+
+  // 1. Multiline arguments rejected with usage hint
+  assert.equal(parseTeamsCommand('/enable foo\nbar'), null);
+  const badArg = await send(ownerPersonal, '/enable foo\nbar');
+  assert.equal(badArg.ok, false);
+  assert.match(badArg.text, /Unsupported command arguments for `\/enable`/);
+
+  // 2. Disable current channel from a channel thread -> mutates channel root via configScopeId()
+  const disCh = await send(channelThread, '/disable');
+  assert.equal(disCh.ok, true, disCh.text);
+  assert.equal(conversations.get(channelScope).enabled, 0);
+  assert.equal(conversations.getEffective(channelThread).enabled, 0);
+
+  // 3. Inside disabled channel thread: all other commands (and /enable <target>) stay 409-blocked
+  for (const cmd of ['/status', '/disable', '/help', `/enable ${groupChat}`]) {
+    const blocked = await send(channelThread, cmd);
+    assert.equal(blocked.ok, false, cmd);
+    assert.match(blocked.text, /No enabled, known conversation/);
+  }
+  // Non-owner and cross-tenant remain strictly blocked even for /enable
+  assert.equal((await send(channelThread, '/enable', { actorOid: OTHER })).ok, false);
+  assert.equal((await send(channelThread, '/enable', { tenantId: OTHER })).ok, false);
+  assert.equal(conversations.get(channelScope).enabled, 0);
+
+  // 4. Re-enable disabled channel from an UNSEEN new thread in that same known disabled channel
+  // Pending thread or unknown/cross-tenant channel unseen thread must fail closed
+  assert.equal((await send(`${channelScope};messageid=twin.pending.occ1`, '/enable')).ok, false);
+  assert.equal((await send('19:unknown-ch@thread.tacv2;messageid=1', '/enable')).ok, false);
+  assert.equal((await send(`${foreignChannel};messageid=999`, '/enable')).ok, false);
+  assert.equal((await send(unseenThread, '/disable')).ok, false);
+  assert.equal(conversations.get(channelScope).enabled, 0);
+
+  const reEnabledUnseen = await send(unseenThread, '/enable');
+  assert.equal(reEnabledUnseen.ok, true, reEnabledUnseen.text);
+  assert.equal(conversations.get(channelScope).enabled, 1);
+  assert.equal(conversations.getEffective(channelThread).enabled, 1);
+
+  // 5. Re-enable from an already-known disabled conversation (group chat)
+  assert.equal((await send(groupChat, '/disable')).ok, true);
+  assert.equal(conversations.get(groupChat).enabled, 0);
+  const reEnabledKnown = await send(groupChat, '/enable');
+  assert.equal(reEnabledKnown.ok, true, reEnabledKnown.text);
+  assert.equal(conversations.get(groupChat).enabled, 1);
+
+  // 6. Cross-scope [target] is blocked in shared chats/channels, allowed in Owner 1:1 and Console
+  const blockedCross = await send(groupChat, `/disable ${channelScope}`);
+  assert.equal(blockedCross.ok, false);
+  assert.match(blockedCross.text, /Owner 1:1/);
+  assert.equal(conversations.get(channelScope).enabled, 1);
+
+  // Target by exact ID from Owner 1:1
+  assert.equal((await send(ownerPersonal, `/disable ${channelScope}`)).ok, true);
+  assert.equal(conversations.get(channelScope).enabled, 0);
+
+  // Target by Teams channel message URL from Owner 1:1
+  const channelUrl = `https://teams.microsoft.com/l/message/${encodeURIComponent(channelScope)}/1796993585434?parentMessageId=1796993585434`;
+  assert.equal((await send(ownerPersonal, `/enable ${channelUrl}`)).ok, true);
+  assert.equal(conversations.get(channelScope).enabled, 1);
+
+  // Target by unambiguous display name (exact match beats substring; ambiguous substring fails closed)
+  assert.equal((await send(ownerPersonal, '/disable Launch War Room')).ok, true);
+  assert.equal(conversations.get(groupChat).enabled, 0);
+  assert.equal((await send(ownerPersonal, '/enable Project Beta')).ok, true);
+  const ambig = await send(ownerPersonal, '/disable Project');
+  assert.equal(ambig.ok, false);
+  assert.match(ambig.text, /Multiple chats or channels match/);
+  assert.equal(conversations.get(dupA).enabled, 1);
+  assert.equal(conversations.get(dupB).enabled, 1);
+
+  // Unknown, cross-tenant, and non-Teams URL targets fail closed without mutating anything
+  assert.equal((await send(ownerPersonal, '/disable Does Not Exist')).ok, false);
+  assert.equal((await send(ownerPersonal, `/disable ${foreignChannel}`)).ok, false);
+  assert.equal((await send(ownerPersonal, '/disable Foreign Channel')).ok, false);
+  assert.equal((await send(ownerPersonal, '/disable https://example.com/not-teams')).ok, false);
+  assert.equal(conversations.get(foreignChannel).enabled, 1);
+
+  // 7. Manual /disable on Owner 1:1 works directly, and /enable inside disabled Owner 1:1 recovers it
+  const ownerScope = conversations.configScopeId(ownerPersonal);
+  assert.equal((await send(ownerPersonal, '/disable')).ok, true);
+  assert.equal(conversations.get(ownerScope).enabled, 0);
+  assert.equal((await send(ownerPersonal, '/status')).ok, false);
+  assert.equal((await send(ownerPersonal, '/enable')).ok, true);
+  assert.equal(conversations.get(ownerScope).enabled, 1);
+
+  // 8. Console can toggle cross-scope targets from an enabled conversation and re-enable a disabled conversation
+  assert.throws(() => service.submitConsole(groupChat, {
+    requestId: '00000000-0000-4000-8000-000000000000',
+    command: `/disable ${channelScope}`,
+  }), /No enabled, known conversation/);
+  const consoleDisable = service.submitConsole(ownerPersonal, {
+    requestId: '00000000-0000-4000-8000-000000000001',
+    command: `/disable ${channelScope}`,
+  });
+  await waitForCommandDone(consoleDisable.id);
+  assert.equal(conversations.get(channelScope).enabled, 0, consoleDisable.id);
+  const consoleEnable = service.submitConsole(channelThread, {
+    requestId: '00000000-0000-4000-8000-000000000002',
+    command: '/enable',
+  });
+  await waitForCommandDone(consoleEnable.id);
+  assert.equal(conversations.get(channelScope).enabled, 1);
 });

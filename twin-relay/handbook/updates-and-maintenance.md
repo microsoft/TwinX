@@ -29,11 +29,11 @@ Downloading or importing a bot bundle into Console does not confirm an upload to
 
 ## Disable inactive conversations
 
-Auto-disable inactive conversations is On by default and disables chats and channels after 30 days without activity. To change it, set Automatically disable inactive chats and channels and Inactive days, then select Save.
+Auto-disable inactive conversations is On by default and disables chats and channels after 30 days without activity. Your own Owner 1:1 chat is exempt from automatic inactivity disabling (manual disable still works). To change the policy, set Automatically disable inactive chats and channels and Inactive days, then select Save.
 
 - Activity is what this Twin observed locally: messages, scheduled turns and successful bot posts.
 - Twin checks at startup and hourly, and skips running or queued tasks. History is kept.
-- To re-enable a conversation, go to Console > Conversations and select its Enabled control, which shows Disabled — click to enable. This starts a fresh idle window. Turning the policy off doesn't re-enable anything.
+- To re-enable a conversation, run `/enable` directly inside that disabled chat or channel (or `/enable <target>` from your Owner 1:1), or go to Console > Conversations and select its Enabled control, which shows Disabled — click to enable. This starts a fresh idle window. Turning the policy off doesn't re-enable anything.
 
 ## Evict idle conversation workers
 

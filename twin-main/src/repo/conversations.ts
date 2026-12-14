@@ -526,6 +526,36 @@ export class ConversationsRepo {
     }
   }
 
+  /** True when the given conversation/scope belongs to the bot owner's 1:1
+   *  personal chat, using persisted personal identity keys or `added_by_oid`. */
+  isOwnerPersonalScope(id: string): boolean {
+    if (!this.ownerOid) return false;
+    const scopeId = this.configScopeId(id);
+    const row = this.db.prepare(
+      `SELECT id, kind, personal_chat_key as personalChatKey, added_by_oid as addedByOid
+         FROM conversations
+        WHERE id = ?`,
+    ).get(scopeId) as {
+      id: string;
+      kind: string;
+      personalChatKey: string | null;
+      addedByOid: string | null;
+    } | undefined;
+    if (!row || row.kind !== 'personal') return false;
+    if (this.isOwnerPersonalKey(row.personalChatKey)) return true;
+    if (row.addedByOid && row.addedByOid.toLowerCase() === this.ownerOid) return true;
+    if (isPersonalChatScopeId(scopeId)) {
+      const children = this.db.prepare(
+        `SELECT personal_chat_key as personalChatKey, added_by_oid as addedByOid
+           FROM conversations
+          WHERE personal_scope_id = ?`,
+      ).all(scopeId) as Array<{ personalChatKey: string | null; addedByOid: string | null }>;
+      return children.some((c) => this.isOwnerPersonalKey(c.personalChatKey)
+        || (!!c.addedByOid && c.addedByOid.toLowerCase() === this.ownerOid));
+    }
+    return false;
+  }
+
   /** Enable WorkIQ by default for existing Owner 1:1 conversations that have never
    *  explicitly configured MCP (`enabled_builtin_mcp_json IS NULL`). Explicit opt-outs
    *  (`[]`), custom lists, and all non-Owner-1:1 conversations are never modified. */
@@ -1619,6 +1649,7 @@ export class ConversationsRepo {
       const disable = this.db.prepare('UPDATE conversations SET enabled = 0, enable_initialized = 1 WHERE id = ?');
       for (const row of rows) {
         if (scopeIds.get(row.id) !== row.id || !row.enabled || busyScopes.has(row.id)) continue;
+        if (this.isOwnerPersonalScope(row.id)) continue;
         const lastActivityAt = latest.get(row.id)!;
         if (lastActivityAt >= cutoff) continue;
         disable.run(row.id);

@@ -28,7 +28,7 @@ function emptyRestartable() {
   };
 }
 
-test('restartCopilotRuntime proceeds to CLI stop/start when a worker settles with 60s SESSION_INIT_TIMEOUT during shutdown', async () => {
+test('restartCopilotRuntime proceeds to CLI stop/start when a worker settles with 60s SESSION_INIT_TIMEOUT during shutdown', { timeout: 5_000 }, async () => {
   let now = 1_700_000_000_000;
   let scheduledDeadline = null;
   const deadlineScheduled = deferred();
@@ -115,7 +115,7 @@ test('restartCopilotRuntime proceeds to CLI stop/start when a worker settles wit
   assert.deepEqual(resumed, ['conv-timed-out-resume:stale-sdk-session']);
 });
 
-test('ConversationWorker.shutdownAndWait strictly rejects SESSION_INIT_TIMEOUT when allowRpcTimeout is false', async () => {
+test('ConversationWorker.shutdownAndWait strictly rejects SESSION_INIT_TIMEOUT when allowRpcTimeout is false', { timeout: 5_000 }, async () => {
   let now = 1_700_000_000_000;
   let scheduledDeadline = null;
   const deadlineScheduled = deferred();
@@ -150,6 +150,7 @@ test('ConversationWorker.shutdownAndWait strictly rejects SESSION_INIT_TIMEOUT w
 
   const warmPromise = worker.warmUp('stale-sdk-session').catch(err => err);
   await Promise.all([deadlineScheduled.promise, resumeEntered.promise]);
+  assert.equal(typeof scheduledDeadline, 'function');
   now += 60_005;
   scheduledDeadline();
   const initErr = await warmPromise;

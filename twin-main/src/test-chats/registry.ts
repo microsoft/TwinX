@@ -12,7 +12,7 @@
 // shutdown the worker (next turn re-spawns with fresh .md files).
 
 import type { SessionEvent } from '@microsoft/copilot-sdk';
-import { ConversationWorker, type WorkerOptions } from '../agent/worker.js';
+import { ConversationWorker, isRpcControlTimeoutError, type WorkerOptions } from '../agent/worker.js';
 import type { UpdateIdleBlocker } from '../agent/orchestrator.js';
 import type { NativePermissionManager } from '../agent/native-permissions.js';
 import { classifyLlmMessage } from '../agent/message-dispatcher.js';
@@ -63,6 +63,7 @@ import {
   SessionLifecycleCoordinator,
   SessionLifecycleError,
   settleLifecycleOperations,
+  type RuntimeRestartLockOptions,
   type SuspendedWorkers,
   type SessionLifecycleStatus,
 } from '../agent/session-lifecycle.js';
@@ -341,8 +342,42 @@ export class TestChatRegistry {
       async () => {
         const entry = this.workers.get(testChatId);
         if (!entry) return false;
-        this.detachWorker(testChatId, entry);
-        await entry.worker.shutdownAndWait();
+        if (entry.worker.hasIsolatedSessionInitialization?.()) {
+          throw new TestChatLifecycleError(
+            'TEST_CHAT_BUSY',
+            'Copilot session initialization timed out and the pending SDK operation has not settled yet. Wait for cleanup or restart the shared Copilot runtime.',
+          );
+        }
+        const retainWhileInitPending = !!entry.worker.hasPendingSessionInitialization?.();
+        if (!retainWhileInitPending) {
+          this.detachWorker(testChatId, entry);
+          await entry.worker.shutdownAndWait();
+          return true;
+        }
+        try {
+          await entry.worker.shutdownAndWait();
+        } catch (err) {
+          if (isRpcControlTimeoutError(err) && entry.worker.hasPendingSessionInitialization?.()) {
+            throw new TestChatLifecycleError(
+              'TEST_CHAT_BUSY',
+              'Test chat restart timed out while waiting for Copilot session initialization to settle. Wait for cleanup or restart the shared Copilot runtime.',
+            );
+          }
+          throw err;
+        } finally {
+          if (entry.worker.hasPendingSessionInitialization?.()) {
+            const wait = entry.worker.waitForPendingSessionInitialization?.();
+            if (wait) {
+              void wait.then(() => {
+                if (this.workers.get(testChatId) === entry && !entry.worker.hasPendingSessionInitialization?.()) {
+                  this.detachWorker(testChatId, entry);
+                }
+              });
+            }
+          } else if (this.workers.get(testChatId) === entry) {
+            this.detachWorker(testChatId, entry);
+          }
+        }
         return true;
       },
     );
@@ -476,21 +511,46 @@ export class TestChatRegistry {
     return n;
   }
 
-  withRuntimeRestart<T>(action: () => Promise<T>): Promise<T> {
-    return this.lifecycle.runAllExclusive(() => this.busyError('Copilot or a test chat is already undergoing maintenance.'), action);
+  withRuntimeRestart<T>(action: () => Promise<T>, options?: RuntimeRestartLockOptions): Promise<T> {
+    return this.lifecycle.runAllExclusive(
+      () => this.busyError('Copilot or a test chat is already undergoing maintenance.'),
+      action,
+      options,
+    );
   }
 
   async suspendWorkersForRestart(options?: { allowRpcTimeout?: boolean }): Promise<SuspendedWorkers> {
     this.lifecycle.assertAllLocked();
+    if (options?.allowRpcTimeout) this.lifecycle.preemptTimedOutRestorations();
     const entries = [...this.workers.entries()];
     const sessions = entries.map(([id, entry]) => ({
       id, sessionId: this.opts.testChats.get(id)?.sdkSessionId ?? entry.worker.currentSessionId(),
     }));
     for (const [id, entry] of entries) {
       entry.worker.clearPendingQueue();
-      this.detachWorker(id, entry);
+      if (options?.allowRpcTimeout || !entry.worker.hasPendingSessionInitialization?.()) {
+        this.detachWorker(id, entry);
+      }
     }
-    await settleLifecycleOperations(entries.map(([, entry]) => entry.worker.shutdownAndWait(false, options)));
+    await settleLifecycleOperations(entries.map(([id, entry]) => (async () => {
+      try {
+        await entry.worker.shutdownAndWait(false, options);
+      } finally {
+        const stillPendingInit = !options?.allowRpcTimeout && !!entry.worker.hasPendingSessionInitialization?.();
+        if (stillPendingInit) {
+          const wait = entry.worker.waitForPendingSessionInitialization?.();
+          if (wait) {
+            void wait.then(() => {
+              if (this.workers.get(id) === entry && !entry.worker.hasPendingSessionInitialization?.()) {
+                this.detachWorker(id, entry);
+              }
+            });
+          }
+        } else if (this.workers.get(id) === entry) {
+          this.detachWorker(id, entry);
+        }
+      }
+    })()));
     return {
       stopped: entries.length,
       resume: async () => {
@@ -500,9 +560,13 @@ export class TestChatRegistry {
           const row = this.opts.testChats.get(id);
           if (!sessionId || !row || !this.opts.conversations.getEffective(row.baseConversationId)?.enabled) return;
           if (row.sdkSessionId !== sessionId) throw new Error('Test-chat session changed during Copilot restart.');
-          await this.lifecycle.restore(id, sessionId, () =>
-            this.getOrSpawnWorker(id, { lifecycleLockHeld: true, preserveSdkModel: true })
-              .warmUp(sessionId, { waitForInitialization: true }));
+          const generation = this.lifecycle.nextGeneration(id);
+          await this.lifecycle.restore(id, sessionId, () => {
+            if (!this.lifecycle.isCurrent(id, generation))
+              throw new Error('Test-chat restoration was superseded by worker shutdown.');
+            return this.getOrSpawnWorker(id, { lifecycleLockHeld: true, preserveSdkModel: true })
+              .warmUp(sessionId, { waitForInitialization: true });
+          });
           resumed++;
         }));
         return resumed;

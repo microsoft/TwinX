@@ -49,6 +49,14 @@ export interface SuspendedWorkers {
   resume: () => Promise<number>;
 }
 
+export interface RuntimeRestartLockOptions {
+  /** Allow shared CLI runtime restart (which is about to force-stop the CLI)
+   *  to preempt per-key restoration fences that already exceeded RESTORE_WAIT_MS.
+   *  Active non-restoration maintenance and non-timed-out restorations are never
+   *  preempted. */
+  preemptTimedOutRestorations?: boolean;
+}
+
 /** Per-key maintenance lock plus stale-worker generation guard. */
 export class SessionLifecycleCoordinator {
   private readonly states = new Map<string, KeyState>();
@@ -87,7 +95,7 @@ export class SessionLifecycleCoordinator {
       },
     ).finally(() => {
       if (state.operation === operation) state.operation = null;
-      this.restorations.delete(key);
+      if (this.restorations.get(key) === diagnostic) this.restorations.delete(key);
       this.onSettled?.(succeeded);
     });
     state.operation = operation;
@@ -164,8 +172,38 @@ export class SessionLifecycleCoordinator {
     }
   }
 
-  async runAllExclusive<T>(error: () => Error, action: () => Promise<T>): Promise<T> {
-    if (this.globalOperation || [...this.states.values()].some(state => state.operation)) throw error();
+  /** Clear timed-out restoration fences once all runtime-restart admission
+   *  barriers are held and teardown is about to proceed. */
+  preemptTimedOutRestorations(): void {
+    this.assertAllLocked();
+    for (const [key, diagnostic] of [...this.restorations.entries()]) {
+      if (!diagnostic.timedOut) continue;
+      const state = this.states.get(key);
+      log.warn('preempting timed-out restoration fence for shared runtime restart', {
+        key,
+        ...diagnostic,
+      });
+      if (state) {
+        state.generation += 1;
+        state.operation = null;
+      }
+      this.restorations.delete(key);
+    }
+  }
+
+  async runAllExclusive<T>(
+    error: () => Error,
+    action: () => Promise<T>,
+    options?: RuntimeRestartLockOptions,
+  ): Promise<T> {
+    if (this.globalOperation) throw error();
+    for (const [key, state] of this.states.entries()) {
+      if (!state.operation) continue;
+      const diagnostic = this.restorations.get(key);
+      if (!(options?.preemptTimedOutRestorations && diagnostic?.timedOut)) {
+        throw error();
+      }
+    }
     const operation = Promise.resolve().then(action);
     this.globalOperation = operation;
     let succeeded = false;

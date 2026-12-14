@@ -1,4 +1,8 @@
-import { settleLifecycleOperations, type SuspendedWorkers } from './session-lifecycle.js';
+import {
+  settleLifecycleOperations,
+  type RuntimeRestartLockOptions,
+  type SuspendedWorkers,
+} from './session-lifecycle.js';
 
 export interface WorkerShutdownOptions {
   /** Allow timed-out session RPCs (abort/disconnect/pending init) during
@@ -9,7 +13,7 @@ export interface WorkerShutdownOptions {
 }
 
 interface RestartableWorkers {
-  withRuntimeRestart<T>(action: () => Promise<T>): Promise<T>;
+  withRuntimeRestart<T>(action: () => Promise<T>, options?: RuntimeRestartLockOptions): Promise<T>;
   suspendWorkersForRestart(options?: WorkerShutdownOptions): Promise<SuspendedWorkers>;
 }
 
@@ -44,9 +48,12 @@ export async function restartCopilotRuntime(deps: {
       resumedConvWorkers, resumedTestChatWorkers, interruptedHeadlessSubagents,
     };
   };
+  const lockOptions: RuntimeRestartLockOptions = { preemptTimedOutRestorations: true };
   return deps.conversations.withRuntimeRestart(() =>
     deps.testChats.withRuntimeRestart(() =>
       deps.local ? deps.local.withSharedRuntimeRestart(run) : run(0),
+      lockOptions,
     ),
+    lockOptions,
   );
 }

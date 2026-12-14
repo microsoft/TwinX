@@ -92,6 +92,7 @@ import {
   SessionLifecycleCoordinator,
   ConversationLifecycleError,
   settleLifecycleOperations,
+  type RuntimeRestartLockOptions,
   type SuspendedWorkers,
   type SessionLifecycleStatus,
 } from './session-lifecycle.js';
@@ -5324,6 +5325,12 @@ export class Orchestrator {
         if (!entry) {
           return { hadRunningWorker: false, conversationId: workerKey, interrupted: null };
         }
+        if (entry.worker.hasIsolatedSessionInitialization?.()) {
+          throw new ConversationLifecycleError(
+            'CONVERSATION_BUSY',
+            'Copilot session initialization timed out and the pending SDK operation has not settled yet. Wait for cleanup or run `/restart-copilot confirm` to restart the shared Copilot runtime.',
+          );
+        }
         this.log(`[orchestrator] shutdownWorker conv=${conversationId} workerKey=${workerKey}`);
         const snapshot = this.readActiveTurnSnapshot(entry);
         this._nativeCardTracker?.stopConversation(workerKey);
@@ -5335,7 +5342,17 @@ export class Orchestrator {
           route: context.route ?? 'shutdownWorker',
           requestedConversationId: context.requestedConversationId ?? conversationId,
         }, affectedIds);
-        await this.drainAndDetachWorker(workerKey, entry);
+        try {
+          await this.drainAndDetachWorker(workerKey, entry);
+        } catch (err) {
+          if (isRpcControlTimeoutError(err) && entry.worker.hasPendingSessionInitialization?.()) {
+            throw new ConversationLifecycleError(
+              'CONVERSATION_BUSY',
+              'Worker shutdown timed out while waiting for Copilot session initialization to settle. Wait for cleanup or run `/restart-copilot confirm` to restart the shared Copilot runtime.',
+            );
+          }
+          throw err;
+        }
         return { hadRunningWorker: true, conversationId: workerKey, interrupted };
       },
     );
@@ -5397,7 +5414,9 @@ export class Orchestrator {
         if (entry?.worker.isBusy()) {
           throw new ConversationLifecycleError(
             'CONVERSATION_BUSY',
-            'Conversation is busy. Wait for the current activity to finish before starting a new session.',
+            entry.worker.hasIsolatedSessionInitialization?.()
+              ? 'Copilot session initialization timed out and the pending SDK operation has not settled yet. Wait for cleanup or run `/restart-copilot confirm` to restart the shared Copilot runtime.'
+              : 'Conversation is busy. Wait for the current activity to finish before starting a new session.',
           );
         }
         const pendingDepth = this.opts.pendingEvents.depth(conversationId);
@@ -5537,6 +5556,12 @@ export class Orchestrator {
       if (!current)
         throw new ConversationLifecycleError('NO_CONVERSATION_SESSION', 'The current Copilot session changed or does not exist.');
       const entry = this.workers.get(key);
+      if (entry?.worker.hasIsolatedSessionInitialization?.()) {
+        throw new ConversationLifecycleError(
+          'CONVERSATION_BUSY',
+          'Copilot session initialization timed out and the pending SDK operation has not settled yet. Wait for cleanup or run `/restart-copilot confirm` to restart the shared Copilot runtime.',
+        );
+      }
       const currentConv = this.opts.conversations.getEffective(key);
       const configuredModel = resolveConversationModelConfig(
         loadEffectiveMainAgent('default', this.opts.mainOverrides?.getEffective('default')).frontmatter,
@@ -5555,7 +5580,17 @@ export class Orchestrator {
       if (entry) {
         this._nativeCardTracker?.stopConversation(key);
         this.turnStallNotices?.stopConversation(key);
-        await this.drainAndDetachWorker(key, entry);
+        try {
+          await this.drainAndDetachWorker(key, entry);
+        } catch (err) {
+          if (isRpcControlTimeoutError(err) && entry.worker.hasPendingSessionInitialization?.()) {
+            throw new ConversationLifecycleError(
+              'CONVERSATION_BUSY',
+              'Worker restart timed out while waiting for Copilot session initialization to settle. Wait for cleanup or run `/restart-copilot confirm` to restart the shared Copilot runtime.',
+            );
+          }
+          throw err;
+        }
       }
       const conv = this.opts.conversations.getEffective(key);
       if (!conv?.enabled || this.opts.sessions.get(key)?.mainSessionId !== current)
@@ -5575,10 +5610,11 @@ export class Orchestrator {
     return interrupted;
   }
 
-  async withRuntimeRestart<T>(action: () => Promise<T>): Promise<T> {
+  async withRuntimeRestart<T>(action: () => Promise<T>, options?: RuntimeRestartLockOptions): Promise<T> {
     const result = await this.lifecycle.runAllExclusive(
       () => this.busyError('Copilot or a conversation is already undergoing maintenance.'),
       action,
+      options,
     );
     await this.reconcileInterruptedDiagnostics().catch(error => {
       olog.warn('interrupted diagnosis reconciliation after runtime restart failed', {
@@ -5680,6 +5716,7 @@ export class Orchestrator {
 
   async suspendWorkersForRestart(options?: WorkerShutdownOptions): Promise<SuspendedWorkers> {
     this.lifecycle.assertAllLocked();
+    if (options?.allowRpcTimeout) this.lifecycle.preemptTimedOutRestorations();
     this.clearSessionInitTimeouts();
     const entries = [...this.workers.entries()];
     const sessions = entries.map(([id, entry]) => ({
@@ -5699,12 +5736,18 @@ export class Orchestrator {
         requestedConversationId: id,
       }, affectedIds);
       if (outcome) interrupted.push(outcome);
-      if (!toolPermissionsEnabled) this.detachWorker(id, entry);
+      if (!toolPermissionsEnabled && (options?.allowRpcTimeout || !entry.worker.hasPendingSessionInitialization?.())) {
+        this.detachWorker(id, entry);
+      }
     }
     if (toolPermissionsEnabled) {
       await settleLifecycleOperations(entries.map(([id, entry]) => this.drainAndDetachWorker(id, entry, options)));
     } else {
-      await settleLifecycleOperations(entries.map(([, entry]) => entry.worker.shutdownAndWait(false, options)));
+      await settleLifecycleOperations(entries.map(([id, entry]) => (
+        !options?.allowRpcTimeout && entry.worker.hasPendingSessionInitialization?.()
+          ? this.drainAndDetachWorker(id, entry, options)
+          : entry.worker.shutdownAndWait(false, options)
+      )));
     }
     await Promise.all(interrupted.map(async outcome => {
       outcome.notification = await this.notifyInterruptedTurn(outcome);
@@ -5888,10 +5931,21 @@ export class Orchestrator {
     }
     if (name === 'diagnose') return this.diagnoseConversation(key, input, actor);
     if (name === 'stop') {
-      const wasActive = this.workers.get(key)?.worker.isTurnInFlight() ?? false;
+      const worker = this.workers.get(key)?.worker;
+      const wasActive = worker?.isTurnInFlight() ?? false;
       const active = await this.abortWorkerTurn(key);
       if (wasActive && !active) return {
         ok: false, markdown: true, text: 'Could not confirm the turn stopped. Queue cleared. Check `/status`.',
+      };
+      if (!active && worker?.hasIsolatedSessionInitialization?.()) return {
+        ok: true,
+        markdown: true,
+        text: 'No active turn, but Copilot session initialization timed out and the pending SDK operation has not settled yet. Queue cleared; wait for cleanup or run `/restart-copilot confirm` if it stays stuck.',
+      };
+      if (!active && worker?.hasPendingSessionInitialization?.()) return {
+        ok: true,
+        markdown: true,
+        text: 'No active turn, but Copilot session initialization is still in progress. Queue cleared; wait for it to finish or run `/restart-copilot confirm` if it stays stuck.',
       };
       return { ok: true, text: active
         ? 'Stop requested; queue cleared. Started tools/subagents may still finish.'
@@ -6335,12 +6389,23 @@ export class Orchestrator {
     this.clearWorkerRuntime(conversationId);
   }
 
+  private detachWorkerWhenInitSettles(conversationId: string, entry: WorkerEntry): void {
+    const wait = entry.worker.waitForPendingSessionInitialization?.();
+    if (!wait) return;
+    void wait.then(() => {
+      if (this.workers.get(conversationId) === entry && !entry.worker.hasPendingSessionInitialization?.()) {
+        this.detachWorker(conversationId, entry);
+      }
+    });
+  }
+
   private async drainAndDetachWorker(
     conversationId: string,
     entry: WorkerEntry,
     options?: WorkerShutdownOptions,
   ): Promise<void> {
-    if (!this.opts.externalToolPolicy?.enabled()) {
+    const retainWhileInitPending = !options?.allowRpcTimeout && !!entry.worker.hasPendingSessionInitialization?.();
+    if (!this.opts.externalToolPolicy?.enabled() && !retainWhileInitPending) {
       this.detachWorker(conversationId, entry);
       await entry.worker.shutdownAndWait(false, options);
       return;
@@ -6348,7 +6413,12 @@ export class Orchestrator {
     if (!this.lifecycle.isLocked(conversationId)) throw new Error('Graceful worker retirement requires the maintenance lock.');
     try { await entry.worker.shutdownAndWait(false, options); }
     finally {
-      if (this.workers.get(conversationId) === entry) this.detachWorker(conversationId, entry);
+      const stillPendingInit = !options?.allowRpcTimeout && !!entry.worker.hasPendingSessionInitialization?.();
+      if (stillPendingInit) {
+        this.detachWorkerWhenInitSettles(conversationId, entry);
+      } else if (this.workers.get(conversationId) === entry) {
+        this.detachWorker(conversationId, entry);
+      }
     }
   }
 

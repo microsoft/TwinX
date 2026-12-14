@@ -12,6 +12,24 @@ const helpers = app.slice(app.indexOf('let relayReconnectPending'), app.indexOf(
 const setStatus = app.slice(app.indexOf('function setRelayStatus'), app.indexOf('function updateLatencyPill'));
 const hSource = presentation.slice(presentation.indexOf('const SAFE_HTML_TAGS'), presentation.indexOf('function fmtTs'));
 
+test('Save & Restart reports the worker result rather than a client-side error', async () => {
+  const formatter = app.match(/^function restartOutcome\(result\) \{[\s\S]*?^\}/m)?.[0] ?? '';
+  const button = app.slice(app.indexOf('const saveAndRestartBtn ='), app.indexOf('const saveOnlyBtn ='));
+  const toasts = [];
+  const click = vm.runInNewContext(`${formatter}\n${button}\nsaveAndRestartBtn.onclick`, {
+    h: (_tag, attrs) => attrs,
+    saveRestartLabel: () => 'Save & Restart',
+    saveContextOnly: async () => {},
+    restartActiveBranch: async () => ({ hadRunningWorker: true, interrupted: [{ native: true }] }),
+    showToast: (message, options) => toasts.push([message, options?.error]),
+  });
+  await click();
+  assert.deepEqual(toasts, [[
+    'Conversation instructions saved; worker(s) restarted; 1 active turn interrupted (1 native follow-up; not auto-resumed)',
+    undefined,
+  ]]);
+});
+
 function fixture(prefix = '') {
   const nodes = [], requests = [], toasts = [], dismissed = [], statusQueue = [];
   let clock = 0, connected = false, reconnecting = false;

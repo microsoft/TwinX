@@ -8625,6 +8625,24 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
   activateTab(activeTab);
 }
 
+function restartOutcome(result) {
+  if (!result) return 'restart cancelled. Existing workers still need a restart to apply settings.';
+  if (!result.hadRunningWorker) return 'no running worker; the next message will use the saved settings.';
+  const interrupted = Array.isArray(result.interrupted)
+    ? result.interrupted.length
+    : (Number(result.interruptedCount) || 0);
+  if (interrupted > 0) {
+    const nativeCount = Array.isArray(result.interrupted)
+      ? result.interrupted.filter(item => item && item.native).length
+      : 0;
+    const detail = nativeCount > 0
+      ? `${interrupted} active turn${interrupted === 1 ? '' : 's'} interrupted (${nativeCount} native follow-up${nativeCount === 1 ? '' : 's'}; not auto-resumed)`
+      : `${interrupted} active turn${interrupted === 1 ? '' : 's'} interrupted (not auto-resumed)`;
+    return `worker(s) restarted; ${detail}`;
+  }
+  return 'worker(s) restarted';
+}
+
 // ---- Form field helper ------------------------------------------------
 
 let nextFieldId = 0;

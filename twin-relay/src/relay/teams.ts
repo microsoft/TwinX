@@ -8,6 +8,7 @@
 //     can be updated at runtime via rebuildTeamsLayer() after a register/
 //     deprovision in the portal.
 
+import { createHash, randomUUID } from 'node:crypto';
 import {
   authorizeJWT,
   CloudAdapter,
@@ -29,7 +30,8 @@ import { state, persistRef, getBotBuffer, getBotState, BUFFER_TTL_MS } from './s
 import { notifyOfflineIfMessage } from './offline-notice.js';
 import { handleTeamsCommand } from './commands.js';
 import { channelThread } from './targeted.js';
-import type { ActivityPayload, BufferedActivity } from './types.js';
+import { bufferActivity, deliverActivity } from './activity-delivery.js';
+import type { BufferedActivity } from './types.js';
 import { effectiveBotEnabled, type BotRecord, type BotsRepo } from '../registry/bots-repo.js';
 import { log } from '../shared/log.js';
 import { splitConversation, truncMsgId } from '../shared/ids.js';
@@ -369,7 +371,7 @@ export async function handleInboundTurn(
   } catch (err) {
     log.warn('[inbound] enrichment failed', { err: (err as Error).message });
   }
-  const delivery = forwardActivityToLaptop(activity, aud, attachmentToken);
+  const delivery = forwardActivityToLaptop(activity, aud, bot.ownerOid, offlineNotice, attachmentToken);
   // If the laptop is offline the activity is now buffered (auto-delivered on
   // reconnect within BUFFER_TTL_MS). Reply immediately so the sender knows —
   // fire-and-forget; notifyOfflineIfMessage self-gates to user messages and
@@ -481,6 +483,8 @@ async function captureRefAndOwner(activity: Activity, botAppId: string, repo: Bo
 function forwardActivityToLaptop(
   activity: Activity,
   botAppId: string,
+  ownerOid: string,
+  offlineNotice: boolean,
   attachmentToken?: AttachmentToken,
 ): 'ws' | 'buffered' | 'skipped' {
   const conversationId = activity.conversation?.id;
@@ -491,10 +495,12 @@ function forwardActivityToLaptop(
   const routedBotAppId = botAppId;
   const id = activity.id ?? `synth-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const receivedAt = Date.now();
-  const payload: ActivityPayload = {
-    type: 'activity',
+  const item: BufferedActivity = {
     id,
-    receivedAt: new Date(receivedAt).toISOString(),
+    ownerOid,
+    receivedAt,
+    expiresAt: receivedAt + BUFFER_TTL_MS,
+    notifyOffline: offlineNotice,
     activity: JSON.parse(JSON.stringify(activity)),
     // attachmentToken rides OUTSIDE `activity` so the laptop never persists it
     // to the durable inbound-payload log. (#54)
@@ -510,9 +516,17 @@ function forwardActivityToLaptop(
   const actType = activity.type ?? 'unknown';
 
   const botState = getBotState(routedBotAppId);
+  const deliveryId = activity.type === 'message'
+    ? createHash('sha256').update(JSON.stringify([ownerOid, activity.conversation?.tenantId, conversationId, id])).digest('hex')
+    : randomUUID();
+  const buf = getBotBuffer(routedBotAppId);
+  const existing = buf.get(deliveryId);
+  if (existing && existing.expiresAt > receivedAt) {
+    return existing.socketId && botState.socket?.id === existing.socketId ? 'ws' : 'buffered';
+  }
+  if (existing) buf.delete(deliveryId);
   let delivery: 'ws' | 'buffered';
-  if (botState.socket?.connected) {
-    botState.socket.emit('activity', payload);
+  if (botState.socket && deliverActivity(routedBotAppId, botState.socket, deliveryId, item)) {
     delivery = 'ws';
     log.info('[activity] forwarded ws', {
       msg: truncMsgId(id),
@@ -525,15 +539,8 @@ function forwardActivityToLaptop(
       img: attachmentToken ? 1 : 0,
     });
   } else {
-    const buf = getBotBuffer(routedBotAppId);
-    const item: BufferedActivity = {
-      id,
-      activity: payload.activity,
-      receivedAt,
-      expiresAt: receivedAt + BUFFER_TTL_MS,
-      ...(attachmentToken ? { attachmentToken } : {}),
-    };
-    buf.set(id, item);
+    item.notifyOffline = false;
+    bufferActivity(routedBotAppId, deliveryId, item);
     delivery = 'buffered';
     log.info('[activity] buffered', {
       msg: truncMsgId(id),

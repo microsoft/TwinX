@@ -17,6 +17,8 @@
 // the OID inside the bearer token. Mismatch → kick.
 
 import type { Namespace, Socket } from 'socket.io';
+import { deliverActivity } from './activity-delivery.js';
+import { notifyOfflineIfMessage } from './offline-notice.js';
 import type { TeamsLayer } from './teams.js';
 import { state, getBotState, getBotBuffer, parseReportedMachineName, type BotProfileSyncPayload } from './state.js';
 import { resolveTeamsIcon } from '../portal/bot-icon.js';
@@ -31,7 +33,6 @@ import {
   type TokenVerifier,
 } from './auth.js';
 import type {
-  ActivityPayload,
   BufferedActivity,
   CommandResultPayload,
   KickPayload,
@@ -57,6 +58,7 @@ export interface MountWsOptions {
   audience: string;
   requiredScope: string;
   getLayer: () => TeamsLayer;
+  getOfflineAutoReply?: () => Promise<string>;
   repo: BotsRepo;
   joseVerifier: TokenVerifier;
   readTeamsManifestTemplate?: () => Promise<string>;
@@ -227,6 +229,9 @@ export function mountTwinNamespace(ns: Namespace, opts: MountWsOptions): void {
     // overwrite — a reconnecting agent may have gained/lost caps across an update.
     const reportedCaps = readAgentCaps(socket);
     botState.caps = reportedCaps;
+    const storeId = socket.handshake.auth?.activityStoreId;
+    botState.activityStoreId = reportedCaps.includes('activity-ack-v1')
+      && typeof storeId === 'string' && storeId.length > 0 && storeId.length <= 64 ? storeId : undefined;
     socket.emit('relayCapabilities', ['chat-threads-v1', 'owner-targeted-cards-v1', 'owner-targeted-card-delete-v1', 'native-permission-cards-v1', 'guardrail-setup-cards-v1', 'peer-delivery-receipts-v1'] satisfies RelayCapabilitiesPayload);
     const readTemplate = (): Promise<string | undefined> => opts.readTeamsManifestTemplate
       ? opts.readTeamsManifestTemplate().catch(() => undefined)
@@ -659,6 +664,14 @@ export function mountTwinNamespace(ns: Namespace, opts: MountWsOptions): void {
       if (s && s.socket?.id === socket.id) {
         s.socket = null;
         s.connectedSince = null;
+        if (reason !== 'server namespace disconnect' && reason !== 'server shutting down') {
+          for (const item of getBotBuffer(bot.botAppId).values()) {
+            if (item.socketId !== socket.id || !item.notifyOffline || item.expiresAt <= Date.now()) continue;
+            const current = opts.repo.getByBotAppId(bot.botAppId);
+            if (!current || current.ownerOid !== item.ownerOid || !effectiveBotEnabled(current)) break;
+            void notifyOfflineIfMessage(opts.getLayer, opts.repo, bot.botAppId, item.activity, opts.getOfflineAutoReply);
+          }
+        }
         void checkpoint(s.lastSeenAt ?? s.lastConnectedAt ?? Date.now(), Date.now());
         observeConnection(bot.botAppId, false, socket);
       }
@@ -697,28 +710,18 @@ export function mountTwinNamespace(ns: Namespace, opts: MountWsOptions): void {
   });
 }
 
-export function drainBufferTo(socket: Pick<Socket, 'emit'>, botAppId: string): { drained: number; expired: number } {
+export function drainBufferTo(socket: Socket, botAppId: string): { drained: number; expired: number } {
   const now = Date.now();
   let drained = 0;
   let expired = 0;
   const buf = getBotBuffer(botAppId);
   for (const [id, item] of buf) {
-    if (item.expiresAt < now) {
+    if (item.expiresAt <= now) {
       buf.delete(id);
       expired++;
       continue;
     }
-    const payload: ActivityPayload = {
-      type: 'activity',
-      id,
-      receivedAt: new Date(item.receivedAt).toISOString(),
-      activity: item.activity,
-      ...(item.workspaceWikiPublicSource === true ? { workspaceWikiPublicSource: true } : {}),
-      ...(item.attachmentToken ? { attachmentToken: item.attachmentToken } : {}),
-    };
-    socket.emit('activity', payload);
-    buf.delete(id);
-    drained++;
+    if (deliverActivity(botAppId, socket, id, item)) drained++;
   }
   if (drained > 0 || expired > 0) {
     log.info('[ws] drained', { bot: botAppId.slice(0, 8), drained, expired });
@@ -730,7 +733,7 @@ export function sweepBuffer(now: number = Date.now()): number {
   let swept = 0;
   for (const [, buf] of state.buffer) {
     for (const [id, item] of buf) {
-      if (item.expiresAt < now) {
+      if (item.expiresAt <= now) {
         buf.delete(id);
         swept++;
       }

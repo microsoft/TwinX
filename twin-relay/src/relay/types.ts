@@ -65,6 +65,11 @@ export type {
 // ---- internal: in-memory buffer item ----
 
 export interface BufferedActivity {
+  ownerOid?: string;
+  /** Once attempted, replay only to the same receipt store, never a legacy client. */
+  storeId?: string;
+  socketId?: string;
+  notifyOffline?: boolean;
   workspaceWikiPublicSource?: true;
   id: string;
   activity: unknown;

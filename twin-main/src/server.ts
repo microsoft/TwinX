@@ -97,6 +97,7 @@ import { ConversationsRepo, personalMessageThreadConversationId } from './repo/c
 import { InactiveConversations } from './inactive-conversations.js';
 import { SessionsRepo } from './repo/sessions.js';
 import { EventsRepo } from './repo/events.js';
+import { ActivityReceipts } from './repo/activity-receipts.js';
 import { LocalHistoryRepo } from './repo/local-history.js';
 import { MessageChecks } from './agent/message-checks.js';
 import { ReplyResultsRepo } from './repo/reply-results.js';
@@ -144,7 +145,7 @@ import { registerWebRoutes, mountStaticUi } from './web/server.js';
 import { ConsoleSettings } from './console-settings.js';
 import { incomingTeamsTeamId } from './conversation-context.js';
 import { TeamsCommands } from './teams-commands.js';
-import { getLogger, configureLogDir } from './log.js';
+import { getLogger, configureLogDir, flushLogs } from './log.js';
 import { readTwinPeerV2Enabled } from './config.js';
 import { appendImagePlaceholders, parseInboundMessage } from './teams-inbound.js';
 import { recordInboundPayload } from './inbound-payload-log.js';
@@ -191,6 +192,7 @@ export interface ServerHandle {
 }
 
 interface OrchestratorBundle {
+  activityReceipts: ActivityReceipts;
   inactiveConversations: InactiveConversations;
   commands: TeamsCommands;
   db: ReturnType<typeof openDb>;
@@ -1564,8 +1566,12 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
     shuttingDown = true;
     autoUpdater.stop();
     blog.info(`[boot] ${sig} — shutting down`);
-    void closeRuntime().then(() => process.exit(0), error => {
+    void closeRuntime().then(async () => {
+      await flushLogs();
+      process.exit(0);
+    }, async error => {
       blog.error('shutdown cleanup failed', { pid: process.pid, error: String(error) });
+      await flushLogs();
       process.exit(1);
     });
   };
@@ -1615,10 +1621,13 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
         mainCleanupError ??= error;
         blog.error('Copilot runtime shutdown failed', { err: String(error) });
       }
+      try { await state.bundle?.sdkEventLog.close(); }
+      catch (error) { blog.error('SDK event log shutdown failed', { err: String(error) }); }
       try { state.relay?.stop(); } catch { /* ignore */ }
       try { state.bundle?.db.close(); } catch { /* ignore */ }
       if (mainCleanupError) throw mainCleanupError;
       blog.info('runtime stop preparation complete', { pid: process.pid, version: pkgVersion() });
+      await flushLogs();
     })();
   }
 
@@ -1629,6 +1638,7 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
       finally {
         releaseLock();
         await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+        await flushLogs();
       }
     },
   };
@@ -1759,6 +1769,7 @@ async function connectIfReady(state: RuntimeState, opts: ServerOptions, app: Exp
       bundle = state.bundle;
 
     const adapter = createRelayClient({
+    activityReceipts: bundle.activityReceipts,
     relayUrl: state.cfg.relayUrl,
     botAppId: state.cfg.botAppId,
     pkce: state.pkce,
@@ -1796,6 +1807,7 @@ async function connectIfReady(state: RuntimeState, opts: ServerOptions, app: Exp
         });
       } catch (err) {
         blog.error('activity handler threw', { err: (err as Error).message });
+        throw err;
       } finally { state.inboundActivities--; }
     },
     onPeerDeliveryAccepted: (event) => {
@@ -2205,6 +2217,7 @@ async function buildOrchestratorBundle(state: RuntimeState, opts: ServerOptions)
   });
   const sseBroker = new SseBroker();
   const sdkEventLog = new SdkEventLog();
+  sdkEventLog.startRetention();
 
   let autoEnabledBuiltinMcp: string[] | undefined;
   let copilotSubagentTrackerMode: CopilotSubagentTrackerMode = resolveCopilotSubagentTrackerMode(undefined);
@@ -2449,6 +2462,7 @@ async function buildOrchestratorBundle(state: RuntimeState, opts: ServerOptions)
   return {
     inactiveConversations,
     commands,
+    activityReceipts: new ActivityReceipts(db, cfg.botAppId),
     resolveSandbox: (conversationId: string) => resolveSandboxPolicy(sandboxOverride, {
       conversationId,
       scopeId: conversations.configScopeId(conversationId),

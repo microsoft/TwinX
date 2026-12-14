@@ -10,9 +10,9 @@
 //   returning `SendOperationResult`, an EventEmitter `.on('activity', cb)`,
 //   and `connect()/shutdown()`.
 //
-// Both speak the SAME socket.io wire protocol, so we just bridge the API
-// shapes. No new wire traffic.
+// The adapter acknowledges negotiated activities only after local admission.
 
+import type { ActivityReceipts } from './repo/activity-receipts.js';
 import type {
   DeleteActivityRequest,
   MessageOutput,
@@ -93,6 +93,7 @@ export interface ActivityPayload {
 }
 
 export interface RelayClientOptions {
+  activityReceipts?: ActivityReceipts;
   /** Underlying shared-agent RelayClient — already constructed with pkce/azcli. */
   inner: SharedRelayClient;
   /** Inbound activity from Teams (relayed by the relay). */
@@ -169,7 +170,7 @@ export class RelayClient implements MessageOutput, ReactionOutput, PeerTransport
             activity: a.activity as ActivityPayload['activity'] });
         } catch { this.log('[relay] private card action handler failed'); }
       });
-      this.inner.on('activity', (a: ActivityEvent) => {
+      this.inner.on('activity', async (a: ActivityEvent, acknowledge) => {
         const payload: ActivityPayload = {
           type: 'activity',
           id: a.id,
@@ -181,9 +182,18 @@ export class RelayClient implements MessageOutput, ReactionOutput, PeerTransport
           // (never persisted). Dropping it here silently disabled vision. (#54)
           ...(a.attachmentToken ? { attachmentToken: a.attachmentToken } : {}),
         };
-        Promise.resolve(this.opts.onActivity!(payload)).catch((err) =>
-          this.log(`[relay] onActivity handler threw: ${(err as Error).message}`),
-        );
+        try {
+          const handle = () => this.opts.onActivity!(payload);
+          if (acknowledge) {
+            if (!a.deliveryId || !this.opts.activityReceipts) throw new Error('Missing activity receipt context');
+            await this.opts.activityReceipts.admit(a, handle);
+          } else await handle();
+        } catch (err) {
+          this.log(`[relay] onActivity handler threw: ${(err as Error).message}`);
+          acknowledge?.({ ok: false });
+          return;
+        }
+        acknowledge?.({ ok: true });
       });
     }
 
@@ -450,6 +460,7 @@ export class RelayClient implements MessageOutput, ReactionOutput, PeerTransport
  * in one call. Convenience for the bootstrap path.
  */
 export function createRelayClient(opts: {
+  activityReceipts?: ActivityReceipts;
   relayUrl: string;
   botAppId: string;
   pkce: TokenSource;
@@ -474,6 +485,7 @@ export function createRelayClient(opts: {
   onSocketReady?: (socket: import('socket.io-client').Socket) => void;
 }): RelayClient {
   const inner = new SharedRelayClient({
+    activityStoreId: opts.onActivity ? opts.activityReceipts?.storeId : undefined,
     relayUrl: opts.relayUrl,
     botAppId: opts.botAppId,
     pkce: opts.pkce,
@@ -481,6 +493,7 @@ export function createRelayClient(opts: {
   });
   return new RelayClient({
     inner,
+    activityReceipts: opts.activityReceipts,
     onActivity: opts.onActivity,
     onCommand: opts.onCommand,
     onBotProfile: opts.onBotProfile,

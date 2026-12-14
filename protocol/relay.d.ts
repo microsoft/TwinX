@@ -44,6 +44,8 @@ export interface HandshakeAuth {
   version: string;
   /** Advertised capability tokens the portal/relay feature-detects (e.g. `update`). */
   caps: string[];
+  /** Opaque local receipt-store identity for activity-ack-v1; never an authorization claim. */
+  activityStoreId?: string;
   machineName?: string;
   tunnelUrl?: string;
 }
@@ -54,6 +56,8 @@ export type RelayCapabilitiesPayload = string[];
 // ---- relay -> laptop ----
 
 export interface ActivityPayload<TActivity = unknown> {
+  /** Stable across retries, including non-message events that reuse Teams IDs. */
+  deliveryId?: string;
   workspaceWikiPublicSource?: true;
   type: 'activity';
   /** Bot Framework activity.id (or synthetic id if missing). Idempotency key. */
@@ -354,7 +358,7 @@ export interface ReportTunnelPayload {
 
 /** Core Relay -> Main events over `/twin` (excludes Peer and optional internal extensions). */
 export interface CoreRelayToMainEvents {
-  activity: (payload: ActivityPayload) => void;
+  activity: (payload: ActivityPayload, acknowledge?: (result: { ok: boolean }) => void) => void;
   sendResult: (payload: SendResultPayload) => void;
   membersResult: (payload: MembersResultPayload) => void;
   kick: (payload: KickPayload) => void;

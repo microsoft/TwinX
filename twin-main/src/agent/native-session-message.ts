@@ -91,6 +91,7 @@ export function buildNativeSessionMessageTool(options: {
   unrestricted: () => boolean;
   allowed: (caller: TurnMeta | undefined) => boolean;
   isAllowedTarget: (sessionId: string) => boolean;
+  prepareTarget?: (sessionId: string) => Promise<void>;
   deliver: (session: CopilotSession, args: SessionMessageArgs, invocation: ToolInvocation,
     caller: TurnMeta, originalReference: string) => Promise<SessionMessageResult>;
   pairedPeerBotId?: () => string | null | undefined;
@@ -183,6 +184,9 @@ export function buildNativeSessionMessageTool(options: {
           remember(args.session_id, targetId);
           named = true;
         } else targetId = targetId.toLowerCase();
+        if (options.prepareTarget && policy.scope === 'in-process' && options.isAllowedTarget(targetId)) {
+          await options.prepareTarget(targetId);
+        }
         invocation.signal?.throwIfAborted();
         if (options.session() !== session) throw new Error('The sending session changed.');
         if (!options.allowed(caller)) throw new Error('The current tool policy does not allow this session message.');

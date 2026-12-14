@@ -73,9 +73,9 @@ test('portal setup and register pages use deployment publicBaseUrl', () => {
     assert.ok(fallbackDetail.includes('Contoso Twin'));
 
     const reg = renderRegisterForm({
-      session, role: 'creator', publicBaseUrl: 'https://twin.contoso.example', presets: [],
+      session, role: 'creator', publicBaseUrl: 'https://twin.contoso.example', azureResourceGroup: 'rg-contoso-twin', presets: [],
     });
-    assert.match(reg, /<code>twin\.contoso\.example<\/code>/);
+    assert.match(reg, /<code>rg-contoso-twin<\/code>/);
   } finally {
     if (prev !== undefined) process.env.TWIN_PUBLIC_BASE_URL = prev;
   }

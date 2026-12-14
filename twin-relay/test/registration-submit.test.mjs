@@ -3,20 +3,20 @@ import test from 'node:test';
 import vm from 'node:vm';
 import { renderRegisterForm, renderBotDetail } from '../dist/portal/pages.js';
 
-function fixture(formId = 'autoForm', fetchImpl) {
+function fixture(fetchImpl) {
   const html = renderRegisterForm({
     session: { oid: 'owner', upn: 'owner@example.test', name: 'Owner' },
     role: 'creator', publicBaseUrl: 'https://relay.example.test', presets: [],
   });
   const start = html.indexOf('var registrationBusy = false;');
-  const end = html.indexOf("attachSubmitFeedback('manualForm', 'Connecting bot…');", start);
+  const end = html.indexOf("attachSubmitFeedback('autoForm', 'Creating bot…');", start);
   assert.ok(start >= 0 && end > start);
-  const source = html.slice(start, end) + "attachSubmitFeedback('manualForm', 'Connecting bot…');";
+  const source = html.slice(start, end) + "attachSubmitFeedback('autoForm', 'Creating bot…');";
   const calls = [], timers = [], nodes = [];
   const attrs = new Map();
   const button = {
     disabled: false,
-    textContent: formId === 'autoForm' ? 'Create bot' : 'Connect bot',
+    textContent: 'Create bot',
     classList: { add() {}, remove() {} },
   };
   const consent = { checked: false };
@@ -27,14 +27,14 @@ function fixture(formId = 'autoForm', fetchImpl) {
     appendChild: node => nodes.push(node),
     querySelector: selector => selector === 'input[name=consent]' ? consent :
       selector === 'input[name=requestId]'
-        ? (formId === 'autoForm' ? { value: '11111111-1111-4111-8111-111111111111' } : null)
+        ? { value: '11111111-1111-4111-8111-111111111111' }
         : button,
     querySelectorAll: () => [],
     addEventListener: (_name, listener) => { form.submit = listener; },
   };
   const context = {
     document: {
-      getElementById: id => id === formId ? form : id === 'cf-dialog' ? { showModal() {} } : null,
+      getElementById: id => id === 'autoForm' ? form : id === 'cf-dialog' ? { showModal() {} } : null,
       createElement: () => ({ setAttribute() {}, appendChild() {} }),
     },
     DOMParser: class {
@@ -81,8 +81,15 @@ test('confirmation re-enters submit guards instead of bypassing them', () => {
   assert.ok(html.includes("form.getAttribute('data-cf-pending') === '1'"));
 });
 
-test('manual multipart uses the same guarded fetch path without requestId and restores Connect bot on 4xx', async () => {
-  const f = fixture('manualForm', async () => ({
+test('register form hides Connect existing bot UI even when mode=manual is passed, and restores Create bot on 4xx', async () => {
+  const manualModeHtml = renderRegisterForm({
+    session: { oid: 'owner', upn: 'owner@example.test', name: 'Owner' },
+    role: 'creator', publicBaseUrl: 'https://relay.example.test', presets: [], mode: 'manual',
+  });
+  assert.doesNotMatch(manualModeHtml, /Connect existing bot|tabManual|paneManual|manualForm|value="manual"/);
+  assert.ok(manualModeHtml.includes('id="autoForm"'));
+
+  const f = fixture(async () => ({
     ok: false,
     status: 400,
     headers: new Headers({ 'content-type': 'text/html' }),
@@ -96,10 +103,10 @@ test('manual multipart uses the same guarded fetch path without requestId and re
   assert.equal(f.calls.length, 1);
   assert.equal(f.calls[0][1].method, 'POST');
   assert.equal(f.calls[0][1].headers['X-Twin-Registration'], 'async');
-  assert.equal(f.nodes[0].textContent, 'Connecting your bot...');
+  assert.equal(f.nodes[0].textContent, 'Creating your bot...');
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(f.button.disabled, false);
-  assert.equal(f.button.textContent, 'Connect bot');
+  assert.equal(f.button.textContent, 'Create bot');
 });
 
 test('registration instructions use the configured provisioning resource group', () => {
@@ -140,7 +147,6 @@ test('register form and bot details render external deployment values without in
       presets: [],
     });
     assert.ok(registerHtml.includes('rg-contoso-twin'));
-    assert.ok(registerHtml.includes('<code>contoso-twin-relay.azurewebsites.net</code>'));
 
     const detailHtml = renderBotDetail({
       session,

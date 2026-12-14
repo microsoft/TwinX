@@ -681,7 +681,7 @@ test('only create inputs expose the 30-character constraint', () => {
   const register = renderRegisterForm({
     session, role: 'creator', publicBaseUrl: 'https://example.test', presets: [],
   });
-  assert.equal((register.match(/name="displayName" required maxlength="30"/g) ?? []).length, 2);
+  assert.equal((register.match(/name="displayName" required maxlength="30"/g) ?? []).length, 1);
   assert.match(register, /PNG, JPEG, or WebP; up to 8 MiB, 8,192 px per side, and 20,000,000 pixels each/);
   assert.match(register, /auto-orients, center-crops to a square, resizes, strips metadata/);
   assert.match(register, /the outline must include transparency/);

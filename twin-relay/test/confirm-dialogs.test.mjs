@@ -60,12 +60,12 @@ test('zip interstitial (no-JS): risk copy + confirmed link + cancel + shared dia
   assert.ok(html.includes('showModal'), 'confirm utility present');
 });
 
-test('register form: no-JS required consent checkbox + both forms gated + create template', () => {
+test('register form: no-JS required consent checkbox + auto form gated + create template', () => {
   const html = renderRegisterForm({ session, role: 'creator', publicBaseUrl: 'https://relay.example', presets: [], mode: 'auto' });
   assert.ok(html.includes('name="consent"'), 'consent input present');
   assert.match(html, /name="consent"[^>]*required|required[^>]*name="consent"/, 'checkbox is required for no-JS');
   const gated = html.match(/data-cf="cf-tpl-create"/g) || [];
-  assert.equal(gated.length, 2, 'both auto + manual forms open the consent dialog');
+  assert.equal(gated.length, 1, 'auto form opens the consent dialog');
   assert.ok(html.includes('id="cf-tpl-create"'), 'create consent template present');
   assert.ok(plain(html).includes('message counts'), 'consent copy visible inline (no-JS)');
   assert.ok(html.includes('id="cf-dialog"'), 'shared confirm <dialog> present');

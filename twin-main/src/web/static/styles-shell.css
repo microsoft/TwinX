@@ -324,8 +324,7 @@ main {
   .status { grid-column: 3; grid-row: 1; justify-self: end; min-width: 0; }
   .conversations-page > h1,
   .users-page > h1,
-  .schedules-page > h1,
-  .test-chats-page > h1,
+  .sched-page-title-group > h1,
   .settings-page > h1 {
     position: absolute;
     width: 1px;

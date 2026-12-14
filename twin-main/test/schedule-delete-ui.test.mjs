@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import vm from 'node:vm';
+import { createSchedulesView } from '../dist/web/static/schedules-view.js';
 import express from 'express';
 import { openDb, migrate } from '../dist/db.js';
 import { ConversationsRepo } from '../dist/repo/conversations.js';
@@ -10,19 +10,8 @@ import { SchedulesRepo } from '../dist/schedule/repo.js';
 import { registerWebRoutes } from '../dist/web/server.js';
 
 const staticDir = join(import.meta.dirname, '..', 'dist', 'web', 'static');
-const srcStaticDir = join(import.meta.dirname, '..', 'src', 'web', 'static');
-const appSource = readFileSync(join(srcStaticDir, 'app.js'), 'utf8');
-const presentationSource = readFileSync(join(srcStaticDir, 'presentation.js'), 'utf8');
-const hAndFmtSource = presentationSource.slice(
-  presentationSource.indexOf('const SAFE_HTML_TAGS'),
-  presentationSource.indexOf('function findScrollParent'),
-);
-const schedulesSlice = appSource.slice(
-  appSource.indexOf('async function listAgentsForSchedule()'),
-  appSource.indexOf('function restartOutcome('),
-);
 
-function createSchedulesHarness(deps) {
+function createSchedulesHarness(t, deps) {
   class FakeNode {
     constructor() {
       this.parentElement = null;
@@ -130,22 +119,21 @@ function createSchedulesHarness(deps) {
     wrap.appendChild(control);
     return wrap;
   };
-  const context = vm.createContext({
-    Node: FakeNode,
-    document: doc,
-    window: win,
+  for (const [key, value] of Object.entries({ Node: FakeNode, document: doc, window: win })) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { value, configurable: true });
+    t.after(() => {
+      if (previous) Object.defineProperty(globalThis, key, previous);
+      else delete globalThis[key];
+    });
+  }
+  const view = createSchedulesView({
     main,
     field: makeField,
     channelScopeIdOf: (id) => (typeof id === 'string' && id.includes(';messageid=') ? id.split(';messageid=')[0] : null),
     ...deps,
   });
-  vm.runInContext(hAndFmtSource + '\n' + schedulesSlice, context);
-  return {
-    main,
-    window: win,
-    renderSchedulesList: () => context.renderSchedulesList(),
-    renderScheduleDetail: (id) => context.renderScheduleDetail(id),
-  };
+  return { main, window: win, ...view };
 }
 
 const sampleSchedule = {
@@ -167,7 +155,25 @@ const sampleSchedule = {
   toolAuthorizationVersion: 'v1',
 };
 
-test('schedules list row Delete confirms name/ID, guards in-flight clicks, and refreshes', async () => {
+test('timeline groups frequent schedules and opens a single day from the week', async t => {
+  const view = createSchedulesHarness(t, {
+    get: async path => path === '/api/twin/schedules' ? [
+      { ...sampleSchedule, cron: '0 9 * * *' },
+      { ...sampleSchedule, id: 'frequent', cron: '*/15 * * * *' },
+    ] : [],
+    confirmDialog: async () => false,
+  });
+  await view.renderSchedulesList();
+  await view.main.querySelectorAll('button').find(btn => btn.textContent.endsWith('Timeline')).click();
+  assert.equal(view.main.querySelectorAll('.sched-day-col').length, 7);
+  assert.equal(view.main.querySelectorAll('.sched-cal-card').length, 7);
+  assert.equal(view.main.querySelectorAll('.sched-frequent-pill').length, 1);
+  await view.main.querySelector('.sched-day-col-head-btn').click();
+  assert.equal(view.main.querySelectorAll('.sched-hour-row').length, 24);
+  assert.equal(view.main.querySelector('.sched-hour-chip').getAttribute('href'), '#/schedules/sched-1');
+});
+
+test('schedules list row Delete confirms name/ID, guards in-flight clicks, and refreshes', async t => {
   const confirms = [];
   const deletes = [];
   const posts = [];
@@ -178,7 +184,7 @@ test('schedules list row Delete confirms name/ID, guards in-flight clicks, and r
   let releaseDelete;
   let deleteStarted;
 
-  const view = createSchedulesHarness({
+  const view = createSchedulesHarness(t, {
     get: async (path) => {
       if (path === '/api/twin/schedules') {
         return [sampleSchedule, { ...sampleSchedule, id: 'sched-2', displayName: '', enabled: 0 }];
@@ -255,12 +261,12 @@ test('schedules list row Delete confirms name/ID, guards in-flight clicks, and r
   assert.equal(deletes.at(-1), '/api/twin/schedules/sched-2');
 });
 
-test('schedules list row Delete shows error toast on failure and refreshes on concurrent 404', async () => {
+test('schedules list row Delete shows error toast on failure and refreshes on concurrent 404', async t => {
   const toasts = [];
   let navigations = 0;
   let nextError = Object.assign(new Error('OWNER_CONSOLE_ONLY'), { status: 403, code: 'OWNER_CONSOLE_ONLY' });
 
-  const view = createSchedulesHarness({
+  const view = createSchedulesHarness(t, {
     get: async () => [sampleSchedule],
     post: async () => ({}),
     patch: async () => ({}),
@@ -289,7 +295,7 @@ test('schedules list row Delete shows error toast on failure and refreshes on co
   assert.equal(navigations, 1);
 });
 
-test('schedule detail page retains Delete with shared confirmation, error toast, and 404 redirect', async () => {
+test('schedule detail page retains Delete with shared confirmation, error toast, and 404 redirect', async t => {
   const confirms = [];
   const deletes = [];
   const toasts = [];
@@ -297,7 +303,7 @@ test('schedule detail page retains Delete with shared confirmation, error toast,
   let deleteError = null;
   let dirtyCheck = null;
 
-  const view = createSchedulesHarness({
+  const view = createSchedulesHarness(t, {
     get: async (path) => {
       if (path === '/api/twin/schedules') return [sampleSchedule];
       if (path === '/api/twin/conversations') return [{ id: 'conv-1', kind: 'personal', displayName: 'Self' }];

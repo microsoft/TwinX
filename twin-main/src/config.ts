@@ -836,13 +836,14 @@ export async function readAutoUpdateChannel(paths: ConfigPaths): Promise<'stable
 
 export const CONSOLE_HOME_ROUTES = [
   'conversations', 'super-session', 'tasks', 'users', 'agents',
-  'local-subs', 'machines', 'schedules', 'test-chats', 'settings',
+  'local-subs', 'schedules', 'settings',
 ] as const;
 export type ConsoleHomeRoute = (typeof CONSOLE_HOME_ROUTES)[number];
 export const ConsoleHomeRouteSchema = z.enum(CONSOLE_HOME_ROUTES);
 
 export async function readConsoleHomeTab(paths: ConfigPaths): Promise<ConsoleHomeRoute | null> {
-  const value = (await readLocalOverrides(paths, true))?.consoleHomeTab;
+  const value: unknown = (await readLocalOverrides(paths, true))?.consoleHomeTab;
+  if (value === 'test-chats' || value === 'machines') return 'conversations';
   if (value === undefined || value === null) return null;
   return ConsoleHomeRouteSchema.parse(value);
 }

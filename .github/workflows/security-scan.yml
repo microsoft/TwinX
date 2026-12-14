@@ -36,7 +36,7 @@ jobs:
           tools: trivy
       - name: Upload MSDO Trivy SCA SARIF
         if: steps.msdo.outputs.sarifFile != ''
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4
         with:
           sarif_file: ${{ steps.msdo.outputs.sarifFile }}
           category: /msdo-trivy-vuln
@@ -57,7 +57,7 @@ jobs:
           fi
       - name: Upload Trivy Secret Scan SARIF
         if: always() && hashFiles('trivy-secrets.sarif') != ''
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4
         with:
           sarif_file: trivy-secrets.sarif
           category: /msdo-trivy-secrets

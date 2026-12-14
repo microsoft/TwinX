@@ -9,6 +9,7 @@
 
 ## Offline or restarting
 
+- After a brief connection loss, reconnect the same Twin installation before resending. Updated clients and Relays automatically retry unconfirmed Teams messages on reconnect for up to 10 minutes. The Relay holds up to 256 activities per bot in memory; a Relay restart, heavy traffic, or switching computers can prevent recovery. Older versions cannot recover messages already sent to a stalled connection.
 - On the **portal → your bot**, enable **Online/offline notifications** to receive status changes in your personal chat. The service admin must enable this feature.
 - Windows monthly updates may restart the computer and take Twin offline. Start Twin again after the update.
 - **Settings → Keep this machine awake** helps prevent sleep, but cannot wake an offline computer or prevent an OS restart.

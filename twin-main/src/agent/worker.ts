@@ -5674,7 +5674,8 @@ export class ConversationWorker {
     const isHighVolume =
       type === 'assistant.message_delta' ||
       type === 'assistant.streaming_delta' ||
-      type === 'assistant.reasoning_delta';
+      type === 'assistant.reasoning_delta' ||
+      type === 'tool.shell_output';
     if (!isHighVolume) {
       try { this.flog.info('sdk event', { type }); } catch { /* never crash on logging */ }
     }

@@ -30,26 +30,56 @@
 // but cheap to be safe). Failures are logged and dropped — we never let the
 // debug log crash the agent loop.
 
-import { mkdirSync, appendFile, readdir, readdirSync, readFile, readFileSync, stat, writeFile, existsSync } from 'node:fs';
-import { promisify } from 'node:util';
+import { readdirSync, readFileSync, existsSync } from 'node:fs';
+import {
+  appendFile as appendFileAsync,
+  mkdir as mkdirAsync,
+  open as openAsync,
+  readdir as readdirAsync,
+  readFile as readFileAsync,
+  rename as renameAsync,
+  stat as statAsync,
+  unlink as unlinkAsync,
+  writeFile as writeFileAsync,
+} from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
 import { createHash } from 'node:crypto';
 import { REPO_DATA_DIR } from '../config.js';
 import { getLogger } from '../log.js';
 import { stringifyDiagnostic } from '../diagnostic-redaction.js';
 
-const appendFileAsync = promisify(appendFile);
-const readdirAsync = promisify(readdir);
-const readFileAsync = promisify(readFile);
-const statAsync = promisify(stat);
-const writeFileAsync = promisify(writeFile);
-
 const slog = getLogger('sdk-event-log');
 
+export interface SdkEventLogLimits {
+  /** Max serialized bytes per individual JSONL frame before truncation. */
+  recordBytes: number;
+  /** Max bytes per YYYY-MM-DD.jsonl file before tail-trimming. */
+  fileBytes: number;
+  /** Max total JSONL bytes per conversation directory. */
+  conversationBytes: number;
+  /** Max total JSONL bytes across all conversations under data/sdk-events. */
+  totalBytes: number;
+  /** Max age in UTC days for non-today JSONL files. */
+  retentionDays: number;
+  /** Interval between periodic background prune passes (ms). */
+  pruneIntervalMs: number;
+}
+
+export const SDK_EVENT_LOG_LIMITS: Readonly<SdkEventLogLimits> = Object.freeze({
+  recordBytes: 256 * 1024,
+  fileBytes: 8 * 1024 * 1024,
+  conversationBytes: 32 * 1024 * 1024,
+  totalBytes: 256 * 1024 * 1024,
+  retentionDays: 14,
+  pruneIntervalMs: 6 * 60 * 60 * 1000,
+});
+
+const DAY_FILE_RE = /^(\d{4}-\d{2}-\d{2})\.jsonl$/;
+const TRIM_TMP_RE = /^\d{4}-\d{2}-\d{2}\.jsonl\.\d+\.\d+\.tmp$/;
+const STALE_TMP_AGE_MS = 60 * 60 * 1000;
+
 function logRoot(): string {
-  const root = join(REPO_DATA_DIR, 'sdk-events');
-  try { mkdirSync(root, { recursive: true }); } catch { /* ignore */ }
-  return root;
+  return join(REPO_DATA_DIR, 'sdk-events');
 }
 
 // ── snapshot shape (what the UI summary header consumes) ─────────────────
@@ -249,8 +279,53 @@ function snapshotFile(conversationId: string): string {
   return file;
 }
 
-function ensureDir(path: string): void {
-  try { mkdirSync(path, { recursive: true }); } catch { /* ignore */ }
+function safeSlicePreview(text: string, maxChars: number): string {
+  if (maxChars <= 0) return '';
+  if (text.length <= maxChars) return text;
+  let end = maxChars;
+  const code = text.charCodeAt(end - 1);
+  if (code >= 0xd800 && code <= 0xdbff) end--;
+  return text.slice(0, end);
+}
+
+/**
+ * Tail-trim a JSONL file to at most `keepBytes` bytes of complete newest
+ * records using a bounded tail read (safe on multi-GB pre-existing files).
+ * Replaces the file atomically via a sibling temp file + rename.
+ */
+async function tailTrimFileAsync(filePath: string, keepBytes: number): Promise<number> {
+  const fh = await openAsync(filePath, 'r');
+  let tail: Buffer;
+  try {
+    const st = await fh.stat();
+    if (st.size <= keepBytes) return st.size;
+    const readLen = Math.max(0, Math.min(st.size, keepBytes));
+    if (readLen === 0) {
+      tail = Buffer.alloc(0);
+    } else {
+      const start = st.size - readLen;
+      const buf = Buffer.allocUnsafe(readLen);
+      const { bytesRead } = await fh.read(buf, 0, readLen, start);
+      tail = buf.subarray(0, bytesRead);
+      if (start > 0) {
+        const firstNl = tail.indexOf(10);
+        tail = firstNl >= 0 ? tail.subarray(firstNl + 1) : Buffer.alloc(0);
+      }
+      const lastNl = tail.lastIndexOf(10);
+      tail = lastNl >= 0 ? tail.subarray(0, lastNl + 1) : Buffer.alloc(0);
+    }
+  } finally {
+    await fh.close();
+  }
+  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  try {
+    await writeFileAsync(tmpPath, tail);
+    await renameAsync(tmpPath, filePath);
+    return tail.length;
+  } catch (err) {
+    try { await unlinkAsync(tmpPath); } catch { /* ignore */ }
+    throw err;
+  }
 }
 
 interface SdkEventCursor {
@@ -267,22 +342,39 @@ export interface SdkEventPage {
   resetRequired: boolean;
 }
 
+export interface SdkEventPruneSummary {
+  removedFiles: number;
+  trimmedFiles: number;
+  reclaimedBytes: number;
+  remainingBytes: number;
+}
+
 function cursorAnchor(bytes: Buffer, offset: number): string {
   return createHash('sha256').update(bytes.subarray(Math.max(0, offset - 128), offset)).digest('hex');
 }
 
 // ── writer ────────────────────────────────────────────────────────────────
 
-interface QueueEntry {
-  conversationId: string;
-  line: string;
-}
-
 export class SdkEventLog {
+  private readonly limits: Readonly<SdkEventLogLimits>;
   private snapshots = new Map<string, SdkSnapshot>();
   /** Per-conversation FIFO of pending writes, serialized so we never
    *  interleave bytes on the same file descriptor. */
   private queues = new Map<string, Promise<void>>();
+  /** Directories already known to exist (eliminates synchronous mkdirSync on hot paths). */
+  private knownDirs = new Set<string>();
+  /** Cached byte size per JSONL day file (avoids stat on every append). */
+  private fileSizes = new Map<string, number>();
+  /** Count of active queued/executing writes per resolved conversation directory. */
+  private inFlightWrites = new Map<string, number>();
+  /** Last UTC day written per conversation (triggers per-conv retention on rollover). */
+  private lastDayByConv = new Map<string, string>();
+  /** Accumulated bytes appended since the last full prune pass. */
+  private bytesSinceLastPrune = 0;
+  /** Periodic background retention timer (started by server runtime). */
+  private pruneTimer: NodeJS.Timeout | null = null;
+  /** In-flight full prune promise (prevents overlapping prune sweeps). */
+  private pruneInFlight: Promise<SdkEventPruneSummary> | null = null;
   /** Per-conversation pending snapshot-persist timer handle. We coalesce
    *  multiple appends within ~300ms into a single _snapshot.json write. */
   private persistTimers = new Map<string, NodeJS.Timeout>();
@@ -291,6 +383,88 @@ export class SdkEventLog {
    *  batching the burst of synchronous events at session.start. */
   private static readonly PERSIST_DEBOUNCE_MS = 300;
 
+  constructor(limits?: Partial<SdkEventLogLimits>) {
+    this.limits = Object.freeze({ ...SDK_EVENT_LOG_LIMITS, ...limits });
+  }
+
+  /**
+   * Start startup + periodic retention pruning. Safe to call once at server boot.
+   * Never throws; cleanup errors degrade to warnings.
+   */
+  startRetention(): void {
+    void this.pruneNow();
+    if (this.pruneTimer || this.limits.pruneIntervalMs <= 0) return;
+    this.pruneTimer = setInterval(() => {
+      void this.pruneNow();
+    }, this.limits.pruneIntervalMs);
+    this.pruneTimer.unref?.();
+  }
+
+  /** Stop periodic retention pruning. */
+  stopRetention(): void {
+    if (this.pruneTimer) {
+      clearInterval(this.pruneTimer);
+      this.pruneTimer = null;
+    }
+  }
+
+  /** Flush pending snapshots/writes and stop retention timers on clean shutdown. */
+  async close(): Promise<void> {
+    this.stopRetention();
+    const persistRuns: Promise<void>[] = [];
+    for (const [conversationId, timer] of this.persistTimers.entries()) {
+      clearTimeout(timer);
+      this.persistTimers.delete(conversationId);
+      persistRuns.push(this.persistSnapshot(conversationId));
+    }
+    await Promise.allSettled([
+      ...persistRuns,
+      ...this.queues.values(),
+      ...(this.pruneInFlight ? [this.pruneInFlight] : []),
+    ]);
+  }
+
+  private async ensureDirAsync(dir: string): Promise<void> {
+    if (this.knownDirs.has(dir)) return;
+    await mkdirAsync(dir, { recursive: true });
+    this.knownDirs.add(dir);
+  }
+
+  private formatBoundedLine(wallTime: string, redactedEvent: unknown): { line: string; bytes: number } {
+    const rawLine = JSON.stringify({ wallTime, event: redactedEvent }) + '\n';
+    const rawBytes = Buffer.byteLength(rawLine, 'utf8');
+    if (rawBytes <= this.limits.recordBytes) {
+      return { line: rawLine, bytes: rawBytes };
+    }
+    const evObj = redactedEvent && typeof redactedEvent === 'object'
+      ? (redactedEvent as { type?: unknown; id?: unknown })
+      : undefined;
+    const baseEvent: Record<string, unknown> = {
+      type: typeof evObj?.type === 'string' ? evObj.type : 'unknown',
+      ...(typeof evObj?.id === 'string' ? { id: evObj.id } : {}),
+      truncated: true,
+      originalBytes: rawBytes,
+    };
+    const overhead = Buffer.byteLength(JSON.stringify({ wallTime, event: { ...baseEvent, preview: '' } }) + '\n', 'utf8');
+    const availableBytes = Math.max(0, this.limits.recordBytes - overhead);
+    // Conservative char budget for multi-byte UTF-8, then trim down if still over byte limit.
+    let previewChars = Math.min(8192, Math.floor(availableBytes / 4));
+    let preview = safeSlicePreview(rawLine, previewChars);
+    let truncatedLine = JSON.stringify({ wallTime, event: { ...baseEvent, preview } }) + '\n';
+    let bytes = Buffer.byteLength(truncatedLine, 'utf8');
+    while (bytes > this.limits.recordBytes && previewChars > 0) {
+      previewChars = Math.floor(previewChars / 2);
+      preview = safeSlicePreview(rawLine, previewChars);
+      truncatedLine = JSON.stringify({ wallTime, event: { ...baseEvent, preview } }) + '\n';
+      bytes = Buffer.byteLength(truncatedLine, 'utf8');
+    }
+    if (bytes > this.limits.recordBytes) {
+      truncatedLine = JSON.stringify({ wallTime, event: baseEvent }) + '\n';
+      bytes = Buffer.byteLength(truncatedLine, 'utf8');
+    }
+    return { line: truncatedLine, bytes };
+  }
+
   /**
    * Append a raw SDK SessionEvent + update the in-memory snapshot.
    *
@@ -298,6 +472,13 @@ export class SdkEventLog {
    * insulated from debug-only failures.
    */
   append(conversationId: string, event: unknown): void {
+    // High-volume streaming shell chunks (tool.shell_output) still reach live
+    // SSE subscribers via SseBroker before this call, do not affect SdkSnapshot,
+    // and previously caused multi-GB daily disk growth + main-thread redaction
+    // storms. Tool lifecycle/results remain persisted via tool.execution_*.
+    const rawType = event && typeof event === 'object' ? (event as { type?: unknown }).type : undefined;
+    if (rawType === 'tool.shell_output') return;
+
     event = JSON.parse(stringifyDiagnostic({ event })).event;
     // Update the in-memory snapshot synchronously so callers reading the
     // snapshot right after returning see the new state.
@@ -307,20 +488,75 @@ export class SdkEventLog {
     try { applyEventToSnapshot(snap, event); }
     catch (err) { slog.warn('snapshot apply threw', { err: (err as Error).message }); }
 
-    // Serialize bytes to disk through a per-conv promise chain.
-    const line = JSON.stringify({ wallTime: new Date().toISOString(), event }) + '\n';
-    const path = dayFile(conversationId, utcDayKey());
-    ensureDir(convDir(conversationId));
+    // Serialize bytes to disk through a per-conv promise chain (zero sync fs on hot path).
+    const wallTime = new Date().toISOString();
+    const { line, bytes: lineBytes } = this.formatBoundedLine(wallTime, event);
+    const day = utcDayKey();
+    const dir = convDir(conversationId);
+    const path = dayFile(conversationId, day);
+    const dayChanged = this.lastDayByConv.get(conversationId) !== day;
+    this.lastDayByConv.set(conversationId, day);
+
+    this.inFlightWrites.set(dir, (this.inFlightWrites.get(dir) ?? 0) + 1);
     const prev = this.queues.get(conversationId) ?? Promise.resolve();
     const next = prev
       .catch(() => { /* prior error already logged */ })
-      .then(() => appendFileAsync(path, line, 'utf8'))
+      .then(async () => {
+        await this.ensureDirAsync(dir);
+        let knownSize = this.fileSizes.get(path);
+        if (knownSize === undefined) {
+          try { knownSize = (await statAsync(path)).size; }
+          catch (err) {
+            if ((err as NodeJS.ErrnoException).code === 'ENOENT') knownSize = 0;
+            else throw err;
+          }
+        }
+        if (knownSize > 0 && knownSize + lineBytes > this.limits.fileBytes) {
+          const keepBytes = Math.max(0, Math.min(Math.floor(this.limits.fileBytes / 2), this.limits.fileBytes - lineBytes));
+          try {
+            knownSize = await tailTrimFileAsync(path, keepBytes);
+          } catch (err) {
+            slog.warn('sdk-event-log tail trim failed', {
+              conversationId,
+              path,
+              err: (err as Error).message,
+            });
+          }
+        }
+        try {
+          await appendFileAsync(path, line, 'utf8');
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
+            this.knownDirs.delete(dir);
+            await this.ensureDirAsync(dir);
+            knownSize = 0;
+            await appendFileAsync(path, line, 'utf8');
+          } else {
+            throw err;
+          }
+        }
+        knownSize += lineBytes;
+        this.fileSizes.set(path, knownSize);
+        this.bytesSinceLastPrune += lineBytes;
+        const pruneThreshold = Math.max(this.limits.fileBytes, Math.floor(this.limits.totalBytes / 8));
+        if (this.bytesSinceLastPrune >= pruneThreshold) {
+          this.bytesSinceLastPrune = 0;
+          void this.pruneNow();
+        } else if (dayChanged) {
+          void this.pruneConversationDir(dir, day);
+        }
+      })
       .catch((err) => {
         slog.error('append failed', {
           conversationId,
           err: (err as Error).message,
           path,
         });
+      })
+      .finally(() => {
+        const remaining = (this.inFlightWrites.get(dir) ?? 1) - 1;
+        if (remaining <= 0) this.inFlightWrites.delete(dir);
+        else this.inFlightWrites.set(dir, remaining);
       });
     this.queues.set(conversationId, next);
 
@@ -328,6 +564,254 @@ export class SdkEventLog {
     // JSONL line is the source of truth; _snapshot.json is just a warm
     // start cache so we don't have to replay every line at boot.
     this.scheduleSnapshotPersist(conversationId);
+  }
+
+  /**
+   * Enforce per-conversation retention on one directory without scanning
+   * every other conversation. Strictly protects `_snapshot.json` and `todayKey`.
+   */
+  private async pruneConversationDir(dir: string, todayKey: string): Promise<void> {
+    try {
+      const entries = await readdirAsync(dir, { withFileTypes: true });
+      const cutoffDay = utcDayKey(new Date(Date.now() - this.limits.retentionDays * 86_400_000));
+      const files: Array<{ path: string; day: string; size: number; mtimeMs: number; isToday: boolean }> = [];
+      let totalBytes = 0;
+      for (const entry of entries) {
+        if (!entry.isFile()) continue;
+        const match = DAY_FILE_RE.exec(entry.name);
+        if (!match) continue;
+        const filePath = join(dir, entry.name);
+        const day = match[1];
+        const isToday = day === todayKey;
+        try {
+          const st = await statAsync(filePath);
+          if (!isToday && day < cutoffDay) {
+            await unlinkAsync(filePath);
+            this.fileSizes.delete(filePath);
+            continue;
+          }
+          files.push({ path: filePath, day, size: st.size, mtimeMs: st.mtimeMs, isToday });
+          totalBytes += st.size;
+        } catch { /* vanished or locked — skip */ }
+      }
+      if (totalBytes <= this.limits.conversationBytes) return;
+      files.sort((a, b) => a.day.localeCompare(b.day) || (a.mtimeMs - b.mtimeMs));
+      for (const file of files) {
+        if (totalBytes <= this.limits.conversationBytes) break;
+        if (file.isToday) continue;
+        try {
+          await unlinkAsync(file.path);
+          this.fileSizes.delete(file.path);
+          totalBytes -= file.size;
+        } catch (err) {
+          slog.warn('sdk-event-log conversation prune failed', {
+            path: file.path,
+            err: (err as Error).message,
+          });
+        }
+      }
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+        slog.warn('sdk-event-log conversation prune scan failed', {
+          dir,
+          err: (err as Error).message,
+        });
+      }
+    }
+  }
+
+  /**
+   * Enforce all retention/size budgets across `data/sdk-events/`:
+   *   1. Age expiration (`retentionDays`) for non-today JSONL files.
+   *   2. Per-file cap (`fileBytes`) via bounded tail-trim.
+   *   3. Per-conversation byte budget (`conversationBytes`).
+   *   4. Total directory byte budget (`totalBytes`).
+   *
+   * Strictly matches `YYYY-MM-DD.jsonl` only — `_snapshot.json` and unrelated
+   * files are never modified or deleted. Active in-flight writes are skipped.
+   * All I/O errors degrade to warnings and never throw.
+   */
+  pruneNow(): Promise<SdkEventPruneSummary> {
+    if (this.pruneInFlight) return this.pruneInFlight;
+    const run = this.runPrunePass().finally(() => {
+      if (this.pruneInFlight === run) this.pruneInFlight = null;
+    });
+    this.pruneInFlight = run;
+    return run;
+  }
+
+  private async runPrunePass(): Promise<SdkEventPruneSummary> {
+    const summary: SdkEventPruneSummary = {
+      removedFiles: 0,
+      trimmedFiles: 0,
+      reclaimedBytes: 0,
+      remainingBytes: 0,
+    };
+    const root = resolve(logRoot());
+    let convDirs;
+    try {
+      convDirs = await readdirAsync(root, { withFileTypes: true });
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+        slog.warn('sdk-event-log prune root read failed', { root, err: (err as Error).message });
+      }
+      return summary;
+    }
+
+    const nowMs = Date.now();
+    const todayKey = utcDayKey(new Date(nowMs));
+    const cutoffDay = utcDayKey(new Date(nowMs - this.limits.retentionDays * 86_400_000));
+
+    interface PruneCandidate {
+      dirPath: string;
+      filePath: string;
+      day: string;
+      size: number;
+      mtimeMs: number;
+      isToday: boolean;
+      removed: boolean;
+    }
+
+    const candidates: PruneCandidate[] = [];
+    const isDirWriting = (dirPath: string): boolean => (this.inFlightWrites.get(dirPath) ?? 0) > 0;
+
+    for (const dirent of convDirs) {
+      if (!dirent.isDirectory()) continue;
+      const dirPath = resolve(root, dirent.name);
+      if (!dirPath.startsWith(root + sep)) continue;
+      let entries;
+      try {
+        entries = await readdirAsync(dirPath, { withFileTypes: true });
+      } catch (err) {
+        slog.warn('sdk-event-log prune dir read failed', { dirPath, err: (err as Error).message });
+        continue;
+      }
+      for (const entry of entries) {
+        if (!entry.isFile()) continue;
+        const filePath = join(dirPath, entry.name);
+        // Reclaim abandoned tail-trim temp files from an earlier hard crash.
+        if (TRIM_TMP_RE.test(entry.name)) {
+          try {
+            const st = await statAsync(filePath);
+            if (nowMs - st.mtimeMs >= STALE_TMP_AGE_MS && !isDirWriting(dirPath)) {
+              await unlinkAsync(filePath);
+              summary.removedFiles++;
+              summary.reclaimedBytes += st.size;
+            }
+          } catch { /* ignore */ }
+          continue;
+        }
+        const match = DAY_FILE_RE.exec(entry.name);
+        if (!match) continue; // Protects _snapshot.json and any non-JSONL files.
+        const day = match[1];
+        const isToday = day === todayKey;
+        let st;
+        try {
+          st = await statAsync(filePath);
+        } catch {
+          continue;
+        }
+        // Pass 1: age expiration (never delete today's file or active writing dir).
+        if (!isToday && day < cutoffDay && !isDirWriting(dirPath)) {
+          try {
+            await unlinkAsync(filePath);
+            this.fileSizes.delete(filePath);
+            summary.removedFiles++;
+            summary.reclaimedBytes += st.size;
+            continue;
+          } catch (err) {
+            slog.warn('sdk-event-log age prune failed', { filePath, err: (err as Error).message });
+          }
+        }
+        candidates.push({
+          dirPath,
+          filePath,
+          day,
+          size: st.size,
+          mtimeMs: st.mtimeMs,
+          isToday,
+          removed: false,
+        });
+      }
+    }
+
+    // Pass 2: enforce per-file byte limit via bounded tail-trim (reclaims huge pre-existing files).
+    for (const item of candidates) {
+      if (item.removed || item.size <= this.limits.fileBytes) continue;
+      if (isDirWriting(item.dirPath)) continue;
+      try {
+        const prevSize = item.size;
+        const newSize = await tailTrimFileAsync(item.filePath, Math.floor(this.limits.fileBytes / 2));
+        item.size = newSize;
+        this.fileSizes.set(item.filePath, newSize);
+        if (newSize < prevSize) {
+          summary.trimmedFiles++;
+          summary.reclaimedBytes += (prevSize - newSize);
+        }
+      } catch (err) {
+        slog.warn('sdk-event-log file trim failed', { filePath: item.filePath, err: (err as Error).message });
+      }
+    }
+
+    // Pass 3: enforce per-conversation byte budget (oldest non-today files first).
+    const byConv = new Map<string, PruneCandidate[]>();
+    for (const item of candidates) {
+      if (item.removed) continue;
+      let list = byConv.get(item.dirPath);
+      if (!list) { list = []; byConv.set(item.dirPath, list); }
+      list.push(item);
+    }
+    for (const [dirPath, list] of byConv.entries()) {
+      let convBytes = list.reduce((sum, item) => sum + item.size, 0);
+      if (convBytes <= this.limits.conversationBytes) continue;
+      list.sort((a, b) => a.day.localeCompare(b.day) || (a.mtimeMs - b.mtimeMs));
+      for (const item of list) {
+        if (convBytes <= this.limits.conversationBytes) break;
+        if (item.isToday || isDirWriting(dirPath)) continue;
+        try {
+          await unlinkAsync(item.filePath);
+          this.fileSizes.delete(item.filePath);
+          item.removed = true;
+          convBytes -= item.size;
+          summary.removedFiles++;
+          summary.reclaimedBytes += item.size;
+        } catch (err) {
+          slog.warn('sdk-event-log per-conv prune failed', { filePath: item.filePath, err: (err as Error).message });
+        }
+      }
+    }
+
+    // Pass 4: enforce aggregate total directory byte budget.
+    const live = candidates.filter((c) => !c.removed);
+    let totalBytes = live.reduce((sum, item) => sum + item.size, 0);
+    if (totalBytes > this.limits.totalBytes) {
+      // Prioritize removing older non-today files before touching any idle today files.
+      live.sort((a, b) =>
+        (Number(a.isToday) - Number(b.isToday))
+        || (a.mtimeMs - b.mtimeMs)
+        || a.day.localeCompare(b.day));
+      for (const item of live) {
+        if (totalBytes <= this.limits.totalBytes) break;
+        if (isDirWriting(item.dirPath)) continue;
+        try {
+          await unlinkAsync(item.filePath);
+          this.fileSizes.delete(item.filePath);
+          item.removed = true;
+          totalBytes -= item.size;
+          summary.removedFiles++;
+          summary.reclaimedBytes += item.size;
+        } catch (err) {
+          slog.warn('sdk-event-log total-budget prune failed', { filePath: item.filePath, err: (err as Error).message });
+        }
+      }
+    }
+
+    summary.remainingBytes = totalBytes;
+    this.bytesSinceLastPrune = 0;
+    if (summary.removedFiles > 0 || summary.trimmedFiles > 0) {
+      slog.info('sdk-event-log pruned', { ...summary });
+    }
+    return summary;
   }
 
   /**
@@ -505,10 +989,14 @@ export class SdkEventLog {
       lastPersistedAt: Date.now(),
     };
     const path = snapshotFile(conversationId);
-    ensureDir(convDir(conversationId));
+    const dir = convDir(conversationId);
     try {
+      await this.ensureDirAsync(dir);
       await writeFileAsync(path, stringifyDiagnostic(snap, 2), 'utf8');
     } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
+        this.knownDirs.delete(dir);
+      }
       slog.warn('snapshot persist failed', {
         conversationId,
         err: (err as Error).message,
@@ -561,10 +1049,11 @@ export class SdkEventLog {
       const files = await readdirAsync(dir);
       const days: { day: string; size: number }[] = [];
       for (const f of files) {
-        if (!f.endsWith('.jsonl')) continue;
+        const match = DAY_FILE_RE.exec(f);
+        if (!match) continue;
         try {
           const st = await statAsync(join(dir, f));
-          days.push({ day: f.slice(0, -'.jsonl'.length), size: st.size });
+          days.push({ day: match[1], size: st.size });
         } catch { /* ignore */ }
       }
       days.sort((a, b) => (a.day < b.day ? 1 : -1));

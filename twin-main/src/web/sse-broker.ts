@@ -75,10 +75,11 @@ export class SseBroker {
   }
 
   publish(payload: SsePayload): void {
-    const wire = serializeSse(payload);
+    let wire: string | null = null;
     for (const sub of this.subs) {
       if (sub.channel !== payload.channel) continue;
       if (sub.conversationId !== null && sub.conversationId !== payload.conversationId) continue;
+      wire ??= serializeSse(payload);
       try { sub.res.write(wire); } catch { /* peer probably gone — let close handler tidy */ }
     }
   }

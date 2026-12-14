@@ -524,6 +524,7 @@ async function main(): Promise<void> {
     joseVerifier,
     readTeamsManifestTemplate: () => adminSettings.readTeamsManifestTemplate(),
     getLayer: () => teamsLayer,
+    getOfflineAutoReply: () => adminSettings.getOfflineAutoReply(),
     repo,
     connections,
     onConnectionChanged: (botAppId, connected, connectionId, baseline) => presence.observe(botAppId, connected, connectionId, baseline),

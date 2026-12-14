@@ -4,7 +4,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openDb, migrate } from '../dist/db.js';
-import { configureLogDir } from '../dist/log.js';
+import { configureLogDir, flushLogsSync } from '../dist/log.js';
 import { Orchestrator } from '../dist/agent/orchestrator.js';
 import { ConversationWorker } from '../dist/agent/worker.js';
 import { ConversationsRepo } from '../dist/repo/conversations.js';
@@ -177,10 +177,13 @@ test('startup warmup triggers best-effort native schedule observation without bl
 test('ConversationWorker.observeWarmedNativeSchedules warns on resumed active schedules without injecting a turn or leaking prompts', async () => {
   const logDir = mkdtempSync(join(tmpdir(), 'twin-warmup-sched-logs-'));
   configureLogDir(logDir);
-  const readLogs = () => readdirSync(logDir)
-    .filter((f) => f.endsWith('.jsonl'))
-    .flatMap((f) => readFileSync(join(logDir, f), 'utf8').trim().split('\n').filter(Boolean))
-    .map((line) => JSON.parse(line));
+  const readLogs = () => {
+    flushLogsSync();
+    return readdirSync(logDir)
+      .filter((f) => f.endsWith('.jsonl'))
+      .flatMap((f) => readFileSync(join(logDir, f), 'utf8').trim().split('\n').filter(Boolean))
+      .map((line) => JSON.parse(line));
+  };
 
   function makeSession(sessionId, listImpl) {
     const sends = [];

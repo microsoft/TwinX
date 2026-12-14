@@ -3,7 +3,7 @@
 // Partitioned by **botAppId** (each bot is a distinct connection target — one
 // owner can run multiple bots, each with its own laptop agent).
 //   - bots:              Map<botAppId, BotState>  - one WS connection per bot
-//   - buffer:            Map<botAppId, Map<id, BufferedActivity>>  - per-bot
+//   - buffer:            Map<botAppId, Map<deliveryId, BufferedActivity>>  - per-bot
 //   - conversationRefs:  Map<convId, ConversationReference>        - flat
 //
 // There is intentionally NO per-conversation "ownership" map. Outbound auth
@@ -47,6 +47,7 @@ export interface BotState {
    * Always an array (never null) so callers can `.includes()` unconditionally.
    */
   caps: string[];
+  activityStoreId?: string;
   /**
    * Last time we heard from this agent (connect / ping / disconnect), in ms
    * epoch. Survives disconnect so the portal can show "last online" for an
@@ -131,6 +132,7 @@ export function restoreConnectionHistory(rows: PresenceStateRow[]): void {
  * next N minutes" wording in the offline notice.
  */
 export const BUFFER_TTL_MS = 600_000;
+export const MAX_BUFFERED_ACTIVITIES = 256;
 
 export function getBotBuffer(botAppId: string): Map<string, BufferedActivity> {
   let m = state.buffer.get(botAppId);

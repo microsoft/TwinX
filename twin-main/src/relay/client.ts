@@ -80,6 +80,7 @@ function isCacheableNotesPayload(data: unknown): boolean {
 }
 
 export interface RelayClientOptions {
+  activityStoreId?: string;
   relayUrl: string; // e.g. wss://my-twin-relay.azurewebsites.net
   botAppId: string; // required by the relay's per-bot handshake
   pkce: TokenSource;
@@ -136,7 +137,7 @@ export interface RelayClientEvents {
   connected: () => void;
   disconnected: (reason: string) => void;
   relayCapabilities: (caps: string[]) => void;
-  activity: (a: ActivityEvent) => void;
+  activity: (a: ActivityEvent, acknowledge?: (result: { ok: boolean }) => void) => void;
   ownerTargetedCardAction: (a: ActivityEvent) => void;
   kicked: (reason: string) => void;
   'signin-required': (reason: string) => void;
@@ -173,6 +174,7 @@ export interface RelayClientEvents {
  * agent until a full process restart re-ran the initial connect.)
  */
 export function buildHandshakeAuth(params: {
+  activityStoreId?: string;
   token: string;
   tokenType?: 'oidc' | 'wam-session';
   botAppId: string;
@@ -183,7 +185,8 @@ export function buildHandshakeAuth(params: {
     ...(params.tokenType ? { tokenType: params.tokenType } : {}),
     botAppId: params.botAppId,
     version: twinMainVersion(),
-    caps: [...agentCapabilities()],
+    caps: [...agentCapabilities(), ...(params.activityStoreId ? ['activity-ack-v1'] : [])],
+    ...(params.activityStoreId ? { activityStoreId: params.activityStoreId } : {}),
     ...(params.machineName ? { machineName: params.machineName } : {}),
   };
 }
@@ -444,7 +447,8 @@ export class RelayClient extends EventEmitter {
       // (e.g. `caps:['update']` gates the remote Update button). Both are built
       // via buildHandshakeAuth so the token-refresh reconnect can't drop them.
       // Additive + ignored by older relays — see src/capabilities.ts.
-      auth: buildHandshakeAuth({ token, tokenType, botAppId: this.opts.botAppId, machineName }),
+      auth: buildHandshakeAuth({ token, tokenType, botAppId: this.opts.botAppId, machineName,
+        activityStoreId: this.opts.activityStoreId }),
       reconnection: true,
       reconnectionDelay: 2000,
       reconnectionDelayMax: 30_000,
@@ -526,10 +530,14 @@ export class RelayClient extends EventEmitter {
 
     // Older clients ignore this event instead of rendering a public card-action result.
     this.socket.on('ownerTargetedCardAction', (a: ActivityEvent) => this.emit('ownerTargetedCardAction', a));
-    this.socket.on('activity', (a: ActivityEvent) => {
+    const activitySocket = this.socket;
+    activitySocket.on('activity', (a: ActivityEvent, ack?: (result: { ok: boolean }) => void) => {
       const act = a.activity as { type?: string; id?: string } | undefined;
       log.info('[relay] activity_in', { id: a.id, type: act?.type, activityId: act?.id });
-      this.emit('activity', a);
+      const connection = activitySocket.id;
+      this.emit('activity', a, typeof ack === 'function' ? (result: { ok: boolean }) => {
+        if (activitySocket.connected && activitySocket.id === connection) ack(result);
+      } : undefined);
     });
 
     this.socket.on('peerMessage', (
@@ -834,6 +842,7 @@ export class RelayClient extends EventEmitter {
         // agent's Update capability after a relay restart.
         socket.auth = buildHandshakeAuth({
           token: t.accessToken,
+          activityStoreId: this.opts.activityStoreId,
           tokenType: t.tokenType,
           botAppId: this.opts.botAppId,
           machineName: machineName ?? undefined,

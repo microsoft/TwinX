@@ -20,7 +20,7 @@ zero runtime imports or dependencies to either package.
 |---|---|---|---|
 | Handshake `auth` | Main -> Relay | Socket.IO connect / `connect_error` | Standard Entra access token (omitted `tokenType`) is the baseline. `auth.version` is informational software version, not protocol negotiation. |
 | `relayCapabilities` | Relay -> Main | None | String array of optional Relay capabilities (e.g. `chat-threads-v1`, `owner-targeted-cards-v1`); cleared on disconnect. |
-| `activity` | Relay -> Main | No app ack | Rich serialized Bot Framework Activity; short-lived `attachmentToken` rides outside `activity`. Relay offline buffer is in-memory (10-minute TTL), not a durable inbox. |
+| `activity` | Relay -> Main | Optional Socket.IO ACK `{ ok: boolean }` (45s) | `activity-ack-v1` confirms local admission or terminal handling, not model completion. The short-lived `attachmentToken` stays outside `activity`. |
 | `sendActivity`, `updateActivity`, `deleteActivity`, `reactActivity` | Main -> Relay | `sendResult` by `requestId` | Teams resource ID (`messageId`) confirms message delivery; typing returns no `messageId`. Timeout (30s) is an unknown outcome, not proof of non-delivery. |
 | `readMembers` | Main -> Relay | `membersResult` by `requestId` | Default raw page size 200 (50..500); chats are nonpaged. Opaque cursors expire after 5 minutes. |
 | `readChannelMetadata` | Main -> Relay | Socket.IO ack callback | Returns `{ metadata }` or `{ error }`. |
@@ -29,6 +29,24 @@ zero runtime imports or dependencies to either package.
 | `command` / `commandResult` | Relay <-> Main | Best-effort `requestId` | `commandResult.ok` confirms acceptance before update/restart execution, not completion. |
 | `botProfile` | Relay -> Main | None | Display name, optional base64 PNG icon, optional `teamsAppVersion` / `teamsAppUpdateReason`. |
 | `teamsCommand` | Relay -> Main | Socket.IO ack callback (`TeamsCommandReply`) | Owner-only native `/command` RPC (120s deadline). Gated by `teams-commands` (and `teams-command-images` / `chat-threads-v1`). |
+
+### Inbound activity replay
+
+Deploy Relay first, then Main. Either mixed pair still uses one-way delivery.
+With both updated, Main sends `auth.caps` including `activity-ack-v1` and an
+opaque `activityStoreId` identifying its local receipt database. This ID
+never authorizes a socket. Relay retains live and drained activities until a
+positive ACK. Timeout, negative ACK or disconnect leaves the original item
+for the next authenticated connection of the same bot, owner and receipt
+store. Never downgrade an uncertain delivery to a one-way send. A previously
+unsent offline item can still drain to an older client.
+
+The in-memory queue holds 256 activities per bot (oldest evicted first) for
+10 minutes from receipt, not across Relay restarts or workers. Main coalesces
+concurrent retries and records completed receipts in `seen_activities` before
+ACK. Message identity includes bot, tenant, conversation and Teams ID; other
+events use `deliveryId` because they can reuse a message ID. This is not an
+atomic transaction with external side effects or recovery of interrupted turns.
 
 ## Peer event summary (`peer.d.ts`)
 
@@ -60,8 +78,8 @@ Because the protocol extraction preserves the existing wire format, authenticati
 
 | Combination | Expected behavior |
 |---|---|
-| **Old Main + New Relay** | Fully compatible. New Relay accepts older `auth` shapes without optional metadata, drops no core events, and skips capability-gated features (`teams-commands`, `chat-threads-v1`, `update`) when absent from `auth.caps`. |
-| **New Main + Old Relay** | Fully compatible. New Main sends identical core wire payloads, accepts saved v1 `twin-config.json` bundles (including manifests omitting `ownerDisplayName`, `issuedTo`, or `issuedAt`), and fails closed with `RELAY_UPGRADE_REQUIRED` if an optional Relay capability (`chat-threads-v1`, `owner-targeted-cards-v1`) is not advertised. |
+| **Old Main + New Relay** | New Relay accepts older `auth` shapes without optional metadata and skips capability-gated features (`activity-ack-v1`, `teams-commands`, `chat-threads-v1`, `update`) when absent from `auth.caps`. |
+| **New Main + Old Relay** | New Main accepts `activity` without an ACK callback, accepts saved v1 `twin-config.json` bundles (including manifests omitting `ownerDisplayName`, `issuedTo`, or `issuedAt`), and fails closed with `RELAY_UPGRADE_REQUIRED` if an optional Relay capability (`chat-threads-v1`, `owner-targeted-cards-v1`) is not advertised. |
 | **New Main + New Relay** | Full core + capability-gated behavior, verified with cross-package contract tests in `twin-main/test/protocol-core-contract.test.mjs` and `twin-relay/test/protocol-core-contract.test.mjs`. |
 
 Unknown or missing capability tokens never imply support and never silently change delivery audience (private vs. public).

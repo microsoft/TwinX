@@ -7751,6 +7751,20 @@ export class Orchestrator {
         unrestricted: () => this.opts.externalToolPolicy?.allCallersUnrestricted() === true,
         allowed: caller => this.canExecuteTools(caller, SESSION_MESSAGE_TOOL_ID),
         isAllowedTarget: isAllowedPeerTarget,
+        prepareTarget: isPeerV2Child ? async targetId => {
+          const parentId = conv.collaborationParentId;
+          const parent = parentId && this.opts.conversations.getEffective(parentId);
+          if (!parent || !parent.enabled || this.opts.conversations.get(conv.id)?.collaborationParentId !== parent.id
+            || this.opts.sessions.get(parent.id)?.mainSessionId !== targetId)
+            throw new Error('The collaboration parent is unavailable.');
+          // Startup warms only recent sessions. In-process messaging requires a live, opted-in parent.
+          const target = this.getOrCreateWorker(parent);
+          await target.warmUp(targetId);
+          if (this.workers.get(parent.id)?.worker !== target || target.currentSessionForMessage()?.sessionId !== targetId
+            || !this.opts.conversations.getEffective(parent.id)?.enabled
+            || this.opts.conversations.get(conv.id)?.collaborationParentId !== parent.id)
+            throw new Error('The collaboration parent changed before delivery.');
+        } : undefined,
         deliver: (session, args, invocation, caller, reference) =>
           this.sendBoundSessionMessage(conv, session, args, invocation, caller, reference),
         pairedPeerBotId: () => conv.collaborationPeerId,

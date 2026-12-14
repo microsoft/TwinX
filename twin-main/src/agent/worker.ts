@@ -878,6 +878,9 @@ export class ConversationWorker {
    *  session creation. */
   private sessionPromise: Promise<CopilotSession> | null = null;
   private sessionInitialization: Promise<CopilotSession> | null = null;
+  private pendingLateSessionCleanup: Promise<void> | null = null;
+  private shutdownHasNonTolerableError = false;
+  private shutdownTolerableForRestart = false;
   private initializationError: Error | null = null;
   private interruptedSessionId?: string;
   private initializingSession = false;
@@ -1081,7 +1084,35 @@ export class ConversationWorker {
       || this.finishingTurn !== null
       || this.dispatcher.queueDepth() > 0
       || this.sessionInitialization !== null
+      || this.pendingLateSessionCleanup !== null
       || this.shutdownPromise !== null;
+  }
+
+  /** Whether an SDK session initialization (or late cleanup after a timed-out
+   *  shutdown wait) has not yet settled on the live CLI. */
+  hasPendingSessionInitialization(): boolean {
+    return this.sessionInitialization !== null || this.pendingLateSessionCleanup !== null;
+  }
+
+  /** Whether session initialization failed or timed out while its underlying
+   *  SDK operation is still unsettled and isolated. */
+  hasIsolatedSessionInitialization(): boolean {
+    return this.hasPendingSessionInitialization() && this.initializationError !== null;
+  }
+
+  /** Wait until any currently-tracked session initialization and late-session
+   *  cleanup promises have settled (each promise awaited at most once so a
+   *  permanently retained failed initialization never loops). Never throws. */
+  async waitForPendingSessionInitialization(): Promise<void> {
+    const seen = new Set<Promise<unknown>>();
+    while (true) {
+      const pending =
+        (this.sessionInitialization && !seen.has(this.sessionInitialization) ? this.sessionInitialization : null)
+        ?? (this.pendingLateSessionCleanup && !seen.has(this.pendingLateSessionCleanup) ? this.pendingLateSessionCleanup : null);
+      if (!pending) return;
+      seen.add(pending);
+      await pending.catch(() => undefined);
+    }
   }
 
   lastActivityTimestamp(): number {
@@ -1621,6 +1652,9 @@ export class ConversationWorker {
     },
   ): void {
     if (this.done) {
+      if (this.hasPendingSessionInitialization()) {
+        throw new Error('Copilot session initialization is still pending cleanup from a previous shutdown. Wait for cleanup or run `/restart-copilot confirm`.');
+      }
       throw new Error(`worker for ${this.opts.conversationId} has been closed`);
     }
     if (this.initializationError) {
@@ -1717,8 +1751,26 @@ export class ConversationWorker {
     let session: CopilotSession;
     try { session = await this.ensureSession(false, expectedSessionId); }
     catch (error) {
-      // Runtime restoration must retain its fence after the admission deadline.
-      if (options?.waitForInitialization && this.sessionInitialization) await this.sessionInitialization;
+      // Runtime restoration retains its fence briefly for real SDK cleanup
+      // after the admission deadline, but bounds the wait so a permanently
+      // wedged SDK RPC cannot lock SessionLifecycleCoordinator forever.
+      if (options?.waitForInitialization && this.sessionInitialization) {
+        const pending = this.sessionInitialization;
+        try {
+          await this.withControlRpcTimeout(
+            pending.then(() => undefined, () => undefined),
+            'warmUp session initialization cleanup',
+          );
+        } catch (waitErr) {
+          if (isRpcControlTimeoutError(waitErr)) {
+            this.flog.warn('warmUp post-timeout initialization wait timed out; releasing restoration fence while worker retains isolated ownership', {
+              expectedSessionId,
+              timeoutMs: this.opts.controlRpcTimeoutMs ?? DEFAULT_CONTROL_RPC_TIMEOUT_MS,
+              err: error instanceof Error ? error.message : String(error),
+            });
+          }
+        }
+      }
       throw error;
     }
     if (expectedSessionId && session.sessionId !== expectedSessionId) {
@@ -1810,7 +1862,28 @@ export class ConversationWorker {
     preserveRuntime = false,
     options?: { allowRpcTimeout?: boolean; controlRpcTimeoutMs?: number },
   ): Promise<void> {
-    if (this.shutdownPromise) return this.shutdownPromise;
+    const allowRpcTimeout = options?.allowRpcTimeout === true;
+    const rpcTimeoutMs = options?.controlRpcTimeoutMs;
+    if (this.shutdownPromise) {
+      if (!allowRpcTimeout) return this.shutdownPromise;
+      const existing = this.shutdownPromise;
+      return (async () => {
+        try {
+          await this.withControlRpcTimeout(existing, 'worker shutdown', rpcTimeoutMs);
+        } catch (err) {
+          if (
+            !this.shutdownHasNonTolerableError
+            && (isRpcControlTimeoutError(err) || this.shutdownTolerableForRestart)
+          ) {
+            this.flog.warn('existing worker shutdown timed out or disconnected during runtime restart; proceeding to shared CLI disposal', {
+              err: err instanceof Error ? err.message : String(err),
+            });
+            return;
+          }
+          throw err;
+        }
+      })();
+    }
     this.flog.warn('shutdown requested');
     this.done = true;
     this.sessionReady = false;
@@ -1838,8 +1911,6 @@ export class ConversationWorker {
     const pendingSession = initialization ?? this.sessionPromise;
     const unsub = this.unsubscribe;
     this.unsubscribe = null;
-    const allowRpcTimeout = options?.allowRpcTimeout === true;
-    const rpcTimeoutMs = options?.controlRpcTimeoutMs;
     const rpcDeadlineAt = rpcTimeoutMs !== undefined && Number.isFinite(rpcTimeoutMs) && rpcTimeoutMs > 0
       ? Date.now() + rpcTimeoutMs
       : undefined;
@@ -1856,12 +1927,41 @@ export class ConversationWorker {
       }
       return this.withControlRpcTimeout(start(), operation, budget);
     };
+    const trackLateSessionCleanup = (latePending: Promise<CopilotSession>): void => {
+      let cleanupSucceeded = true;
+      const cleanup = latePending.then(
+        async lateSession => {
+          if (!lateSession) return;
+          try {
+            await this.withControlRpcTimeout(lateSession.disconnect(), 'late session.disconnect');
+          } catch (cleanupErr) {
+            if (!isDefinitelyUnsentConnectionError(cleanupErr)) {
+              // A settled wait does not prove the live CLI released this session.
+              cleanupSucceeded = false;
+              this.initializationError ??= new Error('Late session cleanup failed. Restart Copilot before resubmitting.', { cause: cleanupErr });
+            }
+            this.flog.warn('late session initialization disconnect failed', {
+              sessionId: lateSession.sessionId,
+              err: cleanupErr instanceof Error ? cleanupErr.message : String(cleanupErr),
+            });
+          }
+        },
+        () => undefined,
+      );
+      this.pendingLateSessionCleanup = cleanup;
+      void cleanup.finally(() => {
+        if (cleanupSucceeded && this.pendingLateSessionCleanup === cleanup) this.pendingLateSessionCleanup = null;
+      });
+    };
 
     this.shutdownPromise = (async () => {
       const errors: string[] = [];
       let rpcTimedOut = false;
       try { unsub?.(); }
-      catch (err) { errors.push(`unsubscribe: ${(err as Error).message}`); }
+      catch (err) {
+        this.shutdownHasNonTolerableError = true;
+        errors.push(`unsubscribe: ${(err as Error).message}`);
+      }
       try {
         await admittedEventsAtShutdown;
         if (finishingAtShutdown) {
@@ -1870,7 +1970,10 @@ export class ConversationWorker {
         if (closeAfterDrain) this.dispatcher.close();
         await this.waitForReplyCallbacks();
         try { await this.retractFusionReplies(() => true); }
-        catch (err) { errors.push(`Fusion retraction: ${(err as Error).message}`); }
+        catch (err) {
+          this.shutdownHasNonTolerableError = true;
+          errors.push(`Fusion retraction: ${(err as Error).message}`);
+        }
       } finally {
         this.endReviewTurn();
         this.geminiToolTurnReplay?.resetSession();
@@ -1898,11 +2001,12 @@ export class ConversationWorker {
       let target = session;
       if (pendingSession && (!target || initialization)) {
         try {
-          target = allowRpcTimeout
-            ? await runBoundedControlRpc('session initialization', () => pendingSession)
-            : await pendingSession;
+          target = await runBoundedControlRpc('session initialization', () => pendingSession);
         } catch (err) {
           target = null;
+          if (isRpcControlTimeoutError(err)) {
+            trackLateSessionCleanup(pendingSession);
+          }
           if (err instanceof WorkerClosedBeforeSessionInitError) {
             // Worker shut down before opening an SDK session; nothing to disconnect.
           } else if (allowRpcTimeout && (
@@ -1915,6 +2019,9 @@ export class ConversationWorker {
             });
           } else {
             if (isRpcControlTimeoutError(err)) rpcTimedOut = true;
+            else if (!isSessionInitTimeoutError(err) && !isDisconnectedClientError(err)) {
+              this.shutdownHasNonTolerableError = true;
+            }
             errors.push(`session creation: ${(err as Error).message}`);
           }
         }
@@ -1940,6 +2047,8 @@ export class ConversationWorker {
                   timeoutMs: rpcTimeoutMs ?? this.opts.controlRpcTimeoutMs ?? DEFAULT_CONTROL_RPC_TIMEOUT_MS,
                   err: (err as Error).message,
                 });
+              } else if (!isDisconnectedClientError(err)) {
+                this.shutdownHasNonTolerableError = true;
               }
               errors.push(`abort: ${(err as Error).message}`);
             }
@@ -1964,12 +2073,15 @@ export class ConversationWorker {
                 timeoutMs: rpcTimeoutMs ?? this.opts.controlRpcTimeoutMs ?? DEFAULT_CONTROL_RPC_TIMEOUT_MS,
                 err: (err as Error).message,
               });
+            } else if (!isDisconnectedClientError(err)) {
+              this.shutdownHasNonTolerableError = true;
             }
             errors.push(`disconnect: ${(err as Error).message}`);
           }
         }
       }
       if (errors.length > 0) {
+        this.shutdownTolerableForRestart = !this.shutdownHasNonTolerableError;
         const failure = new Error(`worker session cleanup failed (${errors.join('; ')})`) as Error & { code?: string };
         if (rpcTimedOut) failure.code = RPC_CONTROL_TIMEOUT_CODE;
         throw failure;

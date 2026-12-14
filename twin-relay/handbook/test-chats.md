@@ -2,7 +2,7 @@ A test chat lets you try a prompt or a new setting without sending replies to Te
 
 ## Start a test
 
-1. In the Console, go to Conversations and select the conversation to test.
+1. In the Console, go to Conversations and select the conversation to test. This replaces the separate Test chats tab. Existing test chat links still open the corresponding conversation branch.
 2. Select New test chat, New chat sandbox or New channel sandbox, whichever appears for that conversation.
 3. Send a harmless, read-only request:
 

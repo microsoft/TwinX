@@ -9,6 +9,7 @@ import { mountCommandInput, renderCommandRecord, mergeCommandRecords } from './c
 import { mountMessageChecks } from './message-checks.js';
 import { mountBotIdentityEditor } from './bot-identity.js';
 import { createMainOverridesUpdater } from './main-overrides.js';
+import { createSchedulesView } from './schedules-view.js';
 import { waitForForgetRestart, waitForTwinRestart } from './forget-restart.js';
 import { workingHoursPanel, workingHoursSummary } from './working-hours-people.js';
 import {
@@ -38,8 +39,7 @@ window.addEventListener('twin-theme-change', () => {
 //   #/schedules
 //   #/schedules/new
 //   #/schedules/<id>
-//   #/test-chats
-//   #/test-chats/<id>
+//   #/test-chats/<id> (legacy redirect into the conversation branch)
 
 // ---- URL base prefix ------------------------------------------------
 // Local Console runs directly on 127.0.0.1 in the user's browser.
@@ -62,7 +62,7 @@ const routeMenu = document.getElementById('route-menu');
 const currentPageLabel = document.getElementById('current-page-label');
 const pageSwitcherSummary = pageSwitcher.querySelector('summary');
 const HOME_TAB_ROUTES = new Set([
-  'conversations', 'users', 'agents', 'schedules', 'test-chats', 'settings',
+  'conversations', 'users', 'agents', 'schedules', 'settings',
 ]);
 const HOME_ICON_SVG = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" focusable="false"><path d="M8 2.2 2.2 7.2h1.5v5.6h3.2V9.6h2.2v3.2h3.2V7.2h1.5L8 2.2Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>';
 
@@ -473,6 +473,9 @@ const patch = (p, b) => api('PATCH', p, b);
 const put = (p, b) => api('PUT', p, b);
 const updateMainOverrides = createMainOverridesUpdater({ get, put });
 const del = (p, b) => api('DELETE', p, b);
+const { renderSchedulesList, renderScheduleDetail, renderScheduleForm } = createSchedulesView({
+  get, post, patch, del, field, navigate, registerUnsavedForm, showToast, main, channelScopeIdOf,
+});
 
 const PERSISTENT_TOAST_LIMIT = 3;
 let toastSeq = 0;
@@ -703,7 +706,7 @@ function routeNavGroup(name) {
   if (name === 'tasks' || name === 'task-detail') return 'tasks';
   if (name.startsWith('schedule')) return 'schedules';
   if (name === 'agents' || name.startsWith('agent-')) return 'agents';
-  if (name === 'test-chats' || name === 'test-chat-detail') return 'test-chats';
+  if (name === 'test-chats' || name === 'test-chat-detail') return 'conversations';
   if (name === 'settings') return 'settings';
   return name;
 }
@@ -876,7 +879,9 @@ async function navigate() {
       case 'agent-main': return await renderAgents({ section: 'main', slug: r.params.slug });
       case 'agent-custom-main': return await renderAgents({ section: 'custom-main' });
       case 'agent-part': return await renderAgents({ section: 'part', slug: r.params.name });
-      case 'test-chats': return await renderTestChatsList();
+      case 'test-chats':
+        window.location.replace('#/conversations');
+        return;
       case 'test-chat-detail': return await renderTestChatDetail(r.params.id);
       case 'settings': return await renderSettings();
       default: return await renderConversationsList();
@@ -1256,7 +1261,6 @@ async function refreshStatus() {
     document.getElementById('status-owner').textContent = status.owner?.upn ?? '—';
     document.getElementById('status-conversations').textContent = status.conversationCount ?? '—';
     document.getElementById('status-main-agents').textContent = status.mainAgentCount ?? '—';
-    document.getElementById('status-sub-agents').textContent = status.subAgentCount ?? '—';
     document.getElementById('status-schedules').textContent = status.scheduleCount ?? '—';
     countRows.forEach((row) => { row.hidden = false; });
     repliesRow.hidden = true;
@@ -8621,611 +8625,6 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
   activateTab(activeTab);
 }
 
-// ---- Schedules list -------------------------------------------------
-
-// The schedules table stores agentId in `agent.<slug>` form (the v2 binding,
-// see db.ts migration v2). The /agents endpoint was split into /agents/main
-// and /agents/sub in the agent-files refactor; reshape main rows into the
-// { id, displayName } pair the form expects.
-async function listAgentsForSchedule() {
-  const mains = await get('/api/twin/agents/main');
-  return mains.map((m) => ({ id: `agent.${m.slug}`, displayName: m.displayName }));
-}
-
-function isScheduleNotFoundError(err) {
-  return !!(err && (err.status === 404 || err.code === 'NOT_FOUND'));
-}
-
-async function confirmDeleteSchedule(schedule) {
-  const name = typeof schedule?.displayName === 'string' ? schedule.displayName.trim() : '';
-  const target = name && name !== schedule.id
-    ? `schedule "${name}" (${schedule.id})`
-    : `schedule ${schedule.id}`;
-  return await confirmDialog(`Delete ${target}?`, {
-    title: 'Delete schedule?',
-    confirmLabel: 'Delete',
-    danger: true,
-  });
-}
-
-async function renderSchedulesList() {
-  const rows = await get('/api/twin/schedules');
-  main.innerHTML = '';
-  const page = h('div', { class: 'page console-page schedules-page' },
-    h('h1', {}, 'Schedules'),
-    h('div', { class: 'page-actions' },
-      h('a', { href: '#/schedules/new', class: 'primary-link' }, '+ New schedule'),
-    ),
-    rows.length === 0
-      ? h('div', { class: 'empty-state' }, 'No schedules yet.')
-      : h('table', { class: 'console-table schedules-table' },
-          h('thead', {}, h('tr', {},
-            h('th', { class: 'col-primary' }, 'Name'),
-            h('th', { class: 'col-frequency' }, 'Frequency'),
-            h('th', { class: 'col-id' }, 'Agent'),
-            h('th', { class: 'col-status col-script' }, 'Script'),
-            h('th', { class: 'col-status' }, 'Enabled'),
-            h('th', { class: 'col-status col-last-status' }, 'Last'),
-            h('th', { class: 'col-time' }, 'Next'),
-            h('th', { class: 'col-actions' }, ''),
-          )),
-          h('tbody', {},
-            ...rows.map((s) => {
-              let deleting = false;
-              let confirmingDelete = false;
-              const testBtn = h('button', {
-                type: 'button',
-                onclick: async () => {
-                  if (deleting) return;
-                  try {
-                    const r = await post(`/api/twin/schedules/${encodeURIComponent(s.id)}/test`);
-                    const tgt = r.target && r.target.firesAsNewPost ? ' → new channel post' : '';
-                    showToast(`Test: ${r.status}${tgt}${r.script ? ` (exit=${r.script.exitCode}, ${r.script.durationMs}ms)` : ''}`);
-                    navigate();
-                  } catch (err) { showToast(err.message, { error: true }); }
-                },
-              }, 'Test now');
-              const toggleBtn = h('button', {
-                type: 'button',
-                onclick: async () => {
-                  if (deleting) return;
-                  try {
-                    await patch(`/api/twin/schedules/${encodeURIComponent(s.id)}`, { enabled: !s.enabled });
-                    navigate();
-                  } catch (err) { showToast(err.message, { error: true }); }
-                },
-              }, s.enabled ? 'Disable' : 'Enable');
-              const deleteBtn = h('button', {
-                type: 'button',
-                class: 'danger',
-                onclick: async () => {
-                  if (deleting || confirmingDelete) return;
-                  confirmingDelete = true;
-                  let confirmed = false;
-                  try {
-                    confirmed = await confirmDeleteSchedule(s);
-                  } finally {
-                    confirmingDelete = false;
-                  }
-                  if (!confirmed || deleting) return;
-                  deleting = true;
-                  const rowButtons = [testBtn, toggleBtn, deleteBtn];
-                  const prevDisabled = rowButtons.map((btn) => [btn, btn.disabled]);
-                  for (const [btn] of prevDisabled) btn.disabled = true;
-                  let removed = false;
-                  try {
-                    await del(`/api/twin/schedules/${encodeURIComponent(s.id)}`);
-                    removed = true;
-                    showToast('Schedule deleted');
-                    navigate();
-                  } catch (err) {
-                    showToast(err.message, { error: true });
-                    if (isScheduleNotFoundError(err)) {
-                      removed = true;
-                      navigate();
-                    }
-                  } finally {
-                    if (!removed) {
-                      deleting = false;
-                      for (const [btn, wasDisabled] of prevDisabled) btn.disabled = wasDisabled;
-                    }
-                  }
-                },
-              }, 'Delete');
-              return h('tr', {},
-                h('td', { class: 'col-primary' },
-                  h('a', { href: `#/schedules/${encodeURIComponent(s.id)}` }, s.displayName || s.id),
-                  s.firesAsNewPost
-                    ? h('span', { class: 'sched-badge new-post', title: 'Each fire posts a brand-new thread to the channel' }, '↗ new post')
-                    : null,
-                  s.coalesceLatest
-                    ? h('span', { class: 'sched-badge reply', title: 'Retains only the latest queued fire while busy' }, 'coalesce')
-                    : null,
-                ),
-                h('td', { class: 'schedule-freq col-frequency', title: s.cron },
-                  h('div', { class: 'freq-human' }, cronToEnglish(s.cron)),
-                  h('div', { class: 'freq-cron mono small muted' }, s.cron),
-                ),
-                h('td', { class: 'mono small col-id' }, s.agentId || '—'),
-                h('td', { class: 'small col-status col-script' }, s.script ? '✓' : 'pure-cron'),
-                h('td', { class: 'col-status' }, s.enabled ? '✓' : h('span', { class: 'muted' }, 'off')),
-                h('td', { class: 'col-status col-last-status' }, s.lastStatus
-                  ? h('span', { class: `status-cell ${s.lastStatus}` }, s.lastStatus)
-                  : h('span', { class: 'muted' }, '—')),
-                h('td', { class: 'small muted col-time' }, fmtTs(s.nextFireAt)),
-                h('td', { class: 'row-actions col-actions' }, testBtn, toggleBtn, deleteBtn),
-              );
-            }),
-          ),
-        ),
-  );
-  main.appendChild(page);
-}
-
-// ----- cron → human-readable -------------------------------------------
-//
-// Best-effort translator for standard 5-field cron expressions:
-//   min hour day-of-month month day-of-week
-// Covers the patterns Twin schedules actually use (weekday loops, hourly
-// ticks, daily/weekly digest cadences). Falls back to "cron: <expr>" for
-// anything exotic so the operator still has a fingerprint.
-
-function cronToEnglish(cron) {
-  if (!cron || typeof cron !== 'string') return '—';
-  const parts = cron.trim().split(/\s+/);
-  if (parts.length !== 5) return `cron: ${cron}`;
-  const [min, hour, dom, mon, dow] = parts;
-
-  const time = formatCronTime(min, hour);
-  const dayClause = formatCronDay(dom, mon, dow);
-  // "every N minutes/hours" already implies "all day every day" — dropping
-  // a redundant "daily" prefix.
-  const timeIsInterval = /^every /.test(time);
-  if (time && dayClause && !(timeIsInterval && dayClause === 'daily')) {
-    return `${dayClause}, ${time}`;
-  }
-  if (time) return time;
-  if (dayClause) return dayClause;
-  return `cron: ${cron}`;
-}
-
-function formatCronTime(min, hour) {
-  // Both wildcard
-  if (min === '*' && hour === '*') return 'every minute';
-  // Every N minutes
-  const everyMin = /^\*\/(\d+)$/.exec(min);
-  if (everyMin && hour === '*') return `every ${everyMin[1]} minutes`;
-  // Every N hours
-  const everyHour = /^\*\/(\d+)$/.exec(hour);
-  if (min === '0' && everyHour) return `every ${everyHour[1]} hours`;
-  if (hour === '*' && /^\d+$/.test(min)) return `${min} minutes past every hour`;
-  // Specific time HH:MM
-  if (/^\d+$/.test(min) && /^\d+$/.test(hour)) {
-    const h = String(hour).padStart(2, '0');
-    const m = String(min).padStart(2, '0');
-    return `at ${h}:${m}`;
-  }
-  return '';
-}
-
-function formatCronDay(dom, mon, dow) {
-  const allWild = dom === '*' && mon === '*' && dow === '*';
-  if (allWild) return 'daily';
-  if (dom === '*' && mon === '*' && dow !== '*') {
-    return formatDow(dow);
-  }
-  if (dom !== '*' && mon === '*' && dow === '*') {
-    return `day ${dom} of each month`;
-  }
-  if (dom !== '*' && mon !== '*' && dow === '*') {
-    return `${monthName(mon)} ${dom}`;
-  }
-  // Fallback for combined / complex patterns
-  return '';
-}
-
-function formatDow(dow) {
-  const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-  const full = ['Sundays', 'Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays'];
-  // Range like 1-5
-  const range = /^(\d+)-(\d+)$/.exec(dow);
-  if (range) {
-    const a = Number(range[1]) % 7, b = Number(range[2]) % 7;
-    if (a === 1 && b === 5) return 'weekdays';
-    if (a === 0 && b === 6) return 'every day';
-    return `${days[a]}–${days[b]}`;
-  }
-  // List like 1,3,5
-  if (dow.includes(',')) {
-    const items = dow.split(',').map((x) => days[Number(x) % 7]).filter(Boolean);
-    if (items.length === 2 && items.includes('Sat') && items.includes('Sun')) return 'weekends';
-    return items.join('/');
-  }
-  // Single value — full day name reads naturally ("Mondays" not "Mons")
-  if (/^\d+$/.test(dow)) return full[Number(dow) % 7];
-  return `dow=${dow}`;
-}
-
-function monthName(mon) {
-  const months = ['', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-  if (/^\d+$/.test(mon)) return months[Number(mon)] || `month ${mon}`;
-  return `month ${mon}`;
-}
-
-async function renderScheduleDetail(id) {
-  const [row, conversations, agents] = await Promise.all([
-    get(`/api/twin/schedules`).then((rows) => rows.find((r) => r.id === id)),
-    get('/api/twin/conversations'),
-    listAgentsForSchedule(),
-  ]);
-  if (!row) {
-    main.innerHTML = '';
-    main.appendChild(h('div', { class: 'page console-page schedule-form' }, h('div', { class: 'empty-state' }, 'Schedule not found')));
-    return;
-  }
-  renderScheduleForm(row, conversations, agents);
-}
-
-function renderScheduleForm(existing, conversations = null, agents = null, prefillConvId = null) {
-  (async () => {
-    if (conversations === null) conversations = await get('/api/twin/conversations');
-    conversations = conversations.filter(c => !c.isChatSettings);
-    if (agents === null) agents = await listAgentsForSchedule();
-    const isNew = !existing;
-    const v = existing || {
-      conversationId: prefillConvId || conversations[0]?.id || '',
-      agentId: agents[0]?.id || 'agent.default',
-      displayName: '',
-      cron: '0 9 * * 1-5',
-      prompt: 'Daily reminder fired at {{ts}}.\nWhat should I focus on today?',
-      script: '',
-      scriptShell: 'pwsh',
-      scriptCwd: '',
-      scriptTimeoutMs: 30000,
-      skipIfEmpty: 1,
-      skipIfFailed: 1,
-      coalesceLatest: 0,
-      enabled: 1,
-      postMode: 'default',
-    };
-
-    main.innerHTML = '';
-    const hasScript = !!(v.script && v.script.trim());
-
-    // ---- channel new-post vs reply-in-thread target ----
-    const isThreadId = (id) => typeof id === 'string' && channelScopeIdOf(id) !== null;
-    const convKindOf = (id) => (conversations.find((c) => c.id === id) || {}).kind || 'unknown';
-    const isChatTarget = (id) => ['personal', 'groupChat'].includes(convKindOf(id));
-    let chatPostModeChanged = false;
-    const chatPostModeSelect = h('select', { name: 'chatPostMode' },
-      ...[
-        ['current', 'Selected conversation'],
-        ['main', 'Main chat'],
-        ['new_thread', 'New message thread each fire'],
-      ].map(([value, label]) => h('option', {
-        value, ...(value === (v.chatPostMode || 'current') ? { selected: '' } : {}),
-      }, label)),
-    );
-    const chatPostModeField = field('Chat posting mode', chatPostModeSelect);
-    chatPostModeField.style.display = isChatTarget(v.conversationId) ? '' : 'none';
-    const convLabel = (c) => {
-      const name = c.displayName || `(unnamed ${c.kind})`;
-      if (c.kind === 'channel') {
-        if (isThreadId(c.id)) {
-          const mid = c.id.split(';messageid=')[1] || '';
-          return `↳ thread ${mid.slice(-6)} · ${name}`;
-        }
-        return `# ${name} (channel root)`;
-      }
-      if (c.chatParentId || c.parentChatId) return `↳ ${name} (message thread)`;
-      return name;
-    };
-    // Saving retains a tool-configured new-post override, even for thread targets.
-    const postTargetHint = (convId) => {
-      const kind = convKindOf(convId);
-      if (kind === 'channel') {
-        if (!isThreadId(convId) || v.postMode === 'new_post') {
-          return h('div', { class: 'post-target-hint' },
-            h('span', { class: 'sched-badge new-post' }, '↗ new post'),
-            h('span', { class: 'small muted' }, ' Each fire starts a brand-new post (a fresh thread) in this channel.'),
-          );
-        }
-        return h('div', { class: 'post-target-hint' },
-          h('span', { class: 'sched-badge reply' }, '↳ reply'),
-          h('span', { class: 'small muted' }, ' Each fire replies into this existing thread.'),
-        );
-      }
-      if (isChatTarget(convId) && chatPostModeSelect.value !== 'current') {
-        return h('div', { class: 'post-target-hint' },
-          h('span', { class: 'small muted' }, chatPostModeSelect.value === 'new_thread'
-            ? 'Each fire starts a new message thread in this chat.'
-            : 'Each fire posts into the main chat for this conversation.'),
-        );
-      }
-      if (isChatTarget(convId) && conversations.some(c => c.id === convId && (c.chatParentId || c.parentChatId))) {
-        return h('div', { class: 'post-target-hint' },
-          h('span', { class: 'small muted' }, 'Each fire replies into this message thread.'),
-        );
-      }
-      return h('div', { class: 'post-target-hint' },
-        h('span', { class: 'small muted' },
-          kind === 'personal' ? 'Posts into this 1:1 session each time it fires.'
-          : kind === 'groupChat' ? 'Posts into this group chat each time it fires.'
-          : 'Posts into this conversation each time it fires.'),
-      );
-    };
-    const postTargetSlot = h('div', { class: 'post-target-slot' }, postTargetHint(v.conversationId));
-
-    const page = h('div', { class: 'page form console-page schedule-form' },
-      h('h1', {}, isNew ? 'New schedule' : (v.displayName || 'Schedule')),
-
-      field('Display name',
-        h('input', { type: 'text', name: 'displayName', value: v.displayName || '', placeholder: 'Short label shown in lists' })),
-
-      h('div', { class: 'field-row' },
-        field('Conversation', h('select', { name: 'conversationId' },
-          ...conversations.map((c) => h('option', {
-            value: c.id,
-            ...(c.id === v.conversationId ? { selected: '' } : {}),
-          }, convLabel(c))),
-        )),
-        field('Agent', h('select', { name: 'agentId' },
-          ...agents.map((a) => h('option', {
-            value: a.id,
-            ...(a.id === v.agentId ? { selected: '' } : {}),
-          }, a.displayName)),
-        )),
-      ),
-
-      field('Where it posts', postTargetSlot,
-        v.postMode === 'new_post'
-          ? 'Stored new-post mode is retained when saving. Channel targets start a new post even when a thread is selected.'
-          : 'Determined by the conversation above — pick the channel root for a new post, or a thread to reply in it.'),
-      chatPostModeField,
-
-      (() => {
-        const cronInput = h('input', {
-          type: 'text', name: 'cron', value: v.cron, class: 'mono', placeholder: '0 9 * * 1-5',
-        });
-        const preview = h('div', { class: 'cron-preview small' }, cronToEnglish(v.cron));
-        cronInput.addEventListener('input', () => { preview.textContent = cronToEnglish(cronInput.value); });
-        return field('Cron expression', cronInput,
-          h('div', {},
-            preview,
-            h('div', { class: 'small muted', style: 'margin-top:2px;' },
-              '5 fields: min hour dom mon dow · examples: `* * * * *` every minute, `0 9 * * 1-5` weekdays 9am'),
-          ),
-        );
-      })(),
-
-      field('Prompt template',
-        h('textarea', { name: 'prompt' }, v.prompt),
-        'Substitutions: {{output}} (script stdout), {{stderr}}, {{exit_code}}, {{ts}}, {{schedule_name}}'),
-
-      h('details', { class: 'script-gate', ...(hasScript ? { open: '' } : {}) },
-        h('summary', {},
-          'Optional script gate',
-          h('span', { class: 'gate-hint' }, hasScript ? '(configured)' : '— skip dispatch unless a shell command succeeds / emits output'),
-        ),
-        field('Shell command',
-          h('textarea', { name: 'script', placeholder: 'Get-Random -Min 1 -Max 100' }, v.script || ''),
-          'Stdout fills {{output}} in the prompt template. Useful for conditional dispatch.'),
-        h('div', { class: 'field-row-3' },
-          field('Shell', h('select', { name: 'scriptShell' },
-            ...['pwsh', 'cmd', 'bash', 'sh'].map((sh) =>
-              h('option', { value: sh, ...(sh === v.scriptShell ? { selected: '' } : {}) }, sh),
-            ),
-          )),
-          field('Cwd', h('input', { type: 'text', name: 'scriptCwd', value: v.scriptCwd || '', placeholder: 'defaults to home' })),
-          field('Timeout (ms)', h('input', { type: 'number', name: 'scriptTimeoutMs', value: v.scriptTimeoutMs, min: 1000, step: 1000 })),
-        ),
-        h('div', { class: 'check-row' },
-          h('label', { class: 'check' },
-            h('input', { type: 'checkbox', name: 'skipIfEmpty', ...(v.skipIfEmpty ? { checked: '' } : {}) }),
-            h('span', {}, 'Skip dispatch when script output is empty'),
-          ),
-          h('label', { class: 'check' },
-            h('input', { type: 'checkbox', name: 'skipIfFailed', ...(v.skipIfFailed ? { checked: '' } : {}) }),
-            h('span', {}, 'Skip dispatch when script exits non-zero'),
-          ),
-        ),
-      ),
-
-      h('div', { class: 'check-row', style: 'margin-top:8px;' },
-        h('label', { class: 'check' },
-          h('input', { type: 'checkbox', name: 'coalesceLatest', ...(v.coalesceLatest ? { checked: '' } : {}) }),
-          h('span', {}, 'Coalesce queued fires while busy (retain only latest successor; scriptless existing conversations only)'),
-        ),
-      ),
-
-      h('p', { class: 'small muted' },
-        'Saving authorizes the displayed task content as Owner. List Enable/Disable does not change tool authority.'),
-      h('div', { class: 'form-footer' },
-        h('label', { class: 'check' },
-          h('input', { type: 'checkbox', name: 'enabled', ...(v.enabled ? { checked: '' } : {}) }),
-          h('span', {}, 'Enabled'),
-        ),
-        h('div', { class: 'form-actions' },
-          !isNew && h('button', { class: 'danger', onclick: () => deleteIt() }, 'Delete'),
-          h('a', { href: '#/schedules', class: 'small' }, 'cancel'),
-          !isNew && h('button', { class: 'secondary', onclick: () => testNow() }, 'Test now'),
-          h('button', { class: 'primary', onclick: () => save() }, isNew ? 'Create' : 'Save'),
-        ),
-      ),
-
-      existing && existing.lastStatus && h('div', { style: 'margin-top:24px' },
-        h('h3', {}, 'Last run'),
-        h('div', { class: 'small' }, `Status: `, h('span', { class: `status-cell ${existing.lastStatus}` }, existing.lastStatus)),
-        h('div', { class: 'small' }, `Fired at: ${fmtTs(existing.lastFiredAt)}`),
-        existing.lastOutput && h('div', {},
-          h('div', { class: 'small muted' }, 'Last stdout:'),
-          h('div', { class: 'code-block' }, existing.lastOutput),
-        ),
-        existing.lastError && h('div', {},
-          h('div', { class: 'small muted' }, 'Last error:'),
-          h('div', { class: 'code-block' }, existing.lastError),
-        ),
-      ),
-    );
-    main.appendChild(page);
-    let savedDraft;
-    let saving = false;
-    let deleting = false;
-    const draftStatus = h('span', { class: 'small muted', role: 'status' });
-    const isDirty = () => saving || JSON.stringify(collect()) !== savedDraft;
-    const refreshDraft = () => { draftStatus.textContent = isDirty() ? '● unsaved' : ''; };
-    page.querySelector('.form-footer').appendChild(draftStatus);
-    page.addEventListener('input', refreshDraft);
-    page.addEventListener('change', refreshDraft);
-    registerUnsavedForm(page, isDirty);
-
-    // Re-render the derived post-target hint when the selected conversation
-    // changes, so the new-post / reply / chat label matches the picked target.
-    const convSelectEl = main.querySelector('[name=conversationId]');
-    const scriptEl = main.querySelector('[name=script]');
-    const coalesceEl = main.querySelector('[name=coalesceLatest]');
-    const refreshCoalesceControl = () => {
-      if (!coalesceEl) return;
-      const selectedConvId = convSelectEl ? convSelectEl.value : v.conversationId;
-      const kind = convKindOf(selectedConvId);
-      const isNewPostTarget = (kind === 'channel' && (!isThreadId(selectedConvId) || v.postMode === 'new_post'));
-      const isNewThreadTarget = isChatTarget(selectedConvId) && chatPostModeSelect.value === 'new_thread';
-      const hasCurrentScript = !!(scriptEl && typeof scriptEl.value === 'string' && scriptEl.value.trim());
-      const supported = !isNewPostTarget && !isNewThreadTarget && !hasCurrentScript;
-      coalesceEl.disabled = !supported;
-      if (!supported) coalesceEl.checked = false;
-    };
-    const refreshPostTarget = () => {
-      chatPostModeField.style.display = isChatTarget(convSelectEl.value) ? '' : 'none';
-      postTargetSlot.replaceChildren(postTargetHint(convSelectEl.value));
-      refreshCoalesceControl();
-    };
-    if (convSelectEl) {
-      convSelectEl.addEventListener('change', () => {
-        chatPostModeChanged = true;
-        refreshPostTarget();
-      });
-    }
-    chatPostModeSelect.addEventListener('change', () => {
-      chatPostModeChanged = true;
-      refreshPostTarget();
-    });
-    if (scriptEl && typeof scriptEl.addEventListener === 'function') scriptEl.addEventListener('input', refreshCoalesceControl);
-    refreshCoalesceControl();
-    savedDraft = JSON.stringify(collect());
-
-    function collect() {
-      const form = page;
-      const selectedConvId = form.querySelector('[name=conversationId]').value;
-      const coalesceInput = form.querySelector('[name=coalesceLatest]');
-      return {
-        conversationId: selectedConvId,
-        agentId: form.querySelector('[name=agentId]').value,
-        displayName: form.querySelector('[name=displayName]').value,
-        cron: form.querySelector('[name=cron]').value.trim(),
-        prompt: form.querySelector('[name=prompt]').value,
-        script: form.querySelector('[name=script]').value,
-        scriptShell: form.querySelector('[name=scriptShell]').value,
-        scriptCwd: form.querySelector('[name=scriptCwd]').value,
-        scriptTimeoutMs: Number(form.querySelector('[name=scriptTimeoutMs]').value),
-        skipIfEmpty: form.querySelector('[name=skipIfEmpty]').checked,
-        skipIfFailed: form.querySelector('[name=skipIfFailed]').checked,
-        coalesceLatest: !!(coalesceInput && !coalesceInput.disabled && coalesceInput.checked),
-        enabled: form.querySelector('[name=enabled]').checked,
-        ...(chatPostModeChanged && isChatTarget(selectedConvId)
-          ? { chatPostMode: chatPostModeSelect.value } : {}),
-        ...(selectedConvId !== v.conversationId && !isChatTarget(selectedConvId) && v.postMode === 'new_thread'
-          ? { postMode: 'default' } : {}),
-        ...(existing ? { toolAuthorizationVersion: existing.toolAuthorizationVersion } : {}),
-      };
-    }
-
-    async function save() {
-      if (saving || deleting) return;
-      const body = collect();
-      let saved = false;
-      saving = true;
-      const controls = [...page.querySelectorAll('input, select, textarea, button')].map(control => [control, control.disabled]);
-      for (const [control] of controls) control.disabled = true;
-      try {
-        if (isNew) await post('/api/twin/schedules', body);
-        else await patch(`/api/twin/schedules/${encodeURIComponent(existing.id)}`, body);
-        savedDraft = JSON.stringify(body);
-        saved = true;
-        showToast(`saved`);
-      } catch (err) { showToast(err.message, { error: true }); }
-      finally {
-        saving = false;
-        for (const [control, disabled] of controls) control.disabled = disabled;
-        refreshDraft();
-      }
-      if (saved && page.isConnected) window.location.hash = '#/schedules';
-    }
-    async function testNow() {
-      if (saving || deleting) return;
-      try {
-        const r = await post(`/api/twin/schedules/${encodeURIComponent(existing.id)}/test`);
-        const tgt = r.target && r.target.firesAsNewPost ? ' → new channel post' : '';
-        showToast(`status=${r.status}${tgt}${r.script ? ` (exit=${r.script.exitCode}, ${r.script.durationMs}ms)` : ''}`);
-      } catch (err) { showToast(err.message, { error: true }); }
-    }
-    async function deleteIt() {
-      if (saving || deleting) return;
-      deleting = true;
-      let confirmed = false;
-      try {
-        confirmed = await confirmDeleteSchedule(existing);
-      } finally {
-        if (!confirmed) deleting = false;
-      }
-      if (!confirmed) return;
-      const controls = [...page.querySelectorAll('input, select, textarea, button')].map(control => [control, control.disabled]);
-      for (const [control] of controls) control.disabled = true;
-      let removed = false;
-      try {
-        await del(`/api/twin/schedules/${encodeURIComponent(existing.id)}`);
-        removed = true;
-        savedDraft = JSON.stringify(collect());
-        refreshDraft();
-        showToast('Schedule deleted');
-        if (page.isConnected) window.location.hash = '#/schedules';
-      } catch (err) {
-        showToast(err.message, { error: true });
-        if (isScheduleNotFoundError(err)) {
-          removed = true;
-          savedDraft = JSON.stringify(collect());
-          refreshDraft();
-          if (page.isConnected) window.location.hash = '#/schedules';
-        }
-      } finally {
-        if (!removed) {
-          deleting = false;
-          for (const [control, disabled] of controls) control.disabled = disabled;
-        }
-      }
-    }
-  })();
-}
-
-
-function restartOutcome(result) {
-  if (!result) return 'restart cancelled. Existing workers still need a restart to apply settings.';
-  if (!result.hadRunningWorker) return 'no running worker; the next message will use the saved settings.';
-  const interrupted = Array.isArray(result.interrupted)
-    ? result.interrupted.length
-    : (Number(result.interruptedCount) || 0);
-  if (interrupted > 0) {
-    const nativeCount = Array.isArray(result.interrupted)
-      ? result.interrupted.filter(item => item && item.native).length
-      : 0;
-    const detail = nativeCount > 0
-      ? `${interrupted} active turn${interrupted === 1 ? '' : 's'} interrupted (${nativeCount} native follow-up${nativeCount === 1 ? '' : 's'}; not auto-resumed)`
-      : `${interrupted} active turn${interrupted === 1 ? '' : 's'} interrupted (not auto-resumed)`;
-    return `worker(s) restarted; ${detail}`;
-  }
-  return 'worker(s) restarted';
-}
-
 // ---- Form field helper ------------------------------------------------
 
 let nextFieldId = 0;
@@ -11060,80 +10459,6 @@ function openFolderPicker({ title = 'Select working directory', initialPath = ''
   return modal;
 }
 
-// ---- Test chats: list + detail ---------------------------------------
-
-async function renderTestChatsList() {
-  let rows;
-  try {
-    rows = await get('/api/twin/test-chats');
-  } catch (err) {
-    let page = main.querySelector('.test-chats-page');
-    if (!page) {
-      page = h('div', { class: 'page console-page test-chats-page' }, h('h1', {}, 'Test chats'));
-      main.replaceChildren(page);
-    }
-    page.querySelector('.test-chats-error')?.remove();
-    page.prepend(h('div', { class: 'test-chats-error', role: 'alert' },
-      h('p', {}, `Unable to load test chats: ${err.message}. Previously displayed history may be out of date.`),
-      h('button', { type: 'button', onclick: renderTestChatsList }, 'Retry')));
-    return;
-  }
-  main.innerHTML = '';
-  const page = h('div', { class: 'page console-page test-chats-page' },
-    h('h1', {}, 'Test chats'),
-    h('div', { class: 'small muted', style: 'margin-bottom:12px' },
-      'Sandbox conversations. Inherit prompts + context from a base conversation. ',
-      'Never post to Teams. Sub-agent sessions are isolated. ',
-      'To create one, open a conversation detail page and click ',
-      h('code', {}, '+ Open test chat'), '.',
-    ),
-    rows.length === 0
-      ? h('div', { class: 'empty-state' }, 'No test chats yet.')
-      : h('table', { class: 'console-table test-chats-table' },
-          h('thead', {}, h('tr', {},
-            h('th', { class: 'col-primary' }, 'Display name'),
-            h('th', { class: 'col-id' }, 'Base conv'),
-            h('th', { class: 'col-number' }, 'Events'),
-            h('th', { class: 'col-time' }, 'Last activity'),
-            h('th', { class: 'col-actions' }),
-          )),
-          h('tbody', {},
-            ...rows.map((r) =>
-              h('tr', {
-                  style: 'cursor:pointer',
-                  onclick: (e) => {
-                    if (e.target.tagName === 'BUTTON') return;
-                    // Test chats now live as branches under their base conv.
-                    window.location.hash = `#/conversations/${encodeURIComponent(r.baseConversationId)}?branch=${encodeURIComponent(r.id)}`;
-                  },
-                },
-                h('td', { class: 'col-primary' }, r.displayName),
-                h('td', { class: 'small mono muted col-id', title: r.baseConversationId },
-                  truncate(r.baseConversationId, 24)),
-                h('td', { class: 'col-number' }, String(r.eventCount)),
-                h('td', { class: 'small muted col-time' }, formatRelative(r.lastEventAt)),
-                h('td', { class: 'col-actions' },
-                  h('button', {
-                    class: 'small ghost',
-                    onclick: async (e) => {
-                      e.stopPropagation();
-                      if (!await confirmDialog(`Delete test chat "${r.displayName}"?`)) return;
-                      try {
-                        await del(`/api/twin/test-chats/${encodeURIComponent(r.id)}`);
-                        showToast('deleted');
-                        navigate();
-                      } catch (err) { showToast(err.message, { error: true }); }
-                    },
-                  }, '× delete'),
-                ),
-              ),
-            ),
-          ),
-        ),
-  );
-  main.appendChild(page);
-}
-
 // Legacy URL — pre-merge `#/test-chats/<id>` pages now redirect into the
 // merged conv-detail page on the matching branch.
 async function renderTestChatDetail(id) {
@@ -11141,10 +10466,10 @@ async function renderTestChatDetail(id) {
     const tc = await get(`/api/twin/test-chats/${encodeURIComponent(id)}`);
     if (!tc?.base?.id) {
       main.innerHTML = '';
-      main.appendChild(h('div', { class: 'page console-page test-chats-page' },
+      main.appendChild(h('div', { class: 'page console-page' },
         h('div', { class: 'empty-state' },
           'This test chat\'s base conversation has been deleted. ',
-          h('a', { href: '#/test-chats' }, 'Back to the test-chat list'), '.',
+          h('a', { href: '#/conversations' }, 'Back to Conversations'), '.',
         ),
       ));
       return;

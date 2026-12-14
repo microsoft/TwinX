@@ -325,7 +325,6 @@ main {
   .conversations-page > h1,
   .users-page > h1,
   .schedules-page > h1,
-  .test-chats-page > h1,
   .settings-page > h1 {
     position: absolute;
     width: 1px;

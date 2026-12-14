@@ -27,7 +27,9 @@ To change the destination later, say so; rewording the task doesn't move it.
 
 ## Check, change or cancel
 
-Manage persistent schedules in Console > Schedules, or ask Twin:
+Open **Console > Schedules** to search or filter the Table by status. Switch to **Timeline** for a week or a 24-hour day. Frequent schedules appear separately. Open a schedule to choose a preset or edit its cron expression and preview upcoming runs in local time. Save to apply changes.
+
+You can also ask Twin:
 
 > Move my Friday bug summary to 15:00 and reply in this thread instead.
 

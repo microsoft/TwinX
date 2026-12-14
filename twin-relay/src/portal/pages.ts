@@ -1826,140 +1826,49 @@ export function renderRegisterForm(opts: {
     azureBotName?: string;
   };
 }): string {
-  const { session, role, publicBaseUrl, azureResourceGroup, presets, mode = 'auto', error, formValues = {} } = opts;
+  const { session, role, azureResourceGroup, presets, error, formValues = {} } = opts;
   const provisioningResourceGroup = azureResourceGroup || process.env.TWIN_AZURE_RESOURCE_GROUP || 'the configured Azure resource group';
   const errBlock = error ? html`<div class="flash error">${esc(error)}</div>` : '';
   const initialDisplayName = formValues.displayName
     ?? `${session.name.split(' ')[0]}'s Twin`.slice(0, BOT_DISPLAY_NAME_MAX_LENGTH);
-  const endpointUrl = `${publicBaseUrl}/api/messages`;
-  const isManual = mode === 'manual';
 
-  // Tabs at the top of the register card switch between Auto (portal
-  // provisions everything in our subscription) and Manual (caller provisioned
-  // UAMI + Azure Bot + Teams channel themselves and just needs to register
-  // the result here). We keep both forms in the DOM and toggle with CSS so
-  // the user can switch without losing in-progress input on the OTHER form.
+  // Portal UI exposes only automatic provisioning; "Connect existing bot" is
+  // hidden from the register form while backend/existing manual-bot handling
+  // stays intact for stored rows.
   const body = html`
     ${errBlock}
     <div class="card">
       <h2>Register a bot</h2>
-      <div class="subtabs" role="tablist">
-        <a id="tabAuto" class="subtab ${isManual ? '' : 'active'}" data-mode="auto" href="#auto">Provision automatically</a>
-        <a id="tabManual" class="subtab ${isManual ? 'active' : ''}" data-mode="manual" href="#manual">Connect existing bot</a>
-      </div>
+      <p class="muted" style="margin-top: 0;">We'll create a User-Assigned Managed Identity, an Azure Bot resource, and enable the Microsoft Teams channel — all in <code>${esc(provisioningResourceGroup)}</code>. Takes ~60 seconds.</p>
+      <form id="autoForm" method="POST" action="/portal/register" enctype="multipart/form-data" data-cf="cf-tpl-create">
+        <noscript><p role="alert">Enable JavaScript to submit uploads with a session-bound request token.</p></noscript>
+        <input type="hidden" name="mode" value="auto">
+        <input type="hidden" name="requestId" value="${randomUUID()}">
 
-      <!-- ── AUTO MODE ──────────────────────────────────────────────────── -->
-      <div id="paneAuto" class="pane" ${isManual ? 'hidden' : ''}>
-        <p class="muted" style="margin-top: 0;">We'll create a User-Assigned Managed Identity, an Azure Bot resource, and enable the Microsoft Teams channel — all in <code>${esc(provisioningResourceGroup)}</code>. Takes ~60 seconds.</p>
-        <form id="autoForm" method="POST" action="/portal/register" enctype="multipart/form-data" data-cf="cf-tpl-create">
-          <noscript><p role="alert">Enable JavaScript to submit uploads with a session-bound request token.</p></noscript>
-          <input type="hidden" name="mode" value="auto">
-          <input type="hidden" name="requestId" value="${randomUUID()}">
+        <label for="displayName">Display name</label>
+        <input type="text" id="displayName" name="displayName" required maxlength="${BOT_DISPLAY_NAME_MAX_LENGTH}" value="${esc(initialDisplayName)}">
+        <div class="help">Shown in Teams. Maximum ${BOT_DISPLAY_NAME_MAX_LENGTH} characters. Personal scope.</div>
 
-          <label for="displayName">Display name</label>
-          <input type="text" id="displayName" name="displayName" required maxlength="${BOT_DISPLAY_NAME_MAX_LENGTH}" value="${esc(initialDisplayName)}">
-          <div class="help">Shown in Teams. Maximum ${BOT_DISPLAY_NAME_MAX_LENGTH} characters. Personal scope.</div>
+        ${iconWidget('auto', presets)}
 
-          ${iconWidget('auto', presets)}
-
-          <div class="cf-inline" data-cf-inline>
-            <div class="cf-copy">${renderCreateConsentBody()}</div>
-            <label><input type="checkbox" name="consent" value="1" required> I consent to this activity-data collection.</label>
-          </div>
-          <div style="margin-top: 20px;">
-            <button type="submit">Create bot</button>
-            <a class="btn btn-neutral" href="/portal" style="margin-left: 8px;">Cancel</a>
-          </div>
-          <p class="muted" style="margin-top: 16px; font-size: 12px;">~60s to provision UAMI + Azure Bot + Teams channel.</p>
-        </form>
-      </div>
-
-      <!-- ── MANUAL MODE ────────────────────────────────────────────────── -->
-      <div id="paneManual" class="pane" ${isManual ? '' : 'hidden'}>
-        <p class="muted" style="margin-top: 0;">Already provisioned a UAMI + Azure Bot yourself? Drop the resource IDs in and we'll register the bot in our routing table. No Azure resources are created or modified.</p>
-
-        <details style="margin-bottom: 16px;">
-          <summary><strong>Prerequisites — do these in Azure first</strong></summary>
-          <ol style="margin-top: 12px; line-height: 1.6;">
-            <li><strong>Create a User-Assigned Managed Identity</strong> in any resource group. Note its <em>clientId</em> (a GUID) — that becomes your <code>botAppId</code>.</li>
-            <li><strong>Ask a Twin admin</strong> to assign that UAMI to this relay's Web App${(() => { try { const host = new URL(publicBaseUrl).hostname; return host ? ` (<code>${esc(host)}</code>)` : ''; } catch { return ''; } })()}. The relay mints outbound Bot Framework tokens via Managed Identity, so the UAMI has to be present on the Web App's identity. Without this step inbound messages still arrive but replies fail with <code>NoMSIIdentity</code>.</li>
-            <li><strong>Create an Azure Bot resource</strong> (<code>Microsoft.BotService/botServices</code>) with:
-              <ul>
-                <li><code>msaAppType: UserAssignedMSI</code></li>
-                <li><code>msaAppId: &lt;UAMI clientId&gt;</code></li>
-                <li><code>msaAppMSIResourceId: &lt;UAMI resourceId&gt;</code></li>
-                <li><code>endpoint: ${esc(endpointUrl)}</code></li>
-              </ul>
-            </li>
-            <li><strong>Enable the Microsoft Teams channel</strong> on that Azure Bot (<code>botServices/&lt;name&gt;/channels/MsTeamsChannel</code>).</li>
-          </ol>
-          <p class="muted" style="font-size: 12px;">When all four are in place, fill in the form below and click <em>Connect</em>.</p>
-        </details>
-
-        <form id="manualForm" method="POST" action="/portal/register" enctype="multipart/form-data" data-cf="cf-tpl-create">
-          <noscript><p role="alert">Enable JavaScript to submit uploads with a session-bound request token.</p></noscript>
-          <input type="hidden" name="mode" value="manual">
-
-          <label for="m_displayName">Display name</label>
-          <input type="text" id="m_displayName" name="displayName" required maxlength="${BOT_DISPLAY_NAME_MAX_LENGTH}" value="${esc(initialDisplayName)}">
-          <div class="help">Shown in Teams. Maximum ${BOT_DISPLAY_NAME_MAX_LENGTH} characters. Personal scope.</div>
-
-          <label for="m_botAppId">Bot AppId <span class="muted">(required — UAMI clientId)</span></label>
-          <input type="text" id="m_botAppId" name="botAppId" required pattern="[0-9a-fA-F\\-]{36}" placeholder="00000000-0000-0000-0000-000000000000" value="${esc(formValues.botAppId ?? '')}">
-          <div class="help">The <em>clientId</em> of your User-Assigned Managed Identity. Must be a GUID; case-insensitive.</div>
-
-          <label for="m_uamiResourceId">UAMI resource id <span class="muted">(optional)</span></label>
-          <input type="text" id="m_uamiResourceId" name="uamiResourceId" placeholder="/subscriptions/…/resourceGroups/…/providers/Microsoft.ManagedIdentity/userAssignedIdentities/&lt;name&gt;" value="${esc(formValues.uamiResourceId ?? '')}">
-          <div class="help">Stored for reference only. Not used at runtime.</div>
-
-          <label for="m_uamiName">UAMI name <span class="muted">(optional)</span></label>
-          <input type="text" id="m_uamiName" name="uamiName" value="${esc(formValues.uamiName ?? '')}">
-
-          <label for="m_azureBotName">Azure Bot name <span class="muted">(optional)</span></label>
-          <input type="text" id="m_azureBotName" name="azureBotName" value="${esc(formValues.azureBotName ?? '')}">
-
-          ${iconWidget('manual', presets)}
-
-          <div class="cf-inline" data-cf-inline>
-            <div class="cf-copy">${renderCreateConsentBody()}</div>
-            <label><input type="checkbox" name="consent" value="1" required> I consent to this activity-data collection.</label>
-          </div>
-          <div style="margin-top: 20px;">
-            <button type="submit">Connect bot</button>
-            <a class="btn btn-neutral" href="/portal" style="margin-left: 8px;">Cancel</a>
-          </div>
-          <p class="muted" style="margin-top: 16px; font-size: 12px;">Removing a manually-connected bot only deletes its registry row — your Azure resources stay intact.</p>
-        </form>
-      </div>
+        <div class="cf-inline" data-cf-inline>
+          <div class="cf-copy">${renderCreateConsentBody()}</div>
+          <label><input type="checkbox" name="consent" value="1" required> I consent to this activity-data collection.</label>
+        </div>
+        <div style="margin-top: 20px;">
+          <button type="submit">Create bot</button>
+          <a class="btn btn-neutral" href="/portal" style="margin-left: 8px;">Cancel</a>
+        </div>
+        <p class="muted" style="margin-top: 16px; font-size: 12px;">~60s to provision UAMI + Azure Bot + Teams channel.</p>
+      </form>
     </div>
 
     <style>
-      .subtabs { display: flex; gap: 4px; margin: 0 0 16px 0; border-bottom: 1px solid #d0d7de; }
-      .subtab { padding: 8px 14px; color: #57606a; font-size: 14px; border: 1px solid transparent; border-bottom: none; border-radius: 6px 6px 0 0; text-decoration: none; margin-bottom: -1px; cursor: pointer; }
-      .subtab:hover { color: #1f2328; text-decoration: none; }
-      .subtab.active { color: #1f2328; background: #fff; border-color: #d0d7de; font-weight: 600; }
-      .pane[hidden] { display: none; }
       ${ICON_WIDGET_CSS}
     </style>
 
     <script>
     (function(){
-      // ── Tab switcher (auto vs manual mode form) ──
-      var tabAuto = document.getElementById('tabAuto');
-      var tabManual = document.getElementById('tabManual');
-      var paneAuto = document.getElementById('paneAuto');
-      var paneManual = document.getElementById('paneManual');
-      function activateTab(mode) {
-        var auto = mode === 'auto';
-        paneAuto.hidden = !auto; paneManual.hidden = auto;
-        tabAuto.classList.toggle('active', auto);
-        tabManual.classList.toggle('active', !auto);
-        if (history.replaceState) history.replaceState(null, '', '#' + mode);
-      }
-      tabAuto.addEventListener('click', function(e){ e.preventDefault(); activateTab('auto'); });
-      tabManual.addEventListener('click', function(e){ e.preventDefault(); activateTab('manual'); });
-      if (location.hash === '#manual') activateTab('manual');
-
       ${renderIconWidgetScript(presets)}
 
       var registrationBusy = false;
@@ -1976,7 +1885,7 @@ export function renderRegisterForm(opts: {
           if (!consent || !consent.checked) return;
           registrationBusy = true;
           var btn = f.querySelector('button[type=submit]');
-          var initialLabel = btn && btn.textContent ? btn.textContent : (formId === 'autoForm' ? 'Create bot' : 'Connect bot');
+          var initialLabel = btn && btn.textContent ? btn.textContent : 'Create bot';
           if (btn) {
             btn.disabled = true;
             btn.classList.add('btn-loading');
@@ -1990,12 +1899,10 @@ export function renderRegisterForm(opts: {
           var note = document.createElement('p');
           note.setAttribute('role', 'status');
           note.setAttribute('aria-live', 'polite');
-          note.textContent = formId === 'autoForm' ? 'Creating your bot...' : 'Connecting your bot...';
+          note.textContent = 'Creating your bot...';
           f.appendChild(note);
           var waitingTimer = setTimeout(function(){
-            note.textContent = formId === 'autoForm'
-              ? 'Please be patient, provisioning is still in progress. We are checking the identity binding; this can take up to 15 minutes. Please do not create another bot.'
-              : 'Please be patient, connection is still in progress. Please do not submit again.';
+            note.textContent = 'Please be patient, provisioning is still in progress. We are checking the identity binding; this can take up to 15 minutes. Please do not create another bot.';
           }, 60000);
           var statusId = requestId ? requestId.value : '';
           var pollStarted = Date.now();
@@ -2068,14 +1975,12 @@ export function renderRegisterForm(opts: {
             }
             receive(await r.json());
           }).catch(function(){
-            if (formId !== 'autoForm') { fail('Connection interrupted.'); return; }
             note.textContent = 'Connection interrupted. Checking whether creation started; do not submit again.';
             poll();
           });
         });
       }
       attachSubmitFeedback('autoForm', 'Creating bot…');
-      attachSubmitFeedback('manualForm', 'Connecting bot…');
     })();
     </script>`;
   return shell('Register bot', session, body + createConsentTemplate(), { role });
@@ -2097,7 +2002,7 @@ export function renderRegisterForm(opts: {
  * source of icons.
  */
 function iconWidget(
-  scope: 'auto' | 'manual' | 'edit',
+  scope: 'auto' | 'edit',
   presets: Array<{ slug: string; label: string; emoji: string; featured?: boolean; group?: string }>,
   options: {
     allowKeepCurrent?: boolean;

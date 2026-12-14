@@ -54,7 +54,7 @@ reload-and-retry error, before quotas/business side effects. Header takes
 precedence over body. Tokens never go in URLs or diagnostic output. Safe
 GET/HEAD/OPTIONS do not require a token. Existing narrower form-parser limits
 are retained. Multipart registration now uses the existing asynchronous form
-flow in both automatic and manual modes: JavaScript is required so the header
+flow: JavaScript is required so the header
 is checked **before upload middleware parses/buffers files**; no body-only upload fallback.
 
 The shared Portal bootstrap adapts only same-origin `/portal` unsafe fetches

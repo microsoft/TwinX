@@ -262,7 +262,7 @@ function normalizeContextTier(value: unknown): ContextTierLevel | null | undefin
 
 /**
  * Append an actionable recovery hint when Copilot CLI surfaces a known
- * unauthenticated, HTTP 413 payload-too-large, HTTP 400 model-not-supported
+ * sign-in or Entra authority failure, HTTP 413 payload-too-large, HTTP 400 model-not-supported
  * on `long_context`, or high-context `finishReason: "error"` empty-response
  * `session.error`. Returns '' for all other errors so existing verbatim SDK
  * error text stays unchanged.
@@ -276,6 +276,9 @@ export function sessionErrorRecoveryHint(
 ): string {
   if (errorCode === 'no_account' || /No GitHub OAuth token or Copilot HMAC key provided/i.test(rawMessage)) {
     return '\n\nRecovery hint: Copilot CLI is not signed in. Send `/login` in your Owner 1:1 chat or run `twin login` on this machine.';
+  }
+  if (/\bGitHub credential authority error:\s*Sign in to Microsoft Entra again\b/i.test(rawMessage)) {
+    return '\n\nRecovery hint: The bot owner should wait until the bot is idle, then select **Restart Copilot** in the Twin Console. This interrupts active work across chats. If the error persists, send `/login` in the Owner 1:1 chat or run `node dist/index.js login --web-flow` from the `twin-main` directory.';
   }
   if (statusCode === 413 || (statusCode == null && REQUEST_TOO_LARGE_RE.test(rawMessage))) {
     return '\n\nRecovery hint: The model request payload was too large (HTTP 413). Retrying immediately in the current session may keep failing — try `/restart` to reload the session from disk and drop in-memory bloat, `/compact` to shrink context, or send smaller attachments.';

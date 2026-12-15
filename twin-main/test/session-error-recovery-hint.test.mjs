@@ -45,6 +45,22 @@ function createWorker(t, opts = {}) {
   };
 }
 
+test('Entra credential authority failures suggest an idle Copilot restart before sign-in', async t => {
+  const error = 'GitHub credential authority error: Sign in to Microsoft Entra again to link this account.';
+  const f = createWorker(t);
+  await f.worker.warmUp();
+  const message = `Execution failed: content exclusion token resolution failed: ${error}`;
+  await f.emit({ type: 'session.error', data: { message } });
+
+  assert.equal(f.replies.length, 1);
+  assert.ok(f.replies[0].includes(message));
+  assert.match(f.replies[0], /idle.*Restart Copilot.*interrupts.*\/login/);
+  assert.match(sessionErrorRecoveryHint(`Execution failed: ${error}`, null), /Restart Copilot/);
+  assert.equal(sessionErrorRecoveryHint('GitHub credential authority error: access denied', null), '');
+  assert.equal(sessionErrorRecoveryHint('Sign in to Microsoft Entra again', null), '');
+  assert.doesNotMatch(sessionErrorRecoveryHint(error, null, 'no_account'), /Restart Copilot/);
+});
+
 test('sessionErrorRecoveryHint appends /compact and /model guidance only for high-token finishReason error', () => {
   const hint = sessionErrorRecoveryHint(NO_RESPONSE_ERROR, {
     finishReason: 'error',

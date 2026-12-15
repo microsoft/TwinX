@@ -8,7 +8,7 @@ import { getBotState, state } from '../dist/relay/state.js';
 import { log } from '../dist/shared/log.js';
 import { messageStats } from '../dist/shared/message-stats.js';
 import { BotsRepo } from '../dist/registry/bots-repo.js';
-import { mountMessagesRoute, handleFeedbackView } from '../dist/relay/teams.js';
+import { mountMessagesRoute, handleMessageCheckView } from '../dist/relay/teams.js';
 const BOT = '0419f592-2268-48ab-a0e4-d432994b516e';
 const TENANT = '11111111-1111-4111-8111-111111111111';
 const OWNER = '11111111-2222-4333-8444-555555555555';
@@ -86,13 +86,12 @@ test('chat commands forward only authenticated native chat address to capable Ma
 });
 
 for (const [verb, capability, data] of [
-  ['twinFeedbackView', 'feedback-user-views', { draftId: randomUUID() }],
   ['twinMessageCheckView', 'message-check-user-views', { noticeId: randomUUID() }],
 ]) {
 test(`${verb} invoke returns a user-specific response, not a public message`, async () => {
   for (const [actor, statusCode] of [[OWNER, 200], [OTHER, 200], [OWNER, 500]]) {
     const f = fixture({
-      type: 'invoke', name: 'adaptiveCard/action', replyToId: 'feedback-card',
+      type: 'invoke', name: 'adaptiveCard/action', replyToId: 'message-check-card',
       from: { id: `29:${actor}`, aadObjectId: actor },
       value: { action: { type: 'Action.Execute', verb, data } },
     });
@@ -101,16 +100,16 @@ test(`${verb} invoke returns a user-specific response, not a public message`, as
     f.socket.timeout = ms => { assert.equal(ms, 4000); return f.socket; };
     const reply = { status: 200, body: statusCode === 500 ? {
       statusCode, type: 'application/vnd.microsoft.error',
-      value: { code: 'FeedbackBindingPending', message: 'Wait a moment, then refresh the card.' },
+      value: { code: 'BindingPending', message: 'Wait a moment, then refresh the card.' },
     } : {
       statusCode: 200, type: 'application/vnd.microsoft.card.adaptive',
-      value: { type: 'AdaptiveCard', body: [{ type: 'TextBlock', text: 'Complete shared feedback' }] },
+      value: { type: 'AdaptiveCard', body: [{ type: 'TextBlock', text: 'Reply review details' }] },
     } };
     f.socket.emitWithAck = async (event, request) => {
       f.requests.push({ event, request });
       return reply;
     };
-    assert.equal(await handleFeedbackView({
+    assert.equal(await handleMessageCheckView({
       activity: f.activity, sendActivity: async value => { responses.push(value); },
     }, f.deps.bot, TENANT), true);
     assert.equal(f.requests[0].event, 'feedbackView');
@@ -124,22 +123,21 @@ test(`${verb} invoke returns a user-specific response, not a public message`, as
 }
 
 for (const [verb, capability] of [
-  ['twinFeedbackView', 'feedback-user-views'], ['twinMessageCheckView', 'message-check-user-views'],
+  ['twinMessageCheckView', 'message-check-user-views'],
 ]) {
 test(`unavailable ${verb} views never post a public or private fallback`, async () => {
   for (const failure of ['old-client', 'disabled', 'invalid-bot', 'timeout']) {
     const f = fixture({
-      type: 'invoke', name: 'adaptiveCard/action', replyToId: 'feedback-card',
-      value: { action: { type: 'Action.Execute', verb, data: { draftId: randomUUID() } } },
+      type: 'invoke', name: 'adaptiveCard/action', replyToId: 'message-check-card',
+      value: { action: { type: 'Action.Execute', verb, data: { noticeId: randomUUID() } } },
     });
     if (failure !== 'old-client') getBotState(BOT).caps.push(capability);
-    else getBotState(BOT).caps.push(capability === 'feedback-user-views' ? 'message-check-user-views' : 'feedback-user-views');
     if (failure === 'disabled') f.deps.bot.enabled = false;
     if (failure === 'invalid-bot') f.activity.recipient.id = `28:${OTHER}`;
     f.socket.timeout = () => f.socket;
     f.socket.emitWithAck = async () => { throw new Error('test view unavailable'); };
     const responses = [];
-    await handleFeedbackView({
+    await handleMessageCheckView({
       activity: f.activity, sendActivity: async value => { responses.push(value); },
     }, f.deps.bot, TENANT);
     assert.equal(responses[0].type, 'invokeResponse');
@@ -149,9 +147,20 @@ test(`unavailable ${verb} views never post a public or private fallback`, async 
   }
   const f = fixture({ type: 'invoke', name: 'adaptiveCard/action',
     value: { action: { verb: 'another-feature' } } });
-  assert.equal(await handleFeedbackView({ activity: f.activity }, f.deps.bot, TENANT), false);
+  assert.equal(await handleMessageCheckView({ activity: f.activity }, f.deps.bot, TENANT), false);
 });
 }
+
+test('product feedback card invokes are not routed to the client', async () => {
+  const f = fixture({ type: 'invoke', name: 'adaptiveCard/action',
+    value: { action: { verb: 'twinFeedbackView', data: { draftId: randomUUID() } } } });
+  getBotState(BOT).caps.push('feedback-user-views', 'message-check-user-views');
+  f.socket.timeout = () => { throw new Error('Removed feedback route must not reach the socket'); };
+  assert.equal(await handleMessageCheckView({ activity: f.activity }, f.deps.bot, TENANT), false);
+  assert.deepEqual(f.requests, []);
+  assert.deepEqual(f.posts, []);
+  assert.deepEqual(f.personal, []);
+});
 
 for (const [name, elapsed, refreshElsewhere, fail, expectedPosts] of [
   ['within-window result', 29_999, false, false, 1],

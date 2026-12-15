@@ -719,7 +719,6 @@ export function writeCustomMainPrompt(filePath: string, raw: string): string {
 
 export type PromptSectionId =
   | 'persona'
-  | 'product-feedback'
   | 'custom-overlay'
   | 'bot-identity'
   | 'owner-identity'
@@ -771,7 +770,6 @@ export interface ComposedPrompt {
 }
 
 export interface ComposeMainInput {
-  feedbackEnabled?: boolean;
   /** Text-only replacement for one already enabled part in isolated evaluation. */
   promptPartOverride?: PromptPartOverride;
   /** Local-eval visibility only; does not change owner identity or access rules. */

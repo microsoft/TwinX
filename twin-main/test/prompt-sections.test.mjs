@@ -70,8 +70,6 @@ test('teams-commands keeps compact guardrails without preloading the /help comma
   assert.match(section.body, /\/help/);
   assert.deepEqual(prompt.sections.filter(section => section.id !== 'teams-commands'), composeMainPrompt(base()).sections);
   assert.equal(composeMainPrompt(input).composed, prompt.composed);
-  assert.equal(composeMainPrompt({ ...input, feedbackEnabled: false }).sections
-    .find(section => section.id === 'teams-commands').body, section.body);
   assert.equal(composeMainPrompt({ ...input, suggestedActionsPart: loadPart('suggested-actions') }).sections
     .find(section => section.id === 'teams-commands').body, section.body);
   const replacement = composeMainPrompt({ ...input,

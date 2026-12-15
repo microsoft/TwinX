@@ -46,7 +46,7 @@ Only the owner can save it. The card doesn't grant permission, declared availabi
 
 A collaboration thread keeps the initial task in a collapsed creation card. Messages between threads appear as Adaptive Cards on the receiving side: **Received a message from: …** links to the source thread, and **Show message** or **Hide message** expands or collapses it. The sender gets a short notice.
 
-After a Client restart or update, a Peer 2.0 collaboration can report back without you reopening the original thread. Twin resumes the saved parent session on demand. If it can’t resume that session, the report fails rather than going to a new session.
+After a Client restart or update, a Peer 2.0 collaboration can report back and the original thread can continue an existing collaboration without reopening the other thread first. Twin lists saved collaborations and resumes the saved parent or child session on demand. If it can’t resume that session, delivery fails rather than creating a replacement session.
 
 With Twin Peer 2.0 active, existing ordinary channel sessions keep direct Peer
 mentions and a read-only bot directory. They do not gain collaboration-session

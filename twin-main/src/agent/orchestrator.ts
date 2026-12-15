@@ -16,7 +16,7 @@
 import type { CopilotSession, SessionEvent, Tool, ToolInvocation, SessionManagementCreateHostRequest } from '@microsoft/copilot-sdk';
 import { buildNativeListSessionsTool, buildNativeSessionMessageTool,
   LIST_SESSIONS_TOOL_ID, SESSION_MANAGEMENT_TOOLS, SESSION_MESSAGE_TOOL_ID,
-  type SessionMessageArgs, type SessionMessageResult } from './native-session-message.js';
+  type SavedPeerSession, type SessionMessageArgs, type SessionMessageResult } from './native-session-message.js';
 import { isDefaultConfigDirectory, isSameConfigDirectory,
   migrateConversationLegacySession } from './session-store-migration.js';
 import { collaborationCard, collaborationCardBody, COLLABORATION_CARD_REF, nativeSessionMessage,
@@ -40,7 +40,7 @@ import { resolveSandboxPolicy, type SandboxOverride } from './sandbox.js';
 import { randomUUID, createHash } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { existsSync, readFileSync, unlinkSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import {
   ConversationsRepo,
@@ -7324,6 +7324,88 @@ export class Orchestrator {
     return allowed;
   }
 
+  private savedPeerChildSessions(
+    parent: ConversationRow,
+    parentSessionId: string | undefined,
+    defaultWorkspaceDir: string,
+    cwd?: string,
+  ): SavedPeerSession[] {
+    if (parent.collaborationPeerId || parent.collaborationParentId !== parent.id) return [];
+    const currentParent = this.opts.conversations.getEffective(parent.id);
+    if (!currentParent?.enabled || currentParent.collaborationPeerId || currentParent.collaborationParentId !== parent.id
+      || !this.peerV2.enabledFor(currentParent.id, currentParent.kind)) return [];
+    const allSessions = this.opts.sessions.listAll();
+    const bySessionId = new Map<string, string[]>();
+    for (const row of allSessions) {
+      const key = row.mainSessionId.toLowerCase();
+      const owners = bySessionId.get(key) ?? [];
+      owners.push(row.conversationId);
+      bySessionId.set(key, owners);
+    }
+    const parentChannel = channelScopeId(parent.id);
+    const normalizeCwd = (dir: string) => {
+      const resolved = resolve(dir);
+      return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+    };
+    const filterCwd = cwd ? normalizeCwd(cwd) : undefined;
+    const saved: SavedPeerSession[] = [];
+    for (const row of allSessions) {
+      if (row.conversationId === parent.id) continue;
+      const key = row.mainSessionId.toLowerCase();
+      const owners = bySessionId.get(key);
+      if (owners?.length !== 1 || owners[0] !== row.conversationId) continue;
+      const child = this.opts.conversations.getEffective(row.conversationId);
+      if (!child || !child.enabled || !child.collaborationPeerId || child.collaborationParentId !== parent.id
+        || channelScopeId(child.id) !== parentChannel
+        || !this.peerV2.enabledFor(child.id, child.kind)) continue;
+      const childCwd = child.workspaceDir ?? defaultWorkspaceDir;
+      if (filterCwd && (!childCwd || normalizeCwd(childCwd) !== filterCwd)) continue;
+      saved.push({
+        sessionId: row.mainSessionId,
+        name: threadTitle(child),
+        cwd: childCwd,
+        state: 'cold',
+        ...(child.model ? { model: child.model } : {}),
+        ...(parentSessionId ? { parentSessionId } : {}),
+      });
+    }
+    return saved;
+  }
+
+  private async preparePeerCollaborationChild(parent: ConversationRow, targetId: string): Promise<void> {
+    const normalizedTargetId = targetId.toLowerCase();
+    const currentParent = this.opts.conversations.getEffective(parent.id);
+    if (!currentParent || !currentParent.enabled || currentParent.collaborationPeerId
+      || currentParent.collaborationParentId !== parent.id
+      || !this.peerV2.enabledFor(currentParent.id, currentParent.kind))
+      throw new Error('The collaboration child is unavailable.');
+    const destinations = this.opts.sessions.listAll().filter(row => row.mainSessionId.toLowerCase() === normalizedTargetId);
+    const child = destinations.length === 1
+      ? this.opts.conversations.getEffective(destinations[0]!.conversationId) : undefined;
+    if (!child || !child.enabled || child.id === parent.id
+      || !child.collaborationPeerId || child.collaborationParentId !== parent.id
+      || channelScopeId(child.id) !== channelScopeId(parent.id)
+      || !this.peerV2.enabledFor(child.id, child.kind))
+      throw new Error('The collaboration child is unavailable.');
+    const expectedSessionId = destinations[0]!.mainSessionId;
+    // Startup warms only recent sessions. In-process messaging requires a live, opted-in child.
+    const target = this.getOrCreateWorker(child);
+    await target.warmUp(expectedSessionId);
+    const refreshedParent = this.opts.conversations.getEffective(parent.id);
+    const refreshedChild = this.opts.conversations.getEffective(child.id);
+    const refreshedDestinations = this.opts.sessions.listAll().filter(row => row.mainSessionId.toLowerCase() === normalizedTargetId);
+    if (this.workers.get(child.id)?.worker !== target
+      || target.currentSessionForMessage()?.sessionId.toLowerCase() !== normalizedTargetId
+      || !refreshedParent?.enabled || refreshedParent.collaborationPeerId || refreshedParent.collaborationParentId !== parent.id
+      || !this.peerV2.enabledFor(refreshedParent.id, refreshedParent.kind)
+      || !refreshedChild?.enabled || !refreshedChild.collaborationPeerId
+      || refreshedChild.collaborationParentId !== parent.id
+      || channelScopeId(refreshedChild.id) !== channelScopeId(parent.id)
+      || !this.peerV2.enabledFor(refreshedChild.id, refreshedChild.kind)
+      || refreshedDestinations.length !== 1 || refreshedDestinations[0]!.conversationId !== child.id)
+      throw new Error('The collaboration child changed before delivery.');
+  }
+
   private async migrateConversationStoreOnDemand(
     conversationId: string,
     configuredConfigDir: string | undefined,
@@ -7737,12 +7819,21 @@ export class Orchestrator {
     const isPeerV2Parent = isPeerV2Managed && !conv.collaborationPeerId;
     const isAllowedPeerTarget = (targetSessionId: string) =>
       this.allowedPeerTargetSessionIds(conv).has(targetSessionId.toLowerCase());
+    const savedPeerTargets = isPeerV2Parent
+      ? (cwd?: string) => this.savedPeerChildSessions(
+        conv,
+        isCurrent() ? worker?.currentSessionForMessage()?.sessionId : undefined,
+        fm.workspaceDir ?? '',
+        cwd,
+      )
+      : undefined;
     const sessionMessageTools: Tool<any>[] = isPeerV2Managed ? [
       ...(isPeerV2Parent ? [buildNativeListSessionsTool({
         session: () => isCurrent() ? worker?.currentSessionForMessage() : undefined,
         caller: () => isCurrent() ? worker?.boundToolCaller() : undefined,
         allowed: caller => this.canExecuteTools(caller, LIST_SESSIONS_TOOL_ID),
         isAllowedTarget: isAllowedPeerTarget,
+        savedTargets: savedPeerTargets,
       })] : []),
       buildNativeSessionMessageTool({
         session: () => isCurrent() ? worker?.currentSessionForMessage() : undefined,
@@ -7751,6 +7842,7 @@ export class Orchestrator {
         unrestricted: () => this.opts.externalToolPolicy?.allCallersUnrestricted() === true,
         allowed: caller => this.canExecuteTools(caller, SESSION_MESSAGE_TOOL_ID),
         isAllowedTarget: isAllowedPeerTarget,
+        savedTargets: savedPeerTargets,
         prepareTarget: isPeerV2Child ? async targetId => {
           const parentId = conv.collaborationParentId;
           const parent = parentId && this.opts.conversations.getEffective(parentId);
@@ -7764,6 +7856,8 @@ export class Orchestrator {
             || !this.opts.conversations.getEffective(parent.id)?.enabled
             || this.opts.conversations.get(conv.id)?.collaborationParentId !== parent.id)
             throw new Error('The collaboration parent changed before delivery.');
+        } : isPeerV2Parent ? async targetId => {
+          await this.preparePeerCollaborationChild(conv, targetId);
         } : undefined,
         deliver: (session, args, invocation, caller, reference) =>
           this.sendBoundSessionMessage(conv, session, args, invocation, caller, reference),

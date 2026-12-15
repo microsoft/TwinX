@@ -25,6 +25,14 @@ const argsSchema = z.object({
 }).strict();
 export type SessionMessageArgs = z.infer<typeof argsSchema>;
 export type SessionMessageResult = { accepted: boolean; targetSessionName?: string; sessionId?: string };
+export interface SavedPeerSession {
+  sessionId: string;
+  name: string;
+  cwd: string;
+  state: 'cold';
+  model?: string;
+  parentSessionId?: string;
+}
 const resolvedResult = z.object({ sessionId: z.string().min(1) });
 const resolvedFailure = resolvedResult.extend({ code: z.literal('SESSION_MESSAGE_TARGET_FAILED') });
 
@@ -47,10 +55,11 @@ export function buildNativeListSessionsTool(options: {
   caller: () => TurnMeta | undefined;
   allowed: (caller: TurnMeta | undefined) => boolean;
   isAllowedTarget: (sessionId: string) => boolean;
+  savedTargets?: (cwd?: string) => SavedPeerSession[];
 }): Tool {
   const tool: Tool = {
     name: 'list_sessions',
-    description: 'Lists live collaboration sessions owned by this thread, including their ID, name, workspace, model, and busy/idle state. Use the full session ID for reliable follow-up.',
+    description: 'Lists collaboration sessions owned by this thread. Saved sessions marked cold resume on follow-up. Use the full session ID for reliable follow-up.',
     parameters: z.toJSONSchema(listArgsSchema),
     overridesBuiltInTool: true,
     handler: async (raw, invocation) => {
@@ -70,12 +79,22 @@ export function buildNativeListSessionsTool(options: {
       const result = await session.rpc.management.list(args.cwd ? { cwd: args.cwd } : {});
       invocation.signal?.throwIfAborted();
       if (options.session() !== session) throw new Error('The requesting session changed.');
-      const sessions = result.sessions.filter(peer =>
-        peer.sessionId.toLowerCase() !== session.sessionId.toLowerCase()
+      const selfId = session.sessionId.toLowerCase();
+      const liveSessions = result.sessions.filter(peer =>
+        peer.sessionId.toLowerCase() !== selfId
         && options.isAllowedTarget(peer.sessionId));
+      const liveIds = new Set(liveSessions.map(peer => peer.sessionId.toLowerCase()));
+      const savedSessions = policy.scope === 'in-process' && options.savedTargets
+        ? options.savedTargets(args.cwd).filter(peer => {
+          const id = peer.sessionId.toLowerCase();
+          return id !== selfId && !liveIds.has(id) && options.isAllowedTarget(peer.sessionId);
+        })
+        : [];
+      const sessions = [...liveSessions, ...savedSessions];
       log.info('native list_sessions override returned scoped peers', {
         sessionId: invocation.sessionId, toolCallId: invocation.toolCallId,
-        visibleCount: sessions.length, filteredOut: result.sessions.length - sessions.length,
+        visibleCount: sessions.length, savedCount: savedSessions.length,
+        filteredOut: result.sessions.length - liveSessions.length,
       });
       return { sessions };
     },
@@ -91,6 +110,7 @@ export function buildNativeSessionMessageTool(options: {
   unrestricted: () => boolean;
   allowed: (caller: TurnMeta | undefined) => boolean;
   isAllowedTarget: (sessionId: string) => boolean;
+  savedTargets?: () => SavedPeerSession[];
   prepareTarget?: (sessionId: string) => Promise<void>;
   deliver: (session: CopilotSession, args: SessionMessageArgs, invocation: ToolInvocation,
     caller: TurnMeta, originalReference: string) => Promise<SessionMessageResult>;
@@ -177,7 +197,11 @@ export function buildNativeSessionMessageTool(options: {
           if (unprovenNames.has(args.session_id) && !names.has(args.session_id))
             throw new Error('The previous target of this session name is unproven. Use the full ID.');
           const peers = await session.rpc.management.list({});
-          const matches = peers.sessions.filter(peer =>
+          const liveIds = new Set(peers.sessions.map(peer => peer.sessionId.toLowerCase()));
+          const saved = policy.scope === 'in-process' && options.savedTargets
+            ? options.savedTargets().filter(peer => !liveIds.has(peer.sessionId.toLowerCase()))
+            : [];
+          const matches = [...peers.sessions, ...saved].filter(peer =>
             options.isAllowedTarget(peer.sessionId) && peer.name === args.session_id);
           if (matches.length !== 1) throw new Error('The session name is unavailable or ambiguous. Use the full ID.');
           targetId = matches[0]!.sessionId.toLowerCase();

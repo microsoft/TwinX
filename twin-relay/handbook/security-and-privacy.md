@@ -1,5 +1,13 @@
 > **AI can make mistakes. Twin works with your context, data and access. Use it carefully and check important actions before they happen.**
 
+## Before you share your bot
+
+You choose where to add your Twin. Don’t share your bot package broadly.
+
+1. **Check the audience.** Don’t add the bot to a channel or group chat anyone in your organization can join or read. All members can see replies posted there, even if they can’t use the bot.
+2. **Check permissions.** In **Console → [Access & credits](/portal/guides/access-and-credits)**, check who can use the bot and which tools they can run. Review which local files those tools can read.
+3. **Would you share your private notes with everyone here?** If not, restrict the bot’s access to them before adding it. A reply could quote those notes.
+
 ## Owner and non-owner
 
 Twin checks who sent each message and treats the owner and other people differently. This helps prevent others from using your permissions or getting private data through your bot.
@@ -82,7 +90,3 @@ The local client does not archive raw inbound Teams activities by default. To tr
 Daily files in `<bot data directory>/inbound-payloads/inbound-YYYYMMDD.jsonl` contain **unredacted** activities, including message text and sender details. Restrict access. After troubleshooting, unset the variable and restart the client. Remove files sooner if your retention policy requires it.
 
 **Even when capture is off**, the client checks this folder at startup and every six hours. It deletes regular archive files whose filename date is more than 14 UTC days old, including files from before the upgrade. Files dated exactly 14 days ago are kept. Cleanup skips links and does not search subfolders.
-
-## Share deliberately
-
-You choose where to add your Twin. Only add it to chats or channels where you are comfortable sharing its replies. Your bot package should not be shared broadly.

@@ -32,7 +32,8 @@ TwinX enables an organization's users to interact with a personal Copilot-powere
 Because TwinX delegates reasoning and generation to the underlying LLM configured through GitHub Copilot CLI (or a user-configured BYOK provider), it inherits standard LLM limitations:
 
 - **Inaccuracies and hallucinations:** Generated responses, summaries, and code may contain factual errors or subtle defects. Verify outputs before acting on them.
-- **Prompt injection and untrusted content:** Messages from non-owners, shared documents, web content, or third-party MCP servers can contain adversarial instructions. TwinX applies defense-in-depth defaults:
+- **Prompt injection and untrusted content:** Messages, shared documents, web pages, and third-party tools can contain misleading instructions. For example, a document you ask the bot to summarize might tell it to send a private file to someone else. Before approving a transfer, check the file and the recipient. Deny the request if either is unexpected.
+- **Built-in safeguards:**
   - Non-owner access defaults to `allowlist`.
   - `ExternalToolPolicy` defaults to `enabled: true`, `mode: "none"` for non-owners.
   - Copilot SDK OS-level sandboxing defaults to `enabled: true`, `sandboxMcpServers: true`, `allowBypass: false`. If Copilot reports the host is unsupported, TwinX blocks session creation or resume with `SANDBOX_UNAVAILABLE` instead of sending the message to the model. If the check is missing or fails, TwinX keeps sandboxing enabled and relies on Copilot for enforcement unless `sandbox.failIfUnavailable: true` also blocks these sessions.
@@ -42,7 +43,7 @@ Because TwinX delegates reasoning and generation to the underlying LLM configure
 
 ## How are privacy and telemetry handled?
 
-- **Zero Microsoft telemetry:** TwinX sends no telemetry, analytics, or user conversation content to Microsoft.
+- **Bot activity:** Your organization operates the TwinX Relay in its Azure subscription. The Relay counts messages each bot sends and receives. Authorized administrators can view these counts to monitor usage and troubleshoot delivery issues. The counts exclude message content and credentials. Microsoft’s TwinX development team does not collect or manage these counts.
 - **Adopter-owned data:** Conversation databases (`twin.db`), logs, and local configuration stay on the user's workstation; Relay metadata and conversation references stay in the adopting organization's own Azure Table Storage using OAuth-only Entra RBAC (`allowSharedKeyAccess=false`).
 - **Model provider boundary:** Prompts and tool outputs are sent to whichever LLM backend the user configures in GitHub Copilot CLI (GitHub Copilot or a BYOK provider), subject to that provider's terms and data-handling policies.
 - **Optional diagnostics:** Adopting organizations may optionally configure their own Azure Application Insights instance on their self-hosted `twin-relay`.

@@ -4,7 +4,7 @@ import { Activity } from '@microsoft/agents-activity';
 import { TurnContext } from '@microsoft/agents-hosting';
 import { BotMessageStats, messageStats } from '../dist/shared/message-stats.js';
 import { buildTeamsLayer } from '../dist/relay/teams.js';
-import { log } from '../dist/shared/log.js';
+import { formatLogFields, log } from '../dist/shared/log.js';
 
 const HOUR = 3_600_000;
 const START = Date.parse('2026-10-20T10:45:00Z');
@@ -139,11 +139,46 @@ test('real adapter middleware counts message traffic, not typing/update/delete o
   assert.deepEqual(received, [
     {
       botAppId: bot, activityId: 'inbound-1',
-      conversationId: '19:stats-test@thread.v2', senderOid,
+      conversationId: '19:stats-test@thread.v2',
     },
     {
       botAppId: bot, activityId: 'inbound-1',
-      conversationId: '19:stats-test@thread.v2', senderOid: undefined,
+      conversationId: '19:stats-test@thread.v2',
     },
-  ], 'only inbound messages log the sender AAD OID, without falling back to the Teams MRI');
+  ], 'inbound message log omits senderOid');
+});
+
+test('stdout logger strips user OIDs, bot IDs, chat/conversation IDs, and message IDs while preserving non-identifying fields', t => {
+  const lines = [];
+  t.mock.method(console, 'log', value => lines.push(String(value)));
+  log.info('[inbound] message received', {
+    botAppId: '2d94e1a0-6a6d-4fed-be1f-b6761953d502',
+    activityId: '1797404643603',
+    conversationId: 'a:1BAmu1r5-secret-chat-id',
+    senderOid: '299bb3da-d894-4a67-98af-537754e73e23',
+    ownerOid: '299bb3da',
+    convType: 'personal',
+    activityType: 'message',
+  });
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], /INFO \[inbound\] message received convType=personal activityType=message$/);
+  for (const secret of ['2d94e1a0', '1797404643603', '1BAmu1r5', '299bb3da', 'senderOid', 'ownerOid', 'botAppId', 'conversationId', 'activityId']) {
+    assert.doesNotMatch(lines[0], new RegExp(secret, 'i'));
+  }
+  assert.equal(
+    formatLogFields({
+      event: 'relay.messages.hourly',
+      botAppId: '2d94e1a0-6a6d-4fed-be1f-b6761953d502',
+      bot: '2d94e1a0',
+      conv: '19:chat@thread.v2',
+      chatId: '19:chat@thread.v2',
+      msg: '179740464360…',
+      hourStart: '2026-12-16T06:00:00.000Z',
+      teamsSent: 2,
+      teamsReceived: 3,
+      peerSent: 0,
+      peerReceived: 0,
+    }),
+    'event=relay.messages.hourly hourStart=2026-12-16T06:00:00.000Z teamsSent=2 teamsReceived=3 peerSent=0 peerReceived=0',
+  );
 });

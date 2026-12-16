@@ -97,7 +97,6 @@ export function buildTeamsLayer(bots: BotRecord[], tenantId: string, resolveIden
           botAppId: bot.botAppId,
           activityId: activity.id,
           conversationId: activity.conversation?.id,
-          senderOid: activity.from?.aadObjectId,
         });
       }
       context.onSendActivities(async (_context, activities, send) => {

@@ -486,3 +486,166 @@ test('ConversationWorker tracks effective tier on default config, session.start,
   });
   assert.equal(clearedByStart.replies.at(-1), `Sorry — Copilot hit an error: ${MODEL_NOT_SUPPORTED_400_ERROR}`);
 });
+const STREAM_TIMEOUT_ERROR = 'Execution failed: Failed to get response from the AI model; retried 5 times (total retry wait time: 5.00 seconds) Last error: Native model HTTP stream timed out';
+
+test('sessionErrorRecoveryHint appends /restart guidance after a request_too_large turn retry ending in non-413 error', () => {
+  const hint = sessionErrorRecoveryHint(STREAM_TIMEOUT_ERROR, null, undefined, undefined, {
+    sawRequestTooLargeRetry: true,
+  });
+  assert.match(hint, /request_too_large/);
+  assert.match(hint, /\/restart/);
+  assert.match(hint, /\/compact/);
+  assert.match(hint, /attachments/i);
+  assert.doesNotMatch(hint, /HTTP 413/);
+
+  // 5xx terminal errors after request_too_large retry also receive the non-413 hint.
+  const gatewayTimeout = sessionErrorRecoveryHint('Upstream 504 gateway timeout', null, undefined, 504, {
+    sawRequestTooLargeRetry: true,
+  });
+  assert.match(gatewayTimeout, /\/restart/);
+  assert.doesNotMatch(gatewayTimeout, /HTTP 413/);
+
+  // Explicit HTTP 413 keeps the HTTP 413 hint.
+  const explicit413 = sessionErrorRecoveryHint('Upstream request failed', null, undefined, 413, {
+    sawRequestTooLargeRetry: true,
+  });
+  assert.match(explicit413, /HTTP 413/);
+
+  // Without retry evidence, generic stream timeouts remain verbatim.
+  assert.equal(sessionErrorRecoveryHint(STREAM_TIMEOUT_ERROR, null), '');
+
+  // Explicit 4xx non-413 status codes (e.g. 400/401/403/429) do not get misclassified.
+  for (const code of [400, 401, 403, 429]) {
+    assert.equal(sessionErrorRecoveryHint(`Upstream ${code} error`, null, undefined, code, {
+      sawRequestTooLargeRetry: true,
+    }), '');
+  }
+
+  // Auth errors still take precedence over sawRequestTooLargeRetry.
+  const noAccount = sessionErrorRecoveryHint(STREAM_TIMEOUT_ERROR, null, 'no_account', undefined, {
+    sawRequestTooLargeRetry: true,
+  });
+  assert.match(noAccount, /\/login/);
+  assert.doesNotMatch(noAccount, /\/restart/);
+});
+
+test('ConversationWorker tracks request_too_large turn retries per turn and clears on boundaries and healthy usage', async t => {
+  const f = createWorker(t);
+  await f.worker.warmUp();
+
+  // 1. Main-agent request_too_large retry followed by stream-timeout session.error
+  await f.emit({ type: 'assistant.turn_start', data: { turnId: '0' } });
+  await f.emit({ type: 'assistant.turn_retry', data: { turnId: '0', model: 'example-model', reason: 'request_too_large' } });
+  await f.emit({ type: 'assistant.turn_retry', data: { turnId: '0', model: 'example-model', reason: 'streaming_error' } });
+  await f.emit({ type: 'session.error', data: { message: STREAM_TIMEOUT_ERROR, errorType: 'query' } });
+
+  assert.equal(f.replies.length, 1);
+  assert.ok(f.replies[0].startsWith(`Sorry — Copilot hit an error: ${STREAM_TIMEOUT_ERROR}`));
+  assert.match(f.replies[0], /\/restart/);
+  assert.match(f.replies[0], /\/compact/);
+  assert.doesNotMatch(f.replies[0], /HTTP 413/);
+
+  // 2. Retry flag does not leak into the next turn after session.error
+  await f.emit({ type: 'session.error', data: { message: STREAM_TIMEOUT_ERROR, errorType: 'query' } });
+  assert.equal(f.replies.at(-1), `Sorry — Copilot hit an error: ${STREAM_TIMEOUT_ERROR}`);
+
+  // 3. Turn transition (assistant.turn_start) clears an unconsumed retry flag
+  await f.emit({ type: 'assistant.turn_start', data: { turnId: '1' } });
+  await f.emit({ type: 'assistant.turn_retry', data: { turnId: '1', model: 'example-model', reason: 'request_too_large' } });
+  await f.emit({ type: 'assistant.turn_start', data: { turnId: '2' } });
+  await f.emit({ type: 'session.error', data: { message: STREAM_TIMEOUT_ERROR, errorType: 'query' } });
+  assert.equal(f.replies.at(-1), `Sorry — Copilot hit an error: ${STREAM_TIMEOUT_ERROR}`);
+
+  // 4. Subsequent healthy main-agent assistant.usage clears the flag
+  await f.emit({ type: 'assistant.turn_start', data: { turnId: '3' } });
+  await f.emit({ type: 'assistant.turn_retry', data: { turnId: '3', model: 'example-model', reason: 'request_too_large' } });
+  await f.emit({ type: 'assistant.usage', data: { model: 'example-model', inputTokens: 100_000, finishReason: 'stop' } });
+  await f.emit({ type: 'session.error', data: { message: STREAM_TIMEOUT_ERROR, errorType: 'query' } });
+  assert.equal(f.replies.at(-1), `Sorry — Copilot hit an error: ${STREAM_TIMEOUT_ERROR}`);
+
+  // 5. Error-finish usage and non-main compaction usage do not clear the flag
+  await f.emit({ type: 'assistant.turn_start', data: { turnId: '4' } });
+  await f.emit({ type: 'assistant.turn_retry', data: { turnId: '4', model: 'example-model', reason: 'request_too_large' } });
+  await f.emit({ type: 'assistant.usage', data: { model: 'example-model', inputTokens: 100_000, finishReason: 'error' } });
+  await f.emit({ type: 'assistant.usage', data: { model: 'example-model', inputTokens: 50_000, finishReason: 'stop', interactionType: 'conversation-compaction' } });
+  await f.emit({ type: 'session.error', data: { message: STREAM_TIMEOUT_ERROR, errorType: 'query' } });
+  assert.match(f.replies.at(-1), /\/restart/);
+
+  // 6. Sub-agent request_too_large retries (agentId or parentToolCallId) do not trigger main-turn hint
+  await f.emit({ type: 'assistant.turn_start', data: { turnId: '5' } });
+  await f.emit({ type: 'assistant.turn_retry', agentId: 'sub-1', data: { turnId: '5', reason: 'request_too_large' } });
+  await f.emit({ type: 'assistant.turn_retry', data: { turnId: '5', parentToolCallId: 'call-sub-1', reason: 'request_too_large' } });
+  await f.emit({ type: 'session.error', data: { message: STREAM_TIMEOUT_ERROR, errorType: 'query' } });
+  assert.equal(f.replies.at(-1), `Sorry — Copilot hit an error: ${STREAM_TIMEOUT_ERROR}`);
+});
+
+test('sessionErrorRecoveryHint requires repeated streaming retries and a terminal native stream timeout', () => {
+  const retries = { streamingErrorRetries: 2 };
+  const hint = sessionErrorRecoveryHint('Native model HTTP stream timed out', null, undefined, undefined, retries);
+  assert.match(hint, /\/restart.*\/compact.*\/model/);
+  assert.doesNotMatch(hint, /413|request_too_large|too large/i);
+  assert.equal(sessionErrorRecoveryHint(STREAM_TIMEOUT_ERROR, null, undefined, undefined, { streamingErrorRetries: 1 }), '');
+  assert.equal(sessionErrorRecoveryHint('Gateway timeout', null, undefined, 504, retries), '');
+  assert.equal(sessionErrorRecoveryHint(`${STREAM_TIMEOUT_ERROR}; Last error: service unavailable`, null, undefined, undefined, retries), '');
+  assert.equal(sessionErrorRecoveryHint(STREAM_TIMEOUT_ERROR, null, undefined, 429, retries), '');
+  assert.match(sessionErrorRecoveryHint(STREAM_TIMEOUT_ERROR, null, 'no_account', undefined, retries), /\/login/);
+  assert.match(sessionErrorRecoveryHint(STREAM_TIMEOUT_ERROR, null, undefined, 413, retries), /HTTP 413/);
+  assert.match(sessionErrorRecoveryHint(STREAM_TIMEOUT_ERROR, null, undefined, undefined, {
+    ...retries, sawRequestTooLargeRetry: true,
+  }), /request_too_large/);
+});
+
+test('ConversationWorker appends one hint to the original stream timeout only for repeated main-turn retries', async t => {
+  const f = createWorker(t);
+  await f.worker.warmUp();
+  const retry = { type: 'assistant.turn_retry', data: { turnId: '0', reason: 'streaming_error' } };
+  const timeout = { type: 'session.error', data: { message: STREAM_TIMEOUT_ERROR, errorType: 'query' } };
+  const original = `Sorry — Copilot hit an error: ${STREAM_TIMEOUT_ERROR}`;
+  await f.emit({ type: 'assistant.turn_start', data: { turnId: '0' } });
+  await f.emit(retry);
+  await f.emit({ type: 'assistant.usage', data: { finishReason: 'error' } });
+  await f.emit({ type: 'assistant.turn_start', data: { turnId: 'sub', parentToolCallId: 'call-sub-1' } });
+  await f.emit({ type: 'assistant.usage', agentId: 'sub-1', data: { finishReason: 'stop' } });
+  await f.emit({ type: 'assistant.usage', data: { interactionType: 'conversation-compaction', finishReason: 'stop' } });
+  await f.emit(retry);
+  await f.emit({ ...timeout, agentId: 'sub-1' });
+  await f.emit(timeout);
+  assert.equal(f.replies.length, 1);
+  assert.ok(f.replies[0].startsWith(`${original}\n\nRecovery hint:`));
+  assert.match(f.replies[0], /\/restart.*\/compact.*\/model/);
+  assert.doesNotMatch(f.replies[0], /413|request_too_large/);
+
+  await f.emit(retry);
+  await f.emit({ ...retry, agentId: 'sub-1' });
+  await f.emit({ ...retry, data: { ...retry.data, parentToolCallId: 'call-sub-1' } });
+  await f.emit({ ...retry, data: { ...retry.data, turnId: '1' } });
+  await f.emit({ ...retry, data: { ...retry.data, reason: 'rate_limit' } });
+  await f.emit(timeout);
+  assert.equal(f.replies.at(-1), original);
+
+  await f.emit(retry);
+  await f.emit(retry);
+  await f.emit({ ...timeout, data: { ...timeout.data, turnId: '1' } });
+  assert.equal(f.replies.at(-1), original);
+});
+
+test('ConversationWorker clears streaming retries at healthy usage, turn and session boundaries', async t => {
+  const f = createWorker(t);
+  await f.worker.warmUp();
+  const retry = { type: 'assistant.turn_retry', data: { turnId: '0', reason: 'streaming_error' } };
+  for (const boundary of [
+    { type: 'assistant.usage', data: { finishReason: 'stop' } },
+    { type: 'assistant.turn_start', data: { turnId: '1' } },
+    { type: 'user.message', data: { messageId: 'next' } },
+    { type: 'session.idle', data: {} },
+    { type: 'session.resume', data: { sessionId: f.session.sessionId } },
+    { type: 'session.start', data: { sessionId: 'new' } },
+  ]) {
+    await f.emit({ type: 'assistant.turn_start', data: { turnId: '0' } });
+    await f.emit(retry);
+    await f.emit(retry);
+    await f.emit(boundary);
+    await f.emit({ type: 'session.error', data: { message: STREAM_TIMEOUT_ERROR } });
+    assert.equal(f.replies.at(-1), `Sorry — Copilot hit an error: ${STREAM_TIMEOUT_ERROR}`, boundary.type);
+  }
+});

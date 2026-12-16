@@ -247,6 +247,8 @@ export interface SessionErrorRecoveryContext {
   model?: string;
   contextTier?: ContextTierLevel | null;
   providerErrorCode?: string;
+  sawRequestTooLargeRetry?: boolean;
+  streamingErrorRetries?: number;
 }
 
 const SAFE_MODEL_ID_RE = /^[A-Za-z0-9._:/-]+$/;
@@ -261,11 +263,8 @@ function normalizeContextTier(value: unknown): ContextTierLevel | null | undefin
 }
 
 /**
- * Append an actionable recovery hint when Copilot CLI surfaces a known
- * sign-in or Entra authority failure, HTTP 413 payload-too-large, HTTP 400 model-not-supported
- * on `long_context`, or high-context `finishReason: "error"` empty-response
- * `session.error`. Returns '' for all other errors so existing verbatim SDK
- * error text stays unchanged.
+ * Append guidance for recognized session errors and retry patterns.
+ * Otherwise keep the original SDK error unchanged.
  */
 export function sessionErrorRecoveryHint(
   rawMessage: string,
@@ -282,6 +281,14 @@ export function sessionErrorRecoveryHint(
   }
   if (statusCode === 413 || (statusCode == null && REQUEST_TOO_LARGE_RE.test(rawMessage))) {
     return '\n\nRecovery hint: The model request payload was too large (HTTP 413). Retrying immediately in the current session may keep failing — try `/restart` to reload the session from disk and drop in-memory bloat, `/compact` to shrink context, or send smaller attachments.';
+  }
+  if (sessionContext?.sawRequestTooLargeRetry && (statusCode == null || statusCode >= 500)) {
+    return '\n\nRecovery hint: This turn hit a `request_too_large` retry before failing. The bot owner can try `/restart` to reload this conversation from disk, `/compact` to shrink its context, or send smaller attachments.';
+  }
+  if ((sessionContext?.streamingErrorRetries ?? 0) >= 2
+    && (statusCode == null || statusCode >= 500)
+    && /\bNative model HTTP stream timed out\.?\s*$/i.test(rawMessage)) {
+    return '\n\nRecovery hint: The model stream timed out after repeated retries. The bot owner can try `/restart` to reload this conversation from disk, `/compact` to shrink its context, or `/model` to switch models.';
   }
   if (sessionContext?.contextTier === 'long_context') {
     const is400ModelNotSupported = (statusCode === 400 && (
@@ -914,7 +921,12 @@ export class ConversationWorker {
   private turnOutputTokens = 0;
   private turnCostUsd = 0;
   private turnUsageSeen = false;
-  private lastTurnApiUsage: TurnApiUsageSnapshot | null = null;
+  private turnRecovery: {
+    turnId?: string;
+    lastUsage?: TurnApiUsageSnapshot;
+    sawRequestTooLargeRetry?: boolean;
+    streamingErrorRetries?: number;
+  } = {};
   private turnTelemetry: {
     turnId: string; startedAt: number; identityId: string;
     actualSenderId?: string; invitationId?: string;
@@ -1980,7 +1992,7 @@ export class ConversationWorker {
       } finally {
         this.endReviewTurn();
         this.geminiToolTurnReplay?.resetSession();
-        this.lastTurnApiUsage = null;
+        this.turnRecovery = {};
         this.session = null;
         this.sessionReady = false;
         this.superSourceAttached = false;
@@ -3359,7 +3371,7 @@ export class ConversationWorker {
     this.unsubscribe?.();
     this.unsubscribe = null;
     this.resetWorkiqTimeoutRetryState(true);
-    this.lastTurnApiUsage = null;
+    this.turnRecovery = {};
     this.session = null;
     this.sessionReady = false;
     this.superSourceAttached = false;
@@ -4034,7 +4046,7 @@ export class ConversationWorker {
         );
         this.sessionEpoch++;
         this.resetWorkiqTimeoutRetryState(true);
-        this.lastTurnApiUsage = null;
+        this.turnRecovery = {};
         this.session = null;
         this.sessionReady = false;
         this.superSourceAttached = false;
@@ -4154,7 +4166,7 @@ export class ConversationWorker {
         this.unsubscribe = null;
         // Resume the hot session with updated config. Disconnecting an unsent
         // session discards it before the SDK has persisted a resumable transcript.
-        this.lastTurnApiUsage = null;
+        this.turnRecovery = {};
         this.session = null;
         this.sessionReady = false;
         this.superSourceAttached = false;
@@ -4458,7 +4470,7 @@ export class ConversationWorker {
     })().catch(async (err) => {
       rejectSnapshot?.(err);
       const failedSession = openedSession;
-      this.lastTurnApiUsage = null;
+      this.turnRecovery = {};
       this.session = null;
       this.sessionReady = false;
       this.superSourceAttached = false;
@@ -5343,7 +5355,7 @@ export class ConversationWorker {
     this.unsubscribe?.();
     this.unsubscribe = null;
     this.resetWorkiqTimeoutRetryState(true);
-    this.lastTurnApiUsage = null;
+    this.turnRecovery = {};
     this.session = null;
     this.sessionReady = false;
     this.superSourceAttached = false;
@@ -5689,6 +5701,7 @@ export class ConversationWorker {
     }
 
     if (type === 'session.start' || type === 'session.resume') {
+      this.turnRecovery = {};
       const data = (event as {
         data?: { sessionId?: string; selectedModel?: string; autoTier?: string | null; contextTier?: ContextTierLevel | null };
       }).data;
@@ -5715,11 +5728,11 @@ export class ConversationWorker {
       return;
     }
 
-    if (type === 'assistant.turn_start') {
+    if (event.type === 'assistant.turn_start') {
       this.runtimeStateVersion++;
       const startingNativeTurn = !this.dispatcher.isActive() && !this.sdkTurnInFlight;
       this.sdkTurnInFlight = true;
-      this.lastTurnApiUsage = null;
+      if (!event.data?.parentToolCallId) this.turnRecovery = { turnId: event.data?.turnId };
       if (this.superSourceAttached) this.pendingSuperTurn = true;
       if (startingNativeTurn) {
         // Copilot CLI native turns (background continuations, native schedules,
@@ -5743,7 +5756,7 @@ export class ConversationWorker {
       if (event.type === 'user.message' && !event.checkpoint && !event.data.isAutopilotContinuation) {
         this.turnEmittedAssistantEnvelope = false;
         this.sameStepTaskCompleteEnvelope = false;
-        this.lastTurnApiUsage = null;
+        this.turnRecovery = {};
       }
       this.flog.info('[msg-flow] sdk user message', {
         delivery: data?.delivery ?? null,
@@ -5913,8 +5926,10 @@ export class ConversationWorker {
       this.turnUsageSeen = true;
       const agentId = (event as { agentId?: string }).agentId;
       if (!agentId && !NON_MAIN_USAGE_INTERACTIONS.has(data?.interactionType ?? '')) {
-        this.lastTurnApiUsage = {
-          finishReason: typeof data?.finishReason === 'string' ? data.finishReason : undefined,
+        const finishReason = typeof data?.finishReason === 'string' ? data.finishReason : undefined;
+        if (finishReason !== 'error') this.turnRecovery = { turnId: this.turnRecovery.turnId };
+        this.turnRecovery.lastUsage = {
+          finishReason,
           inputTokens: typeof data?.inputTokens === 'number' ? data.inputTokens : undefined,
           model: typeof data?.model === 'string' ? data.model : undefined,
         };
@@ -5934,20 +5949,36 @@ export class ConversationWorker {
       return;
     }
 
-    if (type === 'session.error') {
-      const data = (event as {
-        data?: { message?: string; errorType?: string; errorCode?: string; providerErrorCode?: string; statusCode?: number };
-      }).data;
+    if (type === 'assistant.turn_retry') {
+      const data = (event as { data?: { turnId?: string; reason?: string; parentToolCallId?: string } }).data;
+      const recovery = this.turnRecovery;
+      if (!data || data.parentToolCallId) return;
+      if (recovery.turnId != null && data.turnId != null && data.turnId !== recovery.turnId) return;
+      recovery.turnId ??= data.turnId;
+      if (data.reason === 'request_too_large') {
+        recovery.sawRequestTooLargeRetry = true;
+      } else if (data.reason === 'streaming_error') {
+        recovery.streamingErrorRetries = (recovery.streamingErrorRetries ?? 0) + 1;
+      }
+      return;
+    }
+
+    if (event.type === 'session.error') {
+      const data = event.data;
       const raw = data?.message ?? 'Copilot session error';
       const remapped = remapToUserError(raw);
-      const lastUsage = this.lastTurnApiUsage;
-      this.lastTurnApiUsage = null;
+      const recovery = this.turnRecovery;
+      this.turnRecovery = {};
+      const { lastUsage, sawRequestTooLargeRetry, streamingErrorRetries } =
+        data?.turnId != null && recovery.turnId != null && data.turnId !== recovery.turnId ? {} : recovery;
       const activeModel = this.activeModelId();
       const activeContextTier = this.effectiveContextTier();
       const hint = sessionErrorRecoveryHint(raw, lastUsage, data?.errorCode, data?.statusCode, {
         model: activeModel,
         contextTier: activeContextTier,
         providerErrorCode: data?.providerErrorCode,
+        sawRequestTooLargeRetry,
+        streamingErrorRetries,
       });
       this.flog.error('session.error', {
         errorType: data?.errorType,
@@ -5959,6 +5990,8 @@ export class ConversationWorker {
           lastApiFinishReason: lastUsage.finishReason ?? null,
           lastApiInputTokens: lastUsage.inputTokens ?? null,
         } : {}),
+        ...(sawRequestTooLargeRetry ? { sawRequestTooLargeRetry: true } : {}),
+        ...(streamingErrorRetries ? { streamingErrorRetries } : {}),
         ...(hint ? { recoveryHintAppended: true } : {}),
       });
       const generation = this.dispatcher.currentGeneration();
@@ -6401,7 +6434,7 @@ export class ConversationWorker {
     this.turnOutputTokens = 0;
     this.turnCostUsd = 0;
     this.turnUsageSeen = false;
-    this.lastTurnApiUsage = null;
+    this.turnRecovery = {};
     this.turnTelemetry = null;
     this.sdkTurnInFlight = false;
     this.nativeTurnStarted = false;

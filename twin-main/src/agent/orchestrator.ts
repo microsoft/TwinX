@@ -98,6 +98,7 @@ import {
 } from './session-lifecycle.js';
 import { buildActorContext, wrapPrompt, type Provenance, type ProvenanceSource, type QuotedContext, type LinkContext } from './provenance.js';
 import type { InboundImage } from '../teams-attachments.js';
+import { credentialWarning, type InboundCredential } from '../diagnostic-redaction.js';
 import { getLogger } from '../log.js';
 import type { CopilotRestartResult, WorkerShutdownOptions } from './restart-copilot.js';
 
@@ -290,6 +291,7 @@ export interface InboundEvent {
   actorMri?: string;
   receivedAtMs?: number;
   controlText?: string;
+  blockedCredential?: InboundCredential;
   /** Other @-mentions in the same Teams message (bot mention removed).
    *  Only populated for source=teams; web-ui / schedule / test-chat leave
    *  this undefined. */
@@ -4481,7 +4483,8 @@ export class Orchestrator {
     if (conv.chatParentId && !conv.chatRootMessageId)
       throw new Error('The chat thread is still waiting for its confirmed Teams root.');
     if (event.provenanceSource === 'teams' && event.eventSource === 'user') {
-      this.opts.conversations.observeThreadTitle(event.conversationId, event.activityId, event.text, event.threadSubject);
+      if (!event.blockedCredential)
+        this.opts.conversations.observeThreadTitle(event.conversationId, event.activityId, event.text, event.threadSubject);
       await this.opts.hydrateChannelMetadata?.(event.conversationId);
       const roster = await this.opts.hydrateMembers?.(event.conversationId) as
         | { ok?: boolean; error?: { code?: string } }
@@ -4592,6 +4595,7 @@ export class Orchestrator {
         actorBotId: event.actorBotId,
         actorBotOwnerOid: event.actorBotOwnerOid,
       }, nowMs)) {
+        if (event.blockedCredential) return false;
         const sourceType = whSource === 'bot' ? 'peer_message' : 'teams';
         const senderKey = workingHoursSenderKey({
           source: whSource,
@@ -4659,6 +4663,14 @@ export class Orchestrator {
 
     const guardrailGate = await this.evaluateGuardrailSetupGate(event, conv, isObserveOnly);
     if (guardrailGate.blocked) {
+      return false;
+    }
+
+    if (event.blockedCredential) {
+      if (!isObserveOnly) {
+        const result = await this.sendViaRelay(conv, { type: 'message', text: credentialWarning(event.blockedCredential) });
+        if (result.error) olog.warn('Credential warning delivery failed', { category: event.blockedCredential });
+      }
       return false;
     }
 

@@ -12,6 +12,10 @@ You choose where to add your Twin. Don’t share your bot package broadly.
 
 Twin checks who sent each message and treats the owner and other people differently. This helps prevent others from using your permissions or getting private data through your bot.
 
+## Keep credentials out of chat
+
+TwinX blocks recognizable plaintext credentials in incoming Teams text, quotes, links and commands before model processing. Delete the message, rotate exposed credentials and resend with `[redacted]`. Images and files aren't scanned. Use organization-wide Teams DLP such as Microsoft Purview for proprietary formats.
+
 ## Risky requests and blocking
 
 When risk protection is enabled, Twin records risky requests from non-owners. Their risk score increases with these requests. Once it reaches the threshold, Twin blocks that person across this bot's chats and channels. Resetting a score doesn't unblock or allow anyone.
@@ -84,7 +88,7 @@ Use workstation and Azure firewall policies to control outbound traffic from the
 
 ## Raw Teams message diagnostics
 
-The local client does not archive raw inbound Teams activities by default. To troubleshoot message parsing, set `TWIN_LOG_INBOUND_PAYLOADS=1` in the environment that starts `twin-main` and restart the client. This applies to all chats and channels handled by that process. Any other value, including `0`, leaves archiving off.
+Raw capture is off unless you set `TWIN_LOG_INBOUND_PAYLOADS=1` and restart `twin-main`. It covers all chats and channels in that process, excluding messages blocked by the credential check.
 
 Daily files in `<bot data directory>/inbound-payloads/inbound-YYYYMMDD.jsonl` contain **unredacted** activities, including message text and sender details. Restrict access. After troubleshooting, unset the variable and restart the client. Remove files sooner if your retention policy requires it.
 

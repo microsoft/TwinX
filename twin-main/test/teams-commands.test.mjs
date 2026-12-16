@@ -48,6 +48,18 @@ test('native chat commands resolve a known child and never execute an unresolved
   assert.equal(f.calls[1][0], 'a:legacy', 'The observed legacy main keeps its command target');
 });
 
+test('credential-bearing command arguments are rejected before execution and receipt storage', async t => {
+  const f = fixture(t);
+  const token = 'ghp_' + 'synthetic7'.repeat(3);
+  const reply = await f.service.handle({ ...f.request, command: `/diagnose check ${token}` });
+  assert.equal(reply.ok, false);
+  assert.match(reply.text, /GitHub token/);
+  assert.ok(!reply.text.includes(token));
+  assert.equal(f.calls.length, 0);
+  assert.deepEqual(f.service.history(f.request.conversationId).items, []);
+  assert.equal((await f.service.handle(f.request)).ok, true);
+});
+
 test('only explicit safe command arguments are admitted', () => {
   for (const text of ['usage', '/context', '/todos', 'session info', 'session checkpoints 2', 'skills info test-skill',
     '/autopilot', '/plan', 'model gpt-5-mini', 'compact focus on tests', 'new-session', 'new-session confirm', 'restart',

@@ -6,6 +6,7 @@ import type { AgentConfig } from './config.js';
 import { channelScopeId, isChannelScopeId, isPersonalChatScopeId, isPendingChannelThread, type ConversationRow, type ConversationsRepo } from './repo/conversations.js';
 import type { GlobalUsersRepo } from './repo/global-users.js';
 import { getLogger } from './log.js';
+import { credentialWarning, inboundCredential } from './diagnostic-redaction.js';
 import { isModelCommandInput } from './agent/model-command.js';
 import { SessionLifecycleError } from './agent/session-lifecycle.js';
 import { parseLoginCommand } from './agent/copilot-login.js';
@@ -488,6 +489,11 @@ export class TeamsCommands {
       if ((!conversation?.enabled && !allowDisabledEnable)
         || !conversation?.tenantId || !same(conversation.tenantId, request.tenantId))
         throw new CommandRequestError(409, 'No enabled, known conversation matches this command. Send a normal message first.');
+    }
+    const category = inboundCredential(request.command);
+    if (category) {
+      getLogger('teams-commands').warn('Inbound command blocked', { category });
+      throw new CommandRequestError(400, credentialWarning(category));
     }
     const authorizeSetting = command?.name === 'setting' ? () => {
       const current = this.deps.config();

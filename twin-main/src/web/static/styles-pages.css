@@ -3786,6 +3786,7 @@ button.ghost:hover { background: var(--bg-elev2, var(--bg-elev)); }
 .settings-page.settings-organized .settings-tag[data-kind="interrupt"] { color: var(--bad-fg); border-color: var(--danger); }
 .settings-page.settings-organized .settings-tag[data-kind="scope"] { color: var(--text-muted); border-color: var(--border); }
 .settings-page.settings-organized .settings-tag[data-kind="experimental"] { border-style: dashed; }
+.settings-page.settings-organized .settings-tag[data-kind="preview"] { color: var(--info-fg); background: var(--info-bg); border-color: var(--info-fg); }
 .settings-page.settings-organized .settings-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); padding: var(--sp-4); border-block-start: 1px solid var(--border); }
 .settings-page.settings-organized .settings-body .form-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); margin: 0; }
 .settings-page.settings-organized .settings-body .kv { display: grid; grid-template-columns: 196px minmax(0, 1fr); gap: var(--sp-2) var(--sp-4); margin: 0; }

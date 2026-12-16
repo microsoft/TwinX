@@ -38,17 +38,25 @@ function makeWorker(client, extra = {}) {
   });
 }
 
-test('resolveSandboxPolicy defaults unset to enabled and layers global -> scope -> conversation overrides', async t => {
-  // Unset default -> secure-by-default enabled with sandboxMcpServers
-  assert.deepEqual(resolveSandboxPolicy(undefined), {
+test('sandbox defaults deny outbound and host-local access unless explicitly enabled', () => {
+  const defaults = {
     config: {
       enabled: true,
       sandboxMcpServers: true,
       addCurrentWorkingDirectory: true,
       allowTempStorage: true,
       allowBypass: false,
+      userPolicy: { network: { allowOutbound: false, allowLocalNetwork: false } },
     },
     failIfUnavailable: false,
+  };
+  assert.deepEqual(resolveSandboxPolicy(undefined), defaults);
+  assert.deepEqual(resolveSandboxPolicy({ enabled: true }), defaults);
+  const network = settings => resolveSandboxPolicy({ userPolicy: { network: settings } }).config.userPolicy.network;
+  assert.deepEqual(network({ allowOutbound: true }), { allowOutbound: true, allowLocalNetwork: false });
+  assert.deepEqual(network({ allowLocalNetwork: true }), { allowOutbound: false, allowLocalNetwork: true });
+  assert.deepEqual(network({ allowedHosts: ['api.github.com'] }), {
+    allowOutbound: false, allowLocalNetwork: false, allowedHosts: ['api.github.com'],
   });
 
   // Explicit opt-out passes { enabled: false }
@@ -56,20 +64,9 @@ test('resolveSandboxPolicy defaults unset to enabled and layers global -> scope 
     config: { enabled: false },
     failIfUnavailable: false,
   });
+});
 
-  // Minimal opt-in fills secure SDK defaults (sandboxMcpServers, CWD/temp, allowBypass: false)
-  assert.deepEqual(resolveSandboxPolicy({ enabled: true }), {
-    config: {
-      enabled: true,
-      sandboxMcpServers: true,
-      addCurrentWorkingDirectory: true,
-      allowTempStorage: true,
-      allowBypass: false,
-    },
-    failIfUnavailable: false,
-  });
-
-  // Global + channel-scope + thread overrides layer cleanly without dropping scope rules
+test('resolveSandboxPolicy layers global -> scope -> conversation overrides', async t => {
   const rawOverride = {
     enabled: true,
     failIfUnavailable: true,
@@ -84,12 +81,13 @@ test('resolveSandboxPolicy defaults unset to enabled and layers global -> scope 
       '19:chan@thread.tacv2': {
         userPolicy: {
           filesystem: { readwritePaths: ['/workspace/chan'] },
-          network: { allowLocalNetwork: false },
+          network: { allowLocalNetwork: true },
         },
       },
       '19:chan@thread.tacv2;messageid=999': {
         userPolicy: {
           filesystem: { readonlyPaths: ['/extra-thread-docs'] },
+          network: { allowOutbound: false },
         },
       },
       'conv-disabled': {
@@ -120,7 +118,7 @@ test('resolveSandboxPolicy defaults unset to enabled and layers global -> scope 
       network: {
         allowOutbound: true,
         allowedHosts: ['api.github.com'],
-        allowLocalNetwork: false,
+        allowLocalNetwork: true,
       },
     },
     credentials: {
@@ -137,7 +135,11 @@ test('resolveSandboxPolicy defaults unset to enabled and layers global -> scope 
     deniedPaths: ['/secrets'],
     readwritePaths: ['/workspace/chan'],
   });
-  assert.equal(layeredThread?.config.userPolicy?.network?.allowLocalNetwork, false);
+  assert.deepEqual(layeredThread?.config.userPolicy?.network, {
+    allowOutbound: false,
+    allowLocalNetwork: true,
+    allowedHosts: ['api.github.com'],
+  });
   assert.equal(layeredThread?.failIfUnavailable, true);
 
   const disabledConv = resolveSandboxPolicy(validated, {
@@ -301,20 +303,23 @@ test('partial host capability gaps warn while keeping the sandbox enabled', asyn
         getHostSupport: async () => ({
           supported: true,
           capabilities: [
+            { name: 'network', supported: false },
             { name: 'network_filtering', supported: false, reason: 'slirp4netns missing' },
           ],
         }),
       },
     },
   };
+  await resolveSessionSandbox(partialClient, resolveSandboxPolicy(undefined), fakeLogger);
+  assert.equal(warnings.length, 0);
   const netPolicy = resolveSandboxPolicy({
     enabled: true,
-    userPolicy: { network: { allowedHosts: ['example.com'] } },
+    userPolicy: { network: { allowOutbound: true, allowedHosts: ['example.com'] } },
   });
   const resolvedPartial = await resolveSessionSandbox(partialClient, netPolicy, fakeLogger);
   assert.equal(resolvedPartial?.enabled, true);
   assert.equal(warnings.length, 1);
-  assert.equal(warnings[0].meta.missingCapabilities[0].name, 'network_filtering');
+  assert.deepEqual(warnings[0].meta.missingCapabilities.map(cap => cap.name), ['network', 'network_filtering']);
 });
 
 test('permission handlers never silently auto-approve requestSandboxBypass requests', async () => {

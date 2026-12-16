@@ -57,10 +57,8 @@ Twin passes through the GitHub Copilot SDK's native OS-level command sandbox (`S
         "deniedPaths": []
       },
       "network": {
-        "allowOutbound": true,
-        "allowLocalNetwork": false,
-        "allowedHosts": [],
-        "blockedHosts": []
+        "allowOutbound": false,
+        "allowLocalNetwork": false
       }
     }
   }
@@ -75,13 +73,14 @@ Twin passes through the GitHub Copilot SDK's native OS-level command sandbox (`S
 
 ### Restrict network access for tools
 
-**Sandboxing does not turn off internet access.** If you omit `sandbox.userPolicy.network`, Twin uses the Copilot runtime's policy. Expect outbound access unless your host, configuration or organization restricts it. The example above explicitly allows outbound connections and requests no access to host loopback services. It is not a list of defaults.
+**Sandboxed commands and local stdio MCP servers cannot connect outbound or to host-local services by default.** After upgrading, package downloads, Git fetches, API calls and connections to local development servers may fail if you previously relied on implicit access.
 
-To block outbound and host-local connections for sandboxed commands and local stdio MCP servers, replace the `network` object above with `{ "allowOutbound": false, "allowLocalNetwork": false }`. Check conversation overrides and restart Twin. Package downloads, Git fetches, connections to local development servers and online API calls may fail.
+In `local-overrides.json`, set only the permissions you need under `sandbox.userPolicy.network`. Global settings apply first, then channel scope, then conversation entries under `sandbox.conversations`. Each field inherits the previous value; both switches start at `false`. Restart the local client after editing.
 
-If tools need selected destinations, keep outbound access on and set a nonempty `allowedHosts` list. An empty list adds **no** restriction. `blockedHosts` takes precedence. Host rules require platform support; on Windows they also require local network access. Check the [Copilot network settings](https://docs.github.com/en/copilot/how-tos/cloud-and-local-sandboxes/configuring-local-sandbox-settings#configuring-network-settings) for your platform before relying on them.
+- **Outbound:** Set `"allowOutbound": true` for public and private network destinations. To limit access, add a nonempty list such as `"allowedHosts": ["api.github.com"]`. A list alone does not enable outbound access. An empty list adds no restriction, and `blockedHosts` takes precedence.
+- **Host-local:** Set `"allowLocalNetwork": true` to request access to services on the host, such as loopback. On Windows, host rules and proxying also require this setting, which can permit private-network access. Check [Copilot network settings](https://docs.github.com/en/copilot/how-tos/cloud-and-local-sandboxes/configuring-local-sandbox-settings#configuring-network-settings) for platform limitations.
 
-These settings are not a firewall for the whole workstation or the Relay. The runtime can restrict connections to a remote MCP server, but it cannot control where that server sends data.
+Use workstation and Azure firewall policies to control outbound traffic from the `twin-main` host process and the Azure Relay respectively. The sandbox can restrict connections to a remote MCP server, but it cannot control where that server sends data.
 
 ## Raw Teams message diagnostics
 

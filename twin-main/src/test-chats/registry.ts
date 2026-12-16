@@ -698,12 +698,9 @@ export class TestChatRegistry {
     const modelConfig = resolveConversationModelConfig(mainFm, baseConv);
     const workspaceDir = baseConv.workspaceDir ?? mainFm.workspaceDir;
 
-    // Test chats inherit the base conversation's built-in MCP toggle.
-    // `applyWorkiqMcpPolicy` blocks `'workiq'` when disabled, and
-    // `ConversationWorker` defers built-in stdio WorkIQ when CLI discovery
-    // already provides an enabled external WorkIQ server.
+    // Test chats inherit the base conversation's servers and tool selections.
     const enabledBuiltinMcp = baseConv.enabledBuiltinMcp ?? [];
-    const mcp = resolveMcpServers(enabledBuiltinMcp);
+    const mcp = resolveMcpServers(enabledBuiltinMcp, baseConv.enabledBuiltinMcpTools);
     if (mcp.ids.length > 0 || mcp.unknownIds.length > 0) {
       this.log(`[test-chat] mcp.builtin ${testChatId} ${JSON.stringify({
         injected: mcp.ids,
@@ -715,7 +712,6 @@ export class TestChatRegistry {
       mcpServers: { ...mcp.servers },
     });
     const mcpServers = effectiveMcp.mcpServers;
-    const deferrableBuiltinMcpIds = [...mcp.ids];
 
     const generation = this.lifecycle.nextGeneration(testChatId);
     const isCurrent = () => this.lifecycle.isCurrent(testChatId, generation);
@@ -741,7 +737,7 @@ export class TestChatRegistry {
       enableConfigDiscovery: mainFm.enableConfigDiscovery,
       mcpServers,
       builtinMcpIds: mcp.ids,
-      deferrableBuiltinMcpIds,
+      prepareWorkiq: mcp.prepareWorkiq,
       disabledMcpServers: effectiveMcp.disabledMcpServers,
       skillDirectories: mergeSkillDirectories(BUILTIN_SKILLS_DIR, mainFm.skillDirectories),
       instructionDirectories: mainFm.instructionDirectories,

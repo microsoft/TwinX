@@ -31,6 +31,14 @@ jobs:
       - name: Verify public npm registry lockfiles
         run: node scripts/public-lockfiles.mjs
 
+      - name: Verify WorkIQ lock against public npm metadata without installing it
+        working-directory: twin-main/config/workiq-mcp
+        run: |
+          tmp=$(mktemp -d)
+          cp package.json "$tmp/"
+          npm --prefix "$tmp" install --package-lock-only --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org/
+          diff -u <(jq -S . package-lock.json) <(jq -S . "$tmp/package-lock.json")
+
       - name: Build and test twin-main
         working-directory: twin-main
         run: npm ci && npm run build && npm test

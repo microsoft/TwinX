@@ -22,6 +22,12 @@ updates:
           - "patch"
 
   - package-ecosystem: "npm"
+    directory: "/twin-main/config/workiq-mcp"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+
+  - package-ecosystem: "npm"
     directory: "/twin-relay"
     schedule:
       interval: "weekly"

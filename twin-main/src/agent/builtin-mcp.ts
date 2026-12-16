@@ -21,7 +21,8 @@ import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import type { MCPServerConfig } from '@microsoft/copilot-sdk';
 import { getLogger } from '../log.js';
-import { npmRegistryArgs } from '../npm-registry.js';
+import { REPO_DATA_DIR } from '../config.js';
+import { ensureWorkiq, workiqEntry } from './workiq-install.js';
 
 const log = getLogger('builtin-mcp');
 
@@ -111,6 +112,7 @@ export function countConfiguredGlobalStdioMcpServers(
   }
 }
 
+const toolName = z.string().regex(/^[a-zA-Z0-9_-]+$/);
 const BuiltinServerSchema = z.object({
   id: z
     .string()
@@ -118,8 +120,12 @@ const BuiltinServerSchema = z.object({
     .regex(/^[a-z0-9][a-z0-9_-]*$/, 'id must be a lowercase slug (a-z, 0-9, _, -)'),
   displayName: z.string().min(1),
   description: z.string().default(''),
-  mcp: McpServerSchema,
-});
+  optInTools: z.array(toolName).default([]),
+  mcp: McpServerSchema.and(z.object({ tools: z.array(toolName).nonempty() })),
+}).refine(({ mcp, optInTools }) => {
+  const tools = [...mcp.tools, ...optInTools];
+  return new Set(tools).size === tools.length;
+}, 'duplicate built-in tool');
 
 const RegistrySchema = z.object({
   version: z.literal(1),
@@ -137,6 +143,8 @@ export interface BuiltinMcpServerMeta {
   id: string;
   displayName: string;
   description: string;
+  defaultTools: string[];
+  optInTools: string[];
 }
 
 let cached: BuiltinMcpRegistry | null = null;
@@ -186,6 +194,8 @@ export function listBuiltinMcpServers(): BuiltinMcpServerMeta[] {
     id: s.id,
     displayName: s.displayName,
     description: s.description,
+    defaultTools: s.mcp.tools,
+    optInTools: s.optInTools,
   }));
 }
 
@@ -200,10 +210,18 @@ export function builtinMcpIds(): Set<string> {
 
 export const WORKIQ_MCP_ID = 'workiq';
 
+export const builtinMcpToolsSchema = z.custom<Record<string, string[]>>(selections =>
+  selections !== null && typeof selections === 'object' && !Array.isArray(selections)
+  && Object.entries(selections).every(([id, names]) => {
+    const server = getBuiltinMcpServer(id);
+    return server && Array.isArray(names) && names.length > 0 && new Set(names).size === names.length
+      && names.every(name => server.mcp.tools.includes(name) || server.optInTools.includes(name));
+  }));
+
 /**
  * Enforce per-conversation WorkIQ enablement at the MCP server/disable layer.
  * - When WorkIQ is enabled for the conversation: leave servers and disabledServers
- *   intact so built-in WorkIQ (or an enabled CLI plugin/user override) loads normally.
+ *   intact so the explicit, tool-restricted built-in takes precedence.
  * - When WorkIQ is disabled for the conversation: strip any `workiq` server from
  *   injected configs and add `'workiq'` to `disabledMcpServers` so Copilot CLI
  *   config discovery does not mount WorkIQ behind the user's back.
@@ -235,57 +253,44 @@ export interface ResolvedMcpServers {
   ids: string[];
   /** Toggled ids that no longer resolve to a shipped built-in (skipped). */
   unknownIds: string[];
+  prepareWorkiq?: () => Promise<void>;
 }
 
 /**
- * Build the explicit `mcpServers` set for a worker from the per-chat toggle.
- *
- * Copilot CLI `1.0.115+` treats explicit `CreateSessionOptions.mcp.servers`
- * entries as overriding discovered user (`~/.copilot/mcp-config.json`) and
- * installed plugin (`~/.copilot/installed-plugins/...`) servers of the same
- * name. `ConversationWorker` therefore defers injecting a built-in server when
- * CLI discovery already reports an enabled user/plugin server for the same id
- * (while still blocking all sources via `disabledServers` when WorkIQ is off
- * for the conversation).
- *
- * Unknown ids (stale toggles for since-removed built-ins) are skipped.
+ * Explicit servers override same-name CLI discoveries. Never hand an empty
+ * allowlist to the CLI or let a discovered server widen a selection.
  */
 export function resolveMcpServers(
   enabledBuiltinIds: string[],
-  platform: NodeJS.Platform = process.platform,
+  selections: Record<string, string[]> | null = null,
+  dataDir = REPO_DATA_DIR,
 ): ResolvedMcpServers {
   const servers: Record<string, MCPServerConfig> = {};
   const ids: string[] = [];
   const unknownIds: string[] = [];
-  const registry = loadBuiltinMcpRegistry();
+  let prepareWorkiq: ResolvedMcpServers['prepareWorkiq'];
 
   for (const id of enabledBuiltinIds) {
-    const def = registry.servers.find((s) => s.id === id);
+    const def = getBuiltinMcpServer(id);
     if (!def) {
       unknownIds.push(id); // stale toggle — built-in no longer exists
       continue;
     }
-    let mcp = def.mcp as MCPServerConfig;
-    if ('command' in mcp && mcp.command === 'npx') {
-      const baseArgs = mcp.args ?? [];
-      const hasRegistryFlag = baseArgs.some((arg) => arg === '--registry' || arg.startsWith('--registry='));
-      const registryArgs = hasRegistryFlag ? [] : npmRegistryArgs();
-      const args = [...registryArgs, ...baseArgs];
-      // Windows needs cmd to launch npx.cmd; Unix hosts launch npx directly.
-      mcp = platform === 'win32'
-        ? { ...mcp, command: 'cmd', args: ['/c', 'npx', ...args] }
-        : (registryArgs.length > 0 ? { ...mcp, args } : mcp);
+    const tools = selections && Object.hasOwn(selections, id) ? selections[id] : def.mcp.tools;
+    if (!builtinMcpToolsSchema.safeParse({ [id]: tools }).success) {
+      log.error('invalid saved tool selection; disabling server', { id });
+      continue;
     }
-    // The Copilot CLI's validateServerConfig REQUIRES an explicit `tools`
-    // field on every injected MCP server — a server with no `tools` is
-    // rejected ("No tools specified… Skipping server due to invalid
-    // configuration") and never connects (it shows up stuck at status
-    // "not_configured"). This contradicts the SDK type (where `tools` is
-    // optional and undefined means "all"), so we default it to `["*"]`
-    // (= all tools) unless the registry entry pins a specific subset.
-    servers[id] = mcp.tools && mcp.tools.length > 0 ? mcp : { ...mcp, tools: ['*'] };
+    if (id === WORKIQ_MCP_ID) {
+      if (def.mcp.type !== 'stdio') throw new Error('Built-in WorkIQ requires stdio.');
+      const dir = join(dataDir, 'mcp-workiq');
+      prepareWorkiq = () => ensureWorkiq(dir);
+      servers[id] = { ...def.mcp, command: process.execPath, args: [workiqEntry(dir), ...def.mcp.args ?? []], tools };
+    } else {
+      servers[id] = { ...def.mcp, tools };
+    }
     ids.push(id);
   }
 
-  return { servers, ids, unknownIds };
+  return { servers, ids, unknownIds, prepareWorkiq };
 }

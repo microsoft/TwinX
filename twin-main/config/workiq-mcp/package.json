@@ -1,0 +1,12 @@
+{
+  "name": "twin-workiq-mcp",
+  "private": true,
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/microsoft/TwinX.git"
+  },
+  "dependencies": {
+    "@microsoft/workiq": "1.0.1"
+  }
+}

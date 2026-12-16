@@ -2350,6 +2350,14 @@ MIGRATIONS.push({
   },
 });
 
+MIGRATIONS.push({
+  version: 114,
+  description: 'per-conversation built-in MCP tool selections',
+  up: db => {
+    db.exec('ALTER TABLE conversations ADD COLUMN enabled_builtin_mcp_tools_json TEXT;');
+  },
+});
+
 const migrationIdentities = new Map<number, { description: string; hash: string }>();
 const modulePath = fileURLToPath(import.meta.url);
 // Source-mode development and shipped JavaScript use identical TS-source hashes.

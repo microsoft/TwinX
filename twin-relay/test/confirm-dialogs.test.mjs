@@ -1,5 +1,5 @@
 // Tests for the two portal confirmation dialogs (create-bot data-collection
-// consent + download-zip internal-use risk warning). Pure render/string tests
+// consent + download-zip sharing warning). Pure render/string tests
 // against the compiled pages.ts helpers — they lock the MANDATED copy (so the
 // facts can't silently drift), the no-JS fallbacks (required consent checkbox +
 // zip interstitial with a confirmed=1 link), and the trigger wiring (data-cf on
@@ -22,19 +22,27 @@ const plain = (s) => {
 
 test('create-bot consent copy states the mandated facts', () => {
   const s = plain(renderCreateConsentBody());
-  assert.ok(s.includes('activity data'), 'mentions activity data');
-  assert.ok(s.includes('message counts'), 'example: message counts');
-  assert.ok(s.includes('not collect any message content'), 'does NOT collect message content');
-  assert.ok(s.includes('not collect any credentials'), 'does NOT collect credentials');
-  assert.ok(s.includes('consent to this activity-data collection'), 'consent by creating');
+  assert.doesNotMatch(s, /\bwe (?:do not )?collect\b/);
+  assert.match(s, /microsoft publishes twinx as open-source software/);
+  assert.match(s, /your organization operates the twinx relay and manages the message counts/);
+  assert.match(s, /microsoft’s twinx development team does not collect or manage these counts/);
+  assert.match(s, /relay runs in your organization’s azure subscription and counts messages sent and received by each bot/);
+  assert.match(s, /authorized administrators can view these counts to monitor usage/);
+  assert.match(s, /statistics exclude message content and credentials/);
+  assert.match(s, /by creating this bot, you consent/);
 });
 
 test('download-zip risk copy states the mandated facts', () => {
-  const s = plain(renderZipRiskBody());
-  assert.ok(s.includes('internal use only'), 'internal use only');
-  assert.ok(s.includes('risks and correct usage'), 'understand risks + correct usage');
-  assert.ok(s.includes('do not add the bot to a public channel or group chat'), 'no public channel/group chat');
-  assert.ok(s.includes('personal data at risk'), 'personal data at risk');
+  const html = renderZipRiskBody();
+  const s = plain(html);
+  assert.doesNotMatch(s, /internal use only|risks and correct usage|public channel/);
+  assert.match(s, /users in your organization’s microsoft entra tenant only/);
+  assert.match(s, /ai replies can be wrong.*verify them before acting/);
+  assert.match(s, /who can use the bot.*tools and local files.*edit files by mistake.*quote private notes/);
+  assert.match(s, /channel or group chat anyone in your organization can join or read/);
+  assert.match(s, /all members can see replies posted there, even if they can’t use the bot/);
+  assert.ok(html.includes('href="https://github.com/microsoft/TwinX/blob/main/TRANSPARENCY_FAQ.md#how-does-twinx-handle-ai-safety-limitations-and-risk-mitigation"'));
+  assert.ok(html.includes('href="/portal/guides/security-and-privacy"'));
   assert.ok(s.includes('environments you trust'), 'only trusted environments');
 });
 
@@ -43,17 +51,17 @@ test('dialog <template>s carry title + confirm label + body', () => {
   assert.ok(c.includes('id="cf-tpl-create"'));
   assert.match(c, /data-cf-title="Before you create this bot"/);
   assert.match(c, /data-cf-ok="Agree &amp; create bot"/);
-  assert.ok(plain(c).includes('message counts'));
+  assert.ok(c.includes(renderCreateConsentBody()));
   const z = zipRiskTemplate();
   assert.ok(z.includes('id="cf-tpl-zip"'));
   assert.match(z, /data-cf-title="Before you download/);
   assert.match(z, /data-cf-ok="I understand — download"/);
-  assert.ok(plain(z).includes('internal use only'));
+  assert.ok(z.includes(renderZipRiskBody()));
 });
 
 test('zip interstitial (no-JS): risk copy + confirmed link + cancel + shared dialog', () => {
   const html = renderZipConfirmPage({ session, botAppId: 'app-1', displayName: 'My Bot', isAdmin: false, role: 'creator' });
-  assert.ok(plain(html).includes('internal use only'), 'shows the risk copy');
+  assert.ok(html.includes(renderZipRiskBody()), 'shows the same warning and guidance links');
   assert.ok(html.includes('/portal/bots/app-1/teams-zip?confirmed=1'), 'download link carries confirmed=1');
   assert.ok(html.includes('href="/portal/bots/app-1"'), 'cancel goes back to the bot');
   assert.ok(html.includes('id="cf-dialog"'), 'shared confirm <dialog> is in the shell');
@@ -67,7 +75,7 @@ test('register form: no-JS required consent checkbox + auto form gated + create 
   const gated = html.match(/data-cf="cf-tpl-create"/g) || [];
   assert.equal(gated.length, 1, 'auto form opens the consent dialog');
   assert.ok(html.includes('id="cf-tpl-create"'), 'create consent template present');
-  assert.ok(plain(html).includes('message counts'), 'consent copy visible inline (no-JS)');
+  assert.ok(html.includes(`<div class="cf-copy">${renderCreateConsentBody()}</div>`), 'consent copy visible inline (no-JS)');
   assert.ok(html.includes('id="cf-dialog"'), 'shared confirm <dialog> present');
 });
 

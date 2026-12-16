@@ -1606,22 +1606,23 @@ export function renderAdminBots(opts: {
 
 /** Data-collection notice shown before creating a bot. */
 export function renderCreateConsentBody(): string {
-  return html`<ul class="cf-list">
-      <li>We collect <b>activity data</b> for this bot — for example, <b>message counts</b>.</li>
-      <li>We do <b>not</b> collect any <b>message content</b>.</li>
-      <li>We do <b>not</b> collect any <b>credentials</b>.</li>
+  return html`<p style="margin:8px 0;">Microsoft publishes TwinX as open-source software. Your organization operates the TwinX Relay and manages the message counts. <b>Microsoft’s TwinX development team does not collect or manage these counts.</b></p>
+    <ul class="cf-list">
+      <li>The Relay runs in your organization’s Azure subscription and counts messages sent and received by each bot. These statistics exclude <b>message content and credentials</b>.</li>
+      <li>Your organization’s <b>authorized administrators</b> can view these counts to monitor usage and troubleshoot delivery issues.</li>
     </ul>
-    <p style="margin:8px 0 0;">By creating the bot you <b>consent to this activity-data collection</b>.</p>`;
+    <p style="margin:8px 0 0;">By creating this bot, you consent to the Relay collecting these counts.</p>`;
 }
 
-/** Internal-use risk warning shown before downloading the Teams package. */
+/** Sharing and access warning shown before downloading the Teams package. */
 export function renderZipRiskBody(): string {
   return html`<ul class="cf-list">
-      <li>The Twin bot is currently for <b>internal use only</b>.</li>
-      <li>Make sure you understand the <b>risks and correct usage</b> before sharing it with anyone else.</li>
-      <li><b>Do not</b> add the bot to a <b>public channel or group chat</b> — doing so puts your <b>personal data at risk</b>.</li>
-      <li>Only use it in <b>environments you trust</b>.</li>
-    </ul>`;
+      <li>This bot is for <b>users in your organization’s Microsoft Entra tenant only</b>. Run it in environments you trust.</li>
+      <li>AI replies can be wrong. <b>Verify them before acting.</b></li>
+      <li><b>Limit access.</b> Check who can use the bot and which tools and local files it can access. With too much access, the bot could edit files by mistake or quote private notes in a reply.</li>
+      <li><b>Check the audience.</b> Don’t add the bot to a channel or group chat anyone in your organization can join or read. All members can see replies posted there, even if they can’t use the bot.</li>
+    </ul>
+    <p style="margin:8px 0 0;"><a href="https://github.com/microsoft/TwinX/blob/main/TRANSPARENCY_FAQ.md#how-does-twinx-handle-ai-safety-limitations-and-risk-mitigation" target="_blank" rel="noopener noreferrer">AI risks and safeguards</a> · <a href="/portal/guides/security-and-privacy" target="_blank" rel="noopener noreferrer">Sharing and permissions</a></p>`;
 }
 
 function confirmTemplate(id: string, title: string, okLabel: string, bodyHtml: string): string {
@@ -1861,7 +1862,7 @@ export function renderRegisterForm(opts: {
 
         <div class="cf-inline" data-cf-inline>
           <div class="cf-copy">${renderCreateConsentBody()}</div>
-          <label><input type="checkbox" name="consent" value="1" required> I consent to this activity-data collection.</label>
+          <label><input type="checkbox" name="consent" value="1" required> I consent to the Relay collecting these counts.</label>
         </div>
         <div style="margin-top: 20px;">
           <button type="submit">Create bot</button>

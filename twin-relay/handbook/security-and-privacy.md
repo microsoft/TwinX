@@ -64,6 +64,16 @@ Twin passes through the GitHub Copilot SDK's native OS-level command sandbox (`S
   - With `failIfUnavailable: false` (default), Twin logs a warning with the missing host prerequisites and falls back to an unsandboxed session. Partial host capability gaps (such as `network_filtering`, `denied_paths`, or Windows `filesystem_enumeration`) are also surfaced in logs.
 - **Activation and boundaries**: Changes to `sandbox` in `local-overrides.json` apply to newly created or restarted conversation workers (and local sub-agents) after restarting Twin. Enterprise managed policy floors (such as `allowBypass: false`) always take precedence in the Copilot runtime. Remote HTTP/SSE MCP servers hosted outside the local machine are not confined by the local OS sandbox, and built-in file tools follow Copilot workspace permissions. Environment credential masking (`sandbox.credentials.envVars`) is opt-in and substitutes sentinels only over HTTPS to configured `injectHosts`.
 
+### Restrict network access for tools
+
+**Sandboxing does not turn off internet access.** If you omit `sandbox.userPolicy.network`, Twin uses the Copilot runtime's policy. Expect outbound access unless your host, configuration or organization restricts it. The example above explicitly allows outbound connections and requests no access to host loopback services. It is not a list of defaults.
+
+To block outbound and host-local connections for sandboxed commands and local stdio MCP servers, replace the `network` object above with `{ "allowOutbound": false, "allowLocalNetwork": false }`. Check conversation overrides and restart Twin. Package downloads, Git fetches, connections to local development servers and online API calls may fail.
+
+If tools need selected destinations, keep outbound access on and set a nonempty `allowedHosts` list. An empty list adds **no** restriction. `blockedHosts` takes precedence. Host rules require platform support; on Windows they also require local network access. Check the [Copilot network settings](https://docs.github.com/en/copilot/how-tos/cloud-and-local-sandboxes/configuring-local-sandbox-settings#configuring-network-settings) for your platform before relying on them.
+
+These settings are not a firewall for the whole workstation or the Relay. The runtime can restrict connections to a remote MCP server, but it cannot control where that server sends data.
+
 ## Raw Teams message diagnostics
 
 The local client does not archive raw inbound Teams activities by default. To troubleshoot message parsing, set `TWIN_LOG_INBOUND_PAYLOADS=1` in the environment that starts `twin-main` and restart the client. This applies to all chats and channels handled by that process. Any other value, including `0`, leaves archiving off.

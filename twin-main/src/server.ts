@@ -147,7 +147,8 @@ import { incomingTeamsTeamId } from './conversation-context.js';
 import { TeamsCommands } from './teams-commands.js';
 import { getLogger, configureLogDir, flushLogs } from './log.js';
 import { readTwinPeerV2Enabled } from './config.js';
-import { appendImagePlaceholders, parseInboundMessage } from './teams-inbound.js';
+import { appendImagePlaceholders, parseInboundMessage, type ParsedInbound } from './teams-inbound.js';
+import { inboundCredential } from './diagnostic-redaction.js';
 import { pruneInboundPayloads, recordInboundPayload } from './inbound-payload-log.js';
 import { personalChatIdentity, restorePersonalChatScopes } from './personal-chat-scopes.js';
 import { isTeamsChatId, parseTeamsThreadConversationId, teamsThreadConversationId } from './teams-links.js';
@@ -2791,7 +2792,16 @@ export async function handleActivity(
     });
   }
 
-  const parsed = parseInboundMessage(activity as Record<string, unknown>, botId);
+  const message = parseInboundMessage(activity as Record<string, unknown>, botId);
+  const subject = typeof activity.topicName === 'string' ? activity.topicName : undefined;
+  const blockedCredential = inboundCredential(message.cleanText, message.quoted?.text, subject,
+    typeof activity.text === 'string' && activity.text !== message.cleanText ? activity.text : undefined,
+    ...(message.links?.flatMap(link => [link.url, link.text]) ?? []));
+  // Keep only routing information for a policy-aware reply, never the original body or quote.
+  const parsed: ParsedInbound = blockedCredential
+    ? { cleanText: '[message withheld]', botMentioned: message.botMentioned, mentions: [], hasValue: false }
+    : message;
+  if (blockedCredential) blog.warn('Inbound message blocked', { category: blockedCredential });
   const personalIdentity = personalChatIdentity(activity);
   const personalHandoffStatusCommand = personalHandoffStatusCommandFromValue(activity.value);
   const personalThreadAddress = personalThreadAddressFromActivity(activity);
@@ -2805,12 +2815,12 @@ export async function handleActivity(
   });
 
   // Optional raw activity diagnostics run independently of message handling.
-  recordInboundPayload(activity as Record<string, unknown>, parsed);
+  if (!blockedCredential) recordInboundPayload(activity as Record<string, unknown>, parsed);
 
   // Pull image attachments into the model context using the short-lived token
   // the relay handed us (relay-provides-token, client-downloads). Best-effort —
   // the turn proceeds with text + attachment summary even if this fails. (#54)
-  const images = await downloadInboundImages(
+  const images = blockedCredential ? [] : await downloadInboundImages(
     activity as { attachments?: unknown; conversation?: { id?: string } },
     payload.attachmentToken?.token,
   );
@@ -2923,6 +2933,7 @@ export async function handleActivity(
     serviceUrl,
     tenantId: activity.conversation?.tenantId,
     text: body,
+    blockedCredential,
     mentions: parsed.mentions.length > 0 ? parsed.mentions : undefined,
     botMentioned: parsed.botMentioned,
     quoted: parsed.quoted,
@@ -2937,7 +2948,7 @@ export async function handleActivity(
     eventSource: 'user',
     activityId: payload.id,
     kind: inferKind(activity),
-    threadSubject: typeof activity.topicName === 'string' ? activity.topicName : undefined,
+    threadSubject: blockedCredential ? undefined : subject,
     conversationName: (() => {
       const n = (activity.conversation as { name?: unknown } | undefined)?.name;
       return typeof n === 'string' ? n : undefined;

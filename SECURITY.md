@@ -48,6 +48,10 @@ Every pull request and push to `main` runs pinned-SHA **CodeQL**, **Microsoft Se
   - **Low:** Triaged and addressed during routine maintenance cycles.
 - **Exceptions & False Positives:** Actionable findings are fixed rather than suppressed via inline disables; any documented false positive or accepted risk is reviewed by a non-author `.github/CODEOWNERS` maintainer with recorded rationale.
 
+### Credentials in Teams messages
+
+By default, the TwinX client blocks high-confidence plaintext credentials in incoming Teams text, quoted previews, links and command arguments before model processing. It logs the category, not the value, and skips raw activity capture for blocked messages. This does not remove the original from Teams or inspect files and images. Use organization-wide DLP such as Microsoft Purview for Teams to cover custom or proprietary secret formats.
+
 ### Optional WorkIQ access
 
 WorkIQ is off by default. Enabling it exposes only selected tools for that chat or channel, defaulting to read and discovery. Writes, recipes, license acceptance and debug links require explicit selection. The non-owner tool policy still applies.

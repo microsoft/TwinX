@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { CopilotClient, RuntimeConnection, type CopilotSession, type ResumeSessionOptions, type CreateSessionOptions, type SessionEvent } from '@microsoft/copilot-sdk';
+import { CopilotClient, RuntimeConnection, ToolSet, type CopilotSession, type ResumeSessionOptions, type CreateSessionOptions, type SessionEvent } from '@microsoft/copilot-sdk';
 import { z } from 'zod';
 import { getLogger } from '../log.js';
 import { requireCopilotCli, resolveCopilotCliPath } from './sdk-manager.js';
@@ -273,6 +273,9 @@ export function reviewSessionConfig(
         return Object.keys(rest).length ? rest : undefined;
       })()
     : undefined;
+  const excluded = source.tools?.excludedTools ?? [];
+  const excludedTools = new Set(excluded instanceof ToolSet ? excluded.toArray() : excluded);
+  excludedTools.add('skill');
   return {
     ...baseConfig,
     ...(reviewerEvents ? { events: reviewerEvents } : {}),
@@ -281,8 +284,14 @@ export function reviewSessionConfig(
     inference: { ...inference, capabilities: { ...inference.capabilities,
       limits: { ...inference.capabilities?.limits, max_output_tokens: REVIEW_LIMITS.maxOutputTokens } } },
     state: { ...source.state, infiniteSessions: { ...source.state?.infiniteSessions, enabled: true } },
-    // Keep model-visible schemas intact; only child execution handlers change.
-    tools: { ...source.tools, definitions: source.tools?.definitions?.map(tool => ({ ...tool, handler: denyTool(tool.name) })) },
+    // A compacted fork can inherit mandatory skill instructions. Keep other schemas for history compatibility.
+    skills: { enabled: false, directories: [], includedBuiltinSkills: [] },
+    plugins: { directories: [] },
+    tools: {
+      ...source.tools,
+      excludedTools: [...excludedTools],
+      definitions: source.tools?.definitions?.map(tool => ({ ...tool, handler: denyTool(tool.name) })),
+    },
     hooks: {
       enableRepositoryHooks: false,
       directories: [],
@@ -533,6 +542,11 @@ export class MessageReviewer {
       metadata = await stage('tools_metadata_after_initialize', () => session.rpc.tools.getCurrentMetadata());
     }
     if (!metadata.tools) throw new ReviewFault('REVIEW_TOOL_METADATA_UNAVAILABLE');
+    if (metadata.tools.some(tool => tool !== null && typeof tool === 'object' && 'name' in tool && tool.name === 'skill')) {
+      throw new ReviewFault('REVIEW_TURN_CONTEXT_CHANGED', {
+        cause: new Error('The isolated Reviewer session unexpectedly exposed the skill tool.'),
+      });
+    }
   }
 
   async check(candidate: ReviewCandidate, options: ReviewOptions): Promise<ReviewResult> {

@@ -17,7 +17,9 @@ As the owner, send `/diagnose` followed by an instruction. This starts a separat
 - In a channel, it starts a new, visible post.
 - In a supported personal or group chat, it starts a visible thread.
 
-Members of the conversation can see that post or thread. If a thread can't be created, the Client might use a local test chat instead, and results aren't posted to Teams.
+Everyone in the conversation can see the opening post and screenshot previews. If the opening card would exceed 28 KB, Twin posts a text header and sends the screenshots as replies in order. For each accepted image over 1 MB, Twin posts a notice instead of a preview. The investigation still receives the original images.
+
+If a chat thread can't be opened, the Client may use a local test chat instead. A header may already be visible in Teams, but Twin won't send separate screenshot replies to the parent chat or post the local investigation results to Teams.
 
 In a channel or shared chat, mention your bot, then type `/diagnose` and a short instruction, for example: `/diagnose Replies in this channel stopped including document links.`
 

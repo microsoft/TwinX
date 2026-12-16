@@ -24,9 +24,9 @@
     "@azure/core-auth": "^1.11.0",
     "@azure/data-tables": "^13.3.2",
     "@azure/identity": "^4.14.1",
-    "express": "^5.0.1",
-    "express-rate-limit": "^8.7.5",
-    "jose": "^6.2.3"
+    "express": "^5.3.0",
+    "express-rate-limit": "^8.7.6",
+    "jose": "^6.3.1"
   },
   "overrides": {
     "@azure/msal-node": "^7.2.3",
@@ -37,7 +37,7 @@
   "devDependencies": {
     "@types/express": "^5.0.0",
     "@types/node": "^24.0.0",
-    "tsx": "^4.19.2",
+    "tsx": "^4.23.16",
     "typescript": "^5.7.3"
   }
 }

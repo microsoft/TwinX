@@ -148,7 +148,7 @@ test('real adapter middleware counts message traffic, not typing/update/delete o
   ], 'inbound message log omits senderOid');
 });
 
-test('stdout logger strips user OIDs, bot IDs, chat/conversation IDs, and message IDs while preserving non-identifying fields', t => {
+test('stdout logger masks user OIDs, bot IDs, chat/conversation IDs, and message IDs to 8 chars + *** while stripping email/upn', t => {
   const lines = [];
   t.mock.method(console, 'log', value => lines.push(String(value)));
   log.info('[inbound] message received', {
@@ -160,15 +160,20 @@ test('stdout logger strips user OIDs, bot IDs, chat/conversation IDs, and messag
     sessionOid: '22222222-2222-4222-8222-222222222222',
     callerOid: '33333333-3333-4333-8333-333333333333',
     by: '11111111',
+    upn: 'user@example.test',
+    email: 'user@example.test',
     hasOid: true,
     convType: 'personal',
     activityType: 'message',
   });
   assert.equal(lines.length, 1);
-  assert.match(lines[0], /INFO \[inbound\] message received hasOid=true convType=personal activityType=message$/);
+  assert.match(
+    lines[0],
+    /INFO \[inbound\] message received botAppId=99999999\*\*\* activityId=10000000\*\*\* conversationId=a:exampl\*\*\* senderOid=11111111\*\*\* ownerOid=11111111\*\*\* sessionOid=22222222\*\*\* callerOid=33333333\*\*\* by=11111111\*\*\* hasOid=true convType=personal activityType=message$/,
+  );
   for (const secret of [
-    '99999999', '1000000000001', 'example-chat-id', '11111111', '22222222', '33333333',
-    'senderOid', 'ownerOid', 'sessionOid', 'callerOid', 'by=', 'botAppId', 'conversationId', 'activityId',
+    '99999999-9999', '1000000000001', 'example-chat-id', '11111111-1111', '22222222-2222', '33333333-3333',
+    'user@example.test', 'upn=', 'email=',
   ]) {
     assert.doesNotMatch(lines[0], new RegExp(secret, 'i'));
   }
@@ -195,6 +200,6 @@ test('stdout logger strips user OIDs, bot IDs, chat/conversation IDs, and messag
       peerSent: 0,
       peerReceived: 0,
     }),
-    'event=relay.messages.hourly channel=stable hourStart=2026-10-20T06:00:00.000Z teamsSent=2 teamsReceived=3 peerSent=0 peerReceived=0',
+    'event=relay.messages.hourly botAppId=99999999*** bot=99999999*** targetBotIds=["88888888***"] acceptedTargetBotIds=["88888888***"] conv=19:examp*** chatId=19:examp*** channelId=19:examp*** scopeId=19:examp*** teamsMessageId=10000000*** peerMessageId=peer-msg*** clientMessageId=client-m*** replyTo=peer-msg*** msg=10000000*** channel=stable hourStart=2026-10-20T06:00:00.000Z teamsSent=2 teamsReceived=3 peerSent=0 peerReceived=0',
   );
 });

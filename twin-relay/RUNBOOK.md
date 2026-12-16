@@ -363,9 +363,10 @@ The existing destination-inbox duplicate check is unchanged. Memory use depends
 on bots and populated hourly windows, not the number of individual messages.
 
 At each UTC hour boundary, `relay.messages.hourly` prints **one short line per
-bot with traffic in the completed hour**, carrying the hour start and four
-counters (stdout logging strips user OIDs, bot IDs, conversation/channel IDs,
-and message IDs). Quiet bots and empty hours print nothing; a delayed timer catches
+bot with traffic in the completed hour**, carrying the masked bot ID prefix
+(`8 chars + ***`), hour start, and four counters (stdout logging strips
+plaintext `upn`/`email` and masks user OIDs, bot IDs, conversation/channel IDs,
+and message IDs to an 8-character prefix plus `***`). Quiet bots and empty hours print nothing; a delayed timer catches
 up populated windows without repeating already logged hours. Maximum volume is
 24 lines/day per continuously active bot (100 active bots: 2,400 lines/day).
 An abrupt restart clears memory, including any not-yet-logged partial hour.

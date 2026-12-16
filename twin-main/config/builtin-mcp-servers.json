@@ -4,11 +4,13 @@
     {
       "id": "workiq",
       "displayName": "WorkIQ",
-      "description": "Microsoft WorkIQ MCP server — surfaces your work signals (meetings, docs, people) to the agent.",
+      "description": "Microsoft 365 search and discovery. Actions require opt-in.",
+      "optInTools": ["accept_eula", "get_debug_link", "create_entity", "update_entity", "delete_entity", "do_action", "run_recipe"],
       "mcp": {
         "type": "stdio",
-        "command": "npx",
-        "args": ["-y", "@microsoft/workiq@1.0.1", "mcp"]
+        "command": "node",
+        "args": ["mcp"],
+        "tools": ["ask", "retrieve", "fetch", "fetch_blob", "list_agents", "search_paths", "get_schema", "discover", "call_function"]
       }
     }
   ]

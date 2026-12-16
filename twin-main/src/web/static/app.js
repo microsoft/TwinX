@@ -7223,25 +7223,20 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
   // Curated MCP servers shipped in the bundle (config/builtin-mcp-servers.json).
   // The per-conv `enabledBuiltinMcp` array (registry ids) is the source of
   // truth; null/[] both mean "none enabled". New chats snapshot the bot default.
-  // At worker spawn
-  // Twin merges the enabled built-ins with the user's global MCP config
-  // (user-global wins on a name collision). Test branches inherit the
-  // production branch's selection read-only. Mirrors the allowlist UI above.
-  const inheritedMcp = isTest ? (tc.base?.enabledBuiltinMcp ?? null) : null;
-  const initialMcpFromConv = isTest ? inheritedMcp : (conv.enabledBuiltinMcp ?? null);
-  let mcpSelected = new Set(initialMcpFromConv ?? []);
+  const mcpSource = isTest ? tc.base : conv;
+  const mcpSelected = new Set(mcpSource?.enabledBuiltinMcp ?? []);
+  const mcpTools = new Map();
   let mcpAllServers = [];
   let mcpInitialKey = null;
   let mcpSaving = false;
 
   function mcpAsCurrentValue() {
-    return Array.from(mcpSelected).sort();
-  }
-  function mcpKey(value) {
-    return JSON.stringify([...value].sort());
+    const enabledBuiltinMcp = [...mcpSelected].sort();
+    const enabledBuiltinMcpTools = Object.fromEntries(enabledBuiltinMcp.map(id => [id, [...mcpTools.get(id)].sort()]));
+    return { enabledBuiltinMcp, enabledBuiltinMcpTools };
   }
   const isMcpDirty = () => !settingsLocked && mcpInitialKey !== null
-    && mcpKey(mcpAsCurrentValue()) !== mcpInitialKey;
+    && JSON.stringify(mcpAsCurrentValue()) !== mcpInitialKey;
 
   const mcpBody = h('div', { class: 'allowlist-checkboxes' });
   mcpBody.appendChild(h('div', { class: 'small muted' }, 'Loading built-in MCP servers…'));
@@ -7260,6 +7255,9 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
     for (const s of mcpAllServers) {
       const id = `mcp-${s.id}-${isTest ? 't' : 'p'}`;
       const checked = mcpSelected.has(s.id);
+      const selected = mcpTools.get(s.id);
+      const choices = h('div', { style: 'padding-left:20px' });
+      choices.hidden = !checked;
       const cb = h('input', {
         type: 'checkbox',
         id,
@@ -7269,6 +7267,7 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
       cb.addEventListener('change', () => {
         if (cb.checked) mcpSelected.add(s.id);
         else mcpSelected.delete(s.id);
+        choices.hidden = !cb.checked;
         refreshMcpDirty();
         refreshMcpButtons();
       });
@@ -7277,6 +7276,22 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
         h('span', { class: 'allowlist-slug mcp-name' }, s.displayName || s.id),
         h('span', { class: 'small muted mcp-desc' }, s.description || ''),
       ));
+      for (const [label, names] of [['Read and discover', s.defaultTools], ['Actions and sharing (opt in)', s.optInTools]]) {
+        if (!names.length) continue;
+        choices.appendChild(h('strong', { class: 'small' }, label));
+        for (const name of names) {
+          const input = h('input', { type: 'checkbox' });
+          input.checked = selected.has(name);
+          input.addEventListener('change', () => {
+            if (input.checked) selected.add(name);
+            else selected.delete(name);
+            refreshMcpDirty();
+            refreshMcpButtons();
+          });
+          choices.appendChild(h('label', { class: 'allowlist-row' }, input, name));
+        }
+      }
+      mcpBody.appendChild(choices);
     }
   }
 
@@ -7289,7 +7304,11 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
       for (const id of [...mcpSelected]) {
         if (!knownIds.has(id)) mcpSelected.delete(id);
       }
-      mcpInitialKey = mcpKey(mcpAsCurrentValue());
+      for (const s of mcpAllServers) {
+        const saved = mcpSource?.enabledBuiltinMcpTools?.[s.id] ?? s.defaultTools;
+        mcpTools.set(s.id, new Set([...s.defaultTools, ...s.optInTools].filter(name => saved.includes(name))));
+      }
+      mcpInitialKey = JSON.stringify(mcpAsCurrentValue());
       renderMcpCheckboxes();
       refreshMcpButtons();
     } catch (err) {
@@ -7305,9 +7324,13 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
   async function saveMcp() {
     if (!isMcpDirty()) return;
     const value = mcpAsCurrentValue();
-    await patch(`/api/twin/conversations/${encodeURIComponent(conv.id)}`, { enabledBuiltinMcp: value });
-    conv.enabledBuiltinMcp = value;
-    mcpInitialKey = mcpKey(value);
+    await patch(`/api/twin/conversations/${encodeURIComponent(conv.id)}`, value);
+    Object.assign(conv, value);
+    mcpInitialKey = JSON.stringify(value);
+    for (const s of mcpAllServers) {
+      if (!mcpSelected.has(s.id)) mcpTools.set(s.id, new Set(s.defaultTools));
+    }
+    renderMcpCheckboxes();
     refreshMcpDirty();
     refreshMcpButtons();
   }
@@ -7327,8 +7350,10 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
   }, title: 'Save, then restart existing sessions to load the MCP tools.' }, saveRestartLabel()) : null;
   function refreshMcpButtons() {
     const dirty = isMcpDirty();
-    if (mcpSaveBtn) mcpSaveBtn.disabled = !dirty || mcpSaving;
-    if (mcpSaveRestartBtn) mcpSaveRestartBtn.disabled = mcpInitialKey === null || mcpSaving;
+    const empty = [...mcpSelected].some(id => mcpTools.get(id)?.size === 0);
+    if (empty) mcpDirtyDot.textContent = 'Select at least one tool or turn off the server.';
+    if (mcpSaveBtn) mcpSaveBtn.disabled = !dirty || mcpSaving || empty;
+    if (mcpSaveRestartBtn) mcpSaveRestartBtn.disabled = mcpInitialKey === null || mcpSaving || empty;
     mcpBody.querySelectorAll('input').forEach(input => { input.disabled = settingsLocked || mcpSaving; });
   }
 
@@ -12437,7 +12462,7 @@ async function renderSettings() {
             : 'user-global MCP config';
           const transport = src.transport ? `, ${src.transport}` : '';
           workiqChildren.push(h('p', { id: 'workiq-external-source-notice', class: 'small muted' },
-            `Using ${label}${transport} instead of Twin's built-in stdio WorkIQ. Per-conversation switches still apply.`));
+            `Detected ${label}${transport}. Twin uses its built-in WorkIQ and the conversation’s selected tools instead.`));
         }
         workiqChildren.push(h('p', { class: 'small muted' }, `WorkIQ is off by default for new conversations unless enabled here or per conversation (and falls back to disabled for the session if startup fails). For existing chats and channels, turn WorkIQ on or off in their ${SETTING_LABELS.mcp}.`));
         body.replaceChildren(...workiqChildren);

@@ -54,7 +54,7 @@ export class PersonalChatIdentityConflict extends Error {}
 const SHARED_CONFIG_COLUMNS = [
   'enabled', 'enable_initialized', 'agent_id', 'context_prompt', 'model', 'reasoning_effort', 'context_tier',
   'allowed_sub_agents_json',
-  'enabled_builtin_mcp_json', 'enabled_plugins_json', 'subagent_tracker_enabled',
+  'enabled_builtin_mcp_json', 'enabled_builtin_mcp_tools_json', 'enabled_plugins_json', 'subagent_tracker_enabled',
   'main_agent_tracker_enabled', 'main_agent_tracker_visibility',
   'message_processing_mode', 'steering_profile', 'channel_workspace_enabled', 'channel_workspace_override', 'channel_memory_enabled', 'channel_memory_override',
 ] as const;
@@ -256,6 +256,7 @@ export interface ConversationRow {
    *  (`config/builtin-mcp-servers.json`) + the user's global MCP config at
    *  worker spawn. See ConversationsRepo.setEnabledBuiltinMcp. */
   enabledBuiltinMcp: string[] | null;
+  enabledBuiltinMcpTools: Record<string, string[]> | null;
   enabledPlugins: string[] | null;
   /** Real AAD object id of whoever added the bot to this chat (since v18),
    *  captured from `conversationUpdate.from`. Compared to cfg.ownerOid to pick
@@ -343,6 +344,7 @@ interface RawConversationRow {
   channelMemoryEnabled: number;
   channelMemoryOverride: number | null;
   enabledBuiltinMcpJson: string | null;
+  enabledBuiltinMcpToolsJson: string | null;
   enabledPluginsJson: string | null;
   addedByOid: string | null;
   addedByName: string | null;
@@ -375,6 +377,15 @@ function hydrateConversation(row: RawConversationRow): ConversationRow {
       }
     } catch {
       enabledBuiltinMcp = null;
+    }
+  }
+  let enabledBuiltinMcpTools: Record<string, string[]> | null = null;
+  if (row.enabledBuiltinMcpToolsJson != null) {
+    try {
+      enabledBuiltinMcpTools = z.record(z.string(), z.array(z.string())).parse(JSON.parse(row.enabledBuiltinMcpToolsJson));
+    } catch {
+      conversationLog.error('invalid MCP tool settings; disabling built-ins', { conversationId: row.id });
+      enabledBuiltinMcp = [];
     }
   }
   return {
@@ -418,6 +429,7 @@ function hydrateConversation(row: RawConversationRow): ConversationRow {
     channelMemoryEnabled: Number(row.channelMemoryEnabled) === 1,
     channelMemoryOverride: row.channelMemoryOverride === null ? null : row.channelMemoryOverride === 1,
     enabledBuiltinMcp,
+    enabledBuiltinMcpTools,
     enabledPlugins: z.array(z.string()).nullable().parse(JSON.parse(row.enabledPluginsJson ?? 'null')),
     addedByOid: row.addedByOid,
     addedByName: row.addedByName,
@@ -458,6 +470,7 @@ const SELECT_COLUMNS = `id, chat_parent_id as chatParentId, teams_chat_id as tea
        channel_memory_enabled as channelMemoryEnabled,
        channel_memory_override as channelMemoryOverride,
        enabled_builtin_mcp_json as enabledBuiltinMcpJson,
+       enabled_builtin_mcp_tools_json as enabledBuiltinMcpToolsJson,
        enabled_plugins_json as enabledPluginsJson,
        added_by_oid as addedByOid,
        added_by_name as addedByName,
@@ -1341,6 +1354,7 @@ export class ConversationsRepo {
         && (scope.kind !== 'channel' || scope.channelMemoryOverride !== false),
       channelMemoryOverride: scope.channelMemoryOverride,
       enabledBuiltinMcp: scope.enabledBuiltinMcp,
+      enabledBuiltinMcpTools: scope.enabledBuiltinMcpTools,
       enabledPlugins: scope.enabledPlugins,
       tenantId: conv.tenantId ?? scope.tenantId,
       teamsTeamId: scope.teamsTeamId ?? conv.teamsTeamId,
@@ -1518,11 +1532,17 @@ export class ConversationsRepo {
    *  "no built-in MCP servers"; a JSON array of registry ids enables those
    *  built-in servers. Resolved against the registry + the user's global MCP
    *  config at worker spawn. Takes effect on the next worker (re)start. */
-  setEnabledBuiltinMcp(conversationId: string, ids: string[] | null): void {
-    const value = ids === null ? null : JSON.stringify(ids);
-    this.db
-      .prepare(`UPDATE conversations SET enabled_builtin_mcp_json = ? WHERE id = ?`)
-      .run(value, this.chatConfigOwnerId(conversationId));
+  setEnabledBuiltinMcp(
+    conversationId: string, ids: string[] | null | undefined, tools?: Record<string, string[]> | null,
+  ): void {
+    this.db.prepare(`UPDATE conversations SET
+      enabled_builtin_mcp_json = CASE WHEN ? THEN ? ELSE enabled_builtin_mcp_json END,
+      enabled_builtin_mcp_tools_json = CASE WHEN ? THEN ? ELSE enabled_builtin_mcp_tools_json END
+      WHERE id = ?`).run(
+        Number(ids !== undefined), ids == null ? null : JSON.stringify(ids),
+        Number(tools !== undefined), tools == null ? null : JSON.stringify(tools),
+        this.chatConfigOwnerId(conversationId),
+      );
   }
 
   setEnabledPlugins(conversationId: string, ids: string[] | null): void {

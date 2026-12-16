@@ -15,21 +15,25 @@ Each chat or channel can limit which tools it uses.
 3. In Capabilities & behavior > MCP tools, select the tools you want.
 4. Select Save & Restart when a restart won't interrupt active work.
 
-The built-in WorkIQ connection uses a fixed package version supplied by Twin
-(currently `@microsoft/workiq@1.0.1`), rather than following npm's latest version
-on each launch. Updating Twin can change that version; a running session keeps
-its existing connection until restarted. When Copilot CLI discovers an enabled
-WorkIQ plugin or user-global WorkIQ definition in `~/.copilot/mcp-config.json`,
-Twin defers to that definition instead of injecting the built-in stdio launcher
-(while still enforcing per-conversation disables across all WorkIQ sources).
-WorkIQ still requires its usual sign-in and service permissions.
+Select **WorkIQ** to see individual tools. Only search, read and discovery
+tools are checked by default, including for existing chats without a saved
+tool list. Select actions individually if needed: `accept_eula` accepts the
+license, `get_debug_link` can generate a sharing link, and writes and recipes
+can change data. Sign-in and service permissions still apply. **Save** takes
+effect on the next worker start. Test chats inherit their base selection.
+
+Twin uses the selected built-in tools instead of a same-name Copilot plugin
+or global server. The first enabled session installs `@microsoft/workiq` on
+demand using a separate SHA-512-verified npm lockfile. Twin reuses that
+installation until the bundled package files change. Normal Twin installation
+does not download WorkIQ.
 
 WorkIQ is off by default for all conversations unless you turn it on per
 conversation (or enable **WorkIQ default** in Console Settings for new
 conversations). If built-in WorkIQ hits a transient initialization
 timeout, Twin automatically retries it once in that session before falling back
 to WorkIQ disabled. When a startup failure persists (for example due to missing
-`npx` or unreachable npm registry), Twin disables WorkIQ for that session and
+`npm` or an unreachable registry), Twin disables WorkIQ for that session and
 surfaces a warning so the conversation continues normally; send `/restart` to
 reload only that conversation's worker when ready. Pending sign-in or EULA
 acceptance does not disable WorkIQ.

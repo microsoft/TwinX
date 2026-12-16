@@ -68,7 +68,6 @@ import { isDefaultConfigDirectory, isSameConfigDirectory } from './session-store
 import { GeminiToolTurnReplayTracker } from './gemini-tool-turn-replay.js';
 import { parseAssistantMessages } from './response-envelope.js';
 import { listInuseLocks, summarizeLocks, toLogShape } from './sdk-session-locks.js';
-import { getDiscoveredCliMcpServer } from './copilot-builtin-plugins.js';
 import { getLogger, type Logger } from '../log.js';
 
 interface TaskCompletion {
@@ -560,8 +559,7 @@ export interface WorkerOptions {
   mcpServers?: Record<string, MCPServerConfig>;
   /** Built-in MCP server IDs injected by Twin (used for startup-failure fallback). */
   builtinMcpIds?: string[];
-  /** Built-in MCP server IDs that may defer to an enabled CLI-discovered plugin/user server. */
-  deferrableBuiltinMcpIds?: string[];
+  prepareWorkiq?: () => Promise<void>;
   /** Backoff delay (ms) before bounded retry on transient WorkIQ `timeout_initialize` (default 2000). */
   workiqTimeoutRetryDelayMs?: number;
   /** Grace delay (ms) before treating a post-connect WorkIQ `os_connection_closed` drop as a runtime disconnect (default 10000). */
@@ -977,7 +975,6 @@ export class ConversationWorker {
   private readonly pendingQueueProbeCancels = new Set<() => void>();
   private readonly fallbackDisabledBuiltinMcp = new Set<string>();
   private readonly reportedMcpFallbacks = new Set<string>();
-  private readonly deferredBuiltinMcpIds = new Set<string>();
   private workiqTimeoutRetryAttempted = false;
   private workiqTimeoutRetryInFlight = false;
   private workiqTimeoutRetryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -4237,6 +4234,16 @@ export class ConversationWorker {
       this.sourceClient = client;
       if (this.opts.prepareTools) await step('prepareTools', this.opts.prepareTools);
       this.resolvedSandbox = await step('sandbox host support', () => resolveSessionSandbox(client, this.opts.sandbox, this.flog));
+      if (this.opts.prepareWorkiq && !this.opts.disabledMcpServers?.includes('workiq')
+        && !this.fallbackDisabledBuiltinMcp.has('workiq')) {
+        try {
+          await step('WorkIQ installation', this.opts.prepareWorkiq);
+        } catch (error) {
+          checkDeadline();
+          this.fallbackDisabledBuiltinMcp.add('workiq');
+          this.notifyBuiltinMcpFallback('workiq', (error as Error).message, 'session-open');
+        }
+      }
       let inference = await step('model catalog', () => this.resolveConfiguredInference(client));
       let cfg = this.buildSessionConfig(inference);
       this.flog.info('createSession', {
@@ -4713,31 +4720,9 @@ export class ConversationWorker {
       // Enables explicit Fusion selection on an already-open ordinary session.
       experiments: { flags: { DYNAMIC_AUTO_TIERS: true } },
     };
-    this.deferredBuiltinMcpIds.clear();
     if (this.opts.mcpServers && Object.keys(this.opts.mcpServers).length > 0) {
-      const canDeferToCli = this.opts.enableConfigDiscovery !== false
-        && !this.opts.configDir
-        && !this.opts.managedCreation?.configDir;
-      const deferrable = new Set(this.opts.deferrableBuiltinMcpIds ?? []);
-      const explicitDisabled = new Set(this.opts.disabledMcpServers ?? []);
-      const activeEntries: Array<[string, MCPServerConfig]> = [];
-      for (const [id, server] of Object.entries(this.opts.mcpServers)) {
-        if (this.fallbackDisabledBuiltinMcp.has(id)) continue;
-        if (canDeferToCli && deferrable.has(id) && !explicitDisabled.has(id)) {
-          const discovered = getDiscoveredCliMcpServer(id);
-          if (discovered) {
-            this.deferredBuiltinMcpIds.add(id);
-            this.flog.info('mcp.builtin.deferred_to_cli', {
-              serverId: id,
-              source: discovered.source,
-              ...(discovered.transport ? { transport: discovered.transport } : {}),
-              ...(discovered.sourcePlugin ? { sourcePlugin: discovered.sourcePlugin } : {}),
-            });
-            continue;
-          }
-        }
-        activeEntries.push([id, server]);
-      }
+      const activeEntries = Object.entries(this.opts.mcpServers).filter(([id]) =>
+        !this.fallbackDisabledBuiltinMcp.has(id) && !this.opts.disabledMcpServers?.includes(id));
       if (activeEntries.length > 0) {
         cfg.mcp = { servers: Object.fromEntries(activeEntries) };
       }
@@ -4921,7 +4906,7 @@ export class ConversationWorker {
 
   private shouldFallbackWorkiqOnOpenError(msg: string): boolean {
     if (!this.opts.builtinMcpIds?.includes('workiq')) return false;
-    if (!this.opts.mcpServers?.workiq && !this.deferredBuiltinMcpIds.has('workiq')) return false;
+    if (!this.opts.mcpServers?.workiq) return false;
     if (this.opts.disabledMcpServers?.includes('workiq')) return false;
     if (this.fallbackDisabledBuiltinMcp.has('workiq')) return false;
     return /mcp|workiq|npx|enoent|spawn|timed?\s*out/i.test(msg);

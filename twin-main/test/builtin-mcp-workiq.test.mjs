@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express from 'express';
 import { openDb, migrate } from '../dist/db.js';
 import { ConversationsRepo } from '../dist/repo/conversations.js';
 import { registerWebRoutes } from '../dist/web/server.js';
-import { applyWorkiqMcpPolicy, WORKIQ_MCP_ID } from '../dist/agent/builtin-mcp.js';
+import { applyWorkiqMcpPolicy, resolveMcpServers, WORKIQ_MCP_ID } from '../dist/agent/builtin-mcp.js';
 import {
   discoverBuiltinPluginDirectories,
   discoveredExternalMcpServers,
@@ -17,12 +17,63 @@ import {
 } from '../dist/agent/copilot-builtin-plugins.js';
 import { ConversationWorker } from '../dist/agent/worker.js';
 
-const WORKIQ_STDIO = {
-  type: 'stdio',
-  command: 'npx',
-  args: ['-y', '@microsoft/workiq@1.0.1', 'mcp'],
-  tools: ['*'],
-};
+const WORKIQ_STDIO = resolveMcpServers(['workiq']).servers.workiq;
+
+test('WorkIQ uses only read and discovery tools by default and fails closed on stale selections', () => {
+  assert.deepEqual(WORKIQ_STDIO.tools.slice().sort(), [
+    'ask', 'call_function', 'discover', 'fetch', 'fetch_blob', 'get_schema', 'list_agents', 'retrieve', 'search_paths',
+  ]);
+  for (const workiq of [[], ['*'], ['ask', 'unknown']]) {
+    const resolved = resolveMcpServers(['workiq'], { workiq });
+    assert.deepEqual(resolved.ids, []);
+    assert.equal(resolved.prepareWorkiq, undefined);
+  }
+});
+
+test('WorkIQ installs once on demand, retries failed installs and launches the local entry directly', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'workiq install-'));
+  const dir = join(root, 'mcp-workiq');
+  const previous = { ...process.env };
+  t.after(() => {
+    for (const key of ['npm_execpath', 'TWIN_NPM_REGISTRY']) {
+      if (previous[key] === undefined) delete process.env[key];
+      else process.env[key] = previous[key];
+    }
+    rmSync(root, { recursive: true, force: true });
+  });
+  assert.equal(resolveMcpServers([], null, root).prepareWorkiq, undefined);
+  assert.deepEqual(readdirSync(root), []);
+  const { servers, prepareWorkiq } = resolveMcpServers(['workiq'], null, root);
+  const entry = join(dir, 'node_modules', '@microsoft', 'workiq', 'bin', 'workiq.js');
+  assert.equal(servers.workiq.command, process.execPath);
+  assert.deepEqual(servers.workiq.args, [entry, 'mcp']);
+  assert.equal(existsSync(dir), false);
+  process.env.npm_execpath = join(root, 'npm-cli.js');
+  process.env.TWIN_NPM_REGISTRY = 'https://registry.example.test/';
+  writeFileSync(process.env.npm_execpath, 'process.exit(1)');
+  await assert.rejects(prepareWorkiq(), /npm ci failed/);
+  assert.equal(existsSync(join(dir, '.installed')), false);
+  writeFileSync(process.env.npm_execpath, `
+    const fs = require('node:fs');
+    require('node:assert/strict').deepEqual(process.argv.slice(2),
+      ['ci', '--ignore-scripts', '--no-audit', '--no-fund', '--registry=https://registry.example.test/']);
+    fs.appendFileSync('runs', 'x');
+    fs.mkdirSync('node_modules/@microsoft/workiq/bin', {recursive:true});
+    fs.writeFileSync('node_modules/@microsoft/workiq/bin/workiq.js', '');
+  `);
+  await Promise.all([prepareWorkiq(), prepareWorkiq()]);
+  const lock = join(dir, 'package-lock.json');
+  assert.deepEqual(readFileSync(lock), readFileSync(new URL('../config/workiq-mcp/package-lock.json', import.meta.url)));
+  await prepareWorkiq();
+  assert.equal(readFileSync(join(dir, 'runs'), 'utf8'), 'x');
+  writeFileSync(join(dir, '.installed'), 'stale');
+  await prepareWorkiq();
+  rmSync(lock);
+  await prepareWorkiq();
+  rmSync(entry);
+  await prepareWorkiq();
+  assert.equal(readFileSync(join(dir, 'runs'), 'utf8'), 'xxxx');
+});
 
 test('discoveredExternalMcpServers extracts sanitized metadata and discoverBuiltinPluginDirectories caches it', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'twin-ext-mcp-'));
@@ -105,7 +156,7 @@ test('applyWorkiqMcpPolicy strips workiq and adds disabledMcpServers entry when 
   assert.deepEqual(disabledRes.disabledMcpServers, ['legacy', WORKIQ_MCP_ID]);
 });
 
-test('ConversationWorker defers built-in WorkIQ to CLI plugin/user server only when config discovery is default', async (t) => {
+test('ConversationWorker keeps the explicit WorkIQ selection over a same-name plugin', async (t) => {
   t.after(() => resetDiscoveredCliMcpServers());
   setDiscoveredCliMcpServers({
     workiq: { source: 'plugin', transport: 'http', sourcePlugin: 'workiq' },
@@ -118,15 +169,14 @@ test('ConversationWorker defers built-in WorkIQ to CLI plugin/user server only w
       workspaceDir: tmpdir(),
       mcpServers: { workiq: WORKIQ_STDIO },
       builtinMcpIds: ['workiq'],
-      deferrableBuiltinMcpIds: ['workiq'],
       ...opts,
     });
     t.after(() => worker.shutdown());
     return worker.buildSessionConfig();
   };
 
-  const deferredCfg = await buildWith({});
-  assert.equal(deferredCfg.mcp?.servers?.workiq, undefined, 'built-in stdio WorkIQ omitted when CLI plugin is enabled');
+  const cfg = await buildWith({});
+  assert.deepEqual(cfg.mcp.servers.workiq, WORKIQ_STDIO);
 
   const isolatedCfg = await buildWith({ configDir: join(tmpdir(), 'isolated-copilot-home') });
   assert.ok(isolatedCfg.mcp?.servers?.workiq, 'isolated configDir must keep injected built-in WorkIQ');
@@ -260,7 +310,7 @@ test('ConversationWorker defers post-connect WorkIQ os_connection_closed and sup
   assert.equal(fC.disabled.length, 1);
 });
 
-test('GET /api/twin/workiq/config exposes discovered external CLI WorkIQ source', async (t) => {
+test('Console reports WorkIQ sources and persists validated per-chat tools without changing legacy toggles', async (t) => {
   const db = openDb(':memory:');
   migrate(db);
   const conversations = new ConversationsRepo(db);
@@ -277,6 +327,28 @@ test('GET /api/twin/workiq/config exposes discovered external CLI WorkIQ source'
     db.close();
   });
   const base = `http://127.0.0.1:${server.address().port}`;
+
+  const registry = await (await fetch(`${base}/api/twin/builtin-mcp`)).json();
+  const meta = registry.servers.find(s => s.id === 'workiq');
+  assert.deepEqual(meta.defaultTools, WORKIQ_STDIO.tools);
+  assert.ok(meta.optInTools.includes('update_entity'));
+  assert.equal(meta.mcp, undefined);
+  conversations.upsertOnActivity({ id: 'chat', kind: 'groupChat', serviceUrl: 'https://example.test/' });
+  const patch = (body) => fetch(`${base}/api/twin/conversations/chat`, {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  const selected = { workiq: ['fetch', 'update_entity'] };
+  assert.equal((await patch({ enabledBuiltinMcp: ['workiq'], enabledBuiltinMcpTools: selected })).status, 200);
+  for (const invalid of [{ workiq: ['*'] }, { missing: ['fetch'] }, { ['__proto__']: ['fetch'] },
+    { workiq: [] }, { workiq: ['ask', 'ask'] }, []]) {
+    assert.equal((await patch({ enabledBuiltinMcp: [], enabledBuiltinMcpTools: invalid })).status, 400);
+  }
+  const row = conversations.getEffective('chat');
+  assert.deepEqual(row.enabledBuiltinMcpTools, selected);
+  assert.deepEqual(resolveMcpServers(row.enabledBuiltinMcp, row.enabledBuiltinMcpTools).servers.workiq.tools, selected.workiq);
+  assert.equal((await patch({ enabledBuiltinMcpTools: null })).status, 200);
+  assert.deepEqual(conversations.get('chat').enabledBuiltinMcp, ['workiq']);
+  assert.equal(conversations.get('chat').enabledBuiltinMcpTools, null);
 
   resetDiscoveredCliMcpServers();
   let body = await (await fetch(`${base}/api/twin/workiq/config`)).json();

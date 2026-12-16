@@ -89,7 +89,7 @@ import { homedir } from 'node:os';
 import { spawn } from 'node:child_process';
 import type { InterruptedTurnOutcome, Orchestrator, WorkerRestartContext } from '../agent/orchestrator.js';
 import { ConversationLifecycleError } from '../agent/session-lifecycle.js';
-import { listBuiltinMcpServers, builtinMcpIds, WORKIQ_MCP_ID } from '../agent/builtin-mcp.js';
+import { listBuiltinMcpServers, builtinMcpIds, builtinMcpToolsSchema, WORKIQ_MCP_ID } from '../agent/builtin-mcp.js';
 import { getDiscoveredCliMcpServer } from '../agent/copilot-builtin-plugins.js';
 import type { ConversationsRepo } from '../repo/conversations.js';
 import type { SessionsRepo } from '../repo/sessions.js';
@@ -1067,7 +1067,7 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
   });
 
   // Registry of curated built-in MCP servers (issue #43) the per-chat toggle
-  // UI renders. Metadata only (id/displayName/description) — never the raw
+  // UI renders. Metadata and tool names only — never the raw
   // `mcp` config block.
   app.get('/api/twin/builtin-mcp', (_req, res) => {
     res.json({ servers: listBuiltinMcpServers() });
@@ -1129,6 +1129,7 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
       agentName?: unknown;
       allowedSubAgents?: string[] | null;
       enabledBuiltinMcp?: string[] | null;
+      enabledBuiltinMcpTools?: Record<string, string[]> | null;
       guildWebhook?: boolean;
       subagentTracker?: boolean;
       mainAgentTrackerEnabled?: boolean | null;
@@ -1422,6 +1423,10 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
         }
       }
     }
+    if (body.enabledBuiltinMcpTools != null && !builtinMcpToolsSchema.safeParse(body.enabledBuiltinMcpTools).success) {
+      res.status(400).json({ error: 'INVALID_ENABLED_BUILTIN_MCP_TOOLS' });
+      return;
+    }
     if (body.subagentTracker !== undefined && typeof body.subagentTracker !== 'boolean') {
       res.status(400).json({ error: 'INVALID_SUBAGENT_TRACKER' });
       return;
@@ -1468,8 +1473,8 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
     if (body.allowedSubAgents !== undefined) {
       opts.conversations.setAllowedSubAgents(conv.id, body.allowedSubAgents);
     }
-    if (body.enabledBuiltinMcp !== undefined) {
-      opts.conversations.setEnabledBuiltinMcp(conv.id, body.enabledBuiltinMcp);
+    if (body.enabledBuiltinMcp !== undefined || body.enabledBuiltinMcpTools !== undefined) {
+      opts.conversations.setEnabledBuiltinMcp(conv.id, body.enabledBuiltinMcp, body.enabledBuiltinMcpTools);
     }
     if (body.subagentTracker !== undefined) {
       opts.conversations.setSubagentTrackerEnabled(conv.id, body.subagentTracker);
@@ -3165,6 +3170,7 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
         agentName: base.agentName,
         allowedSubAgents: base.allowedSubAgents,
         enabledBuiltinMcp: base.enabledBuiltinMcp,
+        enabledBuiltinMcpTools: base.enabledBuiltinMcpTools,
         channelWorkspaceEnabled: base.channelWorkspaceEnabled,
         channelWorkspaceOverride: base.channelWorkspaceOverride,
         workspaceMasterEnabled: base.workspaceMasterEnabled,

@@ -6959,7 +6959,7 @@ export class Orchestrator {
         : '⚠️ **WorkIQ could not start** and was temporarily disabled for this session so your conversation can continue normally.';
     const nextSteps = info.phase === 'runtime-disconnected'
       ? 'Next steps: send `/restart` to reload only this conversation\'s worker (no need to restart Twin or Copilot), or manage WorkIQ in **Twin Console → Settings → MCP tools**.'
-      : 'Next steps: send `/restart` to reload only this conversation\'s worker (no need to restart Twin or Copilot), or check `npx` / npm network access (`TWIN_NPM_REGISTRY` on corporate networks) and manage WorkIQ in **Twin Console → Settings → MCP tools**.';
+      : 'Next steps: check npm registry access (`TWIN_NPM_REGISTRY` on corporate networks) and use **Save & Restart** in **Twin Console → Settings → MCP tools**.';
     const notice = [
       headline,
       `Reason: ${reason}`,
@@ -7974,7 +7974,7 @@ export class Orchestrator {
     const peerTaskResultTexts = new Map<string, string>();
 
     const enabledBuiltinMcp = conv.enabledBuiltinMcp ?? [];
-    const mcp = resolveMcpServers(enabledBuiltinMcp);
+    const mcp = resolveMcpServers(enabledBuiltinMcp, conv.enabledBuiltinMcpTools);
     if (mcp.ids.length > 0 || mcp.unknownIds.length > 0) {
       olog.info('mcp.builtin', {
         conversationId: conv.id,
@@ -7994,21 +7994,13 @@ export class Orchestrator {
     if (globalMcp) olog.info('mcp.inherited', {
       conversationId: conv.id, injected: Object.keys(globalMcp.servers), disabled: globalMcp.disabledServers,
     });
-    // Per-chat built-in MCP: explicit `mcp.servers` entries override
-    // CLI-discovered plugin/user servers in Copilot CLI 1.0.115+, so
-    // `ConversationWorker` defers injecting a built-in server when CLI discovery
-    // already provides an enabled external server of the same name. When WorkIQ
-    // is off for this conversation, `applyWorkiqMcpPolicy` strips any `workiq`
-    // server and adds `'workiq'` to `disabledMcpServers`.
+    // Keep the built-in allowlist even when the inherited profile defines WorkIQ.
     const effectiveMcp = applyWorkiqMcpPolicy({
       workiqEnabled: mcp.ids.includes(WORKIQ_MCP_ID),
-      mcpServers: { ...mcp.servers, ...globalMcp?.servers },
+      mcpServers: { ...globalMcp?.servers, ...mcp.servers },
       disabledMcpServers: globalMcp?.disabledServers,
     });
     const mcpServers = effectiveMcp.mcpServers;
-    const deferrableBuiltinMcpIds = mcp.ids.filter(
-      (id) => !Object.hasOwn(globalMcp?.servers ?? {}, id),
-    );
 
     const messageStatus = workerMessageStatus({
       conversationId: conv.id, generation, isCurrent,
@@ -8289,7 +8281,7 @@ export class Orchestrator {
       enableConfigDiscovery: fm.enableConfigDiscovery,
       mcpServers,
       builtinMcpIds: mcp.ids,
-      deferrableBuiltinMcpIds,
+      prepareWorkiq: mcp.prepareWorkiq,
       onBuiltinMcpFallback: (info) => {
         if (!isCurrent()) return;
         this.handleBuiltinMcpFallback(conv, info);

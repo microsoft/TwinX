@@ -48,6 +48,12 @@ Every pull request and push to `main` runs pinned-SHA **CodeQL**, **Microsoft Se
   - **Low:** Triaged and addressed during routine maintenance cycles.
 - **Exceptions & False Positives:** Actionable findings are fixed rather than suppressed via inline disables; any documented false positive or accepted risk is reviewed by a non-author `.github/CODEOWNERS` maintainer with recorded rationale.
 
+### Optional WorkIQ access
+
+WorkIQ is off by default. Enabling it exposes only selected tools for that chat or channel, defaulting to read and discovery. Writes, recipes, license acceptance and debug links require explicit selection. The non-owner tool policy still applies.
+
+The client installs WorkIQ only on demand under the bot's `mcp-workiq` directory. `npm ci --ignore-scripts` verifies the package against the SHA-512 integrity in `twin-main/config/workiq-mcp/package-lock.json` before local execution. Dependabot and the repository-wide Trivy scan cover this separate lockfile. `TWIN_NPM_REGISTRY` can select a registry without changing the expected integrity.
+
 ### Local Execution Scope
 
 The TwinX local client (`twin-main`) executes AI-assisted tools inside the bot owner's local workstation environment and enables GitHub Copilot SDK native OS-level command and local stdio MCP sandboxing **by default** on supported hosts (`twin-main/src/agent/sandbox.ts`: `enabled: true`, `sandboxMcpServers: true`, `addCurrentWorkingDirectory: true`, `allowTempStorage: true`, `allowBypass: false`):

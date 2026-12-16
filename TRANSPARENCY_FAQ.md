@@ -35,7 +35,7 @@ Because TwinX delegates reasoning and generation to the underlying LLM configure
 - **Prompt injection and untrusted content:** Messages from non-owners, shared documents, web content, or third-party MCP servers can contain adversarial instructions. TwinX applies defense-in-depth defaults:
   - Non-owner access defaults to `allowlist`.
   - `ExternalToolPolicy` defaults to `enabled: true`, `mode: "none"` for non-owners.
-  - Copilot SDK OS-level sandboxing (`twin-main/src/agent/sandbox.ts`) defaults to `enabled: true`, `sandboxMcpServers: true`, `allowBypass: false` on supported hosts. Organizations requiring strict fail-closed enforcement can set `failIfUnavailable: true` in `local-overrides.json`.
+  - Copilot SDK OS-level sandboxing defaults to `enabled: true`, `sandboxMcpServers: true`, `allowBypass: false`. If Copilot reports the host is unsupported, TwinX blocks session creation or resume with `SANDBOX_UNAVAILABLE` instead of sending the message to the model. If the check is missing or fails, TwinX keeps sandboxing enabled and relies on Copilot for enforcement unless `sandbox.failIfUnavailable: true` also blocks these sessions.
   - WorkIQ MCP defaults to **OFF** across all conversations.
   - Optional outbound reply review (`message-review`) can run an independent check before posting eligible replies.
 - **Execution boundary awareness:** Copilot SDK `SandboxConfig` is currently `@experimental`, built-in file edits apply policy on a best-effort basis, and remote HTTP/SSE MCP servers run outside the local OS sandbox. Application-level allowlists are defense-in-depth and do not replace OS or network isolation.
@@ -51,7 +51,7 @@ Because TwinX delegates reasoning and generation to the underlying LLM configure
 
 Before rolling TwinX out across a team, adopting organizations should:
 
-1. Review [SECURITY.md](SECURITY.md) and confirm whether hosts support OS-level Copilot sandboxing (`MXC` / `Seatbelt` / `bwrap`) and whether `failIfUnavailable: true` should be enforced.
+1. Review [SECURITY.md](SECURITY.md), confirm host support for Copilot sandboxing (`MXC` / `Seatbelt` / `bwrap`), and decide whether to require a successful host check (`failIfUnavailable: true`).
 2. Validate end-to-end access controls (owner vs. non-owner allowlist, `ExternalToolPolicy`, working hours, and outbound reply review) in an isolated test tenant or test chat (`http://127.0.0.1:7321`).
 3. Audit any optional MCP servers or custom skills enabled for users, since third-party tools expand the data and action surface.
 4. Establish organizational guidelines for human review of AI-drafted communications and code changes.

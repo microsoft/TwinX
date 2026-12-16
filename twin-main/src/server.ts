@@ -2767,6 +2767,17 @@ export async function handleActivity(
   if (teamsTeamId && bundle.conversations.get(conversationId)) {
     bundle.conversations.fillTeamsTeamId(conversationId, teamsTeamId);
   }
+  const message = parseInboundMessage(activity as Record<string, unknown>, botId);
+  const subject = typeof activity.topicName === 'string' ? activity.topicName : undefined;
+  const blockedCredential = inboundCredential(message.cleanText, message.quoted?.text, subject,
+    typeof activity.text === 'string' && activity.text !== message.cleanText ? activity.text : undefined,
+    ...(message.links?.flatMap(link => [link.url, link.text]) ?? []));
+  // Keep only routing information for a policy-aware reply, never the original body or quote.
+  const parsed: ParsedInbound = blockedCredential
+    ? { cleanText: '[message withheld]', botMentioned: message.botMentioned, mentions: [], hasValue: false }
+    : message;
+  if (blockedCredential) blog.warn('Inbound message blocked', { category: blockedCredential });
+
   // Pure-code reaction "ack": immediately add an emoji reaction to THIS inbound
   // message as a lightweight receipt — BEFORE and fully independent of the LLM
   // turn (no model involved). Suppressed outside working hours for non-exempt
@@ -2775,7 +2786,7 @@ export async function handleActivity(
     ?? (activity.channelData as { tenant?: { id?: string } } | undefined)?.tenant?.id
     ?? bundle.conversations.get(conversationId)?.tenantId
     ?? undefined;
-  if (!bundle.orchestrator.shouldSuppressInboundReaction?.({
+  if (!blockedCredential && !bundle.orchestrator.shouldSuppressInboundReaction?.({
     conversationId,
     tenantId: reactionTenantId,
     actorAadId: activity.from?.aadObjectId,
@@ -2792,16 +2803,6 @@ export async function handleActivity(
     });
   }
 
-  const message = parseInboundMessage(activity as Record<string, unknown>, botId);
-  const subject = typeof activity.topicName === 'string' ? activity.topicName : undefined;
-  const blockedCredential = inboundCredential(message.cleanText, message.quoted?.text, subject,
-    typeof activity.text === 'string' && activity.text !== message.cleanText ? activity.text : undefined,
-    ...(message.links?.flatMap(link => [link.url, link.text]) ?? []));
-  // Keep only routing information for a policy-aware reply, never the original body or quote.
-  const parsed: ParsedInbound = blockedCredential
-    ? { cleanText: '[message withheld]', botMentioned: message.botMentioned, mentions: [], hasValue: false }
-    : message;
-  if (blockedCredential) blog.warn('Inbound message blocked', { category: blockedCredential });
   const personalIdentity = personalChatIdentity(activity);
   const personalHandoffStatusCommand = personalHandoffStatusCommandFromValue(activity.value);
   const personalThreadAddress = personalThreadAddressFromActivity(activity);

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Orchestrator } from '../dist/agent/orchestrator.js';
+import { defaultReactionLimiter } from '../dist/agent/reaction-ack.js';
 import { migrate, openDb } from '../dist/db.js';
 import { BotMessagesRepo } from '../dist/repo/bot-messages.js';
 import { ConversationsRepo } from '../dist/repo/conversations.js';
@@ -20,7 +21,9 @@ function fixture(t, kind = 'personal') {
   const serviceUrl = 'https://example.test/';
   conversations.upsertOnActivity({ id, kind, serviceUrl });
   conversations.setEnabled(id, true);
-  const replies = [], turns = [];
+  const replies = [], turns = [], reactions = [];
+  t.mock.method(defaultReactionLimiter, 'tryTake', () => true);
+  const relay = { async reactActivity(request) { reactions.push(request); return {}; } };
   const orchestrator = new Orchestrator({
     conversations, events, botMessages, pendingEvents, ownerAadId: owner, ownerUpn: 'owner@example.test',
     sessions: new SessionsRepo(db), schedules: new SchedulesRepo(db),
@@ -40,10 +43,10 @@ function fixture(t, kind = 'personal') {
     await handleActivity({ id: activityId, receivedAt: new Date().toISOString(), activity: {
       id: activityId, type: 'message', serviceUrl, conversation: { id, conversationType: kind },
       from: { aadObjectId: owner }, text, ...extra,
-    } }, { orchestrator, conversations, events, botMessages, users: { recordSeen() {} } }, owner, { relay: null });
+    } }, { orchestrator, conversations, events, botMessages, users: { recordSeen() {} } }, owner, { relay });
     return events.get(activityId);
   }
-  return { send, replies, turns, warnings, pending: () => pendingEvents.depth(id) };
+  return { send, replies, turns, reactions, warnings, pending: () => pendingEvents.depth(id) };
 }
 
 const value = 'synthetic' + '7Z'.repeat(12);
@@ -57,6 +60,8 @@ test('Teams blocks credentials before history or worker admission and reports on
     ['AWS access key', 'AKIA' + 'Z9'.repeat(8)],
     ['authorization token', `Authorization: Bearer ${value}`],
     ['authorization token', `Authorization: Basic ${value}==`],
+    ['authorization token', `Bearer ${value}`],
+    ['authorization token', 'Bearer ' + 'abcdef'.repeat(6)],
     ['authorization token', `Basic ${value}==`],
     ['Azure connection string', `DefaultEndpointsProtocol=https;AccountName=test;AccountKey=${value}==;`],
     ['Azure connection string', `Endpoint=sb://example.test/;SharedAccessKey=${value}`],
@@ -77,12 +82,22 @@ test('Teams blocks credentials before history or worker admission and reports on
   }
   assert.equal(f.pending(), 0);
   assert.deepEqual(f.turns, []);
+  assert.deepEqual(f.reactions, []);
+  await f.send('resending without credentials');
+  assert.equal(f.turns.length, 1);
+  assert.equal(f.reactions.length, 1);
+});
+
+test('credential discussions and examples still receive normal acknowledgements and worker turns', async t => {
+  const f = fixture(t);
   for (const text of ['password reset and API token rotation', 'Explain Basic authentication.',
+    'Explain Bearer authentication.', 'How does Bearer authorization work?', 'Authorization: Bearer ...',
     'Explain the Authorization: Bearer token format', 'https://user:[redacted]@example.test',
     'Authorization: Bearer <your-token>', 'https://example.test/?api_key=YOUR_API_KEY',
     'https://example.test/?sig=[redacted]', 'https://example.test/docs?topic=token']) {
     await f.send(text);
     assert.ok(f.turns.at(-1).includes(text));
+    assert.equal(f.reactions.length, f.turns.length);
   }
   assert.deepEqual(f.replies, []);
 });
@@ -102,6 +117,19 @@ test('quoted previews, hidden links and thread subjects are screened independent
 test('unaddressed group credentials never become catch-up context or trigger a public warning', async t => {
   const f = fixture(t, 'groupChat');
   assert.equal(await f.send(`ghp_${value}`), undefined);
+  assert.deepEqual(f.reactions, []);
   assert.deepEqual(f.replies, []);
+  assert.deepEqual(f.turns, []);
+});
+
+test('addressed group credentials get a warning without a reaction', async t => {
+  const f = fixture(t, 'groupChat');
+  const recipient = { id: '28:bot' };
+  assert.equal(await f.send(`<at>Bot</at> ghp_${value}`, {
+    recipient, entities: [{ type: 'mention', text: '<at>Bot</at>', mentioned: recipient }],
+  }), undefined);
+  assert.deepEqual(f.reactions, []);
+  assert.equal(f.replies.length, 1);
+  assert.match(f.replies[0].text, /GitHub token/);
   assert.deepEqual(f.turns, []);
 });

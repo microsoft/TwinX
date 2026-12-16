@@ -7,7 +7,7 @@ const JWT = /\beyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g;
 const WEB_URL = /\b(?:https?|wss?):\/\/[^\s"'<>]+/gi;
 
 function hasCredentialValue(value: string): boolean {
-  return !!value && !/^(?:\[redacted\]|<[^>]+>|your[-_][\w-]+|redacted|\*+)[).,;]*$/i.test(value);
+  return !!value && !/^\.+$/.test(value) && !/^(?:\[redacted\]|<[^>]+>|your[-_][\w-]+|redacted|\*+)[).,;]*$/i.test(value);
 }
 
 /** Unlike diagnostic redaction, admission requires a credential shape, not just a field name. */
@@ -19,10 +19,10 @@ export function inboundCredential(...fields: (string | undefined)[]) {
     if (/\b(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{20,}/.test(text)) return 'GitHub token';
     if (/\bsk-[A-Za-z0-9_-]{20,}/.test(text)) return 'API key';
     if (/\bAKIA[0-9A-Z]{16}\b/.test(text)) return 'AWS access key';
-    for (const [, header, scheme, token] of text.matchAll(/\b(Authorization\s*:\s*)?(Bearer|Basic)\s+([A-Za-z0-9._~+/-]+={0,2})/gi)) {
+    for (const [, header, token] of text.matchAll(/\b(Authorization\s*:\s*)?(?:Bearer|Basic)\s+([A-Za-z0-9._~+/-]+={0,2})/gi)) {
       if (!hasCredentialValue(token) || /^(?:token|secret|password)\.?$/i.test(token)) continue;
       // Bare schemes also occur in prose ("Basic authentication.").
-      if (header || (token.length >= 12 && (/^bearer$/i.test(scheme) || /[a-z][A-Z]|[0-9+/=]/.test(token))))
+      if (header || token.length >= 24 || (token.length >= 12 && /[a-z][A-Z]|[0-9+/=_~]/.test(token)))
         return 'authorization token';
     }
     for (const [, key] of text.matchAll(/\b(?:AccountKey|SharedAccessKey)\s*=\s*([A-Za-z0-9+/=_-]{12,})/gi)) {

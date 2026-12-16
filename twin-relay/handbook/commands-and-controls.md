@@ -43,7 +43,7 @@ These can interrupt, reset or reload work.
 - `/plan` (Copilot): switches this idle conversation to Plan mode so you can discuss an approach before making changes.
 - `/compact [focus]` (Copilot): compacts the context, optionally around a focus.
 - `/stop`: stops the current turn (also available as a **Stop** button on running owner-only main-agent work cards).
-- `/restart`: restarts this conversation's worker only.
+- `/restart`: restarts only this conversation's worker and reloads its saved session. Twin suggests this if a turn fails after a `request_too_large` retry or ends with **Native model HTTP stream timed out** after repeated streaming retries. You can also shrink the context with `/compact`, send smaller attachments for large requests, or switch models with `/model` for repeated stream timeouts.
 - `/new-session confirm`: clears the model context. Stored history is kept.
 - `/restart-copilot confirm`: restarts this bot's whole Copilot runtime and interrupts its active work. It doesn't restart Twin's process.
 

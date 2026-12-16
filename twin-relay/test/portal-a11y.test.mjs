@@ -1,0 +1,246 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { runInNewContext } from 'node:vm';
+import {
+  renderAdminAdmins,
+  renderAdminBots,
+  renderAdminCreators,
+  renderAdminSettings,
+  renderBotDetail,
+  renderBotsList,
+  renderPeerJoinPage,
+  renderRegisterForm,
+  renderUsersList,
+  shell,
+} from '../dist/portal/pages.js';
+import { renderPortalNetwork } from '../dist/portal/network-page.js';
+import { handbookBody, loadHandbook } from '../dist/portal/handbook.js';
+import { renderManifestEditor } from '../dist/portal/manifest-editor.js';
+import { renderRoutingAdminPage } from '../dist/portal/routing-admin-page.js';
+
+const session = {
+  oid: '11111111-1111-4111-8111-111111111111',
+  upn: 'owner@example.test',
+  name: 'Alex Owner',
+  exp: Date.now() + 60_000,
+  csrfToken: 'csrf-token',
+};
+
+const sampleBot = {
+  botAppId: '22222222-2222-4222-8222-222222222222',
+  displayName: 'Atlas',
+  ownerOid: session.oid,
+  ownerUpn: session.upn,
+  ownerDisplayName: session.name,
+  uamiName: 'uami-1',
+  uamiResourceId: '/uami-1',
+  azureBotName: 'bot-1',
+  manifestId: '33333333-3333-4333-8333-333333333333',
+  iconColor: null,
+  iconOutline: null,
+  presetSlug: 'robot',
+  status: 'active',
+  provisioningMode: 'auto',
+  adminEnabled: null,
+  revision: 'r1',
+  createdAt: 1,
+  updatedAt: 1,
+};
+
+function relativeLuminance(hex) {
+  let raw = hex.replace('#', '');
+  if (raw.length === 3) raw = raw.split('').map(c => c + c).join('');
+  const [r, g, b] = [0, 2, 4].map(i => {
+    const v = parseInt(raw.slice(i, i + 2), 16) / 255;
+    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function contrastRatio(fg, bg) {
+  const l1 = relativeLuminance(fg);
+  const l2 = relativeLuminance(bg);
+  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+}
+
+test('rendered Portal pages expose one <main>, one <h1>, and a skip-to-content link', () => {
+  const { book, revision } = loadHandbook();
+  const list = {
+    q: '', sort: 'createdAt', order: 'desc', page: 1, pageSize: 25, total: 1,
+    sortOptions: [{ value: 'createdAt', label: 'Created' }],
+  };
+  const pages = [
+    ['/portal/', renderBotsList({ session, myBots: [sampleBot], canCreate: true, showNetwork: true, isAdmin: true, role: 'admin' })],
+    ['/portal?tab=network', renderPortalNetwork({
+      session, role: 'admin', isAdmin: true,
+      view: { ownedBots: [sampleBot], bots: [], scopes: [], warnings: [] },
+    })],
+    ['/portal/bots/:id', renderBotDetail({
+      session, bot: sampleBot, isOwner: true, canDeprovision: true, isAdmin: true, role: 'admin', connection: null,
+    })],
+    ['/portal/register', renderRegisterForm({
+      session, role: 'admin', publicBaseUrl: 'https://relay.example.test', presets: [],
+    })],
+    ['/portal/guides', shell('Twin handbook', session, handbookBody(book, revision), { isAdmin: true, role: 'admin' })],
+    ['/portal/guides/troubleshooting', shell('Troubleshooting', session, handbookBody(book, revision, 'troubleshooting'), { isAdmin: true, role: 'admin' })],
+    ['/portal/peer/join', renderPeerJoinPage({ session, role: 'admin', isAdmin: true, eligible: false, canJoin: true })],
+    ['/portal/admin/bots', renderAdminBots({ session, bots: [sampleBot], fleetConnections: {}, list })],
+    ['/portal/admin/users', renderUsersList({ session, rows: [], patterns: [], list })],
+    ['/portal/admin/creators', renderAdminCreators({ session, allowedCreators: [] })],
+    ['/portal/admin/admins', renderAdminAdmins({ session, dbAdmins: [], envAdmins: [] })],
+    ['/portal/admin/settings', renderAdminSettings({ session, botOfflineAutoReply: '', revision: 'r1', maxOfflineReplyLength: 500 })],
+    ['/portal/admin/manifest-templates', renderManifestEditor(session)],
+    ['/portal/admin/routing', renderRoutingAdminPage(session, {
+      instanceId: '0', settings: null, instances: [], routes: [], bypass: [],
+      filters: { q: '', instanceId: '' },
+      pagination: { page: 1, total: 0, totalPages: 1 },
+      bypassPagination: { page: 1, total: 0, totalPages: 1 },
+      currentUserOid: session.oid,
+    })],
+  ];
+
+  for (const [route, html] of pages) {
+    assert.equal((html.match(/<main\b/gi) ?? []).length, 1, `${route} must render exactly one <main>`);
+    assert.equal((html.match(/<\/main>/gi) ?? []).length, 1, `${route} must close exactly one </main>`);
+    assert.equal((html.match(/<h1\b/gi) ?? []).length, 1, `${route} must render exactly one <h1>`);
+    assert.match(html, /<a class="skip-link" href="#main-content">Skip to main content<\/a>/, `${route} must include skip link`);
+    assert.match(html, /<main id="main-content" class="wrap" tabindex="-1">/, `${route} must target #main-content`);
+    const headerMatch = html.match(/<header>([\s\S]*?)<\/header>/i);
+    assert.ok(headerMatch, `${route} must include <header>`);
+    assert.doesNotMatch(headerMatch[1], /<h1\b/i, `${route} header brand must not use <h1>`);
+  }
+});
+
+test('Portal CSS color pairs satisfy WCAG 2.1 AA 4.5:1 contrast', () => {
+  const html = shell('Contrast', session, '', { isAdmin: true, role: 'admin' });
+  const rule = (re, label) => {
+    const m = html.match(re);
+    assert.ok(m, `missing CSS rule for ${label}`);
+    return m[1];
+  };
+
+  const btnBg = rule(/button,\s*\.btn\s*\{[^}]*background:\s*(#[0-9a-fA-F]{3,6})/, 'button background');
+  const btnHoverBg = rule(/button:hover,\s*\.btn:hover\s*\{[^}]*background:\s*(#[0-9a-fA-F]{3,6})/, 'button:hover background');
+  const instanceMetaColor = rule(/header \.instance-meta\s*\{[^}]*color:\s*(#[0-9a-fA-F]{3,6})/, 'header .instance-meta');
+  const adminBadgeMatch = html.match(/\.badge\.role-admin\s*\{[^}]*background:\s*(#[0-9a-fA-F]{3,6});[^}]*color:\s*(#[0-9a-fA-F]{3,6})/);
+  assert.ok(adminBadgeMatch, 'missing .badge.role-admin rule');
+  const disabledBadgeMatch = html.match(/\.badge\.disabled\s*\{[^}]*background:\s*(#[0-9a-fA-F]{3,6});[^}]*color:\s*(#[0-9a-fA-F]{3,6})/);
+  assert.ok(disabledBadgeMatch, 'missing .badge.disabled rule');
+  const mutedClasses = [
+    ['.upd-dash', /\.upd-dash\s*\{[^}]*color:\s*(#[0-9a-fA-F]{3,6})/],
+    ['.list-pager .disabled', /\.list-pager \.disabled\s*\{[^}]*color:\s*(#[0-9a-fA-F]{3,6})/],
+  ];
+
+  assert.ok(contrastRatio('#ffffff', btnBg) >= 4.5, `primary button contrast ${btnBg} < 4.5`);
+  assert.ok(contrastRatio('#ffffff', btnHoverBg) >= 4.5, `primary button hover contrast ${btnHoverBg} < 4.5`);
+  assert.ok(contrastRatio(instanceMetaColor, '#ffffff') >= 4.5, `instance-meta contrast ${instanceMetaColor} < 4.5`);
+  assert.ok(contrastRatio(adminBadgeMatch[2], adminBadgeMatch[1]) >= 4.5, `role-admin badge contrast < 4.5`);
+  assert.ok(contrastRatio(disabledBadgeMatch[2], disabledBadgeMatch[1]) >= 4.5, `disabled badge contrast < 4.5`);
+  for (const [label, re] of mutedClasses) {
+    const fg = rule(re, label);
+    assert.ok(contrastRatio(fg, '#f7f8fa') >= 4.5, `${label} contrast on #f7f8fa (${fg}) < 4.5`);
+  }
+});
+
+test('inline links inside body/help/flash/handbook blocks are underlined (WCAG 1.4.1)', () => {
+  const html = shell('Links', session, '', { isAdmin: true, role: 'admin' });
+  assert.match(html, /\.help a:not\(\.btn\),[\s\S]*?\.flash a:not\(\.btn\),[\s\S]*?\.hb-edition a\s*\{[^}]*text-decoration:\s*underline/);
+  const { book, revision } = loadHandbook();
+  const hb = handbookBody(book, revision);
+  assert.match(hb, /\.hb-edition a\{[^}]*text-decoration:underline/);
+});
+
+test('network SVG bot nodes and Directory cards avoid label-content-name-mismatch (WCAG 2.5.3)', () => {
+  const html = renderPortalNetwork({
+    session,
+    role: 'admin',
+    isAdmin: true,
+    view: {
+      ownedBots: [sampleBot],
+      bots: [
+        { botId: sampleBot.botAppId, displayName: 'Atlas', owned: true, managedHere: true, connection: 'online', scopeIds: ['s1'] },
+        { botId: '55555555-5555-4555-8555-555555555555', displayName: 'Cedar', owned: false, managedHere: false, connection: 'unknown', scopeIds: ['s1'] },
+      ],
+      scopes: [{ scopeId: 's1', displayName: 'Automation', kind: 'channel', sourceBotId: sampleBot.botAppId, reportedAt: '2026-12-16T00:00:00Z', current: true }],
+      warnings: [],
+    },
+  });
+
+  const dataMarker = '<script id="network-data" type="application/json">';
+  const dataStart = html.indexOf(dataMarker);
+  assert.ok(dataStart >= 0, 'missing #network-data element');
+  const dataEnd = html.indexOf('</script>', dataStart + dataMarker.length);
+  assert.ok(dataEnd > dataStart);
+  const dataJson = html.slice(dataStart + dataMarker.length, dataEnd);
+  const scriptOpen = html.indexOf('<script>', dataEnd);
+  assert.ok(scriptOpen > dataEnd, 'missing network inline script');
+  const scriptClose = html.indexOf('</script>', scriptOpen + '<script>'.length);
+  assert.ok(scriptClose > scriptOpen);
+  const networkScript = html.slice(scriptOpen + '<script>'.length, scriptClose);
+  assert.ok(networkScript.includes("document.getElementById('network-data')"));
+
+  const elements = new Map();
+  const makeEl = (id) => {
+    const el = {
+      id, innerHTML: '', textContent: '', hidden: false, value: '',
+      dataset: {},
+      classList: { toggle() {}, add() {}, remove() {} },
+      setAttribute() {}, getAttribute() { return ''; },
+      addEventListener() {}, append() {}, appendChild() {}, replaceChildren() {},
+      querySelector() { return { textContent: '' }; },
+      querySelectorAll() { return []; },
+      focus() {},
+    };
+    elements.set(id, el);
+    return el;
+  };
+  for (const id of ['network-graph', 'network-graph-wrap', 'network-directory', 'network-detail', 'network-no-results', 'network-search', 'network-scope', 'network-availability', 'network-status', 'network-zoom-out', 'network-fit', 'network-zoom-in', 'network-clear']) {
+    makeEl(id);
+  }
+  elements.set('network-data', { textContent: dataJson });
+
+  runInNewContext(networkScript, {
+    document: {
+      getElementById: id => elements.get(id) ?? null,
+      querySelectorAll: () => [],
+      createElement: () => makeEl('tmp'),
+      addEventListener() {},
+    },
+    window: { location: { href: 'https://relay.example.test/portal?tab=network', search: '?tab=network' }, history: { replaceState() {} }, addEventListener() {} },
+    history: { replaceState() {} },
+    location: { href: 'https://relay.example.test/portal?tab=network', search: '?tab=network' },
+    matchMedia: () => ({ matches: false }),
+    URL, URLSearchParams, Set, Map, Math, JSON, Date, Array, Object, String, Number, Boolean, CSS: { escape: s => s },
+  });
+
+  const graphHtml = elements.get('network-graph').innerHTML;
+  const botNodes = [...graphHtml.matchAll(/<g class="network-node bot[^"]*"[^>]*aria-label="([^"]+)"[^>]*>([\s\S]*?)<\/g><title>[\s\S]*?<\/title><\/g>/g)];
+  assert.equal(botNodes.length, 2);
+  for (const [, ariaLabel, inner] of botNodes) {
+    assert.ok(inner.includes('class="network-topology-avatar" data-initial="'), 'avatar initial should render via CSS data-initial');
+    const [beforePresence, presencePart = ''] = inner.split('<g class="network-graph-presence');
+    assert.doesNotMatch(beforePresence, /<text\b/i, 'bot node must not render a decorative <text> initial outside presence');
+    const labelText = beforePresence.match(/class="network-topology-label">([^<]*)<\/div>/)?.[1] ?? '';
+    const presenceText = presencePart.match(/<text[^>]*>([^<]*)<\/text>/)?.[1] ?? '';
+    assert.ok(labelText && presenceText, 'bot node must expose visible label and presence text');
+    assert.ok(beforePresence.endsWith('</foreignObject> '), 'space between name and presence preserves word boundary');
+    const visibleText = `${labelText} ${presenceText}`.replace(/\s+/g, ' ').trim().toLowerCase();
+    const normalizedAcc = ariaLabel.replace(/[^\p{L}\p{N}\s]+/gu, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+    assert.ok(normalizedAcc.includes(visibleText), `visible "${visibleText}" must be contained in aria-label "${normalizedAcc}"`);
+  }
+
+  const dirHtml = elements.get('network-directory').innerHTML;
+  assert.doesNotMatch(dirHtml, /<button[^>]*class="network-bot-card"[^>]*aria-label=/, 'directory bot cards must not override visible text with mismatched aria-label');
+});
+
+test('manifest editor role="tablist" contains only role="tab" children and /portal/register has no broken tablist', () => {
+  const editorHtml = renderManifestEditor(session);
+  const tablistMatch = editorHtml.match(/<div[^>]*role="tablist"[^>]*>([\s\S]*?)<\/div>/);
+  assert.ok(tablistMatch, 'manifest editor must render role="tablist"');
+  assert.doesNotMatch(tablistMatch[1], /id="selected-summary"/, '#selected-summary must sit outside role="tablist"');
+  assert.equal((tablistMatch[1].match(/role="tab"/g) ?? []).length, 2);
+  assert.equal((tablistMatch[1].match(/aria-controls="editor-host"/g) ?? []).length, 2);
+
+  const registerHtml = renderRegisterForm({ session, role: 'admin', publicBaseUrl: 'https://relay.example.test', presets: [] });
+  assert.doesNotMatch(registerHtml, /role="tablist"/, '/portal/register must not render a broken subtabs tablist');
+});

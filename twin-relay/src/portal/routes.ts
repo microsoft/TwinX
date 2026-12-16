@@ -1172,8 +1172,9 @@ export function buildPortalRouter(deps: PortalDeps): Router {
       res.status(404).send(renderErrorPage({ session, status: 404, message: 'Handbook chapter not found', ...errArgs(session) }));
       return;
     }
+    const safeBody = body.replaceAll('<main ', '<div ').replaceAll('<main>', '<div>').replaceAll('</main>', '</div>');
     res.set('Cache-Control', 'private, no-store').set('X-Handbook-Revision', revision).send(shell(
-      book.chapters.find(c => c.slug === slug)?.title ?? (book.schema === 2 ? book.indexTitle : 'Twin handbook'), session, body, {
+      book.chapters.find(c => c.slug === slug)?.title ?? (book.schema === 2 ? book.indexTitle : 'Twin handbook'), session, safeBody, {
       isAdmin: isAdminNow(session),
       role: roleOf(session),
     }));

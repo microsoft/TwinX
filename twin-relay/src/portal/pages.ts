@@ -113,9 +113,12 @@ function botIconHtml(bot: BotRecord): string {
 
 const CSS = `
   body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; margin: 0; padding: 0; background: #f7f8fa; color: #1f2328; }
+  .skip-link { position: absolute; left: -9999px; top: auto; width: 1px; height: 1px; overflow: hidden; }
+  .skip-link:focus { position: fixed; left: 12px; top: 12px; width: auto; height: auto; overflow: visible; z-index: 2000; padding: 8px 14px; border-radius: 6px; background: #fff; color: #0550ae; border: 2px solid #0969da; font-size: 14px; font-weight: 600; text-decoration: underline; box-shadow: 0 4px 12px rgba(31,35,40,.18); }
+  #main-content:focus { outline: none; }
   .wrap { max-width: 960px; margin: 0 auto; padding: 24px; }
   header { display: flex; align-items: center; justify-content: space-between; padding: 16px 24px; background: #fff; border-bottom: 1px solid #e1e4e8; }
-  header h1 { font-size: 18px; line-height: 1.5; margin: 0; font-weight: 600; white-space: nowrap; }
+  header .brand-title { font-size: 18px; line-height: 1.5; margin: 0; font-weight: 600; white-space: nowrap; }
   header .me { font-size: 13px; color: #57606a; }
   header .me .portal-guide-link { position: relative; }
   .nav-new { position: absolute; top: -10px; right: -8px; padding: 1px 2px; border-radius: 2px; background: #b42318; color: #fff; font-size: 8px; font-weight: 700; line-height: 1; text-transform: uppercase; letter-spacing: 0; white-space: nowrap; pointer-events: none; }
@@ -172,38 +175,38 @@ const CSS = `
   table.dense-admin .policy-stack select { field-sizing: content; width: auto; min-width: 72px; max-width: 84px; padding: 1px 16px 1px 5px; border: 1px solid #d0d7de; background: #fff; color: #1f2328; }
   .badge { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 12px; }
   .badge.active { background: #dafbe1; color: #1a7f37; }
-  .badge.pending { background: #fff8c5; color: #9a6700; }
-  .badge.disabled { background: #ffd6cc; color: #cf222e; }
-  .badge.deprovisioning { background: #ffd6cc; color: #cf222e; }
+  .badge.pending { background: #fff8c5; color: #7d4e00; }
+  .badge.disabled { background: #ffd6cc; color: #a40e26; }
+  .badge.deprovisioning { background: #ffd6cc; color: #a40e26; }
   .badge.deprovisioned { background: #eaeef2; color: #57606a; }
   .badge.online { background: #dafbe1; color: #1a7f37; }
   .badge.offline { background: #eaeef2; color: #57606a; }
-  .badge.stale { background: #fff8c5; color: #9a6700; border: 1px solid #eac54f; }
-  .badge.role-admin { background: #fbe5ff; color: #8250df; border: 1px solid #e8c7ff; }
+  .badge.stale { background: #fff8c5; color: #7d4e00; border: 1px solid #eac54f; }
+  .badge.role-admin { background: #fbe5ff; color: #6639ba; border: 1px solid #e8c7ff; }
   .badge.role-creator { background: #ddf4ff; color: #0969da; border: 1px solid #b6e3ff; }
   .badge.role-viewer { background: #eaeef2; color: #57606a; border: 1px solid #d0d7de; }
   .card { background: #fff; border: 1px solid #e1e4e8; border-radius: 6px; padding: 20px; margin-bottom: 16px; }
-  button, .btn { background: #2da44e; color: #fff; border: none; padding: 8px 16px; border-radius: 6px; font-size: 14px; cursor: pointer; text-decoration: none; display: inline-block; }
-  button:hover, .btn:hover { background: #2c974b; }
+  button, .btn { background: #1a7f37; color: #fff; border: none; padding: 8px 16px; border-radius: 6px; font-size: 14px; cursor: pointer; text-decoration: none; display: inline-block; }
+  button:hover, .btn:hover { background: #116329; }
   .btn-danger { background: #cf222e; }
   .btn-danger:hover { background: #a40e26; }
   .btn-neutral { background: #f6f8fa; color: #1f2328; border: 1px solid #d0d7de; }
   .btn-neutral:hover { background: #f3f4f6; }
-  .btn-warn { background: #fff8c5; color: #9a6700; border: 1px solid #d4a72c; }
+  .btn-warn { background: #fff8c5; color: #7d4e00; border: 1px solid #d4a72c; }
   .btn-warn:hover { background: #fbe88e; }
   .btn-sm { padding: 4px 10px; font-size: 12px; border-radius: 6px; font-weight: 500; }
   /* Uniform, single-line update-status labels so the Update column reads
      consistently across rows (button OR muted hint, same footprint). */
   .upd { display: inline-block; font-size: 12px; line-height: 24px; white-space: nowrap; }
   .upd-ok { color: #1a7f37; }
-  .upd-muted { color: #6e7781; }
-  .badge.preview { background: #fbefff; color: #8250df; }
-  .upd-dash { color: #8c959f; }
+  .upd-muted { color: #57606a; }
+  .badge.preview { background: #fbefff; color: #6639ba; }
+  .upd-dash { color: #57606a; }
   /* In-place async states for the remote-update button (see the bot-list
      submit handler in shell()): a spinner while the command is delivered +
      the agent restarts, and a muted retry note on timeout/failure. */
-  .upd-updating { color: #6e7781; }
-  .upd-note { color: #9a6700; margin-right: 6px; }
+  .upd-updating { color: #57606a; }
+  .upd-note { color: #7d4e00; margin-right: 6px; }
   .upd-spin {
     display: inline-block; width: 11px; height: 11px; margin-right: 6px; vertical-align: -1px;
     border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%;
@@ -213,7 +216,7 @@ const CSS = `
   /* Version tag: one consistent muted style for every row (no padded badge),
      with an amber ⬆ marker only when an update is available. */
   .ver { display: inline-block; font-size: 13px; color: #57606a; white-space: nowrap; font-variant-numeric: tabular-nums; }
-  .ver .upd-arrow { color: #9a6700; font-weight: 700; }
+  .ver .upd-arrow { color: #7d4e00; font-weight: 700; }
   input[type=text], textarea, input[type=file] { width: 100%; padding: 8px 12px; border: 1px solid #d0d7de; border-radius: 6px; font-size: 14px; box-sizing: border-box; font-family: inherit; }
   label { display: block; font-size: 13px; font-weight: 600; margin: 12px 0 6px; }
   .help { font-size: 12px; color: #57606a; margin-top: 4px; }
@@ -229,6 +232,7 @@ const CSS = `
   a { color: #0969da; text-decoration: none; }
   a:hover { text-decoration: underline; }
   .muted { color: #57606a; }
+  .help a:not(.btn), .muted a:not(.btn), .flash a:not(.btn), .card p a:not(.btn), .card li a:not(.btn), .hb-edition a { text-decoration: underline; text-underline-offset: 2px; }
   .row { display: flex; gap: 12px; align-items: flex-start; }
   .row > * { flex: 1; }
   .actions { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -269,9 +273,11 @@ const CSS = `
   .network-node.bot.peer > rect { stroke: #8293a3; }
   .network-node.bot > circle { fill: #eaf5ed; }
   .network-topology-label { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: #1f2328; font: 600 14px/22px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+  .network-topology-avatar { display: grid; width: 32px; height: 32px; place-items: center; color: #25763d; font: 600 13px/1 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+  .network-topology-avatar::before { content: attr(data-initial); }
   .network-node.bot > text:not(.label) { font-weight: 600; fill: #25763d; }
   .network-node.chat > rect { fill: #fbf7ef; stroke: #d7c8a9; }
-  .network-node.chat > text:first-of-type { fill: #9b7939; }
+  .network-node.chat > text:first-of-type { fill: #7d4e00; }
   .network-node.selected > :first-child, .network-node:hover > :first-child, .network-node:focus-visible > :first-child { stroke: #0969da; stroke-width: 2.5; }
   .network-graph-tools { position: absolute; right: 14px; bottom: 14px; display: flex; padding: 3px; border: 1px solid #e1e4e8; border-radius: 7px; background: #fff; box-shadow: 0 2px 6px #0001; }
   #network-directory { display: grid; grid-template-columns: repeat(auto-fill,minmax(210px,1fr)); align-content: start; gap: 12px; min-height: 520px; padding: 16px; background: #f7f8fa; }
@@ -392,7 +398,7 @@ const CSS = `
   .list-tools select { padding: 8px 28px 8px 10px; border: 1px solid #d0d7de; border-radius: 6px; background: #fff; color: #1f2328; font: inherit; font-size: 13px; }
   .list-pager { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; font-size: 13px; color: #57606a; }
   .list-pager .pager-links { display: flex; align-items: center; gap: 8px; }
-  .list-pager .disabled { color: #8c959f; }
+  .list-pager .disabled { color: #57606a; }
   .pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; background: #ddf4ff; color: #0969da; border: 1px solid #b6e3ff; vertical-align: middle; }
   .pill.pill-ok { background: #dafbe1; color: #1a7f37; border-color: #aceebb; }
   .os-toggle { margin: 8px 0; }
@@ -498,7 +504,7 @@ const CSS = `
     .tg-add-shot-trigger img, .tg-add-hint { transition: none; }
   }
 
-  header .instance-meta { color: #8a929c; font-size: 12px; line-height: 1.5; font-weight: 400; }
+  header .instance-meta { color: #57606a; font-size: 12px; line-height: 1.5; font-weight: 400; }
   #admin-instance-dialog, #admin-instance-dialog * { box-sizing: border-box; }
   #admin-instance-dialog { inset: 146px 0 auto; margin: 0 auto; width: min(640px, calc(100% - 32px)); max-height: calc(100dvh - 165px); overflow: auto; border: 1px solid #dce1e7; border-radius: 14px; padding: 0; background: #fff; color: #24292f; box-shadow: 0 18px 60px #22354c1c; }
   #admin-instance-dialog::backdrop { background: #e8edf344; }
@@ -571,6 +577,7 @@ export function shell(title: string, session: PortalSession, body: string, opts?
   const communityNavLink = communityUrl
     ? ` · <a href="${esc(communityUrl)}" target="_blank" rel="noopener">community</a>`
     : '';
+  const pageHeading = /<h1\b/i.test(body) ? '' : `<h1 class="sr-only">${esc(title)}</h1>\n`;
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -582,16 +589,17 @@ ${csrfBootstrap(session.csrfToken)}
 <style>${CSS}</style>
 </head>
 <body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
 <header>
   <div class="brand">
-    <h1><a href="/portal" style="color: inherit; text-decoration: none;">Twin Portal${isTestEnvironment() ? ' [Test]' : ''}</a></h1>${shortlinkChip}
+    <span class="brand-title"><a href="/portal" style="color: inherit; text-decoration: none;">Twin Portal${isTestEnvironment() ? ' [Test]' : ''}</a></span>${shortlinkChip}
     <small class="instance-meta">instance ${esc(getInstanceId())}</small>
   </div>
   <div class="me">${roleBadge}${esc(session.name)}${adminLink} · <a class="portal-guide-link" aria-description="New content" href="/">home<span class="nav-new" aria-hidden="true">New</span></a> · <a class="portal-guide-link" aria-description="New content" href="/portal/guides">handbook<span class="nav-new" aria-hidden="true">New</span></a>${communityNavLink} · <a href="/portal/auth/logout">sign out</a></div>
 </header>
-<div class="wrap">
-${communityBanner(communityUrl)}${body}
-</div>
+<main id="main-content" class="wrap" tabindex="-1">
+${pageHeading}${communityBanner(communityUrl)}${body}
+</main>
 ${localTimestampScript()}
 ${opts?.isAdmin ? `<dialog id="admin-instance-dialog" aria-labelledby="admin-instance-title">
   <div class="ai-content">

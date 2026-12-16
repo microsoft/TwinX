@@ -37,6 +37,7 @@ Because TwinX delegates reasoning and generation to the underlying LLM configure
   - Non-owner access defaults to `allowlist`.
   - `ExternalToolPolicy` defaults to `enabled: true`, `mode: "none"` for non-owners.
   - Copilot SDK OS-level sandboxing defaults to `enabled: true`, `sandboxMcpServers: true`, `allowBypass: false`. If Copilot reports the host is unsupported, TwinX blocks session creation or resume with `SANDBOX_UNAVAILABLE` instead of sending the message to the model. If the check is missing or fails, TwinX keeps sandboxing enabled and relies on Copilot for enforcement unless `sandbox.failIfUnavailable: true` also blocks these sessions.
+  - Sandboxed commands and local stdio MCP servers block outbound and host-local connections by default. [Network exceptions](twin-relay/handbook/security-and-privacy.md#restrict-network-access-for-tools) are opt-in. The host client and Azure Relay require separate firewall policies.
   - WorkIQ MCP defaults to **OFF** across all conversations.
   - Optional outbound reply review (`message-review`) can run an independent check before posting eligible replies.
 - **Execution boundary awareness:** Copilot SDK `SandboxConfig` is currently `@experimental`, built-in file edits apply policy on a best-effort basis, and remote HTTP/SSE MCP servers run outside the local OS sandbox. Application-level allowlists are defense-in-depth and do not replace OS or network isolation.

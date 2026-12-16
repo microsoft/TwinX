@@ -585,14 +585,14 @@ export function shell(title: string, session: PortalSession, body: string, opts?
 <meta name="viewport" content="width=device-width, initial-scale=1">
 ${csrfBootstrap(session.csrfToken)}
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-<title>${isTestEnvironment() ? '[Test] ' : ''}${esc(title)} · Twin Portal</title>
+<title>${isTestEnvironment() ? '[Test] ' : ''}${esc(title)} · TwinX Portal</title>
 <style>${CSS}</style>
 </head>
 <body>
   <a class="skip-link" href="#main-content">Skip to main content</a>
 <header>
   <div class="brand">
-    <span class="brand-title"><a href="/portal" style="color: inherit; text-decoration: none;">Twin Portal${isTestEnvironment() ? ' [Test]' : ''}</a></span>${shortlinkChip}
+    <span class="brand-title"><a href="/portal" style="color: inherit; text-decoration: none;">TwinX Portal${isTestEnvironment() ? ' [Test]' : ''}</a></span>${shortlinkChip}
     <small class="instance-meta">instance ${esc(getInstanceId())}</small>
   </div>
   <div class="me">${roleBadge}${esc(session.name)}${adminLink} · <a class="portal-guide-link" aria-description="New content" href="/">home<span class="nav-new" aria-hidden="true">New</span></a> · <a class="portal-guide-link" aria-description="New content" href="/portal/guides">handbook<span class="nav-new" aria-hidden="true">New</span></a>${communityNavLink} · <a href="/portal/auth/logout">sign out</a></div>

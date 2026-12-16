@@ -31,6 +31,8 @@ For risk protection, see [Security & privacy](/portal/guides/security-and-privac
 
 It applies to newly received messages, including in existing conversations. A title alone grants nothing. A person's bots don't inherit their role, so assign each separately. Tool permissions, privacy boundaries and confirmations still apply, and a role never shares your private history.
 
+Removing a role stops it from applying to new requests. It does not revoke a separate instruction you gave for that person or bot in this conversation. Withdraw that instruction separately if it should no longer apply.
+
 ## Caller tool permissions
 
 1. In External tools, check Enable caller-based tool permissions. It defaults to On with Chat only for non-owners and bots. While Off, saved rules are inactive.

@@ -23,7 +23,7 @@ const SELF = '33333333-3333-4333-8333-333333333333';
 const PEER = '44444444-4444-4444-8444-444444444444';
 const HANDLE = `<at>Target Twin:28:${PEER}</at>`;
 
-function fixture(t, { enabled = true, directory = { ok: true, peers: [] }, externalToolPolicy } = {}) {
+function fixture(t, { enabled = true, directory = { ok: true, peers: [] }, externalToolPolicy, guardrailSetupPromptEnabled = false } = {}) {
   const db = openDb(':memory:');
   migrate(db);
   t.after(() => db.close());
@@ -74,6 +74,7 @@ function fixture(t, { enabled = true, directory = { ok: true, peers: [] }, exter
     ownerAadId: OWNER,
     tenantId: TENANT,
     twinPeerNetworkEnabled: enabled,
+    guardrailSetupPromptEnabled,
     externalToolPolicy,
     mentionCompose: { botAppId: SELF, displayName: 'Self Twin' },
     conversations,
@@ -134,7 +135,91 @@ function fixture(t, { enabled = true, directory = { ok: true, peers: [] }, exter
 
   t.after(async () => { await orchestrator.shutdown(); });
 
-  return { db, events, conversations, members, replyResults, relay, orchestrator, discovery, sent, start, reply, failures };
+  return { db, events, conversations, members, replyResults, relay, orchestrator, discovery, sent, start, reply, failures, workers };
+}
+
+function setupFixture(t, { firstError = 'NO_THREAD_REF', retryError, reminderError } = {}) {
+  const f = fixture(t, { guardrailSetupPromptEnabled: true });
+  const targeted = [], edits = [], cardEdits = [];
+  f.relay.hasRelayCapability = cap => ['owner-targeted-cards-v1', 'guardrail-setup-cards-v1'].includes(cap);
+  f.relay.sendOwnerTargetedCard = async request => {
+    targeted.push(request);
+    const code = f.sent.some(sent => sent.conversationId === request.conversationId) ? retryError : firstError;
+    if (code === 'throw') throw new Error('Delivery failed');
+    return code ? { error: { code, message: 'Not delivered' } } : { messageId: 'private-card' };
+  };
+  if (reminderError) f.relay.sendActivity = async request => {
+    f.sent.push(request);
+    return { error: { code: reminderError, message: 'Reminder failed' } };
+  };
+  f.relay.updateActivity = async request => { edits.push(request); return { messageId: request.messageId }; };
+  f.relay.updateOwnerTargetedCard = async request => { cardEdits.push(request); return { messageId: request.messageId }; };
+  const peer = messageId => f.orchestrator.handlePeerMessage({
+    messageId, contextId: 'context', conversationId: THREAD,
+    senderBotId: PEER, targetBotId: SELF, text: 'Please collaborate.',
+    channelContext: { serviceUrl: 'https://example.test/', tenantId: TENANT, kind: 'channel', channelId: ROOT },
+  });
+  return { ...f, targeted, edits, cardEdits, peer };
+}
+
+test('a Peer-started thread retries the private setup card quietly and stays blocked until owner action', async t => {
+  const f = setupFixture(t);
+  await f.peer('peer-first');
+  assert.equal(f.events.get('peer-first')?.kind, 'botFiltered');
+  assert.equal(f.workers.length, 0);
+  assert.deepEqual(f.targeted.map(r => [r.conversationId, r.notifyOwner, r.reminderKind]),
+    [[THREAD, true, 'guardrail-setup'], [THREAD, false, undefined]]);
+  assert.equal(f.sent.length, 1);
+  assert.equal(f.sent[0].conversationId, THREAD);
+  assert.match(f.sent[0].activity.text, /Console/);
+  assert.equal(f.sent[0].activity.attachments, undefined);
+  assert.equal(f.edits.length, 1);
+  assert.equal(f.edits[0].messageId, 'teams-msg-1');
+  assert.equal(f.edits[0].conversationId, THREAD);
+  assert.equal(f.edits[0].activity.attachments, undefined);
+  assert.match(f.edits[0].activity.text, /private safety & guardrails setup card/i);
+  await f.peer('peer-second');
+  assert.equal(f.workers.length, 0);
+  assert.equal(f.targeted.length, 2);
+  assert.equal(f.sent.length, 1);
+
+  const submit = actorAadId => f.orchestrator.handleGuardrailSetupCardAction({
+    conversationId: THREAD, conversationType: 'channel', tenantId: TENANT,
+    actorAadId, actorMri: `8:orgid:${actorAadId}`, botAppId: SELF, replyToId: 'private-card',
+    value: { action: 'guardrailSetup', operation: 'ignore_chat', scopeId: ROOT, conversationId: THREAD, botAppId: SELF },
+  });
+  assert.equal((await submit(PEER)).code, 'UNAUTHORIZED');
+  assert.equal((await submit(OWNER)).decision, 'ignored');
+  assert.equal(f.cardEdits[0].messageId, 'private-card');
+  await f.peer('peer-after-owner');
+  assert.equal(f.workers.at(-1).turns.length, 1);
+});
+
+for (const [name, options, attempts] of [
+  ['private retry rejected', { retryError: 'FORBIDDEN' }, 2],
+  ['private retry throws', { retryError: 'throw' }, 2],
+  ['unrelated failure', { firstError: 'FORBIDDEN' }, 1],
+  ['reminder failed', { reminderError: 'SEND_FAILED' }, 1],
+  ['group chat', { group: true }, 1],
+]) {
+  test(`setup stays private and pending without duplicate reminders: ${name}`, async t => {
+    const f = setupFixture(t, options);
+    const conversationId = options.group ? '19:fixture@thread.v2' : THREAD;
+    await f.orchestrator.handle({
+      conversationId, kind: options.group ? 'groupChat' : 'channel', serviceUrl: 'https://example.test/',
+      tenantId: TENANT, provenanceSource: 'bot', actorBotId: PEER, actorName: 'Peer',
+      eventSource: 'system', activityId: 'peer-message', text: 'Please collaborate.',
+    });
+    assert.equal(f.targeted.length, attempts);
+    assert.equal(f.sent.length, 1);
+    assert.equal(f.sent[0].activity.attachments, undefined);
+    assert.equal(f.edits.length, 0);
+    assert.equal(f.workers.length, 0);
+    const conv = f.conversations.getEffective(conversationId);
+    assert.equal(conv.guardrailReviewState, 'pending');
+    if (options.reminderError) assert.equal(conv.guardrailReviewCardJson, null);
+    else assert.deepEqual(JSON.parse(conv.guardrailReviewCardJson).cards, []);
+  });
 }
 
 test('restricted replies notify only current verified peers, never from interim or provisional output', async t => {

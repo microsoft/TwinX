@@ -201,7 +201,7 @@ does not modify caller-managed Azure resources.
 
 ## Product page
 
-`GET /` serves the Twin Bot introduction and handbook TOC, built from
+`GET /` serves the TwinX introduction and handbook TOC, built from
 `public/index.html` and `handbook/` into the active content pack, behind the
 existing Portal tenant sign-in. Product HTML uses `Cache-Control: private, no-store`.
 

@@ -1528,16 +1528,16 @@ export class Orchestrator {
         && entry.deliveryConversationId === deliveryConversationId
         && (entry.chatThread?.rootMessageId ?? null) === (chatThread?.rootMessageId ?? null));
 
-      const sendPublicOwnerReminder = async (consoleFallback: boolean): Promise<void> => {
+      const ownerReminder = (consoleFallback: boolean) => buildGuardrailOwnerReminderActivity({
+        ownerOid: this.opts.ownerAadId,
+        ownerDisplayName: this.resolveOwnerDisplayName(latestConv.id),
+        lang: existingCard?.lang ?? 'en',
+        consoleFallback,
+      });
+      const sendPublicOwnerReminder = async (consoleFallback: boolean): Promise<string | undefined> => {
         if (!this.opts.ownerAadId) return;
-        const activity = buildGuardrailOwnerReminderActivity({
-          ownerOid: this.opts.ownerAadId,
-          ownerDisplayName: this.resolveOwnerDisplayName(latestConv.id),
-          lang: existingCard?.lang ?? 'en',
-          consoleFallback,
-        });
         try {
-          const sent = await this.sendViaRelay(latestConv, activity);
+          const sent = await this.sendViaRelay(latestConv, ownerReminder(consoleFallback));
           if (sent.error) {
             olog.warn('[guardrail-setup] public owner reminder failed', {
               scopeId, conversationId: latestConv.id, errorCode: sent.error.code,
@@ -1545,6 +1545,7 @@ export class Orchestrator {
           } else {
             cardState.lastPublicPingAt = nowMs;
             this.opts.conversations.updateGuardrailReviewCard(scopeId, serializeGuardrailReviewCardState(cardState));
+            return sent.messageId;
           }
         } catch (err) {
           olog.warn('[guardrail-setup] public owner reminder threw', {
@@ -1575,14 +1576,24 @@ export class Orchestrator {
             hostTimeZone: resolveHostTimeZone(),
             lang: 'en',
           });
+          let reminderId: string | undefined;
           try {
-            const res = await relay.sendOwnerTargetedCard({
+            let res = await relay.sendOwnerTargetedCard({
               conversationId: deliveryConversationId,
               ...(chatThread ? { chatThread } : {}),
               card,
               notifyOwner: hasGuardrailReminderCap ? canPingNow : false,
               ...(hasGuardrailReminderCap ? { reminderKind: 'guardrail-setup' as const } : {}),
             });
+            // The first successful thread post gives Relay the exact reference needed for private delivery.
+            const missingThread = res.error?.code === 'NO_THREAD_REF' && !chatThread
+              && isChannelThread(deliveryConversationId, latestConv.kind);
+            if (missingThread && !isOwner && canPingNow) {
+              reminderId = await sendPublicOwnerReminder(true);
+              if (reminderId) {
+                res = await relay.sendOwnerTargetedCard({ conversationId: deliveryConversationId, card, notifyOwner: false });
+              }
+            }
             if (res.messageId && !res.error) {
               cardState.cards.push({
                 deliveryConversationId,
@@ -1598,17 +1609,24 @@ export class Orchestrator {
               olog.info('[guardrail-setup] owner private setup card delivered', {
                 scopeId, conversationId: latestConv.id, messageId: res.messageId,
                 unconfiguredCount: unconfigured.length, isOwner,
-                relayReminderSent: hasGuardrailReminderCap && canPingNow,
+                relayReminderSent: !reminderId && hasGuardrailReminderCap && canPingNow,
               });
-              if (!hasGuardrailReminderCap && canPingNow) {
+              if (reminderId) {
+                const edited = await this.editViaRelay(latestConv, reminderId, ownerReminder(false), false);
+                if (edited.error) {
+                  olog.warn('[guardrail-setup] reminder update after private retry failed', {
+                    scopeId, conversationId: latestConv.id, reminderId, errorCode: edited.error.code,
+                  });
+                }
+              } else if (!hasGuardrailReminderCap && canPingNow) {
                 await sendPublicOwnerReminder(false);
               }
             } else {
               // Fail safe: never fall back to sending the private setup card as a public message.
               olog.warn('[guardrail-setup] owner private card delivery unconfirmed; no public card fallback', {
-                scopeId, conversationId: latestConv.id, errorCode: res.error?.code ?? 'DELIVERY_UNCERTAIN',
+                scopeId, conversationId: latestConv.id, reminderId, errorCode: res.error?.code ?? 'DELIVERY_UNCERTAIN',
               });
-              if (!isOwner && canPingNow) {
+              if (!missingThread && !isOwner && canPingNow) {
                 await sendPublicOwnerReminder(true);
               }
             }
@@ -1617,7 +1635,7 @@ export class Orchestrator {
               scopeId, conversationId: latestConv.id,
               err: err instanceof Error ? err.message : String(err),
             });
-            if (!isOwner && canPingNow) {
+            if (!reminderId && !isOwner && canPingNow) {
               await sendPublicOwnerReminder(true);
             }
           }

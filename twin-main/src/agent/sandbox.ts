@@ -69,7 +69,7 @@ const SandboxFieldsSchema = z.object({
   credentials: SandboxCredentialsSchema.optional(),
   allowDevToolAccess: z.boolean().optional(),
   allowTempStorage: z.boolean().optional(),
-  /** When true, fail closed instead of falling back if the host cannot enforce the sandbox. */
+  /** Also reject sessions when the host support check is missing or throws. */
   failIfUnavailable: z.boolean().optional(),
 }).strict();
 
@@ -146,7 +146,7 @@ function mergeSandboxFields(
 /**
  * Resolve the effective SDK `SandboxConfig` for a session.
  *
- * Defaults to sandboxing ON (`{ enabled: true }`) on supported hosts unless an
+ * Defaults to sandboxing ON (`{ enabled: true }`) unless an
  * explicit override sets `{ enabled: false }`.
  */
 export function resolveSandboxPolicy(
@@ -163,8 +163,6 @@ export function resolveSandboxPolicy(
   const convOverride = options?.conversationId ? conversations?.[options.conversationId] : undefined;
 
   const merged = mergeSandboxFields(mergeSandboxFields(globalFields, scopeOverride), convOverride);
-  // TwinX defaults to Copilot command & MCP sandboxing ON on supported hosts;
-  // callers can explicitly opt out with `{ enabled: false }`.
   const enabled = merged.enabled ?? true;
 
   if (!enabled) {
@@ -226,13 +224,11 @@ function collectMissingCapabilities(
 /**
  * Check Copilot host sandbox support before session create/resume.
  *
- * - No policy -> returns `undefined` (zero overhead on internal deployments).
+ * - No policy -> returns `undefined`.
  * - Policy disabled (`enabled: false`) -> passes `{ enabled: false }` directly
  *   (enterprise managed policy floors in Copilot CLI still apply).
- * - Policy enabled on unsupported host:
- *   - `failIfUnavailable: true` -> throws `SandboxUnavailableError` (fail-closed).
- *   - `failIfUnavailable: false` -> logs warning with prerequisites and falls back
- *     to `{ enabled: false }`.
+ * - An unsupported host always blocks a sandboxed session. A missing or failed
+ *   probe delegates enforcement to Copilot unless `failIfUnavailable` is true.
  */
 export async function resolveSessionSandbox(
   client: SandboxHostProbeClient,
@@ -270,17 +266,10 @@ export async function resolveSessionSandbox(
   }
 
   if (!support.supported) {
-    const reason = support.reason?.trim() || 'OS command sandbox backend is not available on this host.';
-    if (policy.failIfUnavailable) {
-      throw new SandboxUnavailableError(
-        `SANDBOX_UNAVAILABLE: Copilot command sandbox is required (failIfUnavailable=true) but unsupported on this host: ${reason}`,
-      );
-    }
-    logger.warn('sandbox unsupported on this host; falling back to unsandboxed session (set sandbox.failIfUnavailable=true to fail closed)', {
-      reason,
-      capabilities: support.capabilities,
-    });
-    return { enabled: false };
+    logger.warn('sandbox unsupported on this host; blocking session', { reason: support.reason });
+    throw new SandboxUnavailableError(
+      'SANDBOX_UNAVAILABLE: This host does not support the Copilot command sandbox. Check the local client logs for prerequisites.',
+    );
   }
 
   const missing = collectMissingCapabilities(policy.config, support);

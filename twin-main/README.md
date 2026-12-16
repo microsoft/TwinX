@@ -65,7 +65,7 @@ Keep portable Relay onboarding config (`config.json` from `twin-bundle.zip`) sep
 }
 ```
 
-Set `"failIfUnavailable": true` under `sandbox` if your organization requires strict fail-closed enforcement (`SANDBOX_UNAVAILABLE`) on hosts that do not support OS-level sandboxing.
+With sandboxing enabled, an explicit `supported: false` from Copilot blocks session creation and resume with `SANDBOX_UNAVAILABLE`, even with the settings above. TwinX does not send the message or retry without the sandbox. If the host check is missing or throws, TwinX passes the enabled policy to Copilot by default. Set `"failIfUnavailable": true` to block those sessions too.
 
 ## Development & Tests
 

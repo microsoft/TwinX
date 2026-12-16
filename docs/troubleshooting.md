@@ -55,11 +55,11 @@ This guide covers common issues when deploying `twin-relay` in your Entra tenant
 ## 4. Copilot CLI & MXC Sandbox Diagnostics
 
 ### `SANDBOX_UNAVAILABLE` or degraded sandbox warning
-- **Cause:** TwinX enables Copilot SDK OS-level sandboxing (`MXC` on Windows, `Seatbelt` on macOS, `bwrap` on Linux) by default (`twin-main/src/agent/sandbox.ts`). Before creating a session, `twin-main` probes `client.rpc.sandbox.getHostSupport()`.
-- **Fix:**
-  - Inspect the diagnostic message surfaced in the Console or logs to see which OS prerequisite is missing (for example, `bwrap` on Linux or Windows container prerequisites).
-  - By default (`failIfUnavailable: false`), unsupported hosts warn and fall back to unsandboxed execution under the local user account.
-  - Organizations requiring strict fail-closed enforcement set `"sandbox": { "failIfUnavailable": true }` in `<bot-data-dir>/local-overrides.json`; on unsupported hosts this intentionally aborts session creation with `SANDBOX_UNAVAILABLE`.
+TwinX checks host support before creating or resuming a session when sandboxing is enabled (the default). If chat shows only a session startup error, check the local client logs for `SANDBOX_UNAVAILABLE` and the host diagnostic.
+
+- **Unsupported host (`supported: false`):** TwinX blocks the message even with `failIfUnavailable: false`. Restore the required backend (MXC on Windows, Seatbelt on macOS, or `bwrap` on Linux) or use a supported host, then resend the message. TwinX never retries without the sandbox.
+- **Check missing or failed:** Verify the Copilot runtime supports `client.rpc.sandbox.getHostSupport()`. By default TwinX logs a warning and passes the enabled sandbox policy to Copilot. With `"sandbox": { "failIfUnavailable": true }` in `<bot-data-dir>/local-overrides.json`, the session is blocked until the check succeeds.
+- **Partial support:** The sandbox stays enabled. Review the missing capabilities in the logs and install the prerequisites for any features your policy requires.
 
 ### Copilot CLI not authenticated
 - **Symptom:** Local agent starts and connects to Relay, but turns fail with Copilot authentication errors.

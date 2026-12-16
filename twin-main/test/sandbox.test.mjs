@@ -161,8 +161,8 @@ test('resolveSandboxPolicy defaults unset to enabled and layers global -> scope 
   assert.deepEqual(loaded?.sandbox, { enabled: true, sandboxMcpServers: true });
 });
 
-test('ConversationWorker passes SandboxConfig on createSession and resumeSession, and leaves unset default untouched', async t => {
-  // 1. Default (no sandbox override): permissions.sandbox is omitted and host support is not probed
+test('ConversationWorker passes SandboxConfig on createSession and resumeSession only when given a policy', async t => {
+  // A worker without a policy is distinct from the default policy supplied by the orchestrator.
   let probeCalls = 0;
   let capturedCreate = null;
   const defaultClient = {
@@ -223,38 +223,71 @@ test('ConversationWorker passes SandboxConfig on createSession and resumeSession
   assert.deepEqual(capturedResume.cfg.permissions.sandbox, policy.config);
 });
 
-test('unsupported host handling distinguishes failIfUnavailable fail-closed from documented warning fallback', async t => {
-  const createCalls = [];
-  const unsupportedClient = {
-    rpc: {
-      sandbox: {
-        getHostSupport: async () => ({
-          supported: false,
-          reason: 'Bubblewrap (bwrap) is not installed on this host.',
-          capabilities: [],
-        }),
-      },
-    },
-    createSession: async cfg => {
-      createCalls.push(cfg);
-      return fakeSession('sess-fallback');
-    },
-    resumeSession: async () => fakeSession('sess-fallback'),
-  };
+for (const [scenario, override, resumeSessionId] of [
+  ['default create', undefined, undefined],
+  ['non-strict resume', { enabled: true, failIfUnavailable: false }, 'sess-existing'],
+  ['strict create', { enabled: true, failIfUnavailable: true }, undefined],
+]) {
+  test(`unsupported sandbox rejects the turn before ${scenario}`, async t => {
+    const calls = [];
+    const session = {
+      ...fakeSession(),
+      send: async () => { calls.push('send'); throw new Error('unexpected send'); },
+    };
+    const client = {
+      rpc: { sandbox: { getHostSupport: async () => {
+        calls.push('probe');
+        return { supported: false, reason: 'private host diagnostic', capabilities: [] };
+      } } },
+      listModels: async () => { calls.push('models'); return []; },
+      createSession: async () => { calls.push('create'); return session; },
+      resumeSession: async () => { calls.push('resume'); return session; },
+    };
+    const done = Promise.withResolvers();
+    const failures = [];
+    const replies = [];
+    const worker = makeWorker(client, {
+      sandbox: resolveSandboxPolicy(override),
+      resumeSessionId,
+      ...(!resumeSessionId ? { model: 'test-model', reasoningEffort: 'medium' } : {}),
+      onMessageFailed: (id, error) => failures.push({ id, error }),
+      onReply: async (text, meta, delivery) => replies.push({ text, delivery }),
+      onTurnEnd: done.resolve,
+    });
+    t.after(() => worker.shutdownAndWait());
+    worker.pushUserTurn('hello', { originEventId: 'turn-1' });
+    await done.promise;
 
-  // Fail-closed when failIfUnavailable: true
-  const strictPolicy = resolveSandboxPolicy({ enabled: true, failIfUnavailable: true });
-  const strictWorker = makeWorker(unsupportedClient, { sandbox: strictPolicy });
-  t.after(() => strictWorker.shutdownAndWait());
-  await assert.rejects(
-    strictWorker.warmUp(),
-    err => err instanceof SandboxUnavailableError
-      && err.code === 'SANDBOX_UNAVAILABLE'
-      && /bwrap/i.test(err.message),
-  );
-  assert.equal(createCalls.length, 0, 'fail-closed mode must not open an unsandboxed session');
+    assert.deepEqual(calls, ['probe']);
+    assert.equal(failures.length, 1);
+    assert.equal(failures[0].id, 'turn-1');
+    assert.ok(failures[0].error instanceof SandboxUnavailableError);
+    assert.equal(failures[0].error.code, 'SANDBOX_UNAVAILABLE');
+    assert.equal(replies.length, 1);
+    assert.equal(replies[0].delivery.hostPreSessionFailure, true);
+    assert.match(replies[0].text, /SANDBOX_UNAVAILABLE: .*does not support.*sandbox/i);
+    assert.doesNotMatch(replies[0].text, /private host diagnostic|failIfUnavailable/);
+  });
+}
 
-  // Documented fallback when failIfUnavailable: false (default)
+test('disabled sandbox skips the probe; inconclusive probes retain the configured policy unless strict', async () => {
+  const disabled = resolveSandboxPolicy({ enabled: false });
+  const throwingClient = { rpc: { sandbox: { getHostSupport: async () => { throw new Error('probe failed'); } } } };
+  const warnings = [];
+  const logger = { warn: msg => warnings.push(msg) };
+  assert.deepEqual(await resolveSessionSandbox(throwingClient, disabled, logger), { enabled: false });
+  assert.equal(warnings.length, 0);
+
+  const policy = resolveSandboxPolicy(undefined);
+  const strict = resolveSandboxPolicy({ failIfUnavailable: true });
+  for (const client of [{}, throwingClient]) {
+    assert.deepEqual(await resolveSessionSandbox(client, policy, logger), policy.config);
+    await assert.rejects(resolveSessionSandbox(client, strict, logger), SandboxUnavailableError);
+  }
+  assert.equal(warnings.length, 2);
+});
+
+test('partial host capability gaps warn while keeping the sandbox enabled', async () => {
   const warnings = [];
   const fakeLogger = {
     info: () => {},
@@ -262,15 +295,6 @@ test('unsupported host handling distinguishes failIfUnavailable fail-closed from
     error: () => {},
     debug: () => {},
   };
-  const fallbackPolicy = resolveSandboxPolicy({ enabled: true });
-  const resolved = await resolveSessionSandbox(unsupportedClient, fallbackPolicy, fakeLogger);
-  assert.deepEqual(resolved, { enabled: false });
-  assert.equal(warnings.length, 1);
-  assert.match(warnings[0].msg, /unsupported/i);
-  assert.match(warnings[0].meta.reason, /bwrap/i);
-
-  // Partial capability gap warns while keeping sandbox enabled
-  warnings.length = 0;
   const partialClient = {
     rpc: {
       sandbox: {
@@ -291,12 +315,6 @@ test('unsupported host handling distinguishes failIfUnavailable fail-closed from
   assert.equal(resolvedPartial?.enabled, true);
   assert.equal(warnings.length, 1);
   assert.equal(warnings[0].meta.missingCapabilities[0].name, 'network_filtering');
-
-  // Missing getHostSupport RPC fails closed under failIfUnavailable: true
-  await assert.rejects(
-    resolveSessionSandbox({}, strictPolicy, fakeLogger),
-    err => err instanceof SandboxUnavailableError && err.code === 'SANDBOX_UNAVAILABLE',
-  );
 });
 
 test('permission handlers never silently auto-approve requestSandboxBypass requests', async () => {

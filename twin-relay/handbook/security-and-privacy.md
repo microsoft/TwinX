@@ -33,7 +33,7 @@ When your Twin is added to a new non-1:1 group chat, standard channel, or shared
 Twin passes through the GitHub Copilot SDK's native OS-level command sandbox (`SandboxConfig`, `@experimental`), backed by **Microsoft Execution Containers (MXC)** on Windows (`ProcessContainer`), **Seatbelt** on macOS, and **Bubblewrap (`bwrap`)** on Linux:
 
 - **What is confined**: Shell commands and locally spawned stdio MCP servers (`sandboxMcpServers: true` by default when sandbox is enabled), as well as LSP servers (`sandboxLspServers`, default `true`) and extensions (`sandboxExtensions`, default `true`) unless explicitly set to `false`. By default, filesystem writes stay within the active working directory (`addCurrentWorkingDirectory: true`) and system temporary storage (`allowTempStorage: true`), and ad-hoc command bypasses stay off (`allowBypass: false`). Any `requestSandboxBypass` request (including detached commands) is rejected automatically unless `allowBypass: true` is configured, in which case it requires explicit owner approval rather than auto-approval.
-- **Defaults and scope**: Enabled by default on supported hosts (`enabled: true`, `sandboxMcpServers: true`, `failIfUnavailable: false`), with opt-out via `{ "sandbox": { "enabled": false } }` or strict fail-closed enforcement via `failIfUnavailable: true` in `local-overrides.json`. You can set global defaults and layer per-channel-scope or per-conversation overrides under `sandbox.conversations`.
+- **Defaults and scope**: Sandboxing is enabled by default (`enabled: true`, `sandboxMcpServers: true`, `failIfUnavailable: false`). An explicit `{ "sandbox": { "enabled": false } }` in `local-overrides.json` opts out. You can set global defaults and layer per-channel-scope or per-conversation overrides under `sandbox.conversations`.
 - **Configuration (`local-overrides.json`)**: Add a `sandbox` object (global settings plus optional per-conversation/per-channel-scope overrides under `sandbox.conversations`):
 
 ```json
@@ -59,9 +59,10 @@ Twin passes through the GitHub Copilot SDK's native OS-level command sandbox (`S
 }
 ```
 
-- **Host prerequisites and unsupported-host handling**: Before opening or resuming a session with sandbox enabled, Twin checks `client.rpc.sandbox.getHostSupport()`. On hosts missing OS sandbox prerequisites (for example, Windows without `ProcessContainer`/BaseContainer support or Linux without `bwrap` / `slirp4netns` for network namespaces):
-  - With `failIfUnavailable: true`, session creation/resume **fails closed** with `SANDBOX_UNAVAILABLE` and the host reason.
-  - With `failIfUnavailable: false` (default), Twin logs a warning with the missing host prerequisites and falls back to an unsandboxed session. Partial host capability gaps (such as `network_filtering`, `denied_paths`, or Windows `filesystem_enumeration`) are also surfaced in logs.
+- **Host support**: Before opening or resuming a session with sandboxing enabled, Twin checks `client.rpc.sandbox.getHostSupport()`.
+  - If Copilot reports `supported: false`, Twin stops with `SANDBOX_UNAVAILABLE` even when `failIfUnavailable` is `false`. It does not send the message to the model or retry without the sandbox. Check the local client logs for the host reason.
+  - If the check is missing or throws, Twin logs a warning and passes the enabled sandbox policy to Copilot by default. Set `failIfUnavailable: true` to block these sessions too.
+  - If the host supports the sandbox but lacks individual capabilities (such as `network_filtering` or `denied_paths`), Twin logs a warning and keeps the sandbox enabled.
 - **Activation and boundaries**: Changes to `sandbox` in `local-overrides.json` apply to newly created or restarted conversation workers (and local sub-agents) after restarting Twin. Enterprise managed policy floors (such as `allowBypass: false`) always take precedence in the Copilot runtime. Remote HTTP/SSE MCP servers hosted outside the local machine are not confined by the local OS sandbox, and built-in file tools follow Copilot workspace permissions. Environment credential masking (`sandbox.credentials.envVars`) is opt-in and substitutes sentinels only over HTTPS to configured `injectHosts`.
 
 ## Raw Teams message diagnostics

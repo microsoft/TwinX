@@ -151,12 +151,17 @@ test(`unavailable ${verb} views never post a public or private fallback`, async 
 });
 }
 
-test('product feedback card invokes are not routed to the client', async () => {
-  const f = fixture({ type: 'invoke', name: 'adaptiveCard/action',
-    value: { action: { verb: 'twinFeedbackView', data: { draftId: randomUUID() } } } });
+test('mounted product feedback card invokes return only 400 even with legacy capabilities', async (t) => {
+  const f = fixture({ type: 'invoke', name: 'adaptiveCard/action', replyToId: 'feedback-card',
+    value: { action: { type: 'Action.Execute', verb: 'twinFeedbackView', data: { draftId: randomUUID() } } } });
+  const repo = new BotsRepo({ describe: () => 'legacy-card-view-test', loadBots: async () => [f.deps.bot] });
+  await repo.init();
   getBotState(BOT).caps.push('feedback-user-views', 'message-check-user-views');
-  f.socket.timeout = () => { throw new Error('Removed feedback route must not reach the socket'); };
-  assert.equal(await handleMessageCheckView({ activity: f.activity }, f.deps.bot, TENANT), false);
+  f.socket.timeout = () => f.socket;
+  f.socket.emit = t.mock.fn();
+  await inboundCommand(f, repo)();
+  assert.deepEqual(f.invokes, [{ status: 400 }]);
+  assert.equal(f.socket.emit.mock.callCount(), 0);
   assert.deepEqual(f.requests, []);
   assert.deepEqual(f.posts, []);
   assert.deepEqual(f.personal, []);

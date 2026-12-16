@@ -89,7 +89,6 @@ import {
   type PeerServiceKey,
 } from '../peer/routing-store.js';
 import { handbookBody, handbookRoute, loadHandbook, loadHandbookAsset, serveHandbookJson } from './handbook.js';
-import { messageStats } from '../shared/message-stats.js';
 import { normalizeRoutingUserOid, normalizeRoutingUpn, openRoutingStore, type RoutingStore } from './routing-store.js';
 import { createPortalRouting } from './routing.js';
 import { registerRoutingAdminRoutes, routingFormBody } from './routing-admin.js';
@@ -3140,32 +3139,6 @@ export function buildPortalRouter(deps: PortalDeps): Router {
   // The old page is gone; bookmarked views land on the consolidated settings.
   router.get('/admin/agent-auth', (req, res) => {
     res.redirect(302, '/portal/admin/settings' + (req.query.forceRouting === 'true' ? '?forceRouting=true' : ''));
-  });
-
-  router.get('/admin/message-stats', (req, res) => {
-    const session = (req as { session?: PortalSession }).session!;
-    res.setHeader('Cache-Control', 'no-store');
-    if (!isAdminNow(session)) {
-      res.status(403).json({ error: 'ADMIN_ONLY' });
-      return;
-    }
-    const snapshot = messageStats.snapshot();
-    res.type('application/json').send(JSON.stringify({
-      ...snapshot,
-      processId: process.pid,
-      instanceId,
-      siteName: process.env.WEBSITE_SITE_NAME ?? 'local',
-      workerId: process.env.WEBSITE_INSTANCE_ID ?? process.env.COMPUTERNAME ?? 'local',
-      semantics: {
-        teams: 'Received or successfully posted Teams message activities, including Peer display copies.',
-        peer: 'Messages accepted by Peer or newly admitted to the destination inbox; tracked Tasks are excluded.',
-        hourly: 'UTC calendar hours [start, end); only hours with traffic are listed. The first hour may be partial.',
-        cumulative: 'Approximate counts since this relay process started; successful retries may count again. Memory-only, no message IDs retained, reset on restart, not aggregated across workers.',
-      },
-      bots: snapshot.bots.map(bot => ({
-        ...bot, displayName: repo.getByBotAppId(bot.botAppId)?.displayName ?? null,
-      })),
-    }, null, 2));
   });
 
   // ---- admin: full bot fleet table ----

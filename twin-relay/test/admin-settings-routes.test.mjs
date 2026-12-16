@@ -13,7 +13,6 @@ import { BotRevisionConflictError } from '../dist/registry/bots-repo.js';
 import { PresenceHistoryCursorError } from '../dist/registry/presence-history.js';
 import { PeerRoutingStore } from '../dist/peer/routing-store.js';
 import { log } from '../dist/shared/log.js';
-import { messageStats } from '../dist/shared/message-stats.js';
 import { csrfHeaders, generation, sessionStore } from './fixtures/portal-session.mjs';
 
 const ADMIN = '00000000-0000-4000-8000-000000000003';
@@ -264,31 +263,14 @@ test('Admin Bots and availability writes retain default force', async t => {
   assert.deepEqual(modes, [undefined, undefined]);
 });
 
-test('live message statistics are admin-only JSON, uncached, and linked only from Admin Settings', async t => {
+test('removed /portal/admin/message-stats endpoint is not exposed or linked from Admin Settings', async t => {
   const { base } = await makeServer(t);
-  messageStats.record('bot', 'peer', 'sent');
-  const read = oid => fetch(`${base}/portal/admin/message-stats`, {
-    redirect: 'manual', headers: oid ? { cookie: portalCookie(oid) } : {},
+  const response = await fetch(`${base}/portal/admin/message-stats`, {
+    redirect: 'manual', headers: { cookie: portalCookie(ADMIN) },
   });
-  assert.notEqual((await read()).status, 200);
-  const denied = await read(USER);
-  assert.equal(denied.status, 403);
-  assert.deepEqual(await denied.json(), { error: 'ADMIN_ONLY' });
-  const response = await read(ADMIN);
-  assert.equal(response.status, 200);
-  assert.equal(response.headers.get('cache-control'), 'no-store');
-  assert.match(response.headers.get('content-type'), /application\/json/);
-  const text = await response.text();
-  assert.match(text, /\n  "scope": "relay-process"/);
-  const body = JSON.parse(text);
-  assert.equal(body.processId, process.pid);
-  assert.equal(body.timeZone, 'UTC');
-  assert.equal(body.bots.find(bot => bot.botAppId === 'bot').cumulative.peer.sent, 1);
-  assert.equal(body.bots.find(bot => bot.botAppId === 'bot').displayName, 'Bot');
+  assert.equal(response.status, 404);
   const adminPage = await fetch(`${base}/portal/admin/settings`, { headers: { cookie: portalCookie(ADMIN) } });
-  assert.match(await adminPage.text(), /href="\/portal\/admin\/message-stats"/);
-  const ownerPage = await fetch(`${base}/portal/`, { headers: { cookie: portalCookie(USER) } });
-  assert.doesNotMatch(await ownerPage.text(), /\/portal\/admin\/message-stats/);
+  assert.doesNotMatch(await adminPage.text(), /\/portal\/admin\/message-stats/);
 });
 
 test('per-bot Peer switches are admin-only, CSRF-protected and revision guarded', async t => {

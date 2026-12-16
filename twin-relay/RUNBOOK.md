@@ -328,23 +328,14 @@ as successful or change the completed Task or its artifacts. The requester can
 still retrieve the full report through the existing Task query. Runtime
 admission and working-Task recovery are unchanged.
 
-## Per-bot message statistics (process memory)
+## Per-bot message statistics (hourly operational logs)
 
-**Admin > Settings > Message statistics** links to
-`GET /portal/admin/message-stats`. It returns pretty-printed JSON only to current
-admins, with `Cache-Control: no-store`. No owner UI or database is added.
-The response identifies the relay site, logical instance, physical worker,
-process ID, process start and snapshot time. Each active bot has its display
-name (when still registered), `currentHour`, `cumulative` and sparse `hourly`
-counters, each split into `teams` / `peer` and `sent` / `received`.
-
-Hours are UTC calendar windows `[start, end)`. The first hour can be partial.
-All populated hourly windows and cumulative counts remain in memory from process
-startup until restart; zero-traffic bots/windows are omitted from history.
-Previously active bots still appear with their cumulative total and zero current
-hour counts. Adapter rebuilds and laptop reconnects do not reset these counters.
-This is **per relay process**, not a durable or cross-instance fleet aggregate.
-Load-balanced requests may hit different workers; compare the response identity.
+The relay tracks approximate per-bot message counters in process memory split
+into `teams` / `peer` and `sent` / `received`. Hours are UTC calendar windows
+`[start, end)`. The first hour can be partial. No Portal JSON endpoint, owner
+UI, or database is exposed for these counters. Adapter rebuilds and laptop
+reconnects do not reset in-memory counters; an abrupt restart clears memory,
+including any not-yet-logged partial hour.
 
 Counting boundaries:
 
@@ -375,8 +366,7 @@ At each UTC hour boundary, `relay.messages.hourly` prints **one short line per
 bot with traffic in the completed hour**, carrying the bot ID, hour start and
 four counters. Quiet bots and empty hours print nothing; a delayed timer catches
 up populated windows without repeating already logged hours. Maximum volume is
-24 lines/day per continuously active bot (100 active bots: 2,400 lines/day);
-the JSON endpoint carries cumulative totals without repeating them in logs.
+24 lines/day per continuously active bot (100 active bots: 2,400 lines/day).
 An abrupt restart clears memory, including any not-yet-logged partial hour.
 
 ## Resources

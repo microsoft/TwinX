@@ -2797,11 +2797,6 @@ export function renderAdminSettings(opts: {
     <div class="card">
       <h2>Admin settings</h2>
       <div class="settings-row">
-        <h3>Message statistics</h3>
-        <a href="/portal/admin/message-stats">View live per-bot message counts (JSON)</a>
-        <p class="help">Teams and Peer, hourly and since this relay process started. Memory-only; resets on restart.</p>
-      </div>
-      <div class="settings-row">
         <h3>Teams app manifest</h3>
         <p>Versioned templates with a JSON editor, highlighted comparisons and explicit activation.</p>
         <a class="btn" href="/portal/admin/manifest-templates">Manage manifest templates &#8599;</a>

@@ -2795,8 +2795,7 @@ export async function handleActivity(
     controlText: parsed.cleanText,
   });
 
-  // Durable archive of the full raw activity + parse summary (issue #54).
-  // Fire-and-forget; never blocks or throws on the turn path.
+  // Optional raw activity diagnostics run independently of message handling.
   recordInboundPayload(activity as Record<string, unknown>, parsed);
 
   // Pull image attachments into the model context using the short-lived token
@@ -2815,10 +2814,7 @@ export async function handleActivity(
   // stranded. (Issue #54.)
   let body = parsed.cleanText;
 
-  // Non-image attachments (files, cards, etc.) are intentionally NOT handled or
-  // surfaced to the model — we log them (the full raw activity is also archived
-  // by recordInboundPayload above) and drop them. Only images are pulled into
-  // context. (#54)
+  // Only images are downloaded for the model. Log counts and types for the rest.
   const nonImageAttachments = (parsed.attachments ?? []).filter(
     (a) => !a.contentType.toLowerCase().startsWith('image/'),
   );

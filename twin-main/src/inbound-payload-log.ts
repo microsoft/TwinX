@@ -1,18 +1,5 @@
-// Durable inbound-payload archive (issue #54).
-//
-// Append-only JSONL log of every inbound Teams `message` activity, written to
-// `<dataDir>/inbound-payloads/inbound-<YYYYMMDD>.jsonl`. This is the permanent
-// successor to the throwaway `inbound-debug #54` probe: it captures the FULL
-// raw activity (the relay already forwards a JSON-clone, so there are no
-// non-serializable handles) plus the parsed result, so we can confirm wire
-// shapes for future inbound-parsing work without re-instrumenting the service.
-//
-// Best-effort: never throws, never blocks the turn. One file per UTC day.
-//
-// Privacy: these are the owner's own inbound messages, archived locally on the
-// owner's machine in the per-bot data dir — same trust boundary as twin.db and
-// the JSONL logs. Image/file *bytes* are never stored (Teams only sends
-// contentUrls, not bytes). Retention/rotation is left to the owner.
+// Opt-in diagnostics for Teams message parsing. Daily files contain unredacted
+// activities and parse summaries; the owner manages retention.
 
 import { appendFile, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -59,6 +46,7 @@ export function recordInboundPayload(
   activity: Record<string, unknown>,
   parsed?: ParsedInbound,
 ): void {
+  if (process.env.TWIN_LOG_INBOUND_PAYLOADS !== '1') return;
   void writeRecord(activity, parsed).catch((err) => {
     log.warn('inbound payload write failed', { err: (err as Error).message });
   });

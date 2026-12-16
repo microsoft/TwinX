@@ -64,6 +64,12 @@ Twin passes through the GitHub Copilot SDK's native OS-level command sandbox (`S
   - With `failIfUnavailable: false` (default), Twin logs a warning with the missing host prerequisites and falls back to an unsandboxed session. Partial host capability gaps (such as `network_filtering`, `denied_paths`, or Windows `filesystem_enumeration`) are also surfaced in logs.
 - **Activation and boundaries**: Changes to `sandbox` in `local-overrides.json` apply to newly created or restarted conversation workers (and local sub-agents) after restarting Twin. Enterprise managed policy floors (such as `allowBypass: false`) always take precedence in the Copilot runtime. Remote HTTP/SSE MCP servers hosted outside the local machine are not confined by the local OS sandbox, and built-in file tools follow Copilot workspace permissions. Environment credential masking (`sandbox.credentials.envVars`) is opt-in and substitutes sentinels only over HTTPS to configured `injectHosts`.
 
+## Raw Teams message diagnostics
+
+The local client does not archive raw inbound Teams activities by default. To troubleshoot message parsing, set `TWIN_LOG_INBOUND_PAYLOADS=1` in the environment that starts `twin-main` and restart the client. This applies to all chats and channels handled by that process. Any other value, including `0`, leaves archiving off.
+
+Daily files in `<bot data directory>/inbound-payloads/inbound-YYYYMMDD.jsonl` contain **unredacted** activities, including message text and sender details. Restrict access. After troubleshooting, unset the variable and restart the client. Existing files are not automatically deleted; remove them manually according to your retention policy.
+
 ## Share deliberately
 
 You choose where to add your Twin. Only add it to chats or channels where you are comfortable sharing its replies. Your bot package should not be shared broadly.

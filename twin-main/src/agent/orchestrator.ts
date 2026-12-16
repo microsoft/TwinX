@@ -6053,7 +6053,7 @@ export class Orchestrator {
       tenantId: source.tenantId ?? undefined, displayNameHint: title,
     });
     const pending = this.opts.conversations.getEffective(route.logicalThreadId)!;
-    const { text, activity } = this.commandThreadPost(pending.id, {
+    const { text, activity, replyImages } = this.commandThreadPost(pending.id, {
       kind: 'diagnose', title: topic, sourceUrl: context.teamsThreadUrl, request: instruction,
       details: '**Visibility:** Channel', images: actor.images,
     });
@@ -6066,6 +6066,7 @@ export class Orchestrator {
     this.opts.conversations.setDisplayName(posted.id, title);
     this.opts.conversations.observeThreadTitle(posted.id, posted.id.slice(channelId.length + ';messageid='.length), title);
     this.opts.events.markDiagnosticSource(posted.id, source.id, this.opts.ownerAadId);
+    await this.sendDiagnosticImages(posted, replyImages);
     const link = currentConversationContext(posted).teamsThreadUrl;
     try {
       const started = await this.handle({
@@ -6093,12 +6094,14 @@ export class Orchestrator {
     try { parent = this.chatMain(source.id); } catch { return { fallbackNote: '' }; }
     const pending = this.opts.conversations.createChatThread(parent.id, parent.teamsChatId!, null, title);
     let child: ConversationRow;
+    let replyImages: ImageSource[];
     try {
       const opener = this.commandThreadPost(parent.id, {
         kind: 'diagnose', title: topic, sourceUrl: currentConversationContext(source).teamsThreadUrl,
         request: instruction, details: '**Visibility:** Chat', images: actor.images,
       });
       child = await this.postChatThreadRoot(parent, title, undefined, pending, opener);
+      replyImages = opener.replyImages;
     } catch (error) {
       olog.warn('diagnose.chat_thread_failed', { conversationId: source.id,
         error: error instanceof Error ? error.stack : String(error) });
@@ -6111,6 +6114,7 @@ export class Orchestrator {
         : '' };
     }
     this.opts.events.markDiagnosticSource(child.id, source.id, this.opts.ownerAadId);
+    await this.sendDiagnosticImages(child, replyImages);
     const link = teamsChatMessageUrl(child.teamsChatId!, child.chatRootMessageId!);
     try {
       const started = await this.handle({
@@ -6127,6 +6131,15 @@ export class Orchestrator {
       return { reply: { ok: false, markdown: true, text: `[Diagnostic thread created](${link}), but diagnosis could not start. Check client diagnostics; do not create another thread blindly.` } };
     }
     return { reply: { ok: true, markdown: true, text: `[Diagnosis started](${link}). The source session is unchanged.` } };
+  }
+
+  private async sendDiagnosticImages(thread: ConversationRow, images: ImageSource[]): Promise<void> {
+    for (const image of images) {
+      const activity = this.buildImageActivity(thread.id, image);
+      const text = typeof activity.text === 'string' ? activity.text : imageMarkerText(image);
+      // The only text here is a path-free host notice, before the diagnostic worker exists.
+      await this.sendOneActivity(thread, activity, text, undefined, { source: 'teams' }, undefined, false);
+    }
   }
 
   canCreateChatThread(conversationId: string): boolean {
@@ -6170,8 +6183,6 @@ export class Orchestrator {
     const owner = this.opts.members?.getByAadOid(conversationId, this.opts.ownerAadId);
     const name = owner?.displayName || this.opts.users?.getByStableId(this.opts.ownerAadId)?.displayName || this.opts.ownerUpn;
     const mentionText = `<at>${name.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')}</at>`;
-    const mention = { type: 'mention', text: mentionText,
-      mentioned: { id: images?.length ? this.opts.ownerAadId : owner?.mri ?? this.opts.ownerAadId, name } };
     const label = title.replace(/[\\`*_<>[\]()!&]/g, '\\$&');
     const body = [
       `**${kind === 'fork' ? '🔀 Fork session' : '🩺 Diagnose session'}**`,
@@ -6180,25 +6191,36 @@ export class Orchestrator {
       details,
     ].filter(Boolean).join('\n\n');
     const byline = `**Creator:** ${mentionText}`;
-    const rendered = this.buildActivity(conversationId, body, undefined, { preferAadOid: !!images?.length });
-    if (typeof rendered.text !== 'string') throw new Error('Command thread post did not produce text.');
     const text = `${body}\n\n${byline}`;
-    const renderedText = `${rendered.text}\n\n${byline}`;
-    const entities = [...(Array.isArray(rendered.entities) ? rendered.entities : []), mention];
-    if (images?.length) {
+    const render = (preferAadOid: boolean) => {
+      const rendered = this.buildActivity(conversationId, body, undefined, { preferAadOid });
+      if (typeof rendered.text !== 'string') throw new Error('Command thread post did not produce text.');
+      const mention = { type: 'mention', text: mentionText,
+        mentioned: { id: preferAadOid ? this.opts.ownerAadId : owner?.mri ?? this.opts.ownerAadId, name } };
+      return { ...rendered, text: rendered.text,
+        entities: [...(Array.isArray(rendered.entities) ? rendered.entities : []), mention] };
+    };
+    const replyImages = images?.map(image => ({ path: image.path, altText: image.name })) ?? [];
+    if (replyImages.length) {
+      const rendered = render(true);
       const card = buildMixedCard([
-        { kind: 'text', text: renderedText },
-        ...images.map(image => ({ kind: 'image' as const, image: { path: image.path, altText: image.name } })),
+        { kind: 'text', text: `${rendered.text}\n\n${byline}` },
+        ...replyImages.map(image => ({ kind: 'image' as const, image })),
       ]);
-      card.msteams = { width: 'Full', entities };
-      return { text, activity: { type: 'message', attachments: [{
-        contentType: 'application/vnd.microsoft.card.adaptive', content: card,
-      }] } };
+      card.msteams = { width: 'Full', entities: rendered.entities };
+      // A failed image (including >1 MB) becomes a small warning TextBlock in buildMixedCard.
+      if (Array.isArray(card.body) && card.body.slice(1).every(element => element.type === 'Image')
+        && Buffer.byteLength(JSON.stringify(card), 'utf8') <= MAX_MIXED_CARD_BYTES) {
+        return { text, replyImages: [], activity: { type: 'message', attachments: [{
+          contentType: 'application/vnd.microsoft.card.adaptive', content: card,
+        }] } };
+      }
     }
     // Keep the native mention out of Markdown parsing (names can contain email addresses or Markdown).
-    return { text, activity: { ...rendered,
+    const rendered = render(false);
+    return { text, replyImages, activity: { ...rendered,
       text: `${marked.parse(rendered.text, { breaks: true, async: false })}<p><strong>Creator:</strong> ${mentionText}</p>\n`,
-      textFormat: 'xml', entities } };
+      textFormat: 'xml' } };
   }
 
   private async postChatThreadRoot(

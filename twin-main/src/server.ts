@@ -131,7 +131,7 @@ import { ensureSqlite } from './native-sqlite.js';
 import { maybeAckInboundMessage, defaultReactionLimiter } from './agent/reaction-ack.js';
 import { listInuseLocks, summarizeLocks, toLogShape } from './agent/sdk-session-locks.js';
 import { SseBroker } from './web/sse-broker.js';
-import { SdkEventLog } from './web/sdk-event-log.js';
+import { SDK_EVENT_LOG_LIMITS, SdkEventLog } from './web/sdk-event-log.js';
 import type { TeamsCommandReply } from '../../protocol/relay.js';
 import type { ReactionOutput } from './message-output.js';
 import { createRelayClient, type ActivityPayload, type BotProfileEvent, type RelayClient as TwinRelayClient } from './relay-client.js';
@@ -148,7 +148,7 @@ import { TeamsCommands } from './teams-commands.js';
 import { getLogger, configureLogDir, flushLogs } from './log.js';
 import { readTwinPeerV2Enabled } from './config.js';
 import { appendImagePlaceholders, parseInboundMessage } from './teams-inbound.js';
-import { recordInboundPayload } from './inbound-payload-log.js';
+import { pruneInboundPayloads, recordInboundPayload } from './inbound-payload-log.js';
 import { personalChatIdentity, restorePersonalChatScopes } from './personal-chat-scopes.js';
 import { isTeamsChatId, parseTeamsThreadConversationId, teamsThreadConversationId } from './teams-links.js';
 import { ConversationRoster } from './conversation-roster.js';
@@ -222,6 +222,7 @@ interface OrchestratorBundle {
 }
 
 interface RuntimeState {
+  inboundPayloadTimer?: NodeJS.Timeout;
   inboundActivities: number;
   autoUpdater?: AutoUpdater;
   cfg: AgentConfig | null;
@@ -1245,6 +1246,7 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
       return;
     }
     const forgottenRelay = state.relay;
+    clearInterval(state.inboundPayloadTimer);
     state.cfg = null;
     state.pkce = null;
     state.innerRelay = null;
@@ -1598,6 +1600,7 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
   function closeRuntime(): Promise<void> {
     return runtimeClosing ??= (async () => {
       state.closing = true;
+      clearInterval(state.inboundPayloadTimer);
       restartError = null;
       autoUpdater.stop();
       let mainCleanupError: unknown;
@@ -1648,6 +1651,12 @@ async function initRuntime(state: RuntimeState, opts: ServerOptions): Promise<vo
   await state.channelMetadata?.close();
   state.channelMetadata = null;
   if (!state.cfg) return;
+  if (!state.inboundPayloadTimer && !state.closing) {
+    const { dataDir } = opts.paths;
+    const prune = () => pruneInboundPayloads(dataDir);
+    state.inboundPayloadTimer = setInterval(prune, SDK_EVENT_LOG_LIMITS.pruneIntervalMs).unref();
+    await prune();
+  }
   const teamsAppOverrides = await readLocalOverrides(opts.paths);
   state.acknowledgedTeamsAppVersion = teamsAppOverrides?.acknowledgedTeamsAppVersion ?? null;
   state.dismissedTeamsAppVersion = teamsAppOverrides?.dismissedTeamsAppVersion ?? null;

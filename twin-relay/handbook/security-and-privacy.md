@@ -68,7 +68,9 @@ Twin passes through the GitHub Copilot SDK's native OS-level command sandbox (`S
 
 The local client does not archive raw inbound Teams activities by default. To troubleshoot message parsing, set `TWIN_LOG_INBOUND_PAYLOADS=1` in the environment that starts `twin-main` and restart the client. This applies to all chats and channels handled by that process. Any other value, including `0`, leaves archiving off.
 
-Daily files in `<bot data directory>/inbound-payloads/inbound-YYYYMMDD.jsonl` contain **unredacted** activities, including message text and sender details. Restrict access. After troubleshooting, unset the variable and restart the client. Existing files are not automatically deleted; remove them manually according to your retention policy.
+Daily files in `<bot data directory>/inbound-payloads/inbound-YYYYMMDD.jsonl` contain **unredacted** activities, including message text and sender details. Restrict access. After troubleshooting, unset the variable and restart the client. Remove files sooner if your retention policy requires it.
+
+**Even when capture is off**, the client checks this folder at startup and every six hours. It deletes regular archive files whose filename date is more than 14 UTC days old, including files from before the upgrade. Files dated exactly 14 days ago are kept. Cleanup skips links and does not search subfolders.
 
 ## Share deliberately
 

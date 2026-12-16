@@ -1,4 +1,32 @@
 
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: auto;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+.skip-link:focus {
+  position: fixed;
+  left: 12px;
+  top: 12px;
+  width: auto;
+  height: auto;
+  overflow: visible;
+  z-index: 2000;
+  padding: 8px 14px;
+  border-radius: var(--radius-2);
+  background: var(--bg-elev);
+  color: var(--accent-fg);
+  border: 2px solid var(--focus);
+  font-size: var(--fs-base);
+  font-weight: 600;
+  text-decoration: underline;
+  box-shadow: var(--shadow-3);
+}
+#main:focus { outline: none; }
+
 header {
   display: flex; align-items: center; gap: 16px;
   padding: 10px 16px;

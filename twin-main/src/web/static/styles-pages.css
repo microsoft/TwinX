@@ -336,7 +336,7 @@ table .pill-toggle.off:hover:not(:disabled) { background: var(--bg-elev); border
   border-bottom: 1px solid var(--border);
   background: var(--bg-elev2);
 }
-.chat-header .conv-title { font-weight: 600; font-size: var(--fs-base); margin-right: var(--sp-1); }
+.chat-header .conv-title { margin: 0 var(--sp-1) 0 0; font-weight: 600; font-size: var(--fs-base); }
 /* Mobile-only pane switcher (Conversation <-> Config/SDK/Context). It lives as
    a direct child of .chat-shell (a sibling of both panes) so it stays visible
    no matter which pane is active. Hidden on desktop where both panes show. */
@@ -815,9 +815,6 @@ table .pill-toggle.off:hover:not(:disabled) { background: var(--bg-elev); border
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
-.chat-header .copy-id-btn { opacity: .28; transition: opacity .12s; }
-.chat-header:hover .copy-id-btn,
-.chat-header:focus-within .copy-id-btn { opacity: 1; }
 /* Channel-settings (root) page has no chat — the composer slot shows a hint
    pointing the owner at the threads / test-thread instead. */
 .chat-compose.channel-root-hint { display: flex; }
@@ -941,7 +938,7 @@ button.jump-to-bottom.primary {
 .msg-group-head .sender.subagent { color: var(--subagent); }
 .msg-group-head .sender.schedule, .msg-group-head .sender.edit { color: var(--schedule); }
 .msg-group-head .sender.fail { color: var(--danger); }
-.msg-group-head .when { color: var(--text-muted); font-size: 10.5px; font-family: var(--mono); opacity: 0.7; }
+.msg-group-head .when { color: var(--text-muted); font-size: 10.5px; font-family: var(--mono); }
 
 /* Dense message line — flat text, no box. Edits/fails get a thin left accent. */
 .msg-row { padding: 1px 0; }
@@ -1153,7 +1150,7 @@ button.jump-to-bottom.primary {
   background: var(--bg); border: 1px solid var(--border); color: var(--text-muted);
   display: inline-flex; align-items: center; gap: 4px; max-width: 100%;
 }
-.event-footer .chip .chip-k { color: var(--text-muted); opacity: 0.7; text-transform: uppercase; font-size: var(--fs-3xs); }
+.event-footer .chip .chip-k { color: var(--text-muted); text-transform: uppercase; font-size: var(--fs-3xs); }
 .event-footer .chip-ref { border-color: var(--border); color: var(--text-muted); }
 .event-footer .chip-id { cursor: pointer; }
 .event-footer .chip-id:hover { border-color: var(--accent); color: var(--accent); }
@@ -1656,7 +1653,7 @@ twin-native-transcript { display: contents; }
 /* When a turn is in flight the Stop button is "armed" — a danger surface so it reads
    as the active way to interrupt the current turn. */
 .compose-act.danger.armed { background: var(--bad-bg); border-color: var(--danger); color: var(--bad-fg); }
-.compose-act .kbd-hint { font-family: var(--mono); font-size: var(--fs-3xs); padding: 1px 5px; border-radius: var(--radius-1); border: 1px solid currentColor; opacity: 0.7; line-height: 12px; }
+.compose-act .kbd-hint { font-family: var(--mono); font-size: var(--fs-3xs); padding: 1px 5px; border-radius: var(--radius-1); border: 1px solid currentColor; line-height: 12px; }
 
 /* Every control around the composer shares one height, radius, type size and
    outline; only Send (primary) and Stop (danger) keep their accent colors. */
@@ -1968,7 +1965,9 @@ twin-native-transcript { display: contents; }
 .sched-search:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-ring); }
 
 /* Refined schedules table cells */
-.schedules-table tbody tr.sched-row-paused td:not(.col-actions) { opacity: 0.72; }
+.schedules-table tbody tr.sched-row-paused td:not(.col-actions),
+.schedules-table tbody tr.sched-row-paused .sched-name-link { color: var(--text-muted); }
+.schedules-table tbody tr.sched-row-paused .sched-color-dot { opacity: 0.55; }
 .sched-name-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .sched-color-dot { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 8px; }
 .sched-name-link { font-weight: 600; color: var(--text); }
@@ -2141,7 +2140,7 @@ twin-native-transcript { display: contents; }
   padding: 8px;
   flex: 1 1 auto;
 }
-.sched-day-empty { text-align: center; padding: 24px 0; opacity: 0.55; }
+.sched-day-empty { text-align: center; padding: 24px 0; color: var(--text-muted); }
 .sched-cal-card {
   display: flex;
   flex-direction: column;
@@ -2445,6 +2444,12 @@ twin-native-transcript { display: contents; }
   gap: 10px 14px;
   padding: 8px 12px;
   background: var(--bg-elev);
+}
+.agents-page-title {
+  margin: 0;
+  font-size: var(--fs-base);
+  font-weight: 600;
+  white-space: nowrap;
 }
 .agents-workspace-header > label { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .agents-workspace-header .session-config-slot { margin-left: auto; flex: 0 0 auto; }
@@ -4123,7 +4128,7 @@ code.err {
 }
 .tw-image-attachment-btn .msg-image { display: block; }
 .tw-image-attachment-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--radius-2); }
-.tw-image-lightbox-surface { background: var(--bg-elev); color: var(--text); max-width: min(90vw, 1100px); }
+.tw-image-lightbox-surface { width: min(90vw, 1100px); max-height: 94vh; }
 .tw-image-lightbox-img {
   display: block; max-width: 100%; max-height: 78vh; width: auto; height: auto;
   object-fit: contain; margin: 0 auto; border-radius: var(--radius-2); background: var(--bg);
@@ -4449,7 +4454,6 @@ code.err {
   .sc-badge,
   .sc-hint,
   .sc-model-help { font-size: 11px; }
-  .chat-header .copy-id-btn { opacity: 1; }
   .prompt-file { min-height: 36px; display: flex; flex-direction: row; align-items: center; }
   .prompt-folder > summary { padding-block: 9px; }
   main details > summary { min-height: 36px; padding-block: 8px; box-sizing: border-box; }

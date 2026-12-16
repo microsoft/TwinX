@@ -62,6 +62,7 @@ export interface RenderMentionsOptions {
   preferAadOid?: boolean;
   globalUsers?: GlobalUsersRepo;
   allowBotMentions?: boolean;
+  allowedBotIds?: ReadonlySet<string>;
   allowedAadOids?: ReadonlySet<string>;
 }
 
@@ -329,7 +330,10 @@ function mentionId(
 }
 
 function mentionAllowed(member: MentionTarget, options: RenderMentionsOptions): boolean {
-  if (options.allowBotMentions === false && member.mri?.toLowerCase().startsWith('28:')) return false;
+  if (member.mri?.toLowerCase().startsWith('28:')) {
+    if (options.allowBotMentions === false) return false;
+    if (options.allowedBotIds) return options.allowedBotIds.has(member.mri.slice(3).toLowerCase());
+  }
   if (!options.allowedAadOids) return true;
   const aadOid = member.aadOid?.toLowerCase();
   return !!aadOid && [...options.allowedAadOids].some(id => id.toLowerCase() === aadOid);

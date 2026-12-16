@@ -40,13 +40,16 @@ async function fixture(t, { fromParent = false, onResumeTarget, externalToolPoli
   const resumed = [], sent = [], optedIn = new Set();
   const sourceId = fromParent ? parentId : childId;
   const sourceSent = Promise.withResolvers(), targetSent = Promise.withResolvers();
-  let sourceConfig;
+  let sourceConfig, targetConfig;
   const client = {
     createSession: async () => assert.fail('must not replace a saved session'),
     resumeSession: async (sessionId, config) => {
       resumed.push(sessionId);
       if (sessionId === sourceId) sourceConfig = config;
-      else onResumeTarget?.(conversations);
+      else {
+        targetConfig = config;
+        onResumeTarget?.(conversations);
+      }
       const policy = { enabled: false, scope: 'in-process' };
       return {
         sessionId,
@@ -96,7 +99,8 @@ async function fixture(t, { fromParent = false, onResumeTarget, externalToolPoli
     { sessionId: sourceId, toolCallId: id, signal: new AbortController().signal });
   const list = async (args = {}) => (await tool('list_sessions').handler(args,
     { sessionId: sourceId, toolCallId: 'list' })).sessions;
-  return { send, list, resumed, sent, sessions, conversations, host, source, sourceConfig, sourceSent, targetSent };
+  return { send, list, resumed, sent, sessions, conversations, host, source, sourceConfig, sourceSent, targetSent,
+    get targetConfig() { return targetConfig; } };
 }
 
 test('a resumed child wakes only its saved parent before reporting', async t => {
@@ -170,7 +174,7 @@ test('a parent that becomes a child during resume loses access to its saved targ
   assert.deepEqual(f.sent, []);
 });
 
-test('an owner follow-up resumes the child through policy-bound delivery', { timeout: 10_000 }, async t => {
+async function followUpPermission(t, actorAadId) {
   const dir = mkdtempSync(join(tmpdir(), 'peer-resume-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const externalToolPolicy = new ExternalToolPolicy(join(dir, 'policy.json'));
@@ -178,7 +182,7 @@ test('an owner follow-up resumes the child through policy-bound delivery', { tim
   f.host.displayBoundSessionMessage = async () => {};
   f.host.opts.events.append({ id: 'turn', conversationId: parent, source: 'teams', actorKind: 'user',
     kind: 'message', text: 'Follow up', raw: {} });
-  f.source.pushUserTurn('Follow up', { source: 'teams', actorAadId: ownerAadId, originEventId: 'turn' });
+  f.source.pushUserTurn('Follow up', { source: 'teams', actorAadId, originEventId: 'turn' });
   await f.sourceSent.promise;
   await new Promise(resolve => setImmediate(resolve));
   f.sourceConfig.events.onEvent({ type: 'assistant.message', data: { originatingMessageId: 'message',
@@ -187,6 +191,20 @@ test('an owner follow-up resumes the child through policy-bound delivery', { tim
     data: { toolCallId: childId, toolName: 'send_session_message' } });
   assert.equal((await f.send(childId)).accepted, true);
   assert.match((await f.targetSent.promise).prompt, /report/);
+  await new Promise(resolve => setImmediate(resolve));
+  f.targetConfig.events.onEvent({ type: 'assistant.message', data: { originatingMessageId: 'message',
+    toolRequests: [{ toolCallId: 'read', name: 'view' }] } });
+  f.targetConfig.events.onEvent({ type: 'tool.execution_start', data: { toolCallId: 'read', toolName: 'view' } });
+  const permission = await f.targetConfig.permissions.onRequest({ kind: 'read', toolCallId: 'read', path: 'example' });
   assert.deepEqual(f.resumed, [parentId, childId]);
   assert.deepEqual(f.sent, []);
+  return permission.kind;
+}
+
+test('an owner follow-up resumes the child with owner permissions', { timeout: 10_000 }, async t => {
+  assert.equal(await followUpPermission(t, ownerAadId), 'approve-once');
+});
+
+test('a Chat only follow-up reaches its child without granting read access', { timeout: 10_000 }, async t => {
+  assert.equal(await followUpPermission(t, otherId), 'reject');
 });

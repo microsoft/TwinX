@@ -65,7 +65,7 @@ export function ConversationLayout(props: ConversationLayoutProps) {
 
       <div className="chat-main">
         <div className="chat-header">
-          <div className="conv-title">{props.title}</div>
+          <h1 className="conv-title">{props.title}</h1>
           <NodeSlot node={props.headerActionNodes} />
           <NodeSlot node={props.headerMetaNode} className="chat-header-meta-slot" />
         </div>

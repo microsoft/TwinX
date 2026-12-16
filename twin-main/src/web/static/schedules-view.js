@@ -441,7 +441,7 @@ export function createSchedulesView({
           h('th', { class: 'col-status' }, 'Status'),
           h('th', { class: 'col-status col-last-status' }, 'Last run'),
           h('th', { class: 'col-time' }, 'Next run'),
-          h('th', { class: 'col-actions' }, ''),
+          h('th', { class: 'col-actions' }, h('span', { class: 'sr-only' }, 'Actions')),
         )),
         h('tbody', {},
           ...list.map((s) => {

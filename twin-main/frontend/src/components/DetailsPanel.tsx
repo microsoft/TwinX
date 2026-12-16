@@ -9,7 +9,7 @@
 // `activateTab()` in app.js already manages (it also owns side effects
 // like localStorage persistence and the on-activate sub-agents refresh —
 // kept there rather than duplicated here).
-import { useEffect, useId, useRef } from 'react';
+import { useEffect, useId, useRef, type KeyboardEvent } from 'react';
 import { Tab, TabList, type SelectTabEventHandler } from '@fluentui/react-components';
 import type { ConversationTab } from '../types';
 
@@ -22,6 +22,7 @@ export interface DetailsPanelProps {
 export function DetailsPanel({ tabs, activeTabId, onTabChange }: DetailsPanelProps) {
   const bodiesHostRef = useRef<HTMLDivElement | null>(null);
   const idPrefix = useId();
+  const effectiveActiveId = tabs.some((t) => t.id === activeTabId) ? activeTabId : tabs[0]?.id;
 
   useEffect(() => {
     const host = bodiesHostRef.current;
@@ -41,16 +42,45 @@ export function DetailsPanel({ tabs, activeTabId, onTabChange }: DetailsPanelPro
 
   const onSelect: SelectTabEventHandler = (_e, data) => onTabChange(String(data.value));
 
+  // Manage WAI-ARIA roving tabindex directly instead of Tabster's Mover so
+  // Tabster does not inject aria-hidden="true" tabindex="0" dummy sentinels
+  // (which violate WCAG 4.1.2 / axe-core aria-hidden-focus).
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    const items = Array.from(
+      event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]:not(:disabled)'),
+    );
+    if (items.length < 2) return;
+    const currentIndex = items.indexOf(event.target as HTMLButtonElement);
+    if (currentIndex < 0) return;
+    event.preventDefault();
+    const nextIndex = event.key === 'Home'
+      ? 0
+      : event.key === 'End'
+        ? items.length - 1
+        : (currentIndex + (event.key === 'ArrowRight' ? 1 : -1) + items.length) % items.length;
+    items[nextIndex]?.focus();
+  };
+
   return (
     <div className="right-panel">
       <TabList
         className="right-tabs"
         selectedValue={activeTabId}
         onTabSelect={onSelect}
+        onKeyDown={onKeyDown}
         size="small"
+        data-tabster={undefined}
       >
         {tabs.map((t) => (
-          <Tab key={t.id} value={t.id} id={`${idPrefix}-tab-${t.id}`} aria-controls={`${idPrefix}-panel-${t.id}`}>
+          <Tab
+            key={t.id}
+            value={t.id}
+            id={`${idPrefix}-tab-${t.id}`}
+            aria-controls={`${idPrefix}-panel-${t.id}`}
+            tabIndex={t.id === effectiveActiveId ? 0 : -1}
+            data-tabster={undefined}
+          >
             {t.label}
           </Tab>
         ))}

@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { ExternalToolPolicy } from '../dist/agent/external-tool-gate.js';
 import { openDb, migrate } from '../dist/db.js';
 import { ConversationsRepo } from '../dist/repo/conversations.js';
 import { ConversationMembersRepo } from '../dist/repo/conversation-members.js';
@@ -19,7 +23,7 @@ const SELF = '33333333-3333-4333-8333-333333333333';
 const PEER = '44444444-4444-4444-8444-444444444444';
 const HANDLE = `<at>Target Twin:28:${PEER}</at>`;
 
-function fixture(t, { enabled = true, directory = { ok: true, peers: [] } } = {}) {
+function fixture(t, { enabled = true, directory = { ok: true, peers: [] }, externalToolPolicy } = {}) {
   const db = openDb(':memory:');
   migrate(db);
   t.after(() => db.close());
@@ -70,6 +74,7 @@ function fixture(t, { enabled = true, directory = { ok: true, peers: [] } } = {}
     ownerAadId: OWNER,
     tenantId: TENANT,
     twinPeerNetworkEnabled: enabled,
+    externalToolPolicy,
     mentionCompose: { botAppId: SELF, displayName: 'Self Twin' },
     conversations,
     members,
@@ -129,8 +134,40 @@ function fixture(t, { enabled = true, directory = { ok: true, peers: [] } } = {}
 
   t.after(async () => { await orchestrator.shutdown(); });
 
-  return { db, events, members, replyResults, relay, orchestrator, discovery, sent, start, reply, failures };
+  return { db, events, conversations, members, replyResults, relay, orchestrator, discovery, sent, start, reply, failures };
 }
+
+test('restricted replies notify only current verified peers, never from interim or provisional output', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'peer-destination-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const policy = new ExternalToolPolicy(join(dir, 'policy.json'));
+  let directory = { ok: true, peers: [{ botId: PEER, displayName: 'Target Twin' }, { botId: SELF, displayName: 'Self Bot' }] };
+  const f = fixture(t, { externalToolPolicy: policy, directory: () => directory });
+  const foreign = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+  f.members.upsert({ conversationId: ROOT, mri: `28:${foreign}`, displayName: 'Foreign Bot' });
+  f.members.upsert({ conversationId: ROOT, mri: '29:other', aadOid: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', displayName: 'Other Person' });
+  const conv = f.conversations.get(THREAD);
+  const meta = { source: 'bot', actorBotId: PEER };
+  const content = `${HANDLE} @[Foreign Bot](28:${foreign}) @[Self Bot](28:${SELF}) @Other Person`;
+  for (const tools of [undefined, [], ['builtin:view']]) {
+    policy.set(tools ? 'custom' : 'none', tools, true);
+    const count = f.sent.length;
+    const receipt = await f.orchestrator.postFusionReply(conv, `<reply>${content}</reply>`, meta);
+    assert.equal(receipt.posted, false);
+    assert.equal(f.sent.length, count);
+    await f.orchestrator.sendRestrictedReply(conv, content, meta);
+    const activity = f.sent.at(-1).activity;
+    assert.deepEqual(activity.entities.map(e => e.mentioned.id), [`28:${PEER}`]);
+    assert.equal(activity.attachments, undefined);
+    assert.equal(f.orchestrator.buildRestrictedActivity(THREAD, content, undefined, meta).entities, undefined);
+  }
+  directory = { ok: false, error: { code: 'TIMEOUT', message: 'offline' } };
+  await f.orchestrator.sendRestrictedReply(conv, HANDLE, meta);
+  assert.equal(f.sent.at(-1).activity.entities, undefined, 'a cached peer cannot qualify after discovery fails');
+  directory = { ok: true, peers: [{ botId: PEER, displayName: 'Target Twin' }] };
+  await f.orchestrator.sendRestrictedReply(conv, HANDLE, { source: 'teams' });
+  assert.equal(f.sent.at(-1).activity.entities, undefined, 'no identified caller');
+});
 
 test('unknown structured name-only mentions fail closed when Peer discovery is unavailable', async (t) => {
   const f = fixture(t, { directory: { ok: false, error: { code: 'TIMEOUT', message: 'offline' } } });

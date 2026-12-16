@@ -59,6 +59,23 @@ const ADA = {
 };
 const oneMember = () => makeMembers([ADA]);
 
+test('verified Peer bot allowlist is separate from restricted human mentions', () => {
+  const peer = { mri: '28:33333333-3333-4333-8333-333333333333', displayName: 'Peer Bot' };
+  const foreign = { mri: '28:44444444-4444-4444-8444-444444444444', displayName: 'Foreign Bot' };
+  const other = { mri: '29:other', aadOid: '55555555-5555-4555-8555-555555555555', displayName: 'Other Person' };
+  const options = { allowBotMentions: true, allowedBotIds: new Set([peer.mri.slice(3)]), allowedAadOids: new Set([ADA.aadOid]) };
+  for (const text of [
+    '@Peer Bot @Foreign Bot @Other Person @Ada Lovelace',
+    `@[Peer Bot](${peer.mri}) @[Foreign Bot](${foreign.mri}) @Other Person @Ada Lovelace`,
+  ]) {
+    const r = renderMentions(text, CONV, makeMembers([ADA, peer, foreign, other]), options);
+    assert.deepEqual(r.entities.map(e => e.mentioned.id).sort(), [ADA.mri, peer.mri].sort());
+    const disabled = renderMentions(text, CONV, makeMembers([ADA, peer, foreign, other]),
+      { ...options, allowBotMentions: false });
+    assert.deepEqual(disabled.entities.map(e => e.mentioned.id), [ADA.mri]);
+  }
+});
+
 test('mention policy keeps allowed people and downgrades other people and bots to text', () => {
   const requester = {
     mri: '29:requester',

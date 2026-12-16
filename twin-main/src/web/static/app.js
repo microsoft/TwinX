@@ -1,6 +1,6 @@
 // Twin Local Console — vanilla JS SPA.
 import { inferRelayEnvFromUrl, portalUrlFromStatus, portalBotUrlFromStatus, updatePortalLink, wireExternalLink } from './external-links.js';
-import { mountSettingsNavigation, configurationNote, updateConfigurationNote, setSettingState, setSettingOverview, conversationSettingState, settingsHash, SETTING_LABELS, SETTINGS_ENTRIES } from './settings-navigation.js';
+import { mountSettingsNavigation, previewDefaultBadge, configurationNote, updateConfigurationNote, setSettingState, setSettingOverview, conversationSettingState, settingsHash, SETTING_LABELS, SETTINGS_ENTRIES } from './settings-navigation.js';
 import { h, fmtTs, findScrollParent, formatRelative, truncate, renderMarkdown, renderMarkdownNodes, sortConversationRows, conversationTitle } from './presentation.js';
 import { rawEvent, raiMetadata, isRaiAuxiliaryEvent, raiFooterChip, deliveryFooterChip, openRaiAudit } from './rai-metadata.js';
 import { openModal, confirmDialog, promptDialog } from './dialogs.js';
@@ -12546,8 +12546,10 @@ async function renderSettings() {
       }));
       audience.addEventListener('change', () => save({ visibility: audience.value }));
       body.replaceChildren(
-        h('label', { for: select.id, class: 'small' }, 'Main agent ', select),
-        h('label', { for: audience.id, class: 'small', style: 'margin-left:12px' }, 'Visible to ', audience),
+        h('div', { class: 'form-row' },
+          h('label', { for: select.id, class: 'small' }, 'Main agent ', select),
+          previewDefaultBadge(),
+          h('label', { for: audience.id, class: 'small' }, 'Visible to ', audience)),
         h('p', { class: 'muted small' }, 'After a quiet stretch (35 seconds with tool work, or 50 seconds without), show current activity and recent execution steps, collapsing on completion and removing earlier completed cards when a newer one is posted.'),
         h('p', { class: 'muted small' }, 'Preview defaults On; Stable defaults Off. Your choice takes precedence.'));
     };
@@ -12913,10 +12915,9 @@ async function renderSettings() {
     card.appendChild(body);
     page.appendChild(card);
     const render = s => {
-      const enabled = s.configured.enabled;
+      const enabled = s.enabled;
       const saved = typeof s.stored?.enabled === 'boolean';
-      const channel = s.updateChannel === 'preview' ? 'Preview' : 'Stable';
-      const choice = saved ? 'Saved choice' : `${channel} default`;
+      const choice = saved ? 'Saved choice' : 'Update channel default';
       setSettingsValue(card, enabled ? 'On' : 'Off', {
         saved: saved ? { kind: 'explicit', value: s.stored.enabled ? 'On' : 'Off' } : { kind: 'inherited', detail: choice },
         effective: { kind: 'resolved', value: enabled ? 'On' : 'Off' },
@@ -12937,7 +12938,7 @@ async function renderSettings() {
             enabled: select.value === 'default' ? null : select.value === 'on',
           });
           render(result);
-          showToast(result.configured.enabled
+          showToast(result.enabled
             ? 'History folder metadata and guidance will be available next turn; no restart is needed.'
             : 'History folder metadata and guidance are removed next turn. Saved files and native file permissions are unchanged.');
         } catch (err) {
@@ -13284,9 +13285,9 @@ async function renderSettings() {
     ac.appendChild(h('p', { class: 'small muted' },
       'Installing an update also updates this machine’s shared launcher. Other bots keep running; their next launch uses the installed version, regardless of their update channel or automatic-update setting.'));
     ac.appendChild(h('p', { class: 'small muted' },
-      'If not set, Preview turns on AI reply review with one retry, and caller-based tool permissions. Review can read the full session history and uses extra Copilot credits. Saved settings, including Off, always win. These defaults load when Twin starts, so restart this bot after changing the channel. Automatic installation is a separate setting.'));
+      'A Preview badge marks a setting that defaults to On in Preview and Off in Stable. Saved choices, including Off, take precedence. Changing the channel does not enable automatic installation.'));
     ac.appendChild(h('p', { class: 'small muted' },
-      'Saving the update channel also changes the Auto memory and Channel files defaults right away, if they are not set: on in Preview, off in Stable. Local chat history follows the same defaults and updates its folder metadata and guidance next turn without a restart. Saved choices take priority over these defaults. When Auto memory is Off for the bot, channels can still save On but cannot use memory; chats follow the bot setting. Memory tools and guidance refresh at the next turn without a worker restart.'));
+      'Local chat history and Main agent task progress use the new default on the next turn. Restart this bot to apply the AI reply review default. In Preview, review includes one retry and can read the full session history and use extra Copilot credits.'));
     updateDiagnostics.appendChild(autoUpdateNote);
     updateDiagnostics.appendChild(idleBlockersBox);
     updateDiagnostics.appendChild(updateTimes);

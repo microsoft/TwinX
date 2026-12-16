@@ -13,6 +13,15 @@ node dist/index.js restart
 
 To upgrade your self-hosted Relay, pull the latest commits and re-run `twin-relay/scripts/deploy-external.mjs`.
 
+## Preview defaults
+
+In **Console > Settings > Updates & maintenance**, choose **Stable** (the default) or **Preview** under **Update channel** and select **Save**. This changes defaults for this bot without installing a new build.
+
+A **Preview** badge means the setting defaults to On in Preview and Off in Stable. It does not show the current value. Saved choices, including Off, take precedence.
+
+- **Local chat history** and **Task progress > Main agent** use the new default on the next turn. The badge does not apply to other trackers.
+- **AI reply review** uses the new default after you restart this bot. The Preview default includes one retry and can use extra Copilot credits.
+
 ## Update your Teams app package (.zip)
 
 Updating your bot's Teams app package (`.zip`) is separate from local Twin updates above. Local updates don't need a new `.zip`, but Teams only picks up new manifest capabilities or bot name and icon changes after you upload the updated `.zip` in Teams.

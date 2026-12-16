@@ -132,7 +132,7 @@ export const SETTINGS_ENTRIES = {
   'agent-mode': { group: 'runtime', title: 'Agent mode', aliases: 'autopilot interactive 自主 交互', scope: 'bot', applies: { when: ['new-worker', 'restart-copilot'], detail: 'Main sessions only; existing workers retain their loaded mode until reloaded.' } },
   'main-launch': { group: 'runtime', title: 'Main session launch', aliases: 'attended headless terminal 启动 终端', scope: 'bot', applies: { when: ['new-worker', 'restart-copilot'], detail: 'Main sessions on this host; other bots are unchanged.' } },
   'sub-launch': { group: 'runtime', title: 'Local sub-agent launch', aliases: 'attended headless terminal 子代理 启动', scope: 'bot', applies: { when: ['new-worker'], detail: 'New local Twin sub-agent dispatches only; existing sessions are unchanged.' } },
-  'message-checks': { group: 'messages', title: SETTING_LABELS.review, aliases: 'AI outbound check outgoing text message checks reviewer RAI ledger fork 审核 审查 模型', scope: 'bot', applies: { when: ['live', 'new-worker'], detail: 'Review policy is read for eligible checks, including existing marked sessions. Old unmarked sessions and verified owner 1:1 delivery remain exempt. See processing/cost approval below.' } },
+  'message-checks': { group: 'messages', title: SETTING_LABELS.review, aliases: 'AI outbound check outgoing text message checks reviewer RAI ledger fork 审核 审查 模型', scope: 'bot', previewDefault: true, applies: { when: ['live', 'new-worker'], detail: 'Review policy is read for eligible checks, including existing marked sessions. Old unmarked sessions and verified owner 1:1 delivery remain exempt. See processing/cost approval below.' } },
   processing: { group: 'messages', title: SETTING_LABELS.processing, aliases: 'steering sequential queue 消息 顺序 队列', scope: 'bot', applies: { when: ['next-message'], detail: 'Per chat / channel delegates to each conversation; other modes override them. An active turn is not restarted.' } },
   editing: { group: 'messages', title: 'Editing earlier replies', aliases: 'message editing 编辑 修改', scope: 'bot', applies: { when: ['new-worker', 'reload-worker'], detail: 'Editing guidance is captured when the worker is created. Saving does not update existing workers or edit earlier messages.' } },
   suggestions: { group: 'messages', title: 'Suggested replies', aliases: 'suggested actions 推荐 建议 回复', scope: 'bot', applies: { when: ['next-turn'], detail: 'New replies in this bot’s conversations.' } },
@@ -147,7 +147,7 @@ export const SETTINGS_ENTRIES = {
   peer: { group: 'tools', title: 'Twin Peer Network', aliases: 'peer 机器人 协作', scope: 'bot', applies: { when: ['reload-worker'], detail: 'Saving refreshes affected workers and can interrupt their turns. Relay reception/eligibility remain separate.' } },
   'peer-v2': { group: 'tools', title: 'Channel Peer collaboration', aliases: 'peer 2.0 PoC 频道 协作', scope: 'bot', applies: { when: ['restart-twin', 'new-worker'], detail: 'Channel Peer sessions only. Restart Twin, not only Copilot; fresh channel sessions are required for native management.' } },
   fleet: { group: 'tools', title: 'Twin Fleet', aliases: 'fleet cross twin 自有 机器人', scope: 'bot', applies: { when: ['live', 'next-turn'], detail: 'Disabling blocks access immediately. Tools/guidance refresh at the next turn; shared chat/channel initiation permissions remain separate.' } },
-  'local-history': { group: 'tools', title: 'Local chat history', aliases: 'history search collaboration local chat channel 历史 搜索 协作', scope: 'bot', applies: { when: ['next-turn'], detail: 'History folder metadata and proactive guidance refresh next turn without restarting. Native file permissions and saved transcripts are unchanged. Independent of Auto memory.' } },
+  'local-history': { group: 'tools', title: 'Local chat history', aliases: 'history search collaboration local chat channel 历史 搜索 协作', scope: 'bot', previewDefault: true, applies: { when: ['next-turn'], detail: 'History folder metadata and proactive guidance refresh next turn without restarting. Native file permissions and saved transcripts are unchanged.' } },
   'auto-memory': { group: 'knowledge', title: SETTING_LABELS.memory, aliases: 'auto memory global master learning channel memory capture proposal dream 自动 沉淀 记忆 全局 总开关', scope: 'bot', applies: { when: ['live', 'next-turn'], detail: 'Off blocks access immediately and preserves memory and channel choices. Tools and guidance refresh at the next turn without a worker restart.' } },
   workspace: { group: 'knowledge', title: 'Workspace', aliases: 'channel files wiki capture dream sharepoint workspace 频道 文件 自动 沉淀 总开关', scope: 'bot', applies: { when: ['live', 'new-worker', 'restart-copilot'], detail: 'Master Off blocks this bot’s channel files and Wiki; child changes apply without restarting. Existing sessions may need reloading to add file tools.' } },
   knowledge: { group: 'knowledge', title: `${SETTING_LABELS.memory} & ${SETTING_LABELS.files}`, aliases: 'memory knowledge wiki workspace sharepoint MCP 记忆 知识 共享 文件 频道', scope: 'channel', applies: { when: ['external-action'], detail: 'Choose a channel and open its shared settings. Threads inherit them. Memory follows Auto memory; shared files are configured separately.' }, stateful: false },
@@ -442,6 +442,11 @@ function settingsIcon(name) {
   return document.importNode(svg, true);
 }
 
+export function previewDefaultBadge() {
+  return h('span', { class: 'settings-tag', 'data-kind': 'preview',
+    title: 'On by default in Preview. Saved choices take precedence.' }, 'Preview');
+}
+
 export function mountSettingsNavigation(page, location = window.location, history = window.history, options = {}) {
   page.classList.add('settings-organized');
   const order = SETTINGS_GROUPS.flatMap(group => group.blocks.flatMap(([, keys]) => keys));
@@ -551,6 +556,7 @@ export function mountSettingsNavigation(page, location = window.location, histor
     const cues = h('span', { class: 'settings-cues' });
     const tag = (text, kind) => cues.appendChild(h('span', { class: 'settings-tag', 'data-kind': kind }, text));
     if (['advanced', 'experimental'].includes(entry.tier)) tag(entry.tier === 'advanced' ? 'Advanced' : 'Experimental', entry.tier);
+    if (entry.previewDefault) cues.appendChild(previewDefaultBadge());
     if (entry.scope && entry.scope !== 'bot') tag(CONFIGURATION_SCOPES[entry.scope], 'scope');
     for (const [when, label] of [['new-worker', 'New sessions'], ['new-conversation', 'New conversations only'],
       ['restart-copilot', 'Restart Copilot'], ['reload-worker', 'Reload sessions'], ['restart-twin', 'Restart Twin']]) {

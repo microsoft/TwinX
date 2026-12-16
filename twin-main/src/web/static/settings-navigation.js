@@ -485,7 +485,7 @@ export function mountSettingsNavigation(page, location = window.location, histor
       h('p', { class: 'settings-snap-label' }, settingsIcon(icon), label),
       h('p', { class: `settings-snap-value${key === 'workspaceDir' ? ' settings-snap-path' : ''}` }, value, source),
       detail, note, h('a', { class: 'settings-snap-link', href: settingsHash({ setting }),
-        'aria-label': `Open ${label} setting` }, 'Open setting')));
+        'aria-label': `Open setting: ${label}` }, 'Open setting')));
   }
   const statusValues = new Map();
   const statusList = h('dl', { class: 'settings-snap-status' });
@@ -506,7 +506,7 @@ export function mountSettingsNavigation(page, location = window.location, histor
     keySettings.appendChild(h('div', {}, h('dt', {}, h('a', { href: settingsHash({ setting: key }) },
       settingsIcon(SETTING_ICONS[key]), label)), value));
   }
-  const overview = h('section', { class: 'settings-overview', 'aria-labelledby': 'settings-overview-title' },
+  const overview = h('section', { class: 'settings-overview', 'aria-label': 'Settings overview' },
     h('section', { class: 'settings-snapshot', 'aria-labelledby': 'settings-overview-title' },
       h('div', { class: 'settings-snapshot-head' },
         h('h2', { id: 'settings-overview-title', tabindex: '-1' }, 'Current configuration'), version),
@@ -566,7 +566,7 @@ export function mountSettingsNavigation(page, location = window.location, histor
     const body = h('div', { class: 'settings-body' });
     for (const child of [...card.childNodes]) if (child !== summary) body.appendChild(child);
     body.appendChild(h('a', { class: 'small settings-permalink', href: settingsHash({ setting: key }),
-      'aria-label': `Direct link to ${entry.label}` }, 'Link to this setting'));
+      'aria-label': `Link to this setting: ${entry.label}` }, 'Link to this setting'));
     card.appendChild(body);
     (blocks.get(key) || groups.get(entry.group)).appendChild(card);
     const item = h('li', {}, h('a', { href: settingsHash({ setting: key }), title: entry.description },

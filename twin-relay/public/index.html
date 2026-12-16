@@ -102,7 +102,7 @@
     #agents-panel, label[for="scenario-agents"] { --accent: var(--orange); --tint: #fff1e3; }
     .scenario-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 4px; border: 1px solid var(--line); border-radius: 12px; background: white; }
     .scenario-tabs label { display: flex; align-items: center; justify-content: center; gap: 11px; min-height: 44px; padding: 12px 10px; border: 1px solid transparent; border-radius: 7px; background: var(--tint); color: var(--accent); font-size: 14px; font-weight: 600; cursor: pointer; transition: background .18s; }
-    .scenario-tabs label span { font: 12px Consolas, monospace; opacity: .85; }
+    .scenario-tabs label span { font: 12px Consolas, monospace; }
     .scenario-tabs label:hover { border-color: var(--accent); }
     #scenario-context:checked ~ .scenario-tabs label[for="scenario-context"],
     #scenario-action:checked ~ .scenario-tabs label[for="scenario-action"],
@@ -402,7 +402,7 @@
   </svg>
   <header class="wrap">
     <nav class="nav" aria-label="Main navigation">
-      <a class="brand" href="/" aria-label="Twin Bot home"><span class="mark"><svg aria-hidden="true"><use href="#i-twin"/></svg></span>Twin<small>Bot</small></a>
+      <a class="brand" href="/" aria-label="Twin Bot home"><span class="mark"><svg aria-hidden="true"><use href="#i-twin"/></svg></span>Twin <small>Bot</small></a>
       <div class="nav-links"><a href="#scenarios">What Twin can do</a><a href="#your-twin">Teams + mobile</a><a href="#customize">Customize</a><a href="#handbook">Handbook</a></div>
       <div class="nav-actions"><a class="button" href="/portal">Get started <svg aria-hidden="true"><use href="#i-arrow"/></svg></a></div>
     </nav>
@@ -471,7 +471,7 @@
                   <div class="messages" tabindex="0" role="region" aria-label="Example Teams conversation">
                     <div class="teams-date">Tuesday &middot; London time</div>
                     <div class="message"><span class="avatar">JL</span><div><div class="message-name">Jamie Lee <time>9:10 AM</time></div><p>Morning <span class="mention">@Alex&rsquo;s Twin</span>. It&rsquo;s 1:10 AM for Alex in Seattle. Can I put Thursday in the partner brief? What&rsquo;s still open?</p></div></div>
-                    <div class="message"><span class="avatar bot"><svg aria-hidden="true"><use href="#i-twin"/></svg></span><div><div class="message-name">Alex&rsquo;s Twin <span class="bot-badge">Bot</span><time>9:11 AM</time></div><p class="bot-bubble">Alex&rsquo;s launch notes list Thursday as the provisional target. Sam&rsquo;s design sign-off and sign-in fix validation are still open.<br><br>You can prepare the partner brief with Thursday marked provisional; final confirmation stays with Alex.</p><span class="context-tag"><svg aria-hidden="true"><use href="#i-context"/></svg>Using the project context Alex shared</span><br><span class="teams-reaction" aria-label="1 thumbs-up reaction">&#128077; 1</span></div></div>
+                    <div class="message"><span class="avatar bot"><svg aria-hidden="true"><use href="#i-twin"/></svg></span><div><div class="message-name">Alex&rsquo;s Twin <span class="bot-badge">Bot</span><time>9:11 AM</time></div><p class="bot-bubble">Alex&rsquo;s launch notes list Thursday as the provisional target. Sam&rsquo;s design sign-off and sign-in fix validation are still open.<br><br>You can prepare the partner brief with Thursday marked provisional; final confirmation stays with Alex.</p><span class="context-tag"><svg aria-hidden="true"><use href="#i-context"/></svg>Using the project context Alex shared</span><br><span class="teams-reaction"><span aria-hidden="true">&#128077; 1</span><span class="sr-only">1 thumbs-up reaction</span></span></div></div>
                     <div class="message"><span class="avatar">JL</span><div><div class="message-name">Jamie Lee <time>9:12 AM</time></div><p>Thanks&mdash;I can prepare the partner brief now and flag those two dependencies. No need to wake Alex.</p></div></div>
                   </div>
                   <div class="teams-composer" aria-hidden="true">Type a message<div class="teams-compose-tools"><span>A<svg><use href="#i-smile"/></svg><svg><use href="#i-attach"/></svg></span><svg><use href="#i-send"/></svg></div></div>
@@ -580,7 +580,7 @@
     <!--HANDBOOK_TOC-->
   </main>
   <footer class="wrap">
-    <a class="brand" href="/" aria-label="Twin Bot home"><span class="mark"><svg aria-hidden="true"><use href="#i-twin"/></svg></span>Twin<small>Bot</small></a>
+    <a class="brand" href="/" aria-label="Twin Bot home"><span class="mark"><svg aria-hidden="true"><use href="#i-twin"/></svg></span>Twin <small>Bot</small></a>
     <p>More possibility. More momentum. More you.</p>
     <nav class="footer-links" aria-label="Footer navigation"><a href="/portal">Portal</a><a href="/portal/guides">Handbook</a><a href="https://github.com/microsoft/TwinX">GitHub <span aria-hidden="true">&nearr;</span></a></nav>
   </footer>

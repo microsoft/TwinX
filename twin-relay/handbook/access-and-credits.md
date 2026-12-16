@@ -33,7 +33,7 @@ It applies to newly received messages, including in existing conversations. A ti
 
 ## Caller tool permissions
 
-1. In External tools, check Enable caller-based tool permissions. Without a saved choice, it's Off on Stable and On on Preview. While Off, saved rules are inactive.
+1. In External tools, check Enable caller-based tool permissions. It defaults to On with Chat only for non-owners and bots. While Off, saved rules are inactive.
 2. Choose the global policy, the default for non-owner people and bots.
 3. Select Save and restart workers for switch changes, or Save tool settings otherwise. Restarts can interrupt work; history is kept.
 
@@ -48,6 +48,15 @@ For one identity, choose it in Users and bots and set Identity tool access to in
 | Custom | Tools you select. |
 
 Templates change only the draft until saved. Tool selection isn't a file, network or application sandbox: command tools can do broad things even when other tools are unchecked. A permission doesn't make an unavailable tool appear.
+
+**Peer collaboration stays available with every template**, including Chat only
+and Custom. The Peer directory, eligible collaboration-session creation/listing
+and session messages, and verified Peer mentions in final text replies are
+independent of business-tool grants. Peer must still be enabled and permitted
+in the conversation; child/unmanaged session restrictions and Owner-only Task
+operations remain. The recipient retains the original caller's business-tool
+restrictions, so collaboration does not grant file, command or service access.
+Progress and provisional replies do not trigger Peer work.
 
 ## Credits and monthly limits
 

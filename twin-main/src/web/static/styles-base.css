@@ -33,9 +33,9 @@
   --subagent: #9bd9db;
   --system: var(--text-muted);
   --warn: #faa06b;
-  --danger: #dc626d;
+  --danger: #f08d95;
   --danger-bg: #c50f1f;
-  --danger-ring: rgba(220, 98, 109, 0.30);
+  --danger-ring: rgba(240, 141, 149, 0.30);
   --mono: 'SF Mono', 'Cascadia Code', Consolas, 'Liberation Mono', monospace;
 
   /* Spacing scale (multiples of 4). Use these instead of ad-hoc px. */

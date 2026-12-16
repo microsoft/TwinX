@@ -168,7 +168,10 @@ topNav.querySelectorAll('.nav-group > summary').forEach((summary) => {
 syncHomeTabIndicators();
 pageSwitcher.addEventListener('toggle', () => {
   pageSwitcherSummary.setAttribute('aria-expanded', String(pageSwitcher.open));
-  pageSwitcherSummary.setAttribute('aria-label', `${pageSwitcher.open ? 'Close' : 'Open'} page menu`);
+});
+document.querySelector('.skip-link')?.addEventListener('click', (event) => {
+  event.preventDefault();
+  main.focus();
 });
 
 let savedConsoleTheme = null;
@@ -332,19 +335,36 @@ function mountViewControls() {
   const footer = document.querySelector('#status-card .status-panel-footer');
   const zoomApi = window.__twinZoom;
   if (!footer || !zoomApi) return;
-  const button = (label, title, extraClass = '') => {
+  const button = (label, title, { extraClass = '', srPrefix = '', srOnlyLabel = '' } = {}) => {
     const el = document.createElement('button');
     el.type = 'button';
     el.className = `btn ${extraClass}`.trim();
-    el.textContent = label;
+    if (srOnlyLabel) {
+      const glyph = document.createElement('span');
+      glyph.setAttribute('aria-hidden', 'true');
+      glyph.textContent = label;
+      const sr = document.createElement('span');
+      sr.className = 'sr-only';
+      sr.textContent = srOnlyLabel;
+      el.append(glyph, sr);
+    } else if (srPrefix) {
+      const sr = document.createElement('span');
+      sr.className = 'sr-only';
+      sr.textContent = srPrefix;
+      const text = document.createElement('span');
+      text.textContent = label;
+      el.append(sr, text);
+    } else {
+      el.textContent = label;
+    }
     el.title = title;
-    el.setAttribute('aria-label', title);
     return el;
   };
-  const zoomOut = button('A−', 'Zoom out');
-  const zoomReset = button('100%', 'Reset zoom', 'view-zoom-value');
-  const zoomIn = button('A+', 'Zoom in');
-  const refresh = button('Force refresh', 'Reload the console and bypass the browser cache', 'force-refresh-btn');
+  const zoomOut = button('A−', 'Zoom out', { srOnlyLabel: 'Zoom out' });
+  const zoomReset = button('100%', 'Reset zoom', { extraClass: 'view-zoom-value', srPrefix: 'Reset zoom: ' });
+  const zoomResetValue = zoomReset.lastElementChild;
+  const zoomIn = button('A+', 'Zoom in', { srOnlyLabel: 'Zoom in' });
+  const refresh = button('Force refresh', 'Reload the console and bypass the browser cache', { extraClass: 'force-refresh-btn' });
   const row = document.createElement('div');
   row.className = 'status-view-controls';
   row.setAttribute('role', 'group');
@@ -355,7 +375,7 @@ function mountViewControls() {
   const sync = () => {
     const value = zoomApi.get();
     const index = zoomApi.steps.indexOf(value);
-    zoomReset.textContent = `${Math.round(value * 100)}%`;
+    zoomResetValue.textContent = `${Math.round(value * 100)}%`;
     zoomOut.disabled = index <= 0;
     zoomIn.disabled = index >= zoomApi.steps.length - 1;
   };
@@ -2452,7 +2472,7 @@ function externalToolPresets() {
     { id: 'query', name: '2. Query', policy: { mode: 'custom', tools: query },
       description: 'Read files, web pages, existing command output, agent results, and conversation members. No edit or command-execution tools. Queries can expose data in replies or web requests.' },
     { id: 'limited', name: '3. Limited operations', policy: { mode: 'custom', tools: [...query, 'builtin:create', 'builtin:edit', 'builtin:apply_patch'] },
-      description: 'Query access plus file creation, edits, and deletion through apply_patch. No command, message-send, or service-write tools are selected.' },
+      description: 'Query access plus file creation, edits, and deletion through apply_patch. No command or service-write tools are selected.' },
     { id: 'all', name: '4. All tools', policy: { mode: 'all' },
       description: 'Every exposed tool, including commands, computer control, agents, and connected services. Existing resource and owner-only rules still apply.' },
   ];
@@ -2531,7 +2551,7 @@ async function loadExternalToolMode(host, user) {
         ? `Follows the global setting, currently ${inheritedName}. Future global changes apply until you save an override.`
         : presets.find(preset => preset.id === mode.value)?.description
         || `Custom: ${selected.size} tools selected. Expand individual tools to review or change them. Tool selection is not a file, network, or application sandbox.`;
-      modeHelp.textContent += ' When exposed, required risk and verified Owner-authorization records use independent host checks.';
+      modeHelp.textContent += ' Peer collaboration remains available with every template, including Custom. Peer opt-ins, session scope and recipient permissions still apply. Required risk and verified Owner-authorization records use independent host checks.';
       const draft = mode.value === 'inherit' ? state.inherited
         : presets.find(preset => preset.id === mode.value)?.policy || { mode: 'custom', tools: [...selected] };
       commandWarning.hidden = draft.mode !== 'all'
@@ -2580,7 +2600,7 @@ async function loadExternalToolMode(host, user) {
       ...(!user ? [
         h('label', { class: 'tool-permission-label' }, enabled, h('span', {}, 'Enable caller-based tool permissions')),
         h('p', { id: 'external-tools-feature-help', class: 'small muted' },
-          'Without a saved On/Off choice, Stable defaults off and Preview defaults on. Saved choices take priority. While off, saved rules are inactive and existing tool and steering behavior stays unchanged. A switch change restarts active conversation workers and can interrupt current work. Session history stays intact.'),
+          'On by default. While off, saved rules are inactive. A switch change restarts active conversation workers and can interrupt current work. Session history stays intact.'),
         h('p', { id: 'external-tools-steering-warning', class: 'tool-permission-warning' },
           'Participants with equal effective tool permissions keep the selected Open or Guarded steering rules, including inherited All, None or identical Custom tool sets. Different effective permissions queue separately. Guarded participant selection, sequential input and deferred notifications retain their own rules.'),
       ] : !state.enabled ? [h('p', { class: 'tool-permission-warning' },
@@ -2607,8 +2627,9 @@ async function loadExternalToolMode(host, user) {
           if (!tools.length) continue;
           const grid = h('div', { class: 'tool-permission-grid' });
           for (const tool of tools) {
-            const checkbox = h('input', { type: 'checkbox', checked: tool.hostBookkeeping || selected.has(tool.id),
-              disabled: !!tool.hostBookkeeping, 'data-tool-id': tool.id });
+            const independent = tool.peerCoordination || tool.hostBookkeeping;
+            const checkbox = h('input', { type: 'checkbox', checked: independent || selected.has(tool.id),
+              disabled: !!independent, 'data-tool-id': tool.id });
             checkbox.onchange = () => {
               if (checkbox.checked) selected.add(tool.id); else selected.delete(tool.id);
               updateGuidance();
@@ -2616,7 +2637,7 @@ async function loadExternalToolMode(host, user) {
             grid.appendChild(h('div', { class: 'tool-permission-choice' },
               h('label', { class: 'tool-permission-label' }, checkbox, h('span', {}, h('strong', {}, tool.name),
                 h('span', { class: 'small muted' }, tool.id),
-                h('span', { class: 'small tool-permission-impact' }, `${tool.hostBookkeeping ? 'Required host record; not controlled by this selection. ' : ''}Effect: ${externalToolGuidance(tool.id, tool.description)[1].split('\n')[0].slice(0, 180)}`))),
+                h('span', { class: 'small tool-permission-impact' }, `${tool.peerCoordination ? 'Peer coordination; independent of this selection when enabled for the session. ' : tool.hostBookkeeping ? 'Required host record; not controlled by this selection. ' : ''}Effect: ${externalToolGuidance(tool.id, tool.description)[1].split('\n')[0].slice(0, 180)}`))),
               h('details', {}, h('summary', {}, 'Full tool description'),
                 h('p', { class: 'small muted' }, tool.description || 'No description provided. Review this tool before enabling it.'))));
           }
@@ -3019,7 +3040,7 @@ function renderUserCreditColumns(user, botCreditUsage) {
     actions.append(h('span', { class: 'small muted' }, 'Unavailable'));
   } else {
     const details = h('button', { type: 'button', class: 'secondary users-credit-details',
-      'aria-label': `View AI credit usage for ${name}` }, 'Details');
+      'aria-label': `Details: AI credit usage for ${name}` }, 'Details');
     details.addEventListener('click', () => {
       const from = h('input', { type: 'datetime-local', 'aria-label': 'From time' });
       const to = h('input', { type: 'datetime-local', 'aria-label': 'To time (exclusive)' });
@@ -3127,7 +3148,7 @@ function renderGlobalUserRow(user, host, { accessMode, ownerUserId }, nested, bo
         : `${user.creditLimit.period.key}: ${formatCredits(user.creditLimit.usedCredits)} used this month · ${user.creditLimit.limitCredits === null
           ? 'Unlimited' : `${formatCredits(user.creditLimit.remainingCredits)} remaining / ${formatCredits(user.creditLimit.limitCredits)} monthly limit`}`));
     const changeLimit = h('button', { type: 'button', class: 'secondary users-edit-credit-limit',
-      'aria-label': `Change AI credit limit for ${user.displayName || user.userId}` }, 'Change limit');
+      'aria-label': `Change limit: AI credit limit for ${user.displayName || user.userId}` }, 'Change limit');
     changeLimit.addEventListener('click', () => editCreditLimit(
       user.displayName || user.userId, `/api/twin/users/${encodeURIComponent(user.userId)}/credit-limit`,
       user.creditLimit, () => loadGlobalUsers(host), changeLimit));
@@ -3196,7 +3217,8 @@ function renderGlobalUserRow(user, host, { accessMode, ownerUserId }, nested, bo
         h('strong', {}, user.displayName || (nested ? 'Unnamed bot' : `Person ${truncate(user.userId, 12)}`)),
         h('span', { class: 'small muted' }, nested ? 'Bot' : 'Person')),
       ...(!owner && stableToolIdentity ? [h('button', {
-        class: 'secondary', type: 'button', 'aria-label': `Edit role for ${user.displayName || user.userId}`,
+        class: 'secondary', type: 'button',
+        'aria-label': `${user.roleName ? `Role: ${user.roleName}` : 'Assign role'} for ${user.displayName || user.userId}`,
         onclick: event => editUserRole(user, host, event.currentTarget),
       }, user.roleName ? `Role: ${user.roleName}` : 'Assign role')] : []),
       h('details', { class: 'users-identity-details' },
@@ -6113,9 +6135,11 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
     onclick: () => copyToClipboard(selectedObjectId),
   }, `${truncate(selectedObjectId, 20)} 📋`);
 
+  const renameLabel = isTest ? 'Rename this test chat' : isChannelThread || chatParentId ? 'Rename this thread tab' : 'Rename this conversation';
   const renameBtn = h('button', {
     class: 'copy-id-btn',
-    title: isTest ? 'Rename this test chat' : isChannelThread || chatParentId ? 'Rename this thread tab' : 'Rename this conversation',
+    title: renameLabel,
+    'aria-label': renameLabel,
     onclick: async () => {
       const currentName = isTest
         ? tc.displayName
@@ -6140,7 +6164,7 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
         navigate(); // re-render
       } catch (err) { showToast(err.message, { error: true }); }
     },
-  }, '✎');
+  }, h('span', { 'aria-hidden': 'true' }, '✎'));
 
   // ----- Context tab content
   //
@@ -8478,6 +8502,7 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
     type: 'date',
     class: 'date-picker',
     value: dayParam || '',
+    'aria-label': 'Filter events by UTC date',
     title: 'Pick a UTC date to view its events. Clear to return to the live view.',
     onchange: (e) => {
       const v = e.target.value;
@@ -8820,7 +8845,7 @@ async function renderAgentBindings() {
       body.appendChild(h('table', { class: 'data-table console-table bindings-table' },
         h('thead', {}, h('tr', {},
           h('th', { class: 'col-primary' }, 'Profile'), h('th', { class: 'col-id' }, 'Id'), h('th', { class: 'col-id' }, 'Machine'), h('th', { class: 'col-id' }, 'Folder'),
-          h('th', { class: 'col-id' }, 'Model'), h('th', { class: 'col-status' }, 'Scan'), h('th', { class: 'col-status', title: 'Available in every chat without a per-chat opt-in' }, 'Default'), h('th', { class: 'col-actions' }, ''))),
+          h('th', { class: 'col-id' }, 'Model'), h('th', { class: 'col-status' }, 'Scan'), h('th', { class: 'col-status', title: 'Available in every chat without a per-chat opt-in' }, 'Default'), h('th', { class: 'col-actions' }, h('span', { class: 'sr-only' }, 'Actions')))),
         h('tbody', {}, ...rows)));
     }
 
@@ -9324,10 +9349,9 @@ function buildSessionConfigForm({ onSaved, onState, groups = SESSION_CONFIG_GROU
       class: 'sc-trigger',
       'aria-haspopup': 'dialog',
       'aria-expanded': 'false',
-      'aria-label': title,
       title: 'Configure global Copilot session overrides for main sessions',
       onclick: () => openDrawer(),
-    }, gearIcon, h('span', { class: 'sc-trigger-label' }, title), h('span', { class: 'sc-trigger-label-short', 'aria-hidden': 'true' }, 'Settings'), triggerCount);
+    }, gearIcon, h('span', { class: 'sc-trigger-label' }, title), h('span', { class: 'sc-trigger-label-short' }, 'Settings'), triggerCount);
 
     drawerSubtitle = h('div', { class: 'tw-drawer-sub small muted', id: descId }, 'Saved automatically · overrides agent frontmatter defaults');
     footerSummary = h('span', { class: 'sc-footer-summary small muted' }, 'Loading…');
@@ -9535,6 +9559,7 @@ function buildAgentsShell(monaco, renderSourceMarkdown) {
         } }, '\u00d7')),
       sidebar, contractOptions));
   const workspaceHeader = h('div', { class: 'agents-workspace-header' },
+    h('h1', { class: 'agents-page-title' }, 'System Prompt'),
     h('label', { class: 'agents-agent-picker small muted' },
       h('span', { class: 'agents-agent-label' }, 'Agent'),
       agentSelect),
@@ -9597,7 +9622,7 @@ function buildAgentsShell(monaco, renderSourceMarkdown) {
     rightSummary,
   );
   const sourcePreviewPath = h('div', { class: 'source-preview-path small mono muted' });
-  const sourcePreview = h('div', { class: 'source-preview', tabindex: '0', 'aria-label': 'Current file rendered preview' });
+  const sourcePreview = h('div', { class: 'source-preview', role: 'region', tabindex: '0', 'aria-label': 'Current file rendered preview' });
   const rightBody = h('div', { class: 'right-body hidden' });
   const rightZone = h('div', { class: 'agents-zone agents-right' },
     rightHeader, sourcePreviewPath, sourcePreview, rightBody);

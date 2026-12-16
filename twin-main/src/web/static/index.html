@@ -17,6 +17,7 @@
   <link rel="modulepreload" href="model-catalog.js" />
 </head>
 <body>
+  <a class="skip-link" href="#main">Skip to main content</a>
   <header>
     <div class="brand">Twin <span class="muted">local console</span></div>
     <nav aria-label="Primary">
@@ -27,9 +28,10 @@
       <a href="#/settings" data-route="settings">Settings</a>
     </nav>
     <details id="page-switcher" class="page-switcher">
-      <summary aria-label="Open page menu" aria-expanded="false">
+      <summary aria-expanded="false">
         <span class="menu-icon" aria-hidden="true"><span></span><span></span><span></span></span>
         <span id="current-page-label">Conversations</span>
+        <span class="sr-only"> — page menu</span>
       </summary>
       <div id="route-menu" class="route-menu" aria-label="All pages"></div>
     </details>
@@ -52,7 +54,8 @@
         </div>
       </details>
       <details id="status-card" class="status-card">
-        <summary aria-label="Show instance status">
+        <summary>
+          <span class="sr-only">Instance status: </span>
           <span id="status-health-dot" class="status-health-dot" aria-hidden="true"></span>
           <span id="status-summary-relay" role="status">Unknown</span>
           <span aria-hidden="true">·</span>
@@ -88,7 +91,7 @@
 
   <div id="teams-app-banner" class="teams-app-banner" role="region" aria-label="Teams app package update" hidden></div>
 
-  <main id="main" aria-busy="true"></main>
+  <main id="main" tabindex="-1" aria-busy="true"></main>
 
   <div id="toast" class="toast hidden"></div>
 

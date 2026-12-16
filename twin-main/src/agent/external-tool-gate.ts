@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { getLogger } from '../log.js';
 import { AAD_OBJECT_ID_PATTERN, BOT_USER_ID_PATTERN, botUserId } from '../repo/global-users.js';
 import { isNativeSessionToolOverride, preserveNativeSessionToolOverride,
-  SESSION_MESSAGE_INPUT_SOURCE } from './native-session-message.js';
+  LIST_SESSIONS_TOOL_ID, SESSION_MESSAGE_INPUT_SOURCE, SESSION_MESSAGE_TOOL_ID } from './native-session-message.js';
 import type { NativeScheduleOrigins } from './native-schedule-origins.js';
 import { evaluateSandboxBypassDecision, isManagedHumanApprovalRequired } from './native-permissions.js';
 
@@ -50,6 +50,11 @@ export function hostBookkeepingTool<T>(tool: Tool<T>): Tool<T> {
 export function isHostBookkeepingTool<T>(tool: Tool<T>): boolean { return hostBookkeeping.has(tool); }
 
 const syntheticToolSources = new Set(['system', 'schedule', 'twin-subagent']);
+export function isPeerCoordinationTool(id: string | undefined): boolean {
+  return id === 'custom:peer_network' || id === LIST_SESSIONS_TOOL_ID
+    || id === 'builtin:create_session' || id === SESSION_MESSAGE_TOOL_ID;
+}
+
 export function toolExecutionSource(caller: ToolCaller | undefined): string | undefined {
   if (!caller?.source) return undefined;
   if (!syntheticToolSources.has(caller.source)) return caller.source;
@@ -134,6 +139,8 @@ export class ExternalToolPolicy {
   allows(caller: ToolCaller | undefined, ownerAadId: string, selectedTool?: string): boolean {
     const state = this.state();
     if (!(state.enabled ?? this.defaultEnabled())) return true;
+    // Peer coordination still requires an attributed caller and the tool's own scope checks.
+    if (isPeerCoordinationTool(selectedTool) && this.callerPolicy(caller, ownerAadId, state, true)) return true;
     const policy = this.callerPolicy(caller, ownerAadId, state);
     return policy?.mode === 'all'
       || policy?.mode === 'custom' && selectedTool !== undefined && policy.tools.includes(selectedTool);

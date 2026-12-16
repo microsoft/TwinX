@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { ExternalToolGate, ExternalToolPolicy } from '../dist/agent/external-tool-gate.js';
 import { buildDiagnoseTools } from '../dist/agent/diagnose-tools.js';
+import { buildPeerTools } from '../dist/agent/peer-tools.js';
+import { buildPeerV2Tools } from '../dist/agent/peer-v2-tools.js';
 import { Orchestrator } from '../dist/agent/orchestrator.js';
 import { ConversationWorker } from '../dist/agent/worker.js';
 
@@ -186,7 +188,7 @@ test('stale originatingMessageId mismatch against active queued/idle user.messag
   assert.equal(await fusionGate.assistantMessageCaller(staleProvisional), undefined, 'provisional fusion stale origin must fail closed');
 });
 
-function diagnoseGateFixture(t) {
+function toolGateFixture(t) {
   const dir = mkdtempSync(join(tmpdir(), 'twin-ext-diag-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const policy = new ExternalToolPolicy(join(dir, 'external-tool-policy.json'));
@@ -220,9 +222,71 @@ const diagOwner = { source: 'teams', actorAadId: OWNER };
 const diagPerson = { source: 'teams', actorAadId: OTHER };
 const diagBot = { source: 'bot', actorBotId: PEER_BOT };
 
+test('only exact Peer coordination tools remain available to attributed restricted callers', async t => {
+  const { policy, gate } = toolGateFixture(t);
+  const directory = gate.wrap({ name: 'peer_network', handler: async () => 'listed' });
+  emitToolFrame(gate, 'unbound', 'unbound', {}, 'peer_network');
+  await assert.rejects(directory.handler({}, { toolCallId: 'unbound' }), /TOOL_ORIGIN_UNAVAILABLE/);
+  for (const actor of [diagPerson, diagBot]) {
+    await gate.bind(actor, Promise.resolve(actor.source));
+    for (const name of ['peer_network', 'list_sessions', 'create_session', 'send_session_message']) {
+      const toolCallId = `${actor.source}-${name}`;
+      emitToolFrame(gate, actor.source, toolCallId, {}, name);
+      const hook = await gate.hooks().onPreToolUse({ toolCallId, toolName: name, sessionId: 'session' });
+      assert.notEqual(hook.permissionDecision, 'deny', name);
+      const permission = await gate.permissionHandler()({ kind: 'hook', toolCallId }, { sessionId: 'session' });
+      assert.equal(permission.kind, 'approve-once', name);
+    }
+    assert.equal(await directory.handler({}, { toolCallId: `${actor.source}-peer_network` }), 'listed');
+    for (const id of [undefined, 'builtin:view', 'builtin:close_session', 'custom:create_session',
+      'builtin:peer_network', 'mcp:fixture/peer_network']) assert.equal(policy.allows(actor, OWNER, id), false, id);
+  }
+  for (const actor of [undefined, { source: 'teams' }, { source: 'bot', actorAadId: OWNER },
+    { source: 'system', actorAadId: OTHER }, { source: 'teams', actorAadId: 'invalid' }]) {
+    assert.equal(policy.allows(actor, OWNER, 'custom:peer_network'), false);
+  }
+  policy.set('all', undefined, true);
+  policy.setIdentity(`bot:${PEER_BOT}`, { mode: 'none' });
+  assert.equal(policy.allows(diagBot, OWNER, 'builtin:send_session_message'), true);
+  assert.equal(policy.allows(diagBot, OWNER, 'builtin:view'), false);
+  assert.equal(policy.allCallersUnrestricted(), false);
+});
+
+test('Peer directories support Chat only without granting owner-only Tasks', async t => {
+  const { gate } = toolGateFixture(t);
+  for (const actor of [diagPerson, diagBot]) {
+    await gate.bind(actor, Promise.resolve(actor.source));
+    for (const build of [buildPeerTools, buildPeerV2Tools]) {
+      const [definition] = build({
+        conversationId: '19:fixture@thread.v2', ownerAadId: OWNER,
+        actor: () => ({ source: actor.source, aadId: actor.actorAadId, botId: actor.actorBotId }),
+        getMentionTargets: () => ({ peerBotsStatus: 'available', peerBots: [] }),
+        relay: { listPeers: async () => ({ ok: true, peers: [] }) },
+      });
+      const tool = gate.wrap(definition);
+      const run = async args => {
+        const toolCallId = `${actor.source}-${build.name}-${args.action}`;
+        emitToolFrame(gate, actor.source, toolCallId, {}, 'peer_network');
+        return tool.handler(args, { toolCallId, sessionId: 'session' });
+      };
+      assert.equal((await run({ action: 'list' })).resultType, 'success');
+      if (build === buildPeerTools) {
+        for (const args of [{ action: 'start_task', targetBotId: OTHER, text: 'Test' },
+          { action: 'get_task', taskId: OTHER }, { action: 'list_tasks' }, { action: 'cancel_task', taskId: OTHER }]) {
+          const result = await run(args);
+          assert.equal(result.resultType, 'failure');
+          assert.match(result.textResultForLlm, /OWNER_REQUIRED/);
+        }
+      } else {
+        assert.deepEqual(definition.parameters.properties.action.enum, ['list']);
+      }
+    }
+  }
+});
+
 for (const timing of ['during-execute', 'after-execute']) {
   test(`Owner twin_diagnose authorizes synthetic task and child tools under restricted policy (${timing})`, { timeout: 10000 }, async t => {
-    const { policy } = diagnoseGateFixture(t);
+    const { policy } = toolGateFixture(t);
     policy.set('custom', ['builtin:view']);
     assert.equal(policy.allCallersUnrestricted(), false);
     let worker, capturedCallId;
@@ -351,7 +415,7 @@ for (const timing of ['during-execute', 'after-execute']) {
 }
 
 test('synthetic diagnosis registration cleans up on failure, post-start cancellation, and worker shutdown', { timeout: 10000 }, async t => {
-  const { policy } = diagnoseGateFixture(t);
+  const { policy } = toolGateFixture(t);
   policy.set('none');
 
   // Case A: tools.execute failure retires the synthetic callId immediately.
@@ -503,7 +567,7 @@ test('synthetic diagnosis registration cleans up on failure, post-start cancella
 });
 
 test('non-owner callers and forged synthetic registrations remain fail-closed', { timeout: 10000 }, async t => {
-  const { policy, gate } = diagnoseGateFixture(t);
+  const { policy, gate } = toolGateFixture(t);
   policy.set('custom', ['custom:twin_diagnose']);
   await gate.bind(diagOwner, Promise.resolve('owner-input'));
   await gate.bind(diagPerson, Promise.resolve('person-input'));
@@ -673,7 +737,7 @@ test('restricted activity logs suppressed bot mentions separately from unresolve
   );
 });
 
-test('inbound Peer prompt aligns when external-tool-policy disables outbound Peer bot mentions', async t => {
+test('inbound Peer reply guidance stays available under restricted business-tool policies', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'twin-peer-prompt-policy-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const policy = new ExternalToolPolicy(join(dir, 'policy.json'));
@@ -706,22 +770,19 @@ test('inbound Peer prompt aligns when external-tool-policy disables outbound Pee
     createdAt: Date.now(),
   });
 
-  // Under default.mode: 'custom', outbound Peer bot mentions will be stripped by sendRestrictedReply().
   await orchestrator.handlePeerMessage(makePeerMessage('peer-msg-custom'));
   assert.equal(admitted.length, 1);
-  assert.doesNotMatch(admitted[0].text, /exact reply mention:/);
-  assert.doesNotMatch(admitted[0].text, /Mention that bot explicitly only when you intend to send it a Peer message/);
-  assert.match(admitted[0].text, /Outbound Peer bot mentions are disabled for this turn by the current tool policy/);
+  assert.match(admitted[0].text, /exact reply mention:/);
+  assert.match(admitted[0].text, /Mention that bot explicitly only when you intend to send it a Peer message/);
+  assert.doesNotMatch(admitted[0].text, /Outbound Peer bot mentions are disabled/);
   assert.match(admitted[0].text, /Please answer this/);
 
-  // Under default.mode: 'none', the same restricted framing applies.
   policy.set('none', undefined, true);
   await orchestrator.handlePeerMessage(makePeerMessage('peer-msg-none'));
   assert.equal(admitted.length, 2);
-  assert.doesNotMatch(admitted[1].text, /exact reply mention:/);
-  assert.match(admitted[1].text, /Outbound Peer bot mentions are disabled for this turn by the current tool policy/);
+  assert.match(admitted[1].text, /exact reply mention:/);
+  assert.doesNotMatch(admitted[1].text, /Outbound Peer bot mentions are disabled/);
 
-  // Granting the verified Peer bot an explicit identity override of mode: 'all' restores normal reply framing.
   policy.setIdentity(`bot:${BOT_A}`, { mode: 'all' });
   await orchestrator.handlePeerMessage(makePeerMessage('peer-msg-all'));
   assert.equal(admitted.length, 3);

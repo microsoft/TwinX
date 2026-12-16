@@ -201,7 +201,7 @@ import { buildAuthorizationRecordTool, captureOwnerAuthorizationConfiguration, w
 import { buildProviderTools, readProviderDeliveryGrant, type LoadedToolProvider } from './tool-providers.js';
 import { assertProviderDeliverySource, createProviderDelivery } from './provider-delivery.js';
 import { canonicalDeliveryJson } from './provider-delivery-content.js';
-import { ToolCallerSchema, toolExecutionSource, type ExternalToolPolicy, type ExternalToolMode, type ExternalToolConfig } from './external-tool-gate.js';
+import { ToolCallerSchema, toolExecutionSource, isPeerCoordinationTool, type ExternalToolPolicy, type ExternalToolMode, type ExternalToolConfig } from './external-tool-gate.js';
 import { getOrCreateCopilotClient, invalidateCopilotAuthCache, isClosedConnectionError } from './copilot-client.js';
 import { asLoginClient, CopilotLoginCoordinator, type LoginClientLike } from './copilot-login.js';
 import type { MainAgentOverridesRepo } from '../repo/main-agent-overrides.js';
@@ -799,7 +799,8 @@ export class Orchestrator {
     for (const { worker } of this.workers.values()) {
       for (const choice of await worker.externalToolChoices()) choices.set(choice.id, choice);
     }
-    return [...choices.values()].sort((a, b) => a.id.localeCompare(b.id));
+    return [...choices.values()].map(choice => ({ ...choice, peerCoordination: isPeerCoordinationTool(choice.id) }))
+      .sort((a, b) => a.id.localeCompare(b.id));
   }
 
   async setExternalToolMode(mode: ExternalToolMode, tools: string[] | undefined, enabled: boolean): Promise<{ restartedWorkers: number }> {
@@ -4139,7 +4140,7 @@ export class Orchestrator {
         });
         await this.refreshPeerMentionTargets(peerScope);
         const senderMention = `@[${senderName.replace(/[\[\]]/g, '')}](28:${message.senderBotId})`;
-        const allowPeerReplyMentions = this.canExecuteTools({ source: 'bot', actorBotId: message.senderBotId });
+        const allowPeerReplyMentions = this.canExecuteTools({ source: 'bot', actorBotId: message.senderBotId }, 'custom:peer_network');
         const admitted = await this.handle({
           conversationId: message.conversationId,
           serviceUrl: channelContext?.serviceUrl ?? conversation?.serviceUrl ?? '',
@@ -9389,7 +9390,7 @@ export class Orchestrator {
     }
     const messages = parseAssistantMessages(text);
     const unrestricted = this.canExecuteTools(meta);
-    if (unrestricted && messages.some(({ envelope }) => (
+    if (messages.some(({ envelope }) => (
       envelope.type === 'send' && this.hasPotentialPeerMention(conv, envelope.content)
     ))) {
       // Deleting a Teams message cannot recall work already started by a peer.
@@ -10280,12 +10281,18 @@ export class Orchestrator {
 
   // ---- helpers ------------------------------------------------------------
 
-  private restrictedMentionOptions(meta?: TurnMeta): RenderMentionsOptions {
+  private restrictedMentionOptions(meta?: TurnMeta, peerDirectoryId?: string): RenderMentionsOptions {
     const allowedAadOids = new Set<string>();
     for (const id of [this.opts.ownerAadId, meta?.actorAadId]) {
       if (id && AAD_OBJECT_ID_PATTERN.test(id)) allowedAadOids.add(id.toLowerCase());
     }
-    return { allowBotMentions: false, allowedAadOids };
+    const allowedBotIds = new Set<string>();
+    if (peerDirectoryId && this.getTwinPeerNetworkEnabled() && this.canExecuteTools(meta, 'custom:peer_network')) {
+      for (const peer of this.peerMentionTargets.get(peerDirectoryId) ?? []) {
+        if (peer.botId.toLowerCase() !== this.opts.botAppId?.toLowerCase()) allowedBotIds.add(peer.botId.toLowerCase());
+      }
+    }
+    return { allowBotMentions: allowedBotIds.size > 0, allowedBotIds, allowedAadOids };
   }
 
   private buildRestrictedActivity(
@@ -10293,11 +10300,11 @@ export class Orchestrator {
     content: Content | string,
     suggestions?: string[],
     meta?: TurnMeta,
+    peerDirectoryId?: string,
   ): Record<string, unknown> {
-    // Keep readable formatting and draft actions without enabling uploads,
-    // cards, peer-bot dispatch, or notifications beyond the owner/requester.
+    // Only final replies may notify verified peers. Human mentions remain limited to owner and requester.
     const text = sanitizeRestrictedMarkdown(contentToText(content));
-    return this.buildActivity(conversationId, text, suggestions, this.restrictedMentionOptions(meta));
+    return this.buildActivity(conversationId, text, suggestions, this.restrictedMentionOptions(meta, peerDirectoryId));
   }
 
   private async sendRestrictedReply(
@@ -10305,16 +10312,20 @@ export class Orchestrator {
     content: Content | string,
     meta?: TurnMeta,
     suggestions?: string[],
-    onPosted?: ReplyPosted,
+    onProvisionalPosted?: ReplyPosted,
   ): Promise<void> {
     const delivery = this.deliveryConversation(conv);
+    const text = contentToText(content);
+    const directoryId = this.peerDirectoryId(delivery.id, delivery);
+    const verified = !onProvisionalPosted && (text.includes('@') || text.includes('<at>'))
+      && await this.refreshPeerMentionTargets(directoryId);
     await this.sendOneActivity(
       conv,
-      this.buildRestrictedActivity(delivery.id, content, suggestions, meta),
-      contentToText(content),
+      this.buildRestrictedActivity(delivery.id, content, suggestions, meta, verified ? directoryId : undefined),
+      text,
       undefined,
       meta,
-      onPosted,
+      onProvisionalPosted,
     );
   }
 

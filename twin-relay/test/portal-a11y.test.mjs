@@ -63,6 +63,23 @@ function contrastRatio(fg, bg) {
   return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
 }
 
+test('public home preserves visible names, reaction text and AA contrast for scenario tabs', () => {
+  const { home } = loadHandbook().book;
+  const brands = [...home.matchAll(/<a class="brand"[^>]*aria-label="([^"]+)"[^>]*>.*?<\/span>([^<]+)<small>([^<]+)<\/small>/g)];
+  assert.equal(brands.length, 2);
+  for (const [, label, name, suffix] of brands) assert.ok(label.includes(name + suffix));
+  assert.match(home, /<span class="teams-reaction"><span aria-hidden="true">.*?<\/span><span class="sr-only">1 thumbs-up reaction<\/span>/);
+  const badge = home.match(/\.scenario-tabs label span\s*\{([^}]+)\}/);
+  assert.ok(badge);
+  assert.doesNotMatch(badge[1], /opacity:/);
+  for (const id of ['context', 'action', 'agents']) {
+    const [, color, tint] = home.match(new RegExp(`label\\[for="scenario-${id}"\\]\\s*\\{\\s*--accent: var\\((--\\w+)\\); --tint: (#[a-f0-9]+)`));
+    const [, accent] = home.match(new RegExp(`${color}: (#[a-f0-9]+)`));
+    assert.ok(contrastRatio(accent, tint) >= 4.5, id);
+    assert.ok(contrastRatio('#fff', accent) >= 4.5, `${id} selected`);
+  }
+});
+
 test('rendered Portal pages expose one <main>, one <h1>, and a skip-to-content link', () => {
   const { book, revision } = loadHandbook();
   const list = {

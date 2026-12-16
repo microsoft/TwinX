@@ -104,7 +104,7 @@ test('customization connects personal ownership to a Teams preview with independ
   assert.match(section, /<legend>Find its voice<\/legend>/);
   assert.equal([...section.matchAll(/data-ct-icon=/g)].length, 5);
   assert.match(section, /data-ct-icon="robot" aria-label="Robot avatar" aria-pressed="true" disabled/);
-  assert.match(section, /aria-label="Use your own image"/);
+  assert.match(section, /aria-label="Use your image"/);
   assert.equal([...section.matchAll(/type="radio" name="ct-voice"/g)].length, 3);
   assert.equal([...section.matchAll(/name="ct-voice" value="[^"]+" checked disabled/g)].length, 1);
   assert.match(section, /class="demo ct-preview"/);

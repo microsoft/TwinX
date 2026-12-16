@@ -146,8 +146,7 @@ function mergeSandboxFields(
 /**
  * Resolve the effective SDK `SandboxConfig` for a session.
  *
- * Defaults to sandboxing ON (`{ enabled: true }`) unless an
- * explicit override sets `{ enabled: false }`.
+ * Sandboxing defaults on, with outbound and host-local access off.
  */
 export function resolveSandboxPolicy(
   override: SandboxOverride | undefined,
@@ -181,7 +180,10 @@ export function resolveSandboxPolicy(
     ...(merged.sandboxLspServers !== undefined ? { sandboxLspServers: merged.sandboxLspServers } : {}),
     ...(merged.sandboxExtensions !== undefined ? { sandboxExtensions: merged.sandboxExtensions } : {}),
     ...(merged.allowDevToolAccess !== undefined ? { allowDevToolAccess: merged.allowDevToolAccess } : {}),
-    ...(merged.userPolicy ? { userPolicy: merged.userPolicy } : {}),
+    userPolicy: mergeUserPolicy(
+      { network: { allowOutbound: false, allowLocalNetwork: false } },
+      merged.userPolicy,
+    ),
     ...(merged.auth ? { auth: merged.auth } : {}),
     ...(merged.credentials ? { credentials: merged.credentials } : {}),
   };

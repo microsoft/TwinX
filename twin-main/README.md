@@ -49,6 +49,7 @@ Fresh installations apply secure-by-default settings:
 - **Caller access & tool policy:** Non-owner access defaults to `allowlist`; `ExternalToolPolicy` defaults to `enabled: true`, `mode: "none"`.
 - **WorkIQ MCP:** Defaults to **OFF** across all conversations (strict opt-in per conversation in Console).
 - **Copilot OS Command Sandboxing (MXC / Seatbelt / `bwrap`):** Enabled by default on supported hosts (`enabled: true`, `sandboxMcpServers: true`, `allowBypass: false`). See [SECURITY.md](../SECURITY.md) for host-support boundaries.
+- **Sandbox network access:** Sandboxed commands and local stdio MCP servers block outbound and host-local connections by default. To [opt in](../twin-relay/handbook/security-and-privacy.md#restrict-network-access-for-tools), set `allowOutbound` or `allowLocalNetwork` to `true` under `sandbox.userPolicy.network` and restart the client. This policy does not cover the `twin-main` host process or Azure Relay.
 
 ### Per-workstation `local-overrides.json`
 

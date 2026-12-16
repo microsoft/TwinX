@@ -41,10 +41,10 @@ This guide explains how an organization deploys **TwinX** end-to-end in its own 
 
 ## Plan outbound access
 
-The reference deployment does **not** deny outbound traffic by default. Configuring service URLs and rejecting redirects on specific requests do not enforce a network allowlist.
+Sandboxed commands and local stdio MCP servers deny outbound and host-local connections by default. This policy does **not** restrict the `twin-main` host process or the Azure Relay. Your organization must configure their outbound controls separately.
 
 - **Azure:** If your policy requires default-deny egress, route App Service outbound traffic through your organization's network controls (for example, VNet integration with outbound routing and Azure Firewall). Allow the destinations required for Entra sign-in, Bot Framework delivery, Storage and any optional services you deploy. Verify both permitted and blocked requests before rollout.
-- **Workstations:** Apply endpoint firewall or proxy policy to the client and other host processes. Preserve required Relay, authentication and model-provider connections. Configure [sandbox network access for tools](../twin-relay/handbook/security-and-privacy.md#restrict-network-access-for-tools) separately. Verify that required tools still work and that your host supports the requested restrictions.
+- **Workstations:** Apply endpoint firewall or proxy policy to the client and other host processes. Preserve required Relay, authentication and model-provider connections. If tools need network access, [opt in for the required destinations](../twin-relay/handbook/security-and-privacy.md#restrict-network-access-for-tools). Verify that required tools still work and that your host supports the requested restrictions.
 
 ---
 

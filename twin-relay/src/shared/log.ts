@@ -3,12 +3,18 @@
 // so operational logs do not retain linkable IDs or EUII.
 
 const STRIPPED_LOG_KEYS = new Set([
-  'oid', 'senderoid', 'owneroid', 'actoroid', 'useroid', 'targetoid',
-  'upn', 'email',
-  'bot', 'botid', 'botappid', 'sourcebotid', 'targetbotid', 'aud',
-  'conv', 'conversationid', 'chatid', 'channelid', 'thread', 'threadid',
-  'activityid', 'messageid', 'rootmessageid', 'msg',
+  'by', 'upn', 'email',
+  'bot', 'botid', 'botappid', 'sourcebotid', 'targetbotid', 'targetbotids', 'acceptedtargetbotids', 'aud',
+  'conv', 'conversationid', 'chatid', 'channelid', 'scopeid', 'thread', 'threadid',
+  'activityid', 'messageid', 'rootmessageid', 'teamsmessageid', 'peermessageid', 'clientmessageid', 'replyto', 'msg',
 ]);
+
+function isStrippedLogKey(key: string): boolean {
+  const lower = key.toLowerCase();
+  if (STRIPPED_LOG_KEYS.has(lower)) return true;
+  // Strip any *oid key (oid, senderOid, sessionOid, callerOid, etc.) while keeping boolean flags like hasOid.
+  return lower.endsWith('oid') && !lower.startsWith('has');
+}
 
 function ts(): string {
   return new Date().toISOString();
@@ -16,7 +22,7 @@ function ts(): string {
 
 export function formatLogFields(o: Record<string, unknown>): string {
   return Object.entries(o)
-    .filter(([k, v]) => v !== undefined && !STRIPPED_LOG_KEYS.has(k.toLowerCase()))
+    .filter(([k, v]) => v !== undefined && !isStrippedLogKey(k))
     .map(([k, v]) => `${k}=${typeof v === 'string' ? v : JSON.stringify(v)}`)
     .join(' ');
 }

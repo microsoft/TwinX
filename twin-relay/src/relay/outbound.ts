@@ -468,7 +468,7 @@ export async function handleOutbound(
       aiLabel: Array.isArray(teamsActivity.entities) && teamsActivity.entities.some(
         (e) => !!e && typeof e === 'object' && (e as { type?: unknown }).type === 'https://schema.org/Message',
       ),
-      ...(okParts.thread ? { channel: okParts.channel, thread: okParts.thread } : {}),
+      ...(okParts.thread ? { channelId: okParts.channel, thread: okParts.thread } : {}),
     });
     trackUsage('relay_usage', { dir: 'out', kind: 'send', bot: bot.botAppId, conv: okParts.conv, channel: okParts.channel, thread: okParts.thread, msg: truncMsgId(messageId) }, { durMs: okDur });
   } catch (err) {
@@ -584,7 +584,7 @@ export async function handleUpdate(
       dur: updDur,
       bot: bot.botAppId,
       conv: updParts.conv,
-      ...(updParts.thread ? { channel: updParts.channel, thread: updParts.thread } : {}),
+      ...(updParts.thread ? { channelId: updParts.channel, thread: updParts.thread } : {}),
     });
     trackUsage('relay_usage', { dir: 'out', kind: 'update', bot: bot.botAppId, conv: updParts.conv, channel: updParts.channel, thread: updParts.thread, msg: truncMsgId(editedId) }, { durMs: updDur });
   } catch (err) {
@@ -703,7 +703,7 @@ export async function handleDelete(
       msg: truncMsgId(msg.messageId),
       bot: bot.botAppId,
       conv: delParts.conv,
-      ...(delParts.thread ? { channel: delParts.channel, thread: delParts.thread } : {}),
+      ...(delParts.thread ? { channelId: delParts.channel, thread: delParts.thread } : {}),
       dur: delDur,
     });
     trackUsage('relay_usage', { dir: 'out', kind: 'delete', bot: bot.botAppId, conv: delParts.conv, channel: delParts.channel, thread: delParts.thread, msg: truncMsgId(msg.messageId) }, { durMs: delDur });
@@ -821,7 +821,7 @@ export async function handleReaction(
       dur,
       bot: bot.botAppId,
       conv: parts.conv,
-      ...(parts.thread ? { channel: parts.channel, thread: parts.thread } : {}),
+      ...(parts.thread ? { channelId: parts.channel, thread: parts.thread } : {}),
     });
     trackUsage('relay_usage', { dir: 'out', kind: op === 'remove' ? 'reaction_remove' : 'reaction_add', bot: bot.botAppId, conv: parts.conv, channel: parts.channel, thread: parts.thread, msg: truncMsgId(msg.activityId) }, { durMs: dur });
   } catch (err) {

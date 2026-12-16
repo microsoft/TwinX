@@ -474,7 +474,7 @@ async function captureRefAndOwner(activity: Activity, botAppId: string, repo: Bo
     bot: botAppId,
     ownerOid: bot.ownerOid.slice(0, 8),
     conv: cachedParts.conv,
-    ...(cachedParts.thread ? { channel: cachedParts.channel, thread: cachedParts.thread } : {}),
+    ...(cachedParts.thread ? { channelId: cachedParts.channel, thread: cachedParts.thread } : {}),
     refs: state.conversationRefs.size,
   });
 }
@@ -532,7 +532,7 @@ function forwardActivityToLaptop(
       bot: routedBotAppId,
       ownerOid: (botState.ownerOid ?? '?').slice(0, 8),
       conv: parts.conv,
-      ...(parts.thread ? { channel: parts.channel, thread: parts.thread } : {}),
+      ...(parts.thread ? { channelId: parts.channel, thread: parts.thread } : {}),
       convType,
       actType,
       img: attachmentToken ? 1 : 0,
@@ -545,7 +545,7 @@ function forwardActivityToLaptop(
       msg: truncMsgId(id),
       bot: routedBotAppId,
       conv: parts.conv,
-      ...(parts.thread ? { channel: parts.channel, thread: parts.thread } : {}),
+      ...(parts.thread ? { channelId: parts.channel, thread: parts.thread } : {}),
       convType,
       actType,
       buf: buf.size,

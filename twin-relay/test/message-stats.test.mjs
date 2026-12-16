@@ -152,33 +152,49 @@ test('stdout logger strips user OIDs, bot IDs, chat/conversation IDs, and messag
   const lines = [];
   t.mock.method(console, 'log', value => lines.push(String(value)));
   log.info('[inbound] message received', {
-    botAppId: '2d94e1a0-6a6d-4fed-be1f-b6761953d502',
-    activityId: '1797404643603',
-    conversationId: 'a:1BAmu1r5-secret-chat-id',
-    senderOid: '299bb3da-d894-4a67-98af-537754e73e23',
-    ownerOid: '299bb3da',
+    botAppId: '99999999-9999-4999-8999-999999999999',
+    activityId: '1000000000001',
+    conversationId: 'a:example-chat-id',
+    senderOid: '11111111-1111-4111-8111-111111111111',
+    ownerOid: '11111111',
+    sessionOid: '22222222-2222-4222-8222-222222222222',
+    callerOid: '33333333-3333-4333-8333-333333333333',
+    by: '11111111',
+    hasOid: true,
     convType: 'personal',
     activityType: 'message',
   });
   assert.equal(lines.length, 1);
-  assert.match(lines[0], /INFO \[inbound\] message received convType=personal activityType=message$/);
-  for (const secret of ['2d94e1a0', '1797404643603', '1BAmu1r5', '299bb3da', 'senderOid', 'ownerOid', 'botAppId', 'conversationId', 'activityId']) {
+  assert.match(lines[0], /INFO \[inbound\] message received hasOid=true convType=personal activityType=message$/);
+  for (const secret of [
+    '99999999', '1000000000001', 'example-chat-id', '11111111', '22222222', '33333333',
+    'senderOid', 'ownerOid', 'sessionOid', 'callerOid', 'by=', 'botAppId', 'conversationId', 'activityId',
+  ]) {
     assert.doesNotMatch(lines[0], new RegExp(secret, 'i'));
   }
   assert.equal(
     formatLogFields({
       event: 'relay.messages.hourly',
-      botAppId: '2d94e1a0-6a6d-4fed-be1f-b6761953d502',
-      bot: '2d94e1a0',
-      conv: '19:chat@thread.v2',
-      chatId: '19:chat@thread.v2',
-      msg: '179740464360…',
-      hourStart: '2026-12-16T06:00:00.000Z',
+      botAppId: '99999999-9999-4999-8999-999999999999',
+      bot: '99999999',
+      targetBotIds: ['88888888-8888-4888-8888-888888888888'],
+      acceptedTargetBotIds: ['88888888-8888-4888-8888-888888888888'],
+      conv: '19:example-chat@thread.v2',
+      chatId: '19:example-chat@thread.v2',
+      channelId: '19:example-channel@thread.tacv2',
+      scopeId: '19:example-channel@thread.tacv2',
+      teamsMessageId: '1000000000002',
+      peerMessageId: 'peer-msg-001',
+      clientMessageId: 'client-msg-001',
+      replyTo: 'peer-msg-000',
+      msg: '100000000000…',
+      channel: 'stable',
+      hourStart: '2026-10-20T06:00:00.000Z',
       teamsSent: 2,
       teamsReceived: 3,
       peerSent: 0,
       peerReceived: 0,
     }),
-    'event=relay.messages.hourly hourStart=2026-12-16T06:00:00.000Z teamsSent=2 teamsReceived=3 peerSent=0 peerReceived=0',
+    'event=relay.messages.hourly channel=stable hourStart=2026-10-20T06:00:00.000Z teamsSent=2 teamsReceived=3 peerSent=0 peerReceived=0',
   );
 });

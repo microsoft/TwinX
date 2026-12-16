@@ -6134,11 +6134,13 @@ export class Orchestrator {
   }
 
   private async sendDiagnosticImages(thread: ConversationRow, images: ImageSource[]): Promise<void> {
+    // Match the owner-initiated diagnostic turn so Working Hours cannot defer its previews.
+    const meta: TurnMeta = { source: 'web-ui', actorAadId: this.opts.ownerAadId, scenario: 'diagnose' };
     for (const image of images) {
       const activity = this.buildImageActivity(thread.id, image);
       const text = typeof activity.text === 'string' ? activity.text : imageMarkerText(image);
       // The only text here is a path-free host notice, before the diagnostic worker exists.
-      await this.sendOneActivity(thread, activity, text, undefined, { source: 'teams' }, undefined, false);
+      await this.sendOneActivity(thread, activity, text, undefined, meta, undefined, false);
     }
   }
 

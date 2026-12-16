@@ -13,7 +13,9 @@ import { ConversationsRepo } from '../dist/repo/conversations.js';
 import { EventsRepo } from '../dist/repo/events.js';
 import { PendingEventsRepo } from '../dist/repo/pending-events.js';
 import { SessionsRepo } from '../dist/repo/sessions.js';
+import { WorkingHoursQueueRepo } from '../dist/repo/working-hours-queue.js';
 import { SchedulesRepo } from '../dist/schedule/repo.js';
+import { isWithinWorkingHours, resolveWorkingHoursConfig } from '../dist/working-hours.js';
 
 const owner = '11111111-1111-4111-8111-111111111111';
 const channel = '19:diagnose@thread.tacv2';
@@ -22,7 +24,7 @@ const chat = 'a:diagnose-chat';
 const chatId = '19:diagnose-dm@unq.gbl.spaces';
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==', 'base64');
 
-function fixture(t, sizes, { rejectThread = false, review = false } = {}) {
+function fixture(t, sizes, { rejectThread = false, review = false, workingHours, workingHoursNow } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'diagnose-previews-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const files = sizes.map((size, i) => Buffer.concat([png, Buffer.alloc(size - png.length, i)]));
@@ -35,6 +37,7 @@ function fixture(t, sizes, { rejectThread = false, review = false } = {}) {
   migrate(db);
   const conversations = new ConversationsRepo(db), sessions = new SessionsRepo(db);
   const members = new ConversationMembersRepo(db);
+  const workingHoursQueue = new WorkingHoursQueueRepo(db);
   for (const [id, kind] of [[source, 'channel'], [chat, 'personal']]) {
     conversations.upsertOnActivity({ id, kind, serviceUrl: 'https://example.test/',
       tenantId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', displayNameHint: 'Source' });
@@ -48,6 +51,7 @@ function fixture(t, sizes, { rejectThread = false, review = false } = {}) {
     botAppId: 'aaaaaaaa-1111-4111-8111-111111111111', ownerUpn: 'owner@example.test', ownerAadId: owner,
     conversations, sessions, members, events: new EventsRepo(db), pendingEvents: new PendingEventsRepo(db),
     botMessages: new BotMessagesRepo(db), schedules: new SchedulesRepo(db),
+    workingHoursQueue, workingHours, workingHoursNow,
     messageChecks: review ? {
       status: () => ({ mode: 'on' }), enabled: () => true, check: async () => ({ verdict: 'pass' }), async shutdown() {},
     } : undefined,
@@ -77,7 +81,7 @@ function fixture(t, sizes, { rejectThread = false, review = false } = {}) {
   const run = id => host.runTeamsCommand(id, 'diagnose', 'Investigate the timeout', {
     actorOid: owner, source: 'teams', commandId: 'command', images,
   });
-  return { host, run, sent, turns, files, images, dir, conversations };
+  return { host, run, sent, turns, files, images, dir, conversations, workingHoursQueue };
 }
 
 test('the UTF-8 card budget includes the creator mention and accepts the exact limit', t => {
@@ -135,6 +139,38 @@ for (const [id, visibility] of [[source, 'Channel'], [chat, 'Chat']]) {
     });
   }
 }
+
+test('closed Working Hours do not delay owner diagnostic previews or notices in a group thread', async t => {
+  const now = Date.parse('2026-10-12T23:10:00Z');
+  const workingHours = resolveWorkingHoursConfig({
+    enabled: true, timeZone: 'UTC', days: [1, 2, 3, 4, 5], start: '09:00', end: '18:00',
+    allowedPeople: [], allowedBots: [],
+  });
+  assert.equal(workingHours.invalidError, undefined);
+  assert.equal(isWithinWorkingHours(workingHours, now), false);
+  const f = fixture(t, [60 * 1024, MAX_IMAGE_INLINE_BYTES + 1], { workingHours, workingHoursNow: () => now });
+  const group = '19:diagnose-group@thread.v2';
+  f.conversations.upsertOnActivity({ id: group, kind: 'groupChat', serviceUrl: 'https://example.test/',
+    tenantId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' });
+  f.conversations.setEnabled(group, true);
+  f.conversations.recordChatAddress(group, group);
+
+  const reply = await f.run(group);
+  assert.ok(reply.ok, reply.text);
+  assert.equal(f.turns.length, 1);
+  assert.deepEqual(f.turns[0].attachments.map(image => readFileSync(image.path)), f.files);
+  assert.equal(f.workingHoursQueue.summary(now).queuedOutbound, 0);
+  assert.equal(f.sent.length, 3);
+  const [header, preview, notice] = f.sent;
+  assert.ok(!header.activity.attachments);
+  for (const item of [preview, notice]) {
+    assert.equal(item.conversationId, group);
+    assert.deepEqual(item.chatThread, { chatId: group, rootMessageId: '301' });
+  }
+  assert.equal(preview.activity.attachments[0].contentType, 'image/png');
+  assert.match(notice.activity.text, /file too large/);
+  assert.ok(!notice.activity.text.includes(f.dir));
+});
 
 test('a rejected chat thread does not send separate screenshots to the parent chat', async t => {
   const f = fixture(t, [60 * 1024], { rejectThread: true });

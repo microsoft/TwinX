@@ -4,7 +4,7 @@ import { Activity } from '@microsoft/agents-activity';
 import { TurnContext } from '@microsoft/agents-hosting';
 import { BotMessageStats, messageStats } from '../dist/shared/message-stats.js';
 import { buildTeamsLayer } from '../dist/relay/teams.js';
-import { log } from '../dist/shared/log.js';
+import { formatLogFields, log } from '../dist/shared/log.js';
 
 const HOUR = 3_600_000;
 const START = Date.parse('2026-10-20T10:45:00Z');
@@ -139,11 +139,62 @@ test('real adapter middleware counts message traffic, not typing/update/delete o
   assert.deepEqual(received, [
     {
       botAppId: bot, activityId: 'inbound-1',
-      conversationId: '19:stats-test@thread.v2', senderOid,
+      conversationId: '19:stats-test@thread.v2',
     },
     {
       botAppId: bot, activityId: 'inbound-1',
-      conversationId: '19:stats-test@thread.v2', senderOid: undefined,
+      conversationId: '19:stats-test@thread.v2',
     },
-  ], 'only inbound messages log the sender AAD OID, without falling back to the Teams MRI');
+  ], 'inbound message log omits senderOid');
+});
+
+test('stdout logger strips user OIDs, bot IDs, chat/conversation IDs, and message IDs while preserving non-identifying fields', t => {
+  const lines = [];
+  t.mock.method(console, 'log', value => lines.push(String(value)));
+  log.info('[inbound] message received', {
+    botAppId: '99999999-9999-4999-8999-999999999999',
+    activityId: '1000000000001',
+    conversationId: 'a:example-chat-id',
+    senderOid: '11111111-1111-4111-8111-111111111111',
+    ownerOid: '11111111',
+    sessionOid: '22222222-2222-4222-8222-222222222222',
+    callerOid: '33333333-3333-4333-8333-333333333333',
+    by: '11111111',
+    hasOid: true,
+    convType: 'personal',
+    activityType: 'message',
+  });
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], /INFO \[inbound\] message received hasOid=true convType=personal activityType=message$/);
+  for (const secret of [
+    '99999999', '1000000000001', 'example-chat-id', '11111111', '22222222', '33333333',
+    'senderOid', 'ownerOid', 'sessionOid', 'callerOid', 'by=', 'botAppId', 'conversationId', 'activityId',
+  ]) {
+    assert.doesNotMatch(lines[0], new RegExp(secret, 'i'));
+  }
+  assert.equal(
+    formatLogFields({
+      event: 'relay.messages.hourly',
+      botAppId: '99999999-9999-4999-8999-999999999999',
+      bot: '99999999',
+      targetBotIds: ['88888888-8888-4888-8888-888888888888'],
+      acceptedTargetBotIds: ['88888888-8888-4888-8888-888888888888'],
+      conv: '19:example-chat@thread.v2',
+      chatId: '19:example-chat@thread.v2',
+      channelId: '19:example-channel@thread.tacv2',
+      scopeId: '19:example-channel@thread.tacv2',
+      teamsMessageId: '1000000000002',
+      peerMessageId: 'peer-msg-001',
+      clientMessageId: 'client-msg-001',
+      replyTo: 'peer-msg-000',
+      msg: '100000000000…',
+      channel: 'stable',
+      hourStart: '2026-10-20T06:00:00.000Z',
+      teamsSent: 2,
+      teamsReceived: 3,
+      peerSent: 0,
+      peerReceived: 0,
+    }),
+    'event=relay.messages.hourly channel=stable hourStart=2026-10-20T06:00:00.000Z teamsSent=2 teamsReceived=3 peerSent=0 peerReceived=0',
+  );
 });

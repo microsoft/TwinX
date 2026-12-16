@@ -194,7 +194,7 @@ export async function notifyOfflineIfMessage(
     log.info('[offline-notice] sent', {
       bot: botAppId.slice(0, 8),
       conv: parts.conv,
-      ...(parts.thread ? { channel: parts.channel, thread: parts.thread } : {}),
+      ...(parts.thread ? { channelId: parts.channel, thread: parts.thread } : {}),
       msg: truncMsgId(messageId),
     });
     trackUsage('relay_usage', {

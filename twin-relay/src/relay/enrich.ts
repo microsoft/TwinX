@@ -76,7 +76,7 @@ export async function enrichInboundActivity(
     (activity.conversation as { conversationType?: string } | undefined)?.conversationType ?? 'unknown';
   log.info('[enrich] inbound', {
     conv: convParts.conv,
-    ...(convParts.thread ? { channel: convParts.channel, thread: convParts.thread } : {}),
+    ...(convParts.thread ? { channelId: convParts.channel, thread: convParts.thread } : {}),
     convType,
     msg: truncMsgId(activity.id),
     hasConnector: Boolean(connector),

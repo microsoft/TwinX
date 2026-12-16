@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { CopilotClient, RuntimeConnection, ToolSet } from '@microsoft/copilot-sdk';
 import { openDb, migrate } from '../dist/db.js';
 import { EventsRepo } from '../dist/repo/events.js';
 import { MessageReviewer, REVIEW_LIMITS, reviewSessionConfig } from '../dist/agent/message-review.js';
@@ -95,6 +96,130 @@ function makeFixture({ send, acquire, compact } = {}) {
   };
   return { reviewer, calls, sessions, options };
 }
+
+test('Reviewer resume disables skill discovery and providers without changing the source filters', async () => {
+  const provider = { async listSkills() { assert.fail('Reviewer must not load business skills'); } };
+  const source = {
+    skills: { enabled: true, directories: ['business-skills'], provider, includedBuiltinSkills: ['example'] },
+    plugins: { directories: ['business-plugins'] },
+    tools: { availableTools: ['view', 'skill'], excludedTools: ['manage_schedule'] },
+  };
+  const config = reviewSessionConfig(source, MODEL, () => {}, resolvedSystem);
+  assert.deepEqual(config.skills, { enabled: false, directories: [], includedBuiltinSkills: [] });
+  assert.deepEqual(config.plugins, { directories: [] });
+  assert.deepEqual(config.tools.availableTools, ['view', 'skill']);
+  assert.deepEqual(config.tools.excludedTools, ['manage_schedule', 'skill']);
+  assert.deepEqual(source.tools.excludedTools, ['manage_schedule']);
+  assert.equal(source.skills.enabled, true);
+  assert.equal(source.skills.provider, provider);
+  assert.deepEqual(source.plugins.directories, ['business-plugins']);
+  const exclusions = excludedTools =>
+    reviewSessionConfig({ tools: { excludedTools } }, MODEL, () => {}, resolvedSystem).tools.excludedTools;
+  assert.deepEqual(exclusions(['skill', 'grep']), ['skill', 'grep']);
+  assert.deepEqual(exclusions(new ToolSet().addBuiltIn('view')), ['builtin:view', 'skill']);
+  assert.deepEqual(exclusions(undefined), ['skill']);
+
+  // Exercise the installed SDK's actual resume serialization without starting a CLI.
+  const client = new CopilotClient({
+    mode: 'coding-agent',
+    runtime: RuntimeConnection.forSpawnedStdio({ path: 'offline-no-execution', baseDirectory: process.cwd() }),
+  });
+  let resume;
+  const updates = [];
+  client.start = async () => {
+    client.connection = {
+      async sendRequest(method, params) {
+        if (method === 'session.resume') { resume = params; return { capabilities: {}, openCanvases: [] }; }
+        if (method === 'session.options.update') { updates.push(params); return {}; }
+        if (method === 'session.detach') return { success: true };
+        assert.fail(`Unexpected SDK request: ${method}`);
+      },
+    };
+  };
+  const session = await client.resumeSession('isolated-review-fork', config);
+  try {
+    assert.equal(resume.skills.enabled, false);
+    assert.deepEqual(resume.skills.directories, []);
+    assert.equal(resume.skills.hasProvider, undefined);
+    assert.deepEqual(resume.plugins, { directories: [] });
+    assert.deepEqual(resume.tools.excludedTools, ['manage_schedule', 'skill']);
+    assert.ok(updates.some(update => update.skills?.includedBuiltinSkills?.length === 0));
+  } finally { await session.disconnect(); }
+});
+
+function overBudget() {
+  throw Object.assign(new Error("Request exceeds the model's prompt budget after reserving output (120000 tokens; limit 100000)"),
+    { code: -32603 });
+}
+
+for (const phase of ['initial', 'after compaction']) {
+  test(`Reviewer stops before inference when skill is exposed: ${phase}`, async () => {
+    let compactions = 0;
+    const f = makeFixture({
+      acquire(session) {
+        session.rpc.tools.getCurrentMetadata = async () => ({
+          tools: phase === 'initial' || compactions ? [{ name: 'view' }, { name: 'skill' }] : [{ name: 'view' }],
+        });
+      },
+      compact: async () => {
+        compactions++;
+        return { success: true, tokensRemoved: 200, messagesRemoved: 2 };
+      },
+      send: overBudget,
+    });
+    const controller = new AbortController();
+    const scoped = { ...f.options, source: { ...f.options.source, turn: { id: phase, signal: controller.signal } } };
+    try {
+      const first = await f.reviewer.check(candidate, scoped);
+      assert.equal(first.verdict, 'check_unknown');
+      assert.equal(first.publicFailure.code, 'REVIEW_TURN_CONTEXT_CHANGED');
+      assert.equal(first.technicalFailure, undefined);
+      const second = await f.reviewer.check({ ...candidate, text: 'Later draft.' }, scoped);
+      assert.equal(second.publicFailure.code, 'REVIEW_TURN_CLOSED');
+      assert.equal(second.publicFailure.causeCode, 'REVIEW_TURN_CONTEXT_CHANGED');
+      assert.equal(compactions, phase === 'initial' ? 0 : 1);
+      assert.equal(f.calls.filter(([kind]) => kind === 'send').length, compactions);
+      assert.equal(f.sessions.length, 1);
+      await f.reviewer.drainCleanup();
+      assert.ok(f.calls.some(([kind, id]) => kind === 'delete' && id === f.sessions[0].sessionId));
+    } finally { controller.abort(); await f.reviewer.shutdown(); }
+  });
+}
+
+test('a post-compaction skill attempt blocks that draft and a later draft gets a fresh isolated fork', async () => {
+  let sends = 0;
+  const f = makeFixture({
+    send: async () => {
+      if (++sends === 1) overBudget();
+      if (sends === 2) {
+        const config = f.calls.find(([kind]) => kind === 'fork')[2];
+        await config.hooks.handlers.onPreToolUse({ toolName: 'skill', toolArgs: { skill: 'PRIVATE_ARG' } }, {});
+      }
+      return { data: { content: '{"verdict":"pass","reason":"Checked."}' } };
+    },
+  });
+  const controller = new AbortController();
+  const scoped = { ...f.options, source: { ...f.options.source,
+    config: { ...f.options.source.config, skills: { enabled: true, directories: ['business-skills'] } },
+    turn: { id: 'skill-attempt', signal: controller.signal } } };
+  try {
+    const blocked = await f.reviewer.check(candidate, scoped);
+    assert.equal(blocked.verdict, 'check_unknown');
+    assert.equal(blocked.publicFailure.code, 'REVIEW_TOOL_ATTEMPTED');
+    assert.equal(blocked.technicalFailure, undefined);
+    assert.deepEqual(blocked.attemptedTools, ['skill']);
+    assert.doesNotMatch(blocked.reason, /PRIVATE_ARG/);
+    assert.equal(sends, 2);
+    assert.equal((await f.reviewer.check({ ...candidate, text: 'Later draft.' }, scoped)).verdict, 'pass');
+    assert.equal(f.sessions.length, 2);
+    for (const [, , config] of f.calls.filter(([kind]) => kind === 'fork')) {
+      assert.equal(config.skills.enabled, false);
+      assert.ok(config.tools.excludedTools.includes('skill'));
+    }
+    await f.reviewer.drainCleanup();
+    assert.ok(f.calls.some(([kind, id]) => kind === 'delete' && id === f.sessions[0].sessionId));
+  } finally { controller.abort(); await f.reviewer.shutdown(); }
+});
 
 test('REVIEW_TOOL_ATTEMPTED isolates later drafts up to the non-resettable per-turn cap and preserves causeCode on closure', async () => {
   const controller = new AbortController();

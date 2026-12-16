@@ -23,6 +23,7 @@
 .version-row .active-badge { display:inline-block; margin-top:6px; color:#1a7f37; font-size:11px; }
 .studio-main { min-width:0; display:flex; flex-direction:column; background:#fff; }
 .editor-tabs { display:flex; align-items:center; gap:4px; padding:0 12px; border-bottom:1px solid var(--studio-line); min-height:43px; background:#fff; }
+.editor-tab-buttons { display:flex; align-items:center; gap:4px; }
 .editor-tabs button { border:0; border-bottom:2px solid transparent; border-radius:0; height:43px; padding:0 14px; color:var(--studio-muted); background:transparent; font-size:13px; }
 .editor-tabs button[aria-selected="true"] { color:var(--studio-text); border-bottom-color:var(--studio-accent); font-weight:600; }
 #selected-summary { margin-left:auto; padding:8px 2px; font-size:11px; color:var(--studio-muted); }

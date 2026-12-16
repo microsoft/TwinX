@@ -87,9 +87,11 @@ export function renderManifestEditor(session: PortalSession): string {
           <div id="versions" class="version-list"></div>
         </aside>
         <div class="studio-main">
-          <div class="editor-tabs" role="tablist" aria-label="Editor mode">
-            <button id="mode-edit" role="tab" aria-selected="true" type="button">JSON <span id="dirty-dot" aria-label="Unsaved changes" hidden>●</span></button>
-            <button id="mode-diff" role="tab" aria-selected="false" type="button">Compare</button>
+          <div class="editor-tabs">
+            <div class="editor-tab-buttons" role="tablist" aria-label="Editor mode">
+              <button id="mode-edit" role="tab" aria-selected="true" aria-controls="editor-host" type="button">JSON <span id="dirty-dot" aria-label="Unsaved changes" hidden>●</span></button>
+              <button id="mode-diff" role="tab" aria-selected="false" aria-controls="editor-host" type="button">Compare</button>
+            </div>
             <span id="selected-summary"></span>
           </div>
           <div class="editor-toolbar">

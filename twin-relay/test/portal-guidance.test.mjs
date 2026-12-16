@@ -306,7 +306,7 @@ test('guidance routes require auth and render through the real portal shell', as
     assert.equal(response.status, 200);
     const html = await response.text();
     assert.ok(html.includes('<meta name="viewport" content="width=device-width, initial-scale=1">'));
-    assert.ok(html.includes('Twin Portal'));
+    assert.ok(html.includes('TwinX Portal'));
     assert.doesNotMatch(html, /href="\/portal\/troubleshooting/);
     assert.equal(response.headers.get('x-handbook-revision'), revision);
   }

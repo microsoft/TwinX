@@ -67,7 +67,10 @@ test('public home preserves visible names, reaction text and AA contrast for sce
   const { home } = loadHandbook().book;
   const brands = [...home.matchAll(/<a class="brand"[^>]*aria-label="([^"]+)"[^>]*>.*?<\/span>([^<]+)<small>([^<]+)<\/small>/g)];
   assert.equal(brands.length, 2);
-  for (const [, label, name, suffix] of brands) assert.ok(label.includes(name + suffix));
+  for (const [, label, name, suffix] of brands) {
+    assert.equal(name + suffix, 'TwinX');
+    assert.equal(label, 'TwinX home');
+  }
   assert.match(home, /<span class="teams-reaction"><span aria-hidden="true">.*?<\/span><span class="sr-only">1 thumbs-up reaction<\/span>/);
   const badge = home.match(/\.scenario-tabs label span\s*\{([^}]+)\}/);
   assert.ok(badge);

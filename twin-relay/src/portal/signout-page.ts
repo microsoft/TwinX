@@ -5,7 +5,7 @@ export function signOutPage(state: 'confirm' | 'complete' | 'unavailable', csrfT
   const heading = state === 'confirm' ? 'Sign out of this Portal?' : state === 'complete' ? 'Signed out' : 'Session service unavailable';
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${isTestEnvironment() ? '[Test] ' : ''}${heading} · Twin Portal</title>
+<title>${isTestEnvironment() ? '[Test] ' : ''}${heading} · TwinX Portal</title>
 ${csrfBootstrap(csrfToken)}
 <style>body{font:16px system-ui,sans-serif;max-width:38rem;margin:4rem auto;padding:1rem;line-height:1.5}button{font:inherit;padding:.5rem 1rem}a{color:#0969da}</style>
 </head><body><h1>${heading}</h1>

@@ -33,7 +33,8 @@ test('hero and sharing metadata describe a tireless AI army under your command',
   const headline = built.match(/<h1 id="hero-title">([\s\S]*?)<\/h1>/)?.[1]
     .replace(/<br>/g, ' ').replace(/<\/?em>/g, '');
   assert.equal(headline, 'Give your team another you.');
-  assert.ok(built.includes(`<title>Twin Bot | ${headline}</title>`));
+  assert.ok(built.includes(`<title>TwinX | ${headline}</title>`));
+  assert.ok(built.includes(`<meta property="og:title" content="TwinX | ${headline}">`));
   assert.match(built, /<strong>Backed by an AI army that never sleeps\.<\/strong>/);
   assert.match(built, /Take on bigger ambitions with your know-how and an army of specialist agents&mdash;working with your colleagues in Microsoft Teams, day and night, with you in command\./);
   const description = built.match(/<meta name="description" content="([^"]+)"/)?.[1];

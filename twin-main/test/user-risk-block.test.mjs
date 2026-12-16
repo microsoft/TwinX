@@ -706,6 +706,23 @@ function basePrompt(extra = {}) {
   };
 }
 
+test('role snapshots expire independently of verified owner instructions, with or without risk reporting', () => {
+  const load = name => part(name, readFileSync(join(import.meta.dirname, '..', 'agents', 'parts', `${name}.md`), 'utf8'));
+  for (const enabled of [true, false]) {
+    const { composed } = composeMainPrompt(basePrompt({
+      accessControlPart: load('access-control'),
+      riskDetectionPart: enabled ? load('risk-detection') : undefined,
+    }));
+    const text = composed.replace(/\s+/g, ' ');
+    assert.match(text, /never carry over an earlier or quoted `roleGuidance` snapshot/i);
+    assert.match(text, /does not cancel other explicit, verified owner authorization/);
+    assert.match(text, /A bot never inherits its owner's role/);
+    assert.match(text, /explicitly granted by the verified owner for that specific bot/);
+    assert.doesNotMatch(text, /Any standing delegation comes only/);
+    assert.equal(text.includes('other active, explicit authorization from the verified owner'), enabled);
+  }
+});
+
 test('risk prompt requires one tool report plus an explicit same-reply warning and is omitted when disabled', () => {
   const riskText = readFileSync(
     join(import.meta.dirname, '..', 'agents', 'parts', 'risk-detection.md'),

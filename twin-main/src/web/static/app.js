@@ -1428,7 +1428,7 @@ for (const event of ['visibilitychange', CONSOLE_VISIBILITY_EVENT]) {
 
 // ---- Instance label (distinguish multiple local instances) -----------
 // With more than one local twin-main running (e.g. :7321 "Alice's Twin" and
-// :7331 "Twin-Test-Bot"), the browser tabs are otherwise both "Twin Console"
+// :7331 "Twin-Test-Bot"), the browser tabs are otherwise both "TwinX Console"
 // and impossible to tell apart. Put the bot's displayName + port in the tab
 // title AND the header brand. Source: /api/status (always-on; has displayName +
 // port even before a bundle is imported → falls back to "Twin").
@@ -1748,7 +1748,7 @@ async function applyInstanceLabel(status) {
   const portTag = port ? ` :${port}` : '';
   // Tab title: keep any leading dirty marker ("● ") that updateDirty() manages.
   const dirty = document.title.startsWith('● ');
-  document.title = `${dirty ? '● ' : ''}${aliasTag}${name}${portTag} — Twin Console`;
+  document.title = `${dirty ? '● ' : ''}${aliasTag}${name}${portTag} — TwinX Console`;
   // Header brand.
   const brand = document.querySelector('header .brand');
   if (brand) {
@@ -12064,7 +12064,7 @@ async function renderSettings() {
   const page = h('div', { class: 'page console-page settings-page' });
   page.appendChild(h('h1', {}, 'Settings'));
   page.appendChild(h('p', { class: 'muted settings-lede' },
-    `Twin local console — port ${status.port} · configured`));
+    `TwinX local console — port ${status.port} · configured`));
   page.appendChild(buildThemeCard());
 
   page.appendChild(buildSettingsModeShortcut());

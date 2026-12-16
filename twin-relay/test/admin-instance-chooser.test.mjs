@@ -14,8 +14,8 @@ test('explicit TEST environment marks every instance without marking production'
     process.env.TWIN_INSTANCE_ID = id;
     process.env.TWIN_ENVIRONMENT = 'test';
     const html = shell('Notes', session, '', { isAdmin: true });
-    assert.match(html, /<title>\[Test\] Notes · Twin Portal<\/title>/);
-    assert.match(html, /<span class="brand-title"><a [^>]+>Twin Portal \[Test\]<\/a><\/span>/);
+    assert.match(html, /<title>\[Test\] Notes · TwinX Portal<\/title>/);
+    assert.match(html, /<span class="brand-title"><a [^>]+>TwinX Portal \[Test\]<\/a><\/span>/);
     assert.doesNotMatch(html, /class="test-environment"|#fff3cd/);
     assert.match(html, /\.brand \{ display: flex; align-items: center; flex-wrap: wrap;/);
     assert.match(html, new RegExp(`<small class="instance-meta">instance ${id}</small>`));
@@ -24,7 +24,7 @@ test('explicit TEST environment marks every instance without marking production'
   for (const env of ['prod', '']) {
     process.env.TWIN_ENVIRONMENT = env;
     const html = shell('Notes', session, '');
-    assert.match(html, /<title>Notes · Twin Portal<\/title>/);
+    assert.match(html, /<title>Notes · TwinX Portal<\/title>/);
     assert.doesNotMatch(html, /\[Test\]/);
   }
 });
@@ -38,7 +38,7 @@ test('Admin entry is one accessible instance chooser and Routing is an existing 
   });
   const html = shell('Routing', session, renderAdminTabs('routing'), { isAdmin: true });
   assert.match(html, /id="admin-instance-open" aria-haspopup="dialog">admin<\/a>/);
-  assert.match(html, /<span class="brand-title"><a [^>]+>Twin Portal<\/a><\/span>\s*<button [^>]+class="portal-link"[^>]+>[\s\S]*?<\/button>\s*<small class="instance-meta">instance [^<]+<\/small>/);
+  assert.match(html, /<span class="brand-title"><a [^>]+>TwinX Portal<\/a><\/span>\s*<button [^>]+class="portal-link"[^>]+>[\s\S]*?<\/button>\s*<small class="instance-meta">instance [^<]+<\/small>/);
   assert.doesNotMatch(html, /href="\/portal\/admin\/routing">routing<\/a>/);
   assert.match(html, /href="\/portal\/admin\/routing" class="active">Routing<\/a>/);
   assert.match(html, /<dialog id="admin-instance-dialog" aria-labelledby="admin-instance-title"/);

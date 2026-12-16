@@ -140,6 +140,9 @@ test('startServer exposes pre-Relay auth failures on healthz/status/readiness an
   await new Promise(resolve => reservation.close(resolve));
 
   let nextAuthError = new Error(WIN_ERROR_5_TRACEBACK);
+  const archive = join(dataDir, 'inbound-payloads');
+  await mkdir(archive);
+  await writeFile(join(archive, 'inbound-20000101.jsonl'), 'expired');
   const resolveAuth = async () => {
     if (typeof nextAuthError === 'function') return await nextAuthError();
     throw nextAuthError;
@@ -170,6 +173,7 @@ test('startServer exposes pre-Relay auth failures on healthz/status/readiness an
 
   assert.equal(health.ok, true, 'HTTP liveness stays true');
   assert.equal(health.ready, false, 'readiness must be false when pre-Relay auth fails');
+  assert.deepEqual(await readdir(archive), [], 'startup expires archives even before relay sign-in');
   assert.equal(health.relayConnected, false);
   assert.equal(health.uiMounted, false);
   assert.equal(health.restartError, null);

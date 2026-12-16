@@ -1,20 +1,7 @@
-// Durable inbound-payload archive (issue #54).
-//
-// Append-only JSONL log of every inbound Teams `message` activity, written to
-// `<dataDir>/inbound-payloads/inbound-<YYYYMMDD>.jsonl`. This is the permanent
-// successor to the throwaway `inbound-debug #54` probe: it captures the FULL
-// raw activity (the relay already forwards a JSON-clone, so there are no
-// non-serializable handles) plus the parsed result, so we can confirm wire
-// shapes for future inbound-parsing work without re-instrumenting the service.
-//
-// Best-effort: never throws, never blocks the turn. One file per UTC day.
-//
-// Privacy: these are the owner's own inbound messages, archived locally on the
-// owner's machine in the per-bot data dir — same trust boundary as twin.db and
-// the JSONL logs. Image/file *bytes* are never stored (Teams only sends
-// contentUrls, not bytes). Retention/rotation is left to the owner.
+// Opt-in diagnostics for Teams message parsing. Daily files contain unredacted
+// activities and parse summaries. Expiry runs even when capture is off.
 
-import { appendFile, mkdir } from 'node:fs/promises';
+import { appendFile, lstat, mkdir, readdir, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { REPO_DATA_DIR } from './config.js';
@@ -22,6 +9,37 @@ import { getLogger } from './log.js';
 import type { ParsedInbound } from './teams-inbound.js';
 
 const log = getLogger('inbound-payload-log');
+
+export async function pruneInboundPayloads(dataDir: string): Promise<void> {
+  const dir = join(dataDir, 'inbound-payloads');
+  const cutoff = new Date(Date.now() - 14 * 86_400_000).toISOString().slice(0, 10);
+  try {
+    // Neither the bot directory nor its archive may redirect cleanup through a link.
+    if (!(await lstat(dataDir)).isDirectory() || !(await lstat(dir)).isDirectory()) return;
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+      if (!entry.isFile()) continue;
+      const match = /^inbound-(\d{4})(\d{2})(\d{2})\.jsonl$/.exec(entry.name);
+      if (!match || match[1] === '0000') continue;
+      const day = `${match[1]}-${match[2]}-${match[3]}`;
+      const date = Date.parse(day);
+      // Date.parse normalizes some impossible dates, such as February 30.
+      if (day >= cutoff || !Number.isFinite(date) || new Date(date).toISOString().slice(0, 10) !== day) continue;
+      try {
+        const file = join(dir, entry.name);
+        const stat = await lstat(file);
+        if (stat.isFile() && stat.nlink === 1) await unlink(file);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+          log.warn('inbound payload expiry failed', { err: (err as Error).message });
+        }
+      }
+    }
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+      log.warn('inbound payload scan failed', { err: (err as Error).message });
+    }
+  }
+}
 
 function dirForToday(): { dir: string; file: string } {
   const d = new Date();
@@ -59,6 +77,7 @@ export function recordInboundPayload(
   activity: Record<string, unknown>,
   parsed?: ParsedInbound,
 ): void {
+  if (process.env.TWIN_LOG_INBOUND_PAYLOADS !== '1') return;
   void writeRecord(activity, parsed).catch((err) => {
     log.warn('inbound payload write failed', { err: (err as Error).message });
   });

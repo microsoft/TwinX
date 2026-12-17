@@ -348,7 +348,7 @@ test('startup skips full-history transcript repair before Relay connect while Co
 
   const botAppId = '55555555-5555-4555-8555-555555555555';
   const convId = '19:cold-history@thread.v2';
-  const sessionId = `cold-orphaned-session-${randomUUID()}`;
+  const sessionId = randomUUID();
   const paths = resolveConfigPaths(dataDir);
 
   // Seed a cold historical conversation with an orphaned tool_use transcript.
@@ -365,7 +365,9 @@ test('startup skips full-history transcript repair before Relay connect while Co
   });
   db.prepare('UPDATE conversations SET last_event_at = ? WHERE id = ?').run(coldTs, convId);
   sessions.upsert(convId, sessionId);
+  conversations.setSessionConfigDirectory(convId, dataDir);
   const configDir = conversationSessionConfigDirectory(botAppId, conversations.get(convId), conversations);
+  assert.equal(configDir, dataDir);
   db.close();
 
   transcriptDir = sessionDirFor(sessionId, configDir);
@@ -377,6 +379,14 @@ test('startup skips full-history transcript repair before Relay connect while Co
     data: { toolRequests: [{ toolCallId: 'toolu_orphan_lazy_repair', name: 'slow_tool' }] },
   })}\n`;
   await writeFile(transcriptPath, orphanedRaw, 'utf8');
+  const unrelated = sessionDirFor(randomUUID(), dataDir);
+  if (process.platform === 'win32') {
+    await mkdir(unrelated, { recursive: true });
+    for (const dir of [transcriptDir, unrelated]) {
+      await writeFile(join(dir, 'inuse.2147483644.lock'), '2147483644\n');
+      await writeFile(join(dir, 'inuse.2147483644.hold'), '');
+    }
+  }
 
   let relayHit = false;
   relayStub = createServer((req, res) => {
@@ -434,7 +444,10 @@ test('startup skips full-history transcript repair before Relay connect while Co
 
   // Cold historical transcript must remain untouched during boot.
   assert.equal(await readFile(transcriptPath, 'utf8'), orphanedRaw, 'boot must not rewrite cold historical transcripts');
-  assert.deepEqual(await readdir(transcriptDir), ['events.jsonl'], 'boot must not create backup files for cold transcripts');
+  assert.deepEqual(await readdir(transcriptDir), ['events.jsonl'], 'boot removes only the abandoned pair, without transcript backups');
+  if (process.platform === 'win32') {
+    assert.deepEqual((await readdir(unrelated)).sort(), ['inuse.2147483644.hold', 'inuse.2147483644.lock']);
+  }
 
   // When a worker actually resumes that session, ConversationWorker.ensureSession() repairs it before resumeSession().
   let sawRepairedBeforeResume = false;

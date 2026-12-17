@@ -4275,7 +4275,9 @@ export class ConversationWorker {
       });
       let session!: CopilotSession;
       let resumed = false;
+      let foreignLockPids: number[] = [];
       const openSession = async (): Promise<void> => {
+        foreignLockPids = [];
         this.submittedToolNames = cfg.tools?.definitions?.map(tool => tool.name).sort() ?? [];
         if (this.opts.resumeSessionId) {
           if (this.opts.migrateLegacyConfigDir) {
@@ -4339,7 +4341,8 @@ export class ConversationWorker {
               locks: toLogShape(locks),
             });
             if (sum.foreignLive.length > 0) {
-              this.flog.warn('ensureSession: FOREIGN live process holds SDK lock on session we are about to resume', {
+              foreignLockPids = sum.foreignLive.map(lock => lock.pid);
+              this.flog.warn('ensureSession: SDK lock references a foreign live PID before resume', {
                 sessionId: this.opts.resumeSessionId,
                 myPid: process.pid,
                 ownedCliPids: ownedPids,
@@ -4438,7 +4441,19 @@ export class ConversationWorker {
         if (!this.done && this.session === session) this.sessionReady = true;
       };
       await step('onSessionReady', async () => {
-        await this.opts.onSessionReady?.(session, readyCwd, markReady);
+        try {
+          await this.opts.onSessionReady?.(session, readyCwd, markReady);
+        } catch (err) {
+          if (!resumed || session.sessionId !== this.opts.resumeSessionId || !foreignLockPids.length
+            || !(err instanceof Error) || !err.message.includes('The destination session is not available')) throw err;
+          this.flog.warn('onSessionReady: possible competing CLI or recycled PID', {
+            sessionId: session.sessionId, foreignLockPids, err: err.message,
+          });
+          const hint = 'Another Copilot instance may have this session open, or a stale lock may reference a reused PID. '
+            + 'Ask the bot owner to close any other copy of this session and retry. Otherwise, check the Twin SDK lock logs. '
+            + 'If Windows reused the PID, wait for that process to exit normally, then restart Twin when idle. Do not delete live locks.';
+          throw new Error(`${err.message} ${hint}`, { cause: err });
+        }
         markReady();
       });
       await step('session policy', () => this.configureSessionPolicy(session));

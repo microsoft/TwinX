@@ -1,32 +1,13 @@
-// Diagnostic helpers for `@github/copilot` SDK session-state locks.
-//
-// The Copilot SDK persists per-session state under
-// `~/.copilot/session-state/<sessionId>/`. For each process that touches a
-// session it drops a file named `inuse.<PID>.lock` whose CONTENT is just
-// the PID as ASCII. The file is NOT a real OS lock (no LockFileEx, no
-// advisory locking) — it's just a hint. Multiple processes can therefore
-// hold a session simultaneously and each will append to `events.jsonl`
-// without coordination.
-//
-// This module gives twin-main read-only visibility into those locks so we
-// can detect (and log) cases where:
-//
-//   - Twin owns a sessionId (per `conversation_sessions` / `test_chats`)
-//     but the on-disk lock belongs to a DIFFERENT live PID — i.e. some
-//     other process is competing for the same SDK session.
-//
-//   - Twin's lock is one of TWO live locks on the same session.
-//
-//   - Stale locks accumulate (lock file present, owning PID dead) — not
-//     a correctness issue but useful housekeeping.
-//
-// This file performs NO writes and NO mutation of session state.
+// The CLI checks the PID in an occupancy marker, not ownership of the
+// companion .hold. A dead PID can therefore become a false positive later.
 
 import { promises as fs, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 
-const SESSION_STATE_ROOT = join(homedir(), '.copilot', 'session-state');
+function sessionDirectory(sessionId: string, configDirectory?: string): string {
+  return join(resolve(configDirectory || process.env.COPILOT_HOME || join(homedir(), '.copilot')), 'session-state', sessionId);
+}
 
 export interface InuseLock {
   /** Lock file name, e.g. `inuse.32336.lock`. */
@@ -35,8 +16,8 @@ export interface InuseLock {
   pid: number;
   /** File mtime as unix epoch ms. Best heartbeat proxy we have. */
   mtimeMs: number;
-  /** Whether the OS still has a process with this PID. */
-  isAlive: boolean;
+  /** Only ESRCH proves absence. Other probe failures can be inconclusive. */
+  isAlive: boolean | null;
   /** True if this PID equals process.pid (the current twin-main) or an owned Copilot CLI child PID. */
   isMine: boolean;
 }
@@ -49,9 +30,7 @@ export async function listInuseLocks(
   configDirectory?: string,
   options?: { includeHold?: boolean; ownedPids?: Iterable<number> },
 ): Promise<InuseLock[]> {
-  const dir = configDirectory
-    ? join(configDirectory, 'session-state', sessionId)
-    : join(SESSION_STATE_ROOT, sessionId);
+  const dir = sessionDirectory(sessionId, configDirectory);
   let names: string[];
   try {
     names = await fs.readdir(dir);
@@ -76,14 +55,14 @@ export async function listInuseLocks(
     if (!suffix) continue;
     const pidStr = name.slice('inuse.'.length, -suffix.length);
     const pid = Number(pidStr);
-    if (!Number.isFinite(pid) || pid <= 0) continue;
+    if (!Number.isInteger(pid) || pid <= 0 || pid > 0x7fffffff || String(pid) !== pidStr) continue;
     let mtimeMs = 0;
     try { mtimeMs = statSync(join(dir, name)).mtimeMs; } catch { /* ignore */ }
     out.push({
       name,
       pid,
       mtimeMs,
-      isAlive: isPidAlive(pid),
+      isAlive: pidLiveness(pid),
       isMine: ownedPids.has(pid),
     });
   }
@@ -92,19 +71,29 @@ export async function listInuseLocks(
   return out;
 }
 
-/** Cross-platform liveness check via signal 0 (no-op signal). Returns
- *  false if the PID does not exist or we lack permission to inspect it.
- *  EPERM == process exists but we can't signal it; for our purposes
- *  that still counts as ALIVE (some other user owns it). */
-export function isPidAlive(pid: number): boolean {
-  if (!Number.isFinite(pid) || pid <= 0) return false;
+export function pidLiveness(pid: number): boolean | null {
+  if (!Number.isInteger(pid) || pid <= 0 || pid > 0x7fffffff) return null;
   try {
     process.kill(pid, 0);
     return true;
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
-    return code === 'EPERM';
+    return code === 'ESRCH' ? false : code === 'EPERM' ? true : null;
   }
+}
+
+export function isPidAlive(pid: number): boolean {
+  return pidLiveness(pid) === true;
+}
+
+/** Only the startup survey of persisted Twin sessions may reclaim markers.
+ *  Keep incomplete pairs, active sessions and nonstandard IDs read-only. */
+export async function reclaimDeadSdkLocks(sessionId: string, configDirectory: string | undefined, locks: InuseLock[]) {
+  if (process.platform !== 'win32' || !locks.length || locks.some(l => l.isAlive !== false || l.isMine)
+    || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(sessionId)) return [];
+  const dir = sessionDirectory(sessionId, configDirectory);
+  const { reclaimPair } = await import('./windows-sdk-locks.js');
+  return locks.map(({ pid }) => ({ pid, result: reclaimPair(dir, pid) }));
 }
 
 export interface LockSurveyEntry {
@@ -122,7 +111,7 @@ export function summarizeLocks(sessionId: string, locks: InuseLock[]): LockSurve
   const foreignLive: InuseLock[] = [];
   for (const l of locks) {
     if (l.isAlive) liveCount++;
-    else staleCount++;
+    else if (l.isAlive === false) staleCount++;
     if (l.isAlive && !l.isMine) foreignLive.push(l);
   }
   return { sessionId, locks, liveCount, staleCount, foreignLive };
@@ -132,7 +121,7 @@ export function summarizeLocks(sessionId: string, locks: InuseLock[]): LockSurve
  *  avoids dumping the full Date object. */
 export function toLogShape(locks: InuseLock[]): Array<{
   pid: number;
-  isAlive: boolean;
+  isAlive: boolean | null;
   isMine: boolean;
   mtime: string;
   ageMs: number;

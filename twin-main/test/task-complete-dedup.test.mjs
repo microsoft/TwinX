@@ -99,6 +99,35 @@ test('same-step explicit reply in task_complete summary after assistant reply is
   } finally { await worker.shutdownAndWait(); }
 });
 
+test('Autopilot delivers a standalone edit before idle and suppresses a duplicate same-step edit', async t => {
+  const session = fakeSession('edit-completion'), replies = [], completed = [];
+  const worker = new ConversationWorker({
+    conversationId: 'fixture', workspaceDir: process.cwd(), systemPrompt: 'fixture', agentMode: 'autopilot',
+    getMessageEditingEnabled: () => true,
+    clientFactory: async () => ({ createSession: async () => session }),
+    onSessionId() {}, onReply: async text => { replies.push(text); },
+    onTurnComplete: ids => completed.push(ids), log() {},
+  });
+  t.after(() => worker.shutdownAndWait());
+  const first = '<edit ref="status">Investigating</edit>';
+  const second = '<edit ref="status">Resolved</edit>';
+  worker.pushUserTurn('Update', { originEventId: 'q1' });
+  await session.waitForSend(1);
+  session.emit({ type: 'session.task_complete', id: 'tc-1', data: { summary: first } });
+  await waitForCount(replies, 1);
+  session.emit({ type: 'session.autopilot_stopped', data: { requestId: 'message-1', reason: 'task_complete' } });
+  await waitForCount(completed, 1);
+  worker.pushUserTurn('Resolve', { originEventId: 'q2' });
+  await session.waitForSend(2);
+  session.emit({ type: 'assistant.message', data: {
+    content: second, toolRequests: [{ toolCallId: 'tc-call-2', name: 'task_complete' }],
+  } });
+  session.emit({ type: 'session.task_complete', id: 'tc-2', data: { summary: '<edit ref="status">Resolved!</edit>' } });
+  session.emit({ type: 'session.autopilot_stopped', data: { requestId: 'message-2', reason: 'task_complete' } });
+  await waitForCount(completed, 2);
+  assert.deepEqual(replies, [first, second]);
+});
+
 test('multi-step progress reply with tool calls and same-step silent+reply still deliver task_complete reply', async () => {
   const session = fakeSession('preserve-legit-task-complete-reply'), replies = [], completed = [];
   const worker = new ConversationWorker({

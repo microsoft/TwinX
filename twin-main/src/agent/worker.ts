@@ -652,6 +652,8 @@ export interface WorkerOptions {
   sessionFactory?: () => Promise<CopilotSession>;
   /** Test seam for exercising the production create/resume decision. */
   clientFactory?: () => Promise<CopilotSessionClient>;
+  /** Use the same XML contract for completion deduplication and delivery. */
+  getMessageEditingEnabled?: () => boolean;
   /** Wired by orchestrator: post agent's reply text to Teams via relay. The
    *  optional `meta` carries the in-flight turn's provenance so the handler
    *  can vary behavior by turn source. */
@@ -5810,7 +5812,7 @@ export class ConversationWorker {
       }
       if (data.model) this.completionModelId = data.model;
       const hasTaskCompleteRequest = (data.toolRequests ?? []).some(req => req.name === 'task_complete');
-      const parsedAssistant = text && text.length > 0 ? parseAssistantMessages(text) : [];
+      const parsedAssistant = text ? parseAssistantMessages(text, this.opts.getMessageEditingEnabled?.() ?? false) : [];
       const hasExplicitEnvelope = parsedAssistant.some(op => op.parseMode === 'envelope');
       const hasVisibleEnvelope = parsedAssistant.some(
         op => op.parseMode === 'envelope' && op.envelope.type !== 'silent',
@@ -5877,14 +5879,13 @@ export class ConversationWorker {
       const sameStepEnvelope = decision === 'accepted' && this.sameStepTaskCompleteEnvelope;
       if (decision === 'accepted') this.sameStepTaskCompleteEnvelope = false;
       if (decision === 'accepted' && completion && !completion.usesMessageFallback) {
-        const parsed = parseAssistantMessages(completion.text);
-        if (sameStepEnvelope && parsed.some(op => op.parseMode === 'envelope' && op.envelope.type === 'send')) {
-          // The same assistant step that requested task_complete already emitted an
-          // explicit visible reply (<reply>); suppress the duplicate completion reply
-          // even when wording or surrounding text differs from assistant.message.content.
+        const parsed = parseAssistantMessages(completion.text, this.opts.getMessageEditingEnabled?.() ?? false);
+        const visible = parsed.some(op => op.parseMode === 'envelope' && op.envelope.type !== 'silent');
+        if (sameStepEnvelope && visible) {
+          // The same assistant step already emitted a visible reply or edit.
           this.handledCompletions.add(completion);
           suppressed = 'same-step-after-assistant-envelope';
-        } else if (parsed.some(op => op.parseMode === 'envelope' && op.envelope.type === 'send')) {
+        } else if (visible) {
           const meta = this.toolGate ? caller
             : this.dispatcher.currentItem()?.meta
               ?? (this.sdkTurnInFlight ? this.activeNativeScheduleCaller : undefined);

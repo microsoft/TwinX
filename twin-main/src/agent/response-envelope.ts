@@ -2,6 +2,9 @@
 //
 // Preferred escaping-free syntax:
 //   <reply>markdown verbatim</reply>
+//   <reply ref="...">markdown verbatim</reply>
+//   <edit ref="...">replacement markdown</edit>
+//   <edit ref="..." mode="patch"><find>old</find><replace>new</replace></edit>
 //   <silent/>
 // Legacy JSON remains fully supported for back-compat and structured ops.
 // Recognized ops:
@@ -207,7 +210,7 @@ export function parseAssistantMessage(raw: string): ParseResult {
  *
  * Always returns at least one ParseResult.
  */
-export function parseAssistantMessages(raw: string): ParseResult[] {
+export function parseAssistantMessages(raw: string, xmlEditing = true): ParseResult[] {
   const trimmed = raw.trim();
   if (!trimmed) {
     return [{ envelope: { type: 'silent' }, parseMode: 'envelope' }];
@@ -221,7 +224,7 @@ export function parseAssistantMessages(raw: string): ParseResult[] {
   // order. Overlap filtering means JSON shown literally inside <reply> content
   // stays content, while a <reply> string inside an outer JSON object stays JSON
   // content. This also makes mixed-protocol rollout blocks lossless.
-  const tokens: ParsedEnvelopeToken[] = [...extractXmlEnvelopeTokens(trimmed)];
+  const tokens: ParsedEnvelopeToken[] = extractXmlEnvelopeTokens(trimmed, xmlEditing);
   for (const candidate of extractJsonObjectTokens(trimmed)) {
     const envelope = tryParse(candidate.text);
     if (envelope) {
@@ -317,22 +320,70 @@ function tryParse(s: string): Envelope | null {
   return result.success ? result.data : null;
 }
 
-// Matches one XML envelope token on code-masked text: `<reply …>…</reply>`
-// (open tag, body, close tag captured separately so content is sliced verbatim
-// from `raw`), self-closing `<silent/>`, paired `<silent></silent>`, or a
-// `<suggested-action …>…</suggested-action>` sibling. Case-insensitive;
-// `<reply>` tolerates (and ignores) other attributes so a stray `<reply ref="…">`
-// still parses. Tags inside Markdown fenced code blocks or inline code spans
-// are masked before scanning so code-quoted examples never split envelopes.
-const XML_ENVELOPE_RE = /(<reply\b[^>]*>)([\s\S]*?)(<\/reply\s*>)|<silent\b[^>]*\/\s*>|<silent\b[^>]*>\s*<\/silent\s*>|(<suggested-action\b[^>]*>)([\s\S]*?)(<\/suggested-action\s*>)/gi;
+// Scan code-masked text and slice bodies from raw so Markdown stays verbatim.
+// Require a ref on edit openers: a bare <edit> in prose must not consume a later edit.
+const XML_ENVELOPE_RE = /(<reply\b[^>]*>)([\s\S]*?)<\/reply\s*>|<silent\b[^>]*\/\s*>|<silent\b[^>]*>\s*<\/silent\s*>|(<suggested-action\b[^>]*>)([\s\S]*?)<\/suggested-action\s*>/gi;
+const XML_EDIT_RE = /(<edit(?=\s)(?=[^<>]*\sref\s*=)[^<>]*?)(?:\/\s*>|>([\s\S]*?)<\/edit\s*>)/;
+const XML_WITH_EDITS_RE = new RegExp(`${XML_ENVELOPE_RE.source}|${XML_EDIT_RE.source}`, 'gi');
 // Cheap presence check so a message with NO envelope tag returns null fast and
 // falls through to the JSON / prose paths completely unchanged.
-const XML_ENVELOPE_PRESENT_RE = /<reply\b|<\/reply\s*>|<silent\b|<suggested-action\b/i;
+const XML_ENVELOPE_PRESENT_RE = /<reply\b|<\/reply\s*>|<edit\b|<silent\b|<suggested-action\b/i;
 // Rescue for a truncated reply: the remaining text (after the last complete
 // envelope, or the whole message) STARTS with an unterminated `<reply …>` open
 // tag. Anchored to the start so a `<reply>` merely mentioned inside prose is
 // NOT rescued — that text is left for the prose-fallback path to preserve whole.
 const XML_TRUNCATED_REPLY_RE = /^(\s*<reply\b[^>]*>)([\s\S]*)$/i;
+
+function xmlAttributes(tag: string): Map<string, string> | undefined {
+  const attrs = new Map<string, string>();
+  const attr = /\s+([a-z_][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/iy;
+  attr.lastIndex = tag.search(/\s|>/);
+  while (attr.lastIndex >= 0 && attr.lastIndex < tag.length) {
+    const offset = attr.lastIndex;
+    const match = attr.exec(tag);
+    if (!match) return /^\s*>?$/.test(tag.slice(offset)) ? attrs : undefined;
+    const key = match[1]!.toLowerCase();
+    if (attrs.has(key)) return undefined;
+    attrs.set(key, match[2] ?? match[3]!);
+  }
+  return attrs;
+}
+
+function parseXmlEdit(tag: string, body: string, masked: string): Envelope | undefined {
+  const attrs = xmlAttributes(tag);
+  const ref = attrs?.get('ref')?.trim();
+  if (!attrs || !ref || /<edit\b/i.test(masked)) return;
+  const mode = attrs.get('mode')?.trim().toLowerCase() ?? 'full';
+  if (mode === 'full') {
+    const content = body.trim();
+    return content ? { type: 'edit', ref, mode, content } : { type: 'silent' };
+  }
+  if (mode !== 'patch') return;
+  let find = attrs.get('find'), replace = attrs.get('replace');
+  if (masked.trim()) {
+    if (find !== undefined || replace !== undefined) return;
+    // Match child boundaries on masked text, but keep exact spacing and quoted code.
+    const child = /\s*(?:<(find|replace)\s*>([\s\S]*?)<\/\1\s*>|<replace\s*\/\s*>)/diy;
+    while (child.lastIndex < masked.length) {
+      const start = child.lastIndex;
+      const match = child.exec(masked);
+      if (!match) {
+        if (masked.slice(start).trim()) return;
+        break;
+      }
+      const range = match.indices?.[2];
+      const value = range ? body.slice(range[0], range[1]) : '';
+      if (match[1]?.toLowerCase() === 'find') {
+        if (find !== undefined) return;
+        find = value;
+      } else {
+        if (replace !== undefined) return;
+        replace = value;
+      }
+    }
+  }
+  if (find && replace !== undefined) return { type: 'edit', ref, mode, find, replace };
+}
 
 interface ParsedEnvelopeToken {
   start: number;
@@ -416,7 +467,7 @@ function maskMarkdownCode(raw: string): string {
   for (const line of raw.match(/[^\n]*(?:\n|$)/g) ?? []) {
     if (!line) continue;
     if (openFence) {
-      const closing = line.match(/^([ \t]*(?:>[ \t]*)*)(`+|~+)([ \t]*(?:\r?\n?$|<\/reply\b[\s\S]*))/i);
+      const closing = line.match(/^([ \t]*(?:>[ \t]*)*)(`+|~+)([ \t]*(?:\r?\n?$|<\/(?:reply|edit|find|replace)\b[\s\S]*))/i);
       if (closing && closing[2]![0] === openFence.marker && closing[2]!.length >= openFence.length) {
         const fenceEnd = closing[1]!.length + closing[2]!.length;
         out += maskNonNewlines(line.slice(0, fenceEnd)) + maskInlineCode(line.slice(fenceEnd));
@@ -474,53 +525,60 @@ function maskMarkdownCode(raw: string): string {
  *     Markdown code spans still closes the tag — documented; the model is told
  *     not to emit one.)
  */
-function extractXmlEnvelopeTokens(raw: string): ParsedEnvelopeToken[] {
+function extractXmlEnvelopeTokens(raw: string, xmlEditing: boolean): ParsedEnvelopeToken[] {
   if (!XML_ENVELOPE_PRESENT_RE.test(raw)) return [];
   const masked = maskMarkdownCode(raw);
   if (!XML_ENVELOPE_PRESENT_RE.test(masked)) return [];
 
+  const replyRef = (tag: string) => xmlEditing ? xmlAttributes(tag)?.get('ref')?.trim() : undefined;
   const results: ParsedEnvelopeToken[] = [];
   let lastIndex = 0;
-  XML_ENVELOPE_RE.lastIndex = 0;
-  let m: RegExpExecArray | null;
-  while ((m = XML_ENVELOPE_RE.exec(masked)) !== null) {
-    const rawMatch = raw.slice(m.index, XML_ENVELOPE_RE.lastIndex);
+  for (const m of masked.matchAll(xmlEditing ? XML_WITH_EDITS_RE : XML_ENVELOPE_RE)) {
+    lastIndex = m.index + m[0].length;
+    const rawMatch = raw.slice(m.index, lastIndex);
     const capture = /^<(?:reply|silent)\s+capture-wiki="true"\s*\/?>/i.test(rawMatch)
       ? { captureWiki: true as const } : {};
-    if (m[4] !== undefined) {
-      const innerStart = m.index + m[4].length;
-      const innerEnd = innerStart + m[5]!.length;
+    if (m[3] !== undefined) {
+      const innerStart = m.index + m[3].length;
+      const innerEnd = innerStart + m[4]!.length;
       const suggestionText = raw.slice(innerStart, innerEnd);
       const previous = results.at(-1);
       const envelope = previous?.result?.envelope;
       if (previous && envelope?.type === 'send' && !raw.slice(previous.end, m.index).trim()) {
         envelope.suggestions = normalizeSuggestedReplies([...(envelope.suggestions ?? []), suggestionText]);
-        previous.end = XML_ENVELOPE_RE.lastIndex;
+        previous.end = lastIndex;
       } else {
         // Orphan metadata is neither a reply nor an executable JSON envelope.
-        results.push({ start: m.index, end: XML_ENVELOPE_RE.lastIndex, suggestion: suggestionText });
+        results.push({ start: m.index, end: lastIndex, suggestion: suggestionText });
       }
     } else if (m[1] !== undefined) {
       // <reply>…</reply> — slice inner content verbatim from `raw` (empty → silent).
+      const ref = replyRef(rawMatch.slice(0, m[1].length));
       const innerStart = m.index + m[1].length;
       const innerEnd = innerStart + m[2]!.length;
       const content = raw.slice(innerStart, innerEnd).trim();
       results.push({
         start: m.index,
-        end: XML_ENVELOPE_RE.lastIndex,
+        end: lastIndex,
         result: content
-          ? { envelope: { type: 'send', content }, parseMode: 'envelope', ...capture }
+          ? { envelope: { type: 'send', content, ...(ref ? { ref } : {}) }, parseMode: 'envelope', ...capture }
           : { envelope: { type: 'silent' }, parseMode: 'envelope', ...capture },
+      });
+    } else if (m[5] !== undefined) {
+      const start = m[5].length + 1;
+      const body = m[6] ?? '';
+      const envelope = parseXmlEdit(rawMatch.slice(0, m[5].length), rawMatch.slice(start, start + body.length), body);
+      if (envelope) results.push({
+        start: m.index, end: lastIndex, result: { envelope, parseMode: 'envelope' },
       });
     } else {
       // <silent/> or <silent></silent>
       results.push({
         start: m.index,
-        end: XML_ENVELOPE_RE.lastIndex,
+        end: lastIndex,
         result: { envelope: { type: 'silent' }, parseMode: 'envelope', ...capture },
       });
     }
-    lastIndex = XML_ENVELOPE_RE.lastIndex;
   }
 
   const tailMasked = masked.slice(lastIndex);
@@ -536,10 +594,11 @@ function extractXmlEnvelopeTokens(raw: string): ParsedEnvelopeToken[] {
       const content = raw.slice(openEnd).trim();
       if (content) {
         const leadingWhitespace = tailMasked.length - tailMasked.trimStart().length;
+        const ref = replyRef(raw.slice(lastIndex + leadingWhitespace, openEnd));
         results.push({
           start: lastIndex + leadingWhitespace,
           end: raw.length,
-          result: { envelope: { type: 'send', content }, parseMode: 'envelope' },
+          result: { envelope: { type: 'send', content, ...(ref ? { ref } : {}) }, parseMode: 'envelope' },
         });
       }
     }
@@ -575,8 +634,9 @@ function extractXmlEnvelopeTokens(raw: string): ParsedEnvelopeToken[] {
       if (truncated && truncated[2]!.indexOf('</reply') === -1) {
         const content = raw.slice(truncated[1]!.length, prefixEnd).trim();
         const leadingWhitespace = prefixMasked.length - prefixMasked.trimStart().length;
+        const ref = replyRef(raw.slice(leadingWhitespace, truncated[1]!.length));
         const envelope: Envelope = content
-          ? (suggestions.length ? { type: 'send', content, suggestions } : { type: 'send', content })
+          ? { type: 'send', content, ...(ref ? { ref } : {}), ...(suggestions.length ? { suggestions } : {}) }
           : { type: 'silent' };
         return [{
           start: leadingWhitespace,

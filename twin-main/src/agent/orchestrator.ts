@@ -11377,17 +11377,21 @@ export function sendFailureHint(errMessage: string): string {
     + ' No reinstall is needed; please retry later. It usually recovers within tens of minutes, occasionally longer.';
 }
 
-function renderThreadBacklog(rows: EventRow[], total: number): string {
+export function renderThreadBacklog(rows: EventRow[], total: number): string {
   const omitted = Math.max(0, total - rows.length);
-  const lines = rows.map((r) => {
+  const lines: string[] = [];
+  for (const r of rows) {
+    if (r.kind !== 'message') continue;
+    const text = (r.text ?? '').replace(/\s+/g, ' ').trim();
+    if (!text) continue;
     const who = r.actorName || (r.actorKind === 'bot' ? 'Twin' : 'someone');
     const when = new Date(r.ts).toISOString().slice(11, 16); // HH:MM UTC
-    const text = (r.text ?? '').replace(/\s+/g, ' ').trim();
-    return `[${when}] ${who}: ${text}`;
-  });
+    lines.push(`[${when}] ${who}: ${text}`);
+  }
+  if (!lines.length) return '';
   const header =
     omitted > 0
-      ? `Messages posted in this thread since you were last addressed (showing the latest ${rows.length}; ${omitted} older omitted), oldest first:`
+      ? `Messages posted in this thread since you were last addressed (showing the latest ${lines.length}; ${omitted} older omitted), oldest first:`
       : `Messages posted in this thread since you were last addressed, oldest first:`;
   return `<<THREAD-CATCHUP>>\n${header}\n${lines.join('\n')}\n<</THREAD-CATCHUP>>`;
 }

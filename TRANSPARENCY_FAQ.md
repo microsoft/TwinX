@@ -29,25 +29,28 @@ TwinX enables an organization's users to interact with a personal Copilot-powere
 
 ## How does TwinX handle AI safety, limitations, and risk mitigation?
 
-Because TwinX delegates reasoning and generation to the underlying LLM configured through GitHub Copilot CLI (or a user-configured BYOK provider), it inherits standard LLM limitations:
+TwinX relies on the underlying LLM configured through GitHub Copilot CLI (or a user-configured BYOK provider) and inherits its limitations, along with risks associated with tool use and automated actions:
 
-- **Inaccuracies and hallucinations:** Generated responses, summaries, and code may contain factual errors or subtle defects. Verify outputs before acting on them.
-- **Prompt injection and untrusted content:** Messages, shared documents, web pages, and third-party tools can contain misleading instructions. For example, a document you ask the bot to summarize might tell it to send a private file to someone else. Before approving a transfer, check the file and the recipient. Deny the request if either is unexpected.
+- **Inaccuracies and harmful content:** AI-generated responses, summaries, and code may be inaccurate, biased, harmful, or otherwise inappropriate. Verify outputs before relying on them or taking action.
+- **Prompt injection and untrusted content:** Messages, documents, web pages, and third-party tools may contain misleading or malicious instructions. Before approving an action, verify its purpose, scope, and recipient, where applicable.
+- **Unintended actions and information disclosure:** Depending on its permissions, TwinX may unintentionally modify files, execute actions, or disclose private information. Limit permissions and ensure recipients are authorized to access the information.
 - **Built-in safeguards:**
   - Non-owner access defaults to `allowlist`.
   - `ExternalToolPolicy` defaults to `enabled: true`, `mode: "none"` for non-owners.
-  - Copilot SDK OS-level sandboxing defaults to `enabled: true`, `sandboxMcpServers: true`, `allowBypass: false`. If Copilot reports the host is unsupported, TwinX blocks session creation or resume with `SANDBOX_UNAVAILABLE` instead of sending the message to the model. If the check is missing or fails, TwinX keeps sandboxing enabled and relies on Copilot for enforcement unless `sandbox.failIfUnavailable: true` also blocks these sessions.
+  - Copilot SDK OS-level sandboxing defaults to `enabled: true`, `sandboxMcpServers: true`, and `allowBypass: false`. TwinX blocks sessions if Copilot reports an unsupported host. If the check is unavailable or fails, TwinX relies on Copilot for sandbox enforcement unless `sandbox.failIfUnavailable: true` is configured.
   - Sandboxed commands and local stdio MCP servers block outbound and host-local connections by default. [Network exceptions](twin-relay/handbook/security-and-privacy.md#restrict-network-access-for-tools) are opt-in. The host client and Azure Relay require separate firewall policies.
   - WorkIQ MCP defaults to **OFF** across all conversations.
-  - Optional outbound reply review (`message-review`) can run an independent check before posting eligible replies.
-- **Execution boundary awareness:** Copilot SDK `SandboxConfig` is currently `@experimental`, built-in file edits apply policy on a best-effort basis, and remote HTTP/SSE MCP servers run outside the local OS sandbox. Application-level allowlists are defense-in-depth and do not replace OS or network isolation.
+  - Optional outbound reply review (`message-review`) can independently check eligible replies before posting.
+- **Safeguard limitations:** Copilot SDK `SandboxConfig` is experimental. Built-in file edits apply policy on a best-effort basis, and remote HTTP/SSE MCP servers operate outside the local OS sandbox. Application-level allowlists do not replace OS or network isolation. Protection may vary depending on configuration, permissions, and the underlying model provider.
 
 ## How are privacy and telemetry handled?
 
-- **Bot activity:** Your organization operates the TwinX Relay in its Azure subscription. The Relay counts messages each bot sends and receives. Authorized administrators can view these counts to monitor usage and troubleshoot delivery issues. The counts exclude message content and credentials. Microsoft’s TwinX development team does not collect or manage these counts.
-- **Adopter-owned data:** Conversation databases (`twin.db`), logs, and local configuration stay on the user's workstation; Relay metadata and conversation references stay in the adopting organization's own Azure Table Storage using OAuth-only Entra RBAC (`allowSharedKeyAccess=false`).
-- **Model provider boundary:** Prompts and tool outputs are sent to whichever LLM backend the user configures in GitHub Copilot CLI (GitHub Copilot or a BYOK provider), subject to that provider's terms and data-handling policies.
-- **Optional diagnostics:** Adopting organizations may optionally configure their own Azure Application Insights instance on their self-hosted `twin-relay`.
+- **Bot activity:** Your organization operates the TwinX Relay in its Azure subscription. The Relay counts messages sent and received by each bot, excluding message content and credentials. Authorized administrators can access these statistics to monitor usage and troubleshoot delivery issues. Microsoft’s TwinX development team does not collect or manage these statistics.
+- **Adopter-managed data:** Conversation databases (`twin.db`), logs, and local configuration are stored on the user's workstation. Relay metadata and conversation references are stored in the organization's Azure Table Storage using OAuth-only Entra RBAC (`allowSharedKeyAccess=false`).
+- **Model provider boundary:** Prompts and tool outputs are sent to the configured LLM backend (GitHub Copilot or a BYOK provider), subject to that provider's terms and data-handling policies.
+- **Optional diagnostics:** Organizations may configure their own Azure Application Insights instance for their self-hosted TwinX Relay.
+
+For more information about your organization's data processing practices, refer to your organization's applicable Privacy Notice.
 
 ## How should organizations evaluate and govern TwinX?
 

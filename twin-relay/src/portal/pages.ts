@@ -1606,12 +1606,13 @@ export function renderAdminBots(opts: {
 
 /** Data-collection notice shown before creating a bot. */
 export function renderCreateConsentBody(): string {
-  return html`<p style="margin:8px 0;">Microsoft publishes TwinX as open-source software. Your organization operates the TwinX Relay and manages the message counts. <b>Microsoft’s TwinX development team does not collect or manage these counts.</b></p>
+  return html`<p style="margin:8px 0;">This portal is deployed and operated by your organization using TwinX, open-source software published by Microsoft. Your organization collects and manages bot activity statistics through its TwinX Relay. <b>Microsoft’s TwinX development team does not collect or manage these statistics.</b></p>
     <ul class="cf-list">
-      <li>The Relay runs in your organization’s Azure subscription and counts messages sent and received by each bot. These statistics exclude <b>message content and credentials</b>.</li>
-      <li>Your organization’s <b>authorized administrators</b> can view these counts to monitor usage and troubleshoot delivery issues.</li>
+      <li>The Relay runs in your organization’s Azure subscription and counts messages sent and received by each bot. These statistics do not include <b>message content or credentials</b>.</li>
+      <li><b>Authorized administrators</b> within your organization can access these statistics to monitor usage and troubleshoot message delivery issues.</li>
     </ul>
-    <p style="margin:8px 0 0;">By creating this bot, you consent to the Relay collecting these counts.</p>`;
+    <p style="margin:8px 0;">For more information about how your organization processes and protects your personal data, please refer to your organization’s Privacy Notice.</p>
+    <p style="margin:8px 0 0;">By selecting “Agree &amp; create bot,” you consent to your organization’s collection and use of these statistics for the purposes described above.</p>`;
 }
 
 /** Sharing and access warning shown before downloading the Teams package. */
@@ -1862,7 +1863,7 @@ export function renderRegisterForm(opts: {
 
         <div class="cf-inline" data-cf-inline>
           <div class="cf-copy">${renderCreateConsentBody()}</div>
-          <label><input type="checkbox" name="consent" value="1" required> I consent to the Relay collecting these counts.</label>
+          <label><input type="checkbox" name="consent" value="1" required> I consent to my organization’s collection and use of these statistics as described above.</label>
         </div>
         <div style="margin-top: 20px;">
           <button type="submit">Create bot</button>

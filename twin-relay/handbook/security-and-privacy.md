@@ -1,16 +1,21 @@
-> **AI can make mistakes. Twin works with your context, data and access. Use it carefully and check important actions before they happen.**
+> **AI can make mistakes. Twin works with your context, data and access. Use it carefully, follow your organization’s security and privacy policies, and review sensitive or consequential actions before approving them.**
 
 ## Before you share your bot
 
-You choose where to add your Twin. Don’t share your bot package broadly.
+You choose where to add your Twin. Share your bot package only with intended and authorized users.
 
 1. **Check the audience.** Don’t add the bot to a channel or group chat anyone in your organization can join or read. All members can see replies posted there, even if they can’t use the bot.
-2. **Check permissions.** In **Console → [Access & credits](/portal/guides/access-and-credits)**, check who can use the bot and which tools they can run. Review which local files those tools can read.
-3. **Would you share your private notes with everyone here?** If not, restrict the bot’s access to them before adding it. A reply could quote those notes.
+2. **Check permissions.** In **Console → [Access & credits](/portal/guides/access-and-credits)**, check who can use the bot, which tools they can run, and what data those tools can access, modify or share. Grant only the permissions necessary for the bot’s intended use.
+3. **Protect sensitive information.** Would you share your private notes or other confidential information with everyone here? If not, restrict the bot’s access before adding it. A reply could disclose such information to people who do not have access to the original source.
+4. **Review access regularly.** Reassess the bot’s permissions and sharing settings when its audience or intended use changes. Remove access that is no longer needed.
 
 ## Owner and non-owner
 
-Twin checks who sent each message and treats the owner and other people differently. This helps prevent others from using your permissions or getting private data through your bot.
+Twin checks who sent each message and treats the owner and other users differently. This helps reduce the risk of others using your permissions or accessing private data through your bot.
+
+These safeguards do not eliminate all risks. Their effectiveness depends on your configuration, permissions and sharing settings.
+
+Report suspected unauthorized access, unintended disclosure or other security and privacy issues to your organization’s designated IT, security or privacy team.
 
 ## Keep credentials out of chat
 
@@ -24,22 +29,20 @@ To manage admission, roles, caller tool permissions and recorded credits, see [A
 
 ## Pending tool permission approvals
 
-When a managed Copilot permission rule requires human confirmation before a tool runs, Twin pauses the operation and shows a decision card to the **bot owner only**:
+When a managed Copilot permission rule requires confirmation before a tool runs, Twin pauses and shows a decision card to the **bot owner only**:
 
-- **Where you can decide**: In the **local Console** (in the active conversation or test chat above the message box) and as an **owner-private Teams card** in your 1:1 chat, group chat, or channel thread (never visible to other participants, and never sent into another person's 1:1 chat).
-- **Available choices**: **Allow once** (executes only the single displayed operation) or **Deny** (prevents execution). Deciding in either Teams or Console immediately resolves the request and updates the other surface.
-- **Defaults and requirements**: Active automatically for main conversations and local test chats (whether or not caller-based external tool permissions are enabled). Requires Copilot SDK `2.0.2` / CLI `1.0.115` or newer; owner-private Teams cards also require a Relay that advertises `native-permission-cards-v1` (older Relays fall back to the local Console without posting a public Teams message).
-- **Safe failure**: Restarting, disconnecting, or cancelling a turn clears pending requests without approving them.
+- **Where you decide**: Local Console (above the message box) and an **owner-private Teams card** in your 1:1 chat, group chat, or channel thread (never visible to others or sent into another person's 1:1).
+- **Choices**: **Allow once** (single displayed operation) or **Deny**. Deciding in either Teams or Console updates the other surface immediately.
+- **Requirements & safe failure**: Active automatically for main and local test chats. Requires Copilot SDK `2.0.2` / CLI `1.0.115`+; Teams cards require a Relay advertising `native-permission-cards-v1` (older Relays fall back to Console). Restarting, disconnecting, or cancelling clears pending requests without approving them.
 
 ## New group chat and channel guardrail setup
 
-If any guardrail is off or unset when Twin joins a group chat, standard channel or shared channel, only the **bot owner** receives the setup card.
+If any guardrail is off or unset when Twin joins a group chat or standard/shared channel, only the **bot owner** receives the setup card.
 
-- **Delivery**: Twin sends a card naming the space in your verified 1:1 chat. If setup remains pending, the first `@bot` mention triggers a private card in the group or channel and a throttled public `@Owner` reminder.
-- **Peer-started threads**: If Relay lacks the channel thread reference, Twin posts a Console reminder and retries the private card once without another ping. On success it edits the reminder to point to the card.
-- **Fail-closed gating**: Until you click **Apply selected**, **Ignore for this chat/channel**, or **Ignore & don't ask again**, requests from non-owners and peer bots in that space are paused before running the model or tools. Your own `@bot` messages continue normally. Pre-upgrade conversations are migrated as reviewed and are not gated.
-- **Guardrails surfaced (unconfigured items + space controls)**: **AI Reply Check** (this chat/channel or bot-wide, with processing/cost consent), **Tool Policy** (bot-wide preset dropdown: Query read-only, Limited operations, Chat only, All tools, or Off; restarts active workers), **Risk Protection** (bot-wide), **Working Hours** (bot-wide Mon–Fri 09:00–18:00 in host timezone, live immediately), **External AI Credit Limit** (bot-wide monthly presets up to 500,000 credits or custom cap, live immediately), **WorkIQ (M365 access)** for this chat/channel, and **Caller Access Mode** (Block list vs Allow list), plus a Portal Console link for fine-grained rules.
-- **Opt-out and requirements**: Clicking **Ignore & don't ask again** sets `guardrailSetupPrompt.enabled = false` in `local-overrides.json`; when all five guardrails are already enabled, Twin stays silent. Owner-private cards require a Relay advertising `owner-targeted-cards-v1` (and `guardrail-setup-cards-v1` for Relay-generated reminders); older Relays degrade fail-safely without posting the private card publicly.
+- **Delivery**: Sent to your verified 1:1 chat naming the space. If still pending, the first `@bot` mention triggers a private card in the space and a throttled public `@Owner` reminder (for Peer-started threads without a cached thread ref, Twin posts a Console reminder and retries once).
+- **Fail-closed gating**: Until you click **Apply selected**, **Ignore for this chat/channel**, or **Ignore & don't ask again**, requests from non-owners and peer bots pause before running the model or tools; your own `@bot` messages continue normally. Pre-upgrade conversations are not gated.
+- **Guardrails surfaced**: **AI Reply Check** (with processing/cost consent), **Tool Policy** (Query read-only / Limited operations / Chat only / All tools / Off; restarts active workers), **Risk Protection**, **Working Hours** (Mon–Fri 09:00–18:00 host timezone), **External AI Credit Limit**, **WorkIQ (M365 access)**, and **Caller Access Mode** (Block list vs Allow list), plus a Console link.
+- **Opt-out & requirements**: **Ignore & don't ask again** sets `guardrailSetupPrompt.enabled = false` in `local-overrides.json`; when all five guardrails are already enabled, Twin stays silent. Requires a Relay advertising `owner-targeted-cards-v1` (`guardrail-setup-cards-v1` for Relay reminders); older Relays degrade fail-safely without posting publicly.
 
 ## Command and MCP sandboxing (Copilot Sandbox / MXC)
 

@@ -65,10 +65,13 @@ function contrastRatio(fg, bg) {
 
 test('public home preserves visible names, reaction text and AA contrast for scenario tabs', () => {
   const { home } = loadHandbook().book;
-  const brands = [...home.matchAll(/<a class="brand"[^>]*aria-label="([^"]+)"[^>]*>.*?<\/span>([^<]+)<small>([^<]+)<\/small>/g)];
+  assert.match(home, /<symbol id="i-twin" viewBox="0 0 40 40"><path [^>]*fill="currentColor" stroke="none"\/><\/symbol>/);
+  const brands = [...home.matchAll(/<a class="brand"[^>]*aria-label="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)];
   assert.equal(brands.length, 2);
-  for (const [, label, name, suffix] of brands) {
-    assert.equal(name + suffix, 'TwinX');
+  for (const [, label, content] of brands) {
+    assert.match(content, /<use href="#i-twin"\/>/);
+    assert.match(content, /<svg class="wordmark" aria-hidden="true" focusable="false"/);
+    assert.match(content, /<span class="sr-only">TwinX<\/span>/);
     assert.equal(label, 'TwinX home');
   }
   assert.match(home, /<span class="teams-reaction"><span aria-hidden="true">.*?<\/span><span class="sr-only">1 thumbs-up reaction<\/span>/);

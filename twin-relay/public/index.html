@@ -32,7 +32,8 @@
     .brand { display: inline-flex; align-items: center; gap: 10px; font-size: 23px; font-weight: 650; letter-spacing: -1px; white-space: nowrap; }
     .brand small { margin-left: 1px; font-size: inherit; font-weight: 400; }
     .mark { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 11px; background: var(--brand-gradient); color: var(--highlight); box-shadow: 0 4px 12px #4867ca30; }
-    .mark svg { width: 26px; height: 26px; stroke-width: 2.4; }
+    .mark svg { width: 36px; height: 36px; }
+    .brand .wordmark { display: block; width: auto; height: 22px; stroke: none; }
     .nav-links, .nav-actions { display: flex; align-items: center; gap: 30px; font-size: 14px; font-weight: 600; }
     .nav-links a:hover, .text-link:hover, footer a:hover { text-decoration: underline; text-underline-offset: 5px; }
     .button { display: inline-flex; align-items: center; justify-content: center; gap: 20px; min-height: 50px; padding: 12px 24px; border: 1px solid transparent; border-radius: 10px; background: var(--brand-gradient); color: white; box-shadow: 0 7px 20px #4468cf30; font-size: 14px; font-weight: 650; transition: background .18s, transform .18s, box-shadow .18s; }
@@ -304,7 +305,8 @@
     footer { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 22px; padding-block: 32px; color: var(--muted); }
     footer .brand { color: var(--ink); font-size: 16px; letter-spacing: -.5px; }
     footer .mark { width: 26px; height: 26px; border-radius: 8px; }
-    footer .mark svg { width: 20px; height: 20px; }
+    footer .mark svg { width: 26px; height: 26px; }
+    footer .brand .wordmark { height: 16px; }
     footer p { font-size: 14px; }
     .footer-links { display: flex; gap: 22px; font-size: 14px; }
     @supports (background-clip: text) {
@@ -348,6 +350,7 @@
     }
     @media (max-width: 390px) {
       .brand { font-size: 21px; }
+      .brand .wordmark { height: 19px; }
       .nav .button { padding: 8px 12px; gap: 10px; }
       .hero-art { padding: 18px; }
       .art-card { padding: 12px; gap: 9px; }
@@ -376,7 +379,7 @@
   <!--HOMEPAGE_ALERT-->
   <a class="skip" href="#main">Skip to content</a>
   <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
-    <symbol id="i-twin" viewBox="0 0 32 32"><path d="M5 8h15v8H5zM12 16h15v8H12z"/><path d="M11 12h3m4 8h3"/></symbol>
+    <symbol id="i-twin" viewBox="0 0 40 40"><path d="M10 13h14v7H10zm6 7h14v7H16z" fill="currentColor" stroke="none"/></symbol>
     <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M4 12h15m-6-6 6 6-6 6"/></symbol>
     <symbol id="i-chat" viewBox="0 0 24 24"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6 4V6a2 2 0 0 1 2-2Z"/><path d="M7 9h10M7 13h6"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
@@ -402,7 +405,7 @@
   </svg>
   <header class="wrap">
     <nav class="nav" aria-label="Main navigation">
-      <a class="brand" href="/" aria-label="TwinX home"><span class="mark"><svg aria-hidden="true"><use href="#i-twin"/></svg></span>Twin<small>X</small></a>
+      <a class="brand" href="/" aria-label="TwinX home"><span class="mark"><svg aria-hidden="true"><use href="#i-twin"/></svg></span><svg class="wordmark" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 -2 366 104" width="366" height="104"><defs><linearGradient id="wm-g-d-nav" gradientUnits="userSpaceOnUse" x1="325" y1="0" x2="364.47" y2="50"><stop offset="0" stop-color="#2366d1"/><stop offset=".52" stop-color="#7039c7"/><stop offset="1" stop-color="#ba357a"/></linearGradient></defs><path fill="#181d38" d="M0 0 L70 0 L70 18 L0 18ZM25 0 L45 0 L45 100 L25 100ZM64.44 29 L84.1 29 L100.23 100 L86.07 100ZM109.5 29 L128.5 29 L99.99 100 L86.31 100ZM109.5 29 L128.5 29 L151.69 100 L138.01 100ZM153.9 29 L173.56 29 L151.93 100 L137.77 100ZM182 29 L202 29 L202 100 L182 100ZM181.5 11.5a10.5 10.5 0 1 1 21 0a10.5 10.5 0 1 1 -21 0ZM210 29 L230 29 L230 100 L210 100ZM210 61.5C210 42.72 225.22 27.5 244 27.5C262.78 27.5 278 42.72 278 61.5L258 61.5C258 52.66 251.73 45.5 244 45.5C236.27 45.5 230 52.66 230 61.5L210 61.5ZM258 61.49 L278 61.49 L278 100 L258 100ZM285.53 0 L308.98 0 L364.47 100 L341.02 100ZM336.72 50 L308.98 100 L285.53 100 L325 28.87Z"/><path fill="url(#wm-g-d-nav)" d="M341.02 0 L364.47 0 L336.72 50 L325 28.87Z"/></svg><span class="sr-only">TwinX</span></a>
       <div class="nav-links"><a href="#scenarios">What Twin can do</a><a href="#your-twin">Teams + mobile</a><a href="#customize">Customize</a><a href="#handbook">Handbook</a></div>
       <div class="nav-actions"><a class="button" href="/portal">Get started <svg aria-hidden="true"><use href="#i-arrow"/></svg></a></div>
     </nav>
@@ -580,7 +583,7 @@
     <!--HANDBOOK_TOC-->
   </main>
   <footer class="wrap">
-    <a class="brand" href="/" aria-label="TwinX home"><span class="mark"><svg aria-hidden="true"><use href="#i-twin"/></svg></span>Twin<small>X</small></a>
+    <a class="brand" href="/" aria-label="TwinX home"><span class="mark"><svg aria-hidden="true"><use href="#i-twin"/></svg></span><svg class="wordmark" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 -2 366 104" width="366" height="104"><defs><linearGradient id="wm-g-d-foot" gradientUnits="userSpaceOnUse" x1="325" y1="0" x2="364.47" y2="50"><stop offset="0" stop-color="#2366d1"/><stop offset=".52" stop-color="#7039c7"/><stop offset="1" stop-color="#ba357a"/></linearGradient></defs><path fill="#181d38" d="M0 0 L70 0 L70 18 L0 18ZM25 0 L45 0 L45 100 L25 100ZM64.44 29 L84.1 29 L100.23 100 L86.07 100ZM109.5 29 L128.5 29 L99.99 100 L86.31 100ZM109.5 29 L128.5 29 L151.69 100 L138.01 100ZM153.9 29 L173.56 29 L151.93 100 L137.77 100ZM182 29 L202 29 L202 100 L182 100ZM181.5 11.5a10.5 10.5 0 1 1 21 0a10.5 10.5 0 1 1 -21 0ZM210 29 L230 29 L230 100 L210 100ZM210 61.5C210 42.72 225.22 27.5 244 27.5C262.78 27.5 278 42.72 278 61.5L258 61.5C258 52.66 251.73 45.5 244 45.5C236.27 45.5 230 52.66 230 61.5L210 61.5ZM258 61.49 L278 61.49 L278 100 L258 100ZM285.53 0 L308.98 0 L364.47 100 L341.02 100ZM336.72 50 L308.98 100 L285.53 100 L325 28.87Z"/><path fill="url(#wm-g-d-foot)" d="M341.02 0 L364.47 0 L336.72 50 L325 28.87Z"/></svg><span class="sr-only">TwinX</span></a>
     <p>More possibility. More momentum. More you.</p>
     <nav class="footer-links" aria-label="Footer navigation"><a href="/portal">Portal</a><a href="/portal/guides">Handbook</a><a href="https://github.com/microsoft/TwinX">GitHub <span aria-hidden="true">&nearr;</span></a></nav>
   </footer>

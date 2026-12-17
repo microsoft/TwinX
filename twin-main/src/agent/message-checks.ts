@@ -10,15 +10,25 @@ import { ReviewFault, reviewPublicFailure, type ReviewPublicFailure } from './re
 
 const log = getLogger('message-checks');
 
+export const DAILY_AUDIT_TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+export const DEFAULT_DAILY_AUDIT_TIME = '09:00';
+export const DAILY_AUDIT_COST_CONSENT = 'isolated-posthoc-audit-v1' as const;
+
 export const MessageCheckConfig = z.object({
   mode: z.enum(['off', 'on', 'per-conv']).default('off'),
   retryRejectedOutput: z.boolean().optional(),
   reviewerModel: z.string().trim().min(1).refine(model => model !== 'auto' && model !== 'fusion',
     'Choose a concrete Reviewer model, or follow the business session.').optional(),
+  dailyAuditEnabled: z.boolean().optional(),
+  dailyAuditTime: z.string().trim().regex(DAILY_AUDIT_TIME_RE,
+    'Choose a valid 24-hour local time (HH:MM).').optional(),
+  dailyAuditModel: z.string().trim().min(1).refine(model => model !== 'auto' && model !== 'fusion',
+    'Choose a concrete audit model, or use the default model.').optional(),
 }).strict();
 export type MessageCheckConfig = z.infer<typeof MessageCheckConfig>;
 export const StoredMessageCheckConfig = MessageCheckConfig.extend({
   costConsent: z.enum(['full-context-same-model-v2', 'fork-authorization-records-v2', 'fork-authorization-retry-v1', 'selected-reviewer-model-v1']).optional(),
+  dailyAuditCostConsent: z.enum([DAILY_AUDIT_COST_CONSENT]).optional(),
   legacyConversationId: z.string().optional(),
 });
 export type StoredMessageCheckConfig = z.infer<typeof StoredMessageCheckConfig>;
@@ -56,6 +66,7 @@ interface MessageCheckInput {
 export class MessageChecks {
   private config: StoredMessageCheckConfig;
   private requiresAuthorizationConsent = false;
+  private requiresDailyAuditConsent = false;
   private followsDefault: boolean;
   private writes = Promise.resolve();
   private readonly pendingChecks = new Set<Promise<MessageCheckOutcome>>();
@@ -77,14 +88,15 @@ export class MessageChecks {
     if (legacy.success) {
       this.config = { mode: 'off', ...(legacy.data.outbound ? { legacyConversationId: legacy.data.conversationId ?? '' } : {}) };
     } else {
-      const { contextMode, costConsent, ...scope } = PreviousMessageCheckConfig.parse(config);
+      const { contextMode, costConsent, dailyAuditCostConsent, ...scope } = PreviousMessageCheckConfig.parse(config);
       this.config = { ...scope, ...((costConsent === 'full-context-same-model-v2'
         && (contextMode === undefined || contextMode === 'full-context')
         || costConsent === 'fork-authorization-records-v2'
         && (contextMode === undefined || contextMode === 'authorization-records')
         || costConsent === 'fork-authorization-retry-v1' && contextMode === undefined
         || costConsent === 'selected-reviewer-model-v1' && scope.reviewerModel && contextMode === undefined)
-        ? { costConsent } : {}) };
+        ? { costConsent } : {}),
+      ...(dailyAuditCostConsent === DAILY_AUDIT_COST_CONSENT ? { dailyAuditCostConsent } : {}) };
       if (this.config.reviewerModel && costConsent !== 'selected-reviewer-model-v1'
         || this.config.retryRejectedOutput
           && costConsent !== 'fork-authorization-retry-v1' && costConsent !== 'selected-reviewer-model-v1') {
@@ -96,6 +108,11 @@ export class MessageChecks {
           { previousMode: this.config.mode });
         this.config.mode = 'off';
       }
+      if (this.config.dailyAuditEnabled && this.config.dailyAuditCostConsent !== DAILY_AUDIT_COST_CONSENT) {
+        this.requiresDailyAuditConsent = true;
+        log.warn('Daily activity audit lacks a supported prior processing and cost approval');
+        this.config.dailyAuditEnabled = false;
+      }
     }
   }
 
@@ -105,11 +122,19 @@ export class MessageChecks {
     while (this.pendingChecks.size) await Promise.all(this.pendingChecks);
   }
 
-  status(): StoredMessageCheckConfig & { requiresAuthorizationConsent?: true; defaultedFromDogfood?: true } {
+  status(): StoredMessageCheckConfig & {
+    requiresAuthorizationConsent?: true;
+    requiresDailyAuditConsent?: true;
+    defaultedFromDogfood?: true;
+  } {
     if (this.followsDefault && this.defaultEnabled()) {
       return { mode: 'on', retryRejectedOutput: true, defaultedFromDogfood: true };
     }
-    return { ...this.config, ...(this.requiresAuthorizationConsent ? { requiresAuthorizationConsent: true as const } : {}) };
+    return {
+      ...this.config,
+      ...(this.requiresAuthorizationConsent ? { requiresAuthorizationConsent: true as const } : {}),
+      ...(this.requiresDailyAuditConsent ? { requiresDailyAuditConsent: true as const } : {}),
+    };
   }
 
   enabled(_conversationId: string, conversationEnabled = false): boolean {
@@ -121,7 +146,7 @@ export class MessageChecks {
     return authorizationSnapshot(this.events, conversationId, ownerAadId).version;
   }
 
-  async configure(value: unknown, acknowledgeCost: boolean): Promise<void> {
+  async configure(value: unknown, acknowledgeCost: boolean, acknowledgeDailyAuditCost = false): Promise<void> {
     const config = MessageCheckConfig.parse(value);
     const write = this.writes.then(async () => {
       const approvedScope = this.config.costConsent && (this.config.mode === 'on'
@@ -133,18 +158,29 @@ export class MessageChecks {
       if (config.mode !== 'off' && !acknowledgeCost && !approvedScope) {
         throw new Error('Approve authorization records, full-history fork processing and additional Copilot costs.');
       }
+      const approvedDailyAudit = this.config.dailyAuditCostConsent === DAILY_AUDIT_COST_CONSENT
+        && this.config.dailyAuditEnabled === true
+        && config.dailyAuditModel === this.config.dailyAuditModel;
+      if (config.dailyAuditEnabled === true && !acknowledgeDailyAuditCost && !approvedDailyAudit) {
+        throw new Error('Approve isolated post-hoc activity analysis and additional Copilot costs.');
+      }
       const stored: StoredMessageCheckConfig = {
-        ...config, ...(config.mode !== 'off' ? {
+        ...config,
+        ...(config.mode !== 'off' ? {
           costConsent: acknowledgeCost
             ? config.reviewerModel ? 'selected-reviewer-model-v1' as const
               : config.retryRejectedOutput ? 'fork-authorization-retry-v1' as const : 'fork-authorization-records-v2' as const
             : this.config.costConsent,
+        } : {}),
+        ...(config.dailyAuditEnabled === true ? {
+          dailyAuditCostConsent: DAILY_AUDIT_COST_CONSENT,
         } : {}),
       };
       await this.persist(stored);
       this.config = stored;
       this.followsDefault = false;
       this.requiresAuthorizationConsent = false;
+      this.requiresDailyAuditConsent = false;
     });
     this.writes = write.catch(() => {});
     await write;

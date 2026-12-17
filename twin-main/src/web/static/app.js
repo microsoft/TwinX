@@ -12650,7 +12650,7 @@ async function renderSettings() {
     const body = h('div', {});
     card.appendChild(body);
     page.appendChild(card);
-    void mountMessageChecks(body, { get, put, onStatus: value => setSettingsValue(card, value), onConfig: config => {
+    void mountMessageChecks(body, { get, put, post, onStatus: value => setSettingsValue(card, value), onConfig: config => {
       const label = { off: 'Off', on: 'On', 'per-conv': SETTING_LABELS.perChat }[config.mode];
       setSettingsValue(card, label, {
         saved: config.defaultedFromDogfood ? { kind: 'inherited', detail: 'Preview default; no explicit override' }

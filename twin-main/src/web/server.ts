@@ -76,6 +76,7 @@ import { resolveLocalPath, resolveSafeChild } from '../safe-path.js';
 import { currentConversationContext, mockConversationContext } from '../conversation-context.js';
 import express from 'express';
 import { rateLimit } from 'express-rate-limit';
+import { queryRaiFailureHistory, type RaiDailyDigestScheduler } from '../agent/rai-history.js';
 import { z } from 'zod';
 import { ExternalToolPolicySchema, ExternalToolSettingsSchema } from '../agent/external-tool-gate.js';
 import { createHash, randomUUID, randomBytes } from 'node:crypto';
@@ -244,6 +245,7 @@ export interface LocalServerOptions {
   scheduleScanner: ScheduleScanner;
   workingHoursQueue?: WorkingHoursQueueRepo;
   workingHoursScanner?: WorkingHoursScanner;
+  raiDailyDigest?: Pick<RaiDailyDigestScheduler, 'listReports' | 'runManual'>;
   botMessages: BotMessagesRepo;
   testChats: TestChatsRepo;
   testChatEvents: TestChatEventsRepo;
@@ -3605,6 +3607,45 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
     if (!requireOwnerConsoleRequest(req, res)) return;
     res.json(opts.orchestrator.getMessageCheckStatus());
   });
+  const auditLimit = z.string().regex(/^[1-9]\d*$/).transform(Number).pipe(z.number().int().positive()).optional();
+  const historyQuery = z.object({
+    status: z.enum(['all', 'needs_review', 'check_unknown']).optional(),
+    since: z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().nonnegative()).optional(),
+    limit: auditLimit,
+  });
+  app.get('/api/twin/message-checks/history', (req, res) => {
+    if (!requireOwnerConsoleMutation(req, res)) return;
+    const query = historyQuery.safeParse(req.query);
+    if (!query.success) { res.status(400).json({ error: 'INVALID_HISTORY_QUERY' }); return; }
+    try {
+      res.json(queryRaiFailureHistory(opts.events, opts.conversations, { ...query.data, botAppId: opts.botAppId }));
+    } catch (error) {
+      webRouteLog.error('message check history read failed', { error: String(error) });
+      res.status(500).json({ error: 'RAI_HISTORY_READ_FAILED', message: 'Flagged reply history could not be read.' });
+    }
+  });
+  app.get('/api/twin/message-checks/audit-reports', (req, res) => {
+    if (!requireOwnerConsoleMutation(req, res)) return;
+    const limit = auditLimit.safeParse(req.query.limit);
+    if (!limit.success) { res.status(400).json({ error: 'INVALID_LIMIT' }); return; }
+    if (!opts.raiDailyDigest) { res.status(503).json({ error: 'ACTIVITY_AUDIT_UNAVAILABLE' }); return; }
+    try {
+      res.json({ reports: opts.raiDailyDigest.listReports(limit.data) });
+    } catch (error) {
+      webRouteLog.error('activity audit reports read failed', { error: String(error) });
+      res.status(500).json({ error: 'AUDIT_REPORTS_READ_FAILED', message: 'Saved reports could not be read.' });
+    }
+  });
+  app.post('/api/twin/message-checks/audit-reports/run', async (req, res) => {
+    if (!requireOwnerConsoleMutation(req, res)) return;
+    if (!opts.raiDailyDigest) { res.status(503).json({ error: 'ACTIVITY_AUDIT_UNAVAILABLE' }); return; }
+    try {
+      res.json({ report: await opts.raiDailyDigest.runManual() });
+    } catch (error) {
+      webRouteLog.warn('manual activity audit failed', { errorType: error instanceof Error ? error.name : 'unknown' });
+      res.status(500).json({ error: 'ACTIVITY_AUDIT_RUN_FAILED', message: 'Check saved audit consent and model availability, then retry.' });
+    }
+  });
   app.get('/api/twin/conversations/:id/message-checks/:checkId', (req, res) => {
     res.set('Cache-Control', 'no-store');
     const site = req.get('sec-fetch-site');
@@ -3646,15 +3687,10 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
     }
   });
   app.put('/api/twin/message-checks/config', async (req, res) => {
-    res.set('Cache-Control', 'no-store');
-    if (!requireOwnerConsoleRequest(req, res)) return;
-    const site = req.get('sec-fetch-site');
-    if (site && site !== 'same-origin' && site !== 'none') {
-      res.status(403).json({ error: 'OWNER_CONSOLE_ONLY' });
-      return;
-    }
+    if (!requireOwnerConsoleMutation(req, res)) return;
     try {
-      await opts.orchestrator.configureMessageChecks(req.body?.config, req.body?.acknowledgeProcessingAndCost === true);
+      await opts.orchestrator.configureMessageChecks(req.body?.config, req.body?.acknowledgeProcessingAndCost === true,
+        req.body?.acknowledgeDailyAuditCost === true);
       res.json(opts.orchestrator.getMessageCheckStatus());
     } catch (error) {
       webRouteLog.warn('message check settings not saved', { error: (error as Error).message });

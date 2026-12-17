@@ -18,6 +18,17 @@ In your Console, open the relevant conversation and select the message's recorde
 
 Opening the details doesn't rerun the review. A blocked or incomplete review is different from a delivery failure, where the reply didn't reach Teams for another reason.
 
+## Daily activity summary & post-hoc risk audit (Experimental)
+
+In **Console > Settings > Messages & replies > AI reply review**, you can opt in to **Post-hoc daily activity summary & risk audit** (**Experimental**, off by default).
+
+- **Works even when pre-send AI reply review is Off**: reviews Twin's recorded public replies across shared group chats and channels from the past 24 hours, summarizes what Twin handled in each space, and flags potential inappropriate, sensitive, or unauthorized responses that warrant owner attention.
+- **Separate approval**: choose the send time (default `09:00` on the computer running TwinX) and optional audit model. Approve processing and additional Copilot costs, then save. Changing the model requires fresh approval. Turn the audit off and save to stop it.
+- **What Copilot receives**: conversation names and IDs, participant names, timestamps, sent replies and preceding Teams messages, which may start up to two hours before the window. TwinX samples up to 20 conversations and 12 messages per conversation within a 48 KiB limit. It uses a separate session with tools and memory disabled. Personal chats and withheld drafts are excluded.
+- **Silent on quiet days**: if Twin sent 0 replies and had 0 pre-send review failures across shared group chats and channels in the past 24 hours, no model call is made and no message is sent.
+- **Owner-only delivery**: scheduled reports require a connected client and an enabled, verified Owner 1:1. Only this chat receives the digest. Console links work on the computer running TwinX. **View activity & risk history** shows the latest 30 locally saved reports and a separate history of blocked or incomplete pre-send checks. **Run summary now (24h)** uses your saved approval and saves a report locally without sending it to Teams or changing the schedule.
+- **Best-effort scope**: post-hoc review inspects recorded visible messages without full tool-call traces, so it complements rather than replaces pre-send review for high-stakes conversations.
+
 ## A browser file prevents review
 
 On Windows, `REVIEW_SOURCE_FILES_LOCKED` means that the Reviewer could not copy

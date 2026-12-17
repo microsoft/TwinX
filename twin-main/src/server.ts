@@ -100,6 +100,7 @@ import { EventsRepo } from './repo/events.js';
 import { ActivityReceipts } from './repo/activity-receipts.js';
 import { LocalHistoryRepo } from './repo/local-history.js';
 import { MessageChecks } from './agent/message-checks.js';
+import { RaiDailyDigestScheduler } from './agent/rai-history.js';
 import { ReplyResultsRepo } from './repo/reply-results.js';
 import { ChannelMetadataService } from './channel-metadata.js';
 import { isMainAgentStopCardAction } from './agent/native-subagent-card.js';
@@ -219,6 +220,7 @@ interface OrchestratorBundle {
   scheduleScanner: ScheduleScanner;
   workingHoursQueue: WorkingHoursQueueRepo;
   workingHoursScanner: WorkingHoursScanner;
+  raiDailyDigest: RaiDailyDigestScheduler;
   resolveSandbox: (conversationId: string) => ResolvedSandboxPolicy | undefined;
 }
 
@@ -517,6 +519,7 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
         bundle.orchestrator.resumeAfterUpdateFailure();
         bundle.scheduleScanner.start();
         bundle.workingHoursScanner?.start();
+        bundle.raiDailyDigest.start();
         autoUpdater.status.phase = 'error';
         autoUpdater.status.error = error.message;
         autoUpdater.status.reason = error.message;
@@ -533,6 +536,7 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
         }, candidate.version, recover);
         bundle.scheduleScanner.stop();
         bundle.workingHoursScanner?.stop();
+        bundle.raiDailyDigest.stop();
         state.relay?.stop();
         state.relayConnected = false;
         return started;
@@ -1613,6 +1617,7 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
       await state.channelMetadata?.close();
       try { state.bundle?.scheduleScanner.stop(); } catch { /* ignore */ }
       try { state.bundle?.workingHoursScanner.stop(); } catch { /* ignore */ }
+      state.bundle?.raiDailyDigest.stop();
       try { state.bundle?.sseBroker.closeAll(); } catch { /* ignore */ }
       try { state.bundle?.testChatRegistry.shutdownAll(); } catch { /* ignore */ }
       try { await state.bundle?.orchestrator.shutdown(); }
@@ -2025,6 +2030,7 @@ async function connectIfReady(state: RuntimeState, opts: ServerOptions, app: Exp
   bundle.scheduleScanner.start();
   bundle.workingHoursScanner.start();
   bundle.inactiveConversations.start();
+  bundle.raiDailyDigest.start();
   bundle.orchestrator.startIdleWorkerEviction();
 
     await adapter.start();
@@ -2280,7 +2286,10 @@ async function buildOrchestratorBundle(state: RuntimeState, opts: ServerOptions)
   blog.info('Twin Peer 2.0 configured', { enabled: twinPeerV2Enabled });
   const dogfoodDefaults = await readAutoUpdateChannel(opts.paths) === 'preview';
   const messageChecks = new MessageChecks(events, (await readLocalOverrides(opts.paths, true))?.messageChecks ?? {},
-    undefined, config => patchLocalOverridesMessageChecks(opts.paths, config),
+    undefined, async config => {
+      await patchLocalOverridesMessageChecks(opts.paths, config);
+      raiDailyDigest.onConfigChange(config);
+    },
     usage => orchestrator.recordTurnCredits(usage), () => dogfoodDefaults);
 
   const historyOverride = (await readLocalOverrides(opts.paths, true))?.localHistory;
@@ -2442,6 +2451,17 @@ async function buildOrchestratorBundle(state: RuntimeState, opts: ServerOptions)
     config: (await readLocalOverrides(opts.paths, true))?.inactiveConversations,
     busyConversationIds: () => orchestrator.workloadSnapshot().map(row => row.conversationId),
   });
+  const raiDailyDigest = new RaiDailyDigestScheduler({
+    db, conversations, events,
+    getConfig: () => messageChecks.status(),
+    getRelay: () => state.relay,
+    isRelayConnected: () => currentRelayConnected(state),
+    ownerAadId: cfg.ownerOid,
+    botAppId: cfg.botAppId,
+    tenantId: cfg.aadTenantId,
+    consoleBaseUrl: runtimeUrls.localConsoleUrl,
+    recordCredits: usage => orchestrator.recordTurnCredits(usage),
+  });
   const restartCopilot = () => restartCopilotRuntime({
     conversations: orchestrator,
     testChats: testChatRegistry,
@@ -2500,6 +2520,7 @@ async function buildOrchestratorBundle(state: RuntimeState, opts: ServerOptions)
     scheduleScanner,
     workingHoursQueue,
     workingHoursScanner,
+    raiDailyDigest,
   };
 }
 
@@ -2556,6 +2577,7 @@ async function mountTwinUi(app: Express, opts: ServerOptions, state: RuntimeStat
     scheduleScanner: bundle.scheduleScanner,
     workingHoursQueue: bundle.workingHoursQueue,
     workingHoursScanner: bundle.workingHoursScanner,
+    raiDailyDigest: bundle.raiDailyDigest,
     botMessages: bundle.botMessages,
     testChats: bundle.testChats,
     testChatEvents: bundle.testChatEvents,

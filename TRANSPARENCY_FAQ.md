@@ -47,6 +47,7 @@ TwinX relies on the underlying LLM configured through GitHub Copilot CLI (or a u
 
 - **Bot activity:** Your organization operates the TwinX Relay in its Azure subscription. The Relay counts messages sent and received by each bot, excluding message content and credentials. Authorized administrators can access these statistics to monitor usage and troubleshoot delivery issues. Microsoft’s TwinX development team does not collect or manage these statistics.
 - **Adopter-managed data:** Conversation databases (`twin.db`), logs, and local configuration are stored on the user's workstation. Relay metadata and conversation references are stored in the organization's Azure Table Storage using OAuth-only Entra RBAC (`allowSharedKeyAccess=false`).
+- **Optional activity audit:** With separate owner approval, Copilot processes a bounded sample of shared chat and channel replies, nearby messages, names and conversation IDs across conversations. This experimental feature is off by default. The latest 30 reports stay on the workstation; scheduled summaries go to the verified owner's private Teams chat. See [reply review](twin-relay/handbook/reply-review.md) for scope and limits.
 - **Model provider boundary:** Prompts and tool outputs are sent to the configured LLM backend (GitHub Copilot or a BYOK provider), subject to that provider's terms and data-handling policies.
 - **Optional diagnostics:** Organizations may configure their own Azure Application Insights instance for their self-hosted TwinX Relay.
 

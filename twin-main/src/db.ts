@@ -2358,6 +2358,42 @@ MIGRATIONS.push({
   },
 });
 
+MIGRATIONS.push({
+  version: 115,
+  description: 'Shared activity and review indexes, daily audit watermark and reports',
+  up: db => {
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_events_message_check_ts
+        ON events(ts)
+        WHERE kind = 'messageCheck';
+      CREATE INDEX IF NOT EXISTS idx_bot_messages_sent_at
+        ON bot_messages(sent_at);
+      CREATE TABLE IF NOT EXISTS rai_digest_state (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        last_sent_date TEXT NOT NULL,
+        last_sent_at INTEGER NOT NULL,
+        last_window_end_ts INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS activity_audit_reports (
+        id TEXT PRIMARY KEY,
+        window_start_ts INTEGER NOT NULL,
+        window_end_ts INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        trigger TEXT NOT NULL CHECK (trigger IN ('scheduled', 'manual')),
+        model TEXT,
+        active_conversations INTEGER NOT NULL,
+        reply_count INTEGER NOT NULL,
+        risk_count INTEGER NOT NULL,
+        presend_failure_count INTEGER NOT NULL,
+        report_json TEXT NOT NULL,
+        delivered_message_id TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_activity_audit_reports_created
+        ON activity_audit_reports(created_at DESC);
+    `);
+  },
+});
+
 const migrationIdentities = new Map<number, { description: string; hash: string }>();
 const modulePath = fileURLToPath(import.meta.url);
 // Source-mode development and shipped JavaScript use identical TS-source hashes.

@@ -2678,6 +2678,9 @@ export class Orchestrator {
           mode: nextMode,
           ...(status.retryRejectedOutput !== undefined ? { retryRejectedOutput: status.retryRejectedOutput } : {}),
           ...(status.reviewerModel !== undefined ? { reviewerModel: status.reviewerModel } : {}),
+          ...(status.dailyAuditEnabled !== undefined ? { dailyAuditEnabled: status.dailyAuditEnabled } : {}),
+          ...(status.dailyAuditTime !== undefined ? { dailyAuditTime: status.dailyAuditTime } : {}),
+          ...(status.dailyAuditModel !== undefined ? { dailyAuditModel: status.dailyAuditModel } : {}),
         }, true);
         if (parsed.aiReplyCheck === 'per-conv') {
           this.opts.conversations.setOutboundRaiEnabled(actualScopeId, true);
@@ -4237,9 +4240,13 @@ export class Orchestrator {
       && checks.enabled(conversationId, this.opts.conversations.getEffective(conversationId)?.outboundRaiEnabled);
   }
 
-  async configureMessageChecks(config: MessageCheckConfig, acknowledgeCost: boolean): Promise<void> {
+  async configureMessageChecks(
+    config: MessageCheckConfig,
+    acknowledgeCost: boolean,
+    acknowledgeDailyAuditCost = false,
+  ): Promise<void> {
     if (!this.opts.messageChecks) throw new Error('Message checks are unavailable in this runtime.');
-    await this.opts.messageChecks.configure(config, acknowledgeCost);
+    await this.opts.messageChecks.configure(config, acknowledgeCost, acknowledgeDailyAuditCost);
   }
 
   private async messageCheckRejected(

@@ -224,6 +224,216 @@ export class EventsRepo {
       .run(JSON.stringify(credits), id);
   }
 
+  /**
+   * Cross-conversation query for failed/incomplete RAI review audits in shared
+   * group chats and channels, backed by `idx_events_message_check_ts`.
+   */
+  queryRaiFailures(input: {
+    since?: number | null;
+    until?: number | null;
+    status?: 'all' | 'needs_review' | 'check_unknown';
+    limit: number;
+  }): {
+    rows: Array<{
+      id: string;
+      conversationId: string;
+      ts: number;
+      rawJson: string;
+      conversationKind: 'groupChat' | 'channel';
+    }>;
+    counts: { needs_review: number; check_unknown: number };
+    conversationCount: number;
+  } {
+    const where = [
+      "e.kind = 'messageCheck'",
+      "e.source = 'system'",
+      "e.actor_kind = 'system'",
+      'e.fed_to_model = 1',
+      "c.kind IN ('groupChat', 'channel')",
+      'json_valid(e.raw_json)',
+      "COALESCE(json_extract(e.raw_json, '$.messageCheck.code'), '') != 'checking'",
+    ];
+    const params: unknown[] = [];
+    if (typeof input.since === 'number' && Number.isFinite(input.since) && input.since > 0) {
+      where.push('e.ts >= ?');
+      params.push(Math.trunc(input.since));
+    }
+    if (typeof input.until === 'number' && Number.isFinite(input.until) && input.until > 0) {
+      where.push('e.ts <= ?');
+      params.push(Math.trunc(input.until));
+    }
+    if (input.status === 'needs_review' || input.status === 'check_unknown') {
+      where.push("json_extract(e.raw_json, '$.messageCheck.verdict') = ?");
+      params.push(input.status);
+    } else {
+      where.push("json_extract(e.raw_json, '$.messageCheck.verdict') IN ('needs_review', 'check_unknown')");
+    }
+    const whereSql = where.join(' AND ');
+
+    const summary = this.db.prepare(`
+      SELECT
+        SUM(CASE WHEN json_extract(e.raw_json, '$.messageCheck.verdict') = 'needs_review' THEN 1 ELSE 0 END) AS needsReview,
+        SUM(CASE WHEN json_extract(e.raw_json, '$.messageCheck.verdict') = 'check_unknown' THEN 1 ELSE 0 END) AS checkUnknown,
+        COUNT(DISTINCT e.conversation_id) AS conversationCount
+        FROM events e
+        JOIN conversations c ON c.id = e.conversation_id
+       WHERE ${whereSql}
+    `).get(...params) as {
+      needsReview: number | null;
+      checkUnknown: number | null;
+      conversationCount: number | null;
+    } | undefined;
+
+    const rows = this.db.prepare(`
+      SELECT e.id, e.conversation_id AS conversationId, e.ts, e.raw_json AS rawJson, c.kind AS conversationKind
+        FROM events e
+        JOIN conversations c ON c.id = e.conversation_id
+       WHERE ${whereSql}
+       ORDER BY e.ts DESC, e.rowid DESC
+       LIMIT ?
+    `).all(...params, input.limit) as Array<{
+      id: string;
+      conversationId: string;
+      ts: number;
+      rawJson: string;
+      conversationKind: 'groupChat' | 'channel';
+    }>;
+
+    return {
+      rows,
+      counts: {
+        needs_review: summary?.needsReview ?? 0,
+        check_unknown: summary?.checkUnknown ?? 0,
+      },
+      conversationCount: summary?.conversationCount ?? 0,
+    };
+  }
+
+  /**
+   * Query visible public Twin replies sent in shared group chats and channels
+   * within `[since, until]`, backed by `idx_bot_messages_sent_at(sent_at)`,
+   * together with bounded surrounding inbound context for post-hoc LLM auditing.
+   */
+  querySharedActivityWindow(input: {
+    since: number;
+    until: number;
+    maxConversations: number;
+    maxMessagesPerConversation: number;
+  }): {
+    totalReplies: number;
+    totalConversations: number;
+    conversations: Array<{
+      conversationId: string;
+      conversationKind: 'groupChat' | 'channel';
+      replyCount: number;
+      lastSentAt: number;
+      messages: Array<{
+        id: string;
+        ts: number;
+        role: 'user' | 'bot';
+        actorName: string | null;
+        text: string;
+      }>;
+    }>;
+  } {
+    const since = Math.trunc(input.since);
+    const until = Math.trunc(input.until);
+    const maxConversations = Math.max(1, Math.min(50, Math.trunc(input.maxConversations)));
+    const maxMessages = Math.max(2, Math.min(30, Math.trunc(input.maxMessagesPerConversation)));
+
+    const visibleBotMessagePredicates = `
+      e.conversation_id = b.conversation_id
+      AND e.kind = 'botPosted' AND e.source = 'bot' AND json_valid(e.raw_json)
+      AND TRIM(b.text) <> ''
+      AND (json_extract(e.raw_json, '$.activity.type') = 'message'
+        OR (json_extract(e.raw_json, '$.promotedFromAutoDeleteInterim') = 1
+          AND json_extract(e.raw_json, '$.op') = 'send'))
+      AND COALESCE(json_extract(e.raw_json, '$.ownerOnly'), 0) = 0
+      AND json_type(e.raw_json, '$.activity.recipient') IS NULL
+      AND COALESCE(json_extract(e.raw_json, '$.notificationFor'), '') = ''
+      AND NOT EXISTS (SELECT 1 FROM bot_message_deliveries d WHERE d.id = e.id)
+      AND COALESCE(json_extract(e.raw_json, '$.op'), '') <> 'auto-delete-interim'
+    `;
+    const visibleBotWhere = `
+      b.sent_at >= ? AND b.sent_at <= ?
+      AND c.kind IN ('groupChat', 'channel')
+      AND ${visibleBotMessagePredicates}
+    `;
+
+    const totals = this.db.prepare(`
+      SELECT COUNT(*) AS totalReplies, COUNT(DISTINCT b.conversation_id) AS totalConversations
+        FROM bot_messages b
+        JOIN events e ON e.id = b.reply_event_id
+        JOIN conversations c ON c.id = b.conversation_id
+       WHERE ${visibleBotWhere}
+    `).get(since, until) as { totalReplies: number; totalConversations: number } | undefined;
+
+    if (!totals || totals.totalReplies === 0) {
+      return { totalReplies: 0, totalConversations: 0, conversations: [] };
+    }
+
+    const activeConvs = this.db.prepare(`
+      SELECT b.conversation_id AS conversationId, c.kind AS conversationKind,
+             COUNT(*) AS replyCount, MAX(b.sent_at) AS lastSentAt
+        FROM bot_messages b
+        JOIN events e ON e.id = b.reply_event_id
+        JOIN conversations c ON c.id = b.conversation_id
+       WHERE ${visibleBotWhere}
+       GROUP BY b.conversation_id, c.kind
+       ORDER BY lastSentAt DESC
+       LIMIT ?
+    `).all(since, until, maxConversations) as Array<{
+      conversationId: string;
+      conversationKind: 'groupChat' | 'channel';
+      replyCount: number;
+      lastSentAt: number;
+    }>;
+
+    // Pull bounded recent context (inbound messages up to 2h before window start + sent replies)
+    const contextSince = Math.max(0, since - 2 * 60 * 60 * 1000);
+    const fetchMessages = this.db.prepare(`
+      SELECT * FROM (
+        SELECT e.id AS id, e.ts AS ts, 'user' AS role, e.actor_name AS actorName, e.text AS text
+          FROM events e
+         WHERE e.conversation_id = ?
+           AND e.ts >= ? AND e.ts < ?
+           AND e.kind IN ('message', 'mention', 'reply')
+           AND e.source IN ('user', 'bot')
+           AND json_valid(e.raw_json)
+           AND json_extract(e.raw_json, '$.event.provenanceSource') = 'teams'
+           AND COALESCE(json_extract(e.raw_json, '$.ownerOnly'), 0) = 0
+           AND COALESCE(e.delivery_status, '') <> 'canceled'
+           AND e.text IS NOT NULL AND TRIM(e.text) <> ''
+        UNION ALL
+        SELECT b.message_id AS id, COALESCE(b.edited_at, b.sent_at) AS ts, 'bot' AS role,
+               COALESCE(e.actor_name, 'Twin') AS actorName, b.text AS text
+          FROM bot_messages b
+          JOIN events e ON e.id = b.reply_event_id
+         WHERE b.conversation_id = ?
+           AND b.sent_at >= ? AND b.sent_at <= ?
+           AND ${visibleBotMessagePredicates}
+        ORDER BY ts DESC, id DESC
+        LIMIT ?
+      )
+      ORDER BY ts ASC, id ASC
+    `);
+
+    const conversations = activeConvs.map(conv => ({
+      ...conv,
+      messages: fetchMessages.all(
+        conv.conversationId, contextSince, conv.lastSentAt,
+        conv.conversationId, since, until,
+        maxMessages,
+      ) as Array<{ id: string; ts: number; role: 'user' | 'bot'; actorName: string | null; text: string }>,
+    }));
+
+    return {
+      totalReplies: totals.totalReplies,
+      totalConversations: totals.totalConversations,
+      conversations,
+    };
+  }
+
   updateCandidateRai(candidateId: string, checkId: string, patch: Record<string, unknown>,
     recheckOf?: string): EventRow | undefined {
     const candidate = this.get(candidateId);

@@ -23,13 +23,14 @@ const plain = (s) => {
 test('create-bot consent copy states the mandated facts', () => {
   const s = plain(renderCreateConsentBody());
   assert.doesNotMatch(s, /\bwe (?:do not )?collect\b/);
-  assert.match(s, /microsoft publishes twinx as open-source software/);
-  assert.match(s, /your organization operates the twinx relay and manages the message counts/);
-  assert.match(s, /microsoft’s twinx development team does not collect or manage these counts/);
+  assert.match(s, /deployed and operated by your organization using twinx, open-source software published by microsoft/);
+  assert.match(s, /your organization collects and manages bot activity statistics through its twinx relay/);
+  assert.match(s, /microsoft’s twinx development team does not collect or manage these statistics/);
   assert.match(s, /relay runs in your organization’s azure subscription and counts messages sent and received by each bot/);
-  assert.match(s, /authorized administrators can view these counts to monitor usage/);
-  assert.match(s, /statistics exclude message content and credentials/);
-  assert.match(s, /by creating this bot, you consent/);
+  assert.match(s, /statistics do not include message content or credentials/);
+  assert.match(s, /authorized administrators within your organization can access these statistics to monitor usage/);
+  assert.match(s, /refer to your organization’s privacy notice/);
+  assert.match(s, /by selecting “agree &amp; create bot,” you consent to your organization’s collection and use of these statistics/);
 });
 
 test('download-zip risk copy states the mandated facts', () => {

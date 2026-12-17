@@ -1,0 +1,1021 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="MSRAI_Label_c3feb43e-95d4-42a1-ae97-85d136991a95_AI_Disclosure" content="Made with AI">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#fafcff">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <meta name="description" content="TwinX is an open-source AI teammate for Microsoft Teams. Self-host it in your own Microsoft Entra tenant and Azure subscription, secretless by default, with your machine running the agents and you in command.">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <meta property="og:title" content="TwinX | Multiplayer AI, right in Teams.">
+  <meta property="og:description" content="Open-source multiplayer AI Twins for Microsoft Teams. Self-hosted in your tenant, secretless by default, with every human in command.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://microsoft.github.io/TwinX/">
+  <meta property="og:site_name" content="TwinX">
+  <meta name="twitter:card" content="summary">
+  <link rel="canonical" href="https://microsoft.github.io/TwinX/">
+  <title>TwinX | Multiplayer AI, right in Teams.</title>
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg">
+  <style>
+    :root { color-scheme: light; --ink: #20263e; --muted: #626a7d; --blue: #2264c5; --violet: #7039c7; --rose: #b63278; --orange: #ad4f13; --teal: #127b72; --accent: var(--violet); --tint: #f3edff; --highlight: #ffffff; --paper: #fafcff; --line: #dfe5f0; --brand-gradient: linear-gradient(110deg, #2366d1, #7039c7 52%, #ba357a); --spectrum: linear-gradient(100deg, #0875b9, #7039c7 37%, #b63278 72%, #ad4f13); }
+    * { box-sizing: border-box; }
+    :root { --nav-height: 96px; --section-inset: clamp(16px, 2.2svh, 24px); }
+    html { scroll-behavior: smooth; scroll-padding-top: 0; }
+    body { margin: 0; background: radial-gradient(ellipse 50% 560px at 0% 160px, #dcf3ff 0%, transparent 100%), radial-gradient(ellipse 55% 580px at 100% 200px, #e8ddff 0%, transparent 100%), radial-gradient(ellipse 70% 380px at 55% 620px, #ffebe4 0%, transparent 100%), var(--paper); color: var(--ink); font: 16px/1.6 "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased; }
+    a { color: inherit; text-decoration: none; }
+    button, input { font: inherit; }
+    a, label { -webkit-tap-highlight-color: transparent; }
+    a:focus-visible, button:focus-visible, summary:focus-visible, pre:focus-visible { outline: 3px solid #7a3fd6; outline-offset: 5px; }
+    svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+    h1, h2, h3, p, figure { margin: 0; }
+    .symbols { position: absolute; width: 0; height: 0; overflow: hidden; }
+    .wrap { width: min(1440px, calc(100% - 64px)); margin-inline: auto; }
+    @media (min-width: 1720px) {
+      .wrap { width: min(1600px, calc(100% - 96px)); }
+    }
+    main.wrap > section { min-height: 100svh; padding-block: var(--section-inset); }
+    main.wrap > section + section { border-top: 1px solid var(--line); }
+    .skip { position: absolute; top: -80px; left: 20px; z-index: 10; padding: 12px 20px; background: var(--accent); color: white; border-radius: 8px; }
+    .skip:focus { top: 12px; }
+    .nav { display: flex; align-items: center; justify-content: space-between; gap: 24px; min-height: var(--nav-height); border-bottom: 1px solid var(--line); background: linear-gradient(90deg, #4bc3e7, #8b7bdf, #e889b5, #ffc48c) bottom / 100% 2px no-repeat; }
+    .brand { display: inline-flex; align-items: center; gap: 10px; font-size: 23px; font-weight: 650; letter-spacing: -1px; white-space: nowrap; }
+    .brand small { margin-left: 0; font-size: inherit; font-weight: 400; }
+    .mark { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 11px; background: var(--brand-gradient); color: var(--highlight); box-shadow: 0 4px 12px #4867ca30; }
+    .mark svg { width: 36px; height: 36px; }
+    .brand .wordmark { display: block; width: auto; height: 22px; }
+    .nav-links, .nav-actions { display: flex; align-items: center; gap: 30px; font-size: 14px; font-weight: 600; }
+    .nav-links a:hover, .text-link:hover, footer a:hover { text-decoration: underline; text-underline-offset: 5px; }
+    .button { display: inline-flex; align-items: center; justify-content: center; gap: 20px; min-height: 50px; padding: 12px 24px; border: 1px solid transparent; border-radius: 10px; background: var(--brand-gradient); color: white; box-shadow: 0 7px 20px #4468cf30; font-size: 14px; font-weight: 650; transition: background .18s, transform .18s, box-shadow .18s; }
+    .button:hover { background: linear-gradient(110deg, #1956b7, #5b2ca8 52%, #9d2865); transform: translateY(-3px); box-shadow: 0 10px 24px #8058ca40; }
+    .button svg { width: 18px; height: 18px; }
+    .nav .button { min-height: 44px; padding: 8px 16px; font-size: 14px; }
+    .eyebrow { display: flex; align-items: center; gap: 9px; font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
+    .eyebrow svg { width: 18px; height: 18px; }
+    .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #dcc4ff; box-shadow: 0 0 10px #c69aff80; }
+    .hero-stage { display: flex; flex-direction: column; min-height: calc(100svh - var(--nav-height)); }
+    .hero { flex: none; position: relative; display: grid; align-items: center; width: 100%; aspect-ratio: 16 / 9; min-height: 540px; max-height: min(calc(100svh - var(--nav-height) - 116px), 880px); margin-block: auto; border: 1px solid rgba(196, 208, 236, .62); border-radius: 28px; overflow: hidden; background: #fafcff; box-shadow: 0 24px 64px -30px rgba(35, 52, 128, .22), inset 0 1px 0 rgba(255, 255, 255, .9); }
+    .hero::after { content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none; background: linear-gradient(92deg, #fafcff 0%, #fafcff 27%, rgba(250, 252, 255, .86) 35%, rgba(250, 252, 255, .2) 42%, transparent 47%); }
+    .hero-visual { position: absolute; inset: 0; z-index: 0; width: 100%; height: 100%; object-fit: cover; object-position: right center; pointer-events: none; user-select: none; }
+    .hero-copy { position: relative; z-index: 2; max-width: 620px; padding: clamp(30px, 3.8vw, 54px) 24px clamp(30px, 3.8vw, 54px) clamp(28px, 4vw, 64px); }
+    .hero-kicker { display: inline-flex; align-items: center; gap: 10px; color: #364060; font-size: 12.5px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
+    .hero-kicker::before { content: ""; width: 26px; height: 2px; border-radius: 2px; background: var(--brand-gradient); }
+    .hero h1 { margin-top: 18px; font-size: clamp(44px, 4.3vw, 72px); line-height: 1.04; letter-spacing: -.045em; color: var(--ink); }
+    .hero h1 .h-light { display: block; font-weight: 300; color: #364060; }
+    .hero h1 .h-heavy { display: block; font-weight: 750; color: #121830; }
+    .hero h1 .h-ul { position: relative; display: inline-block; }
+    .hero h1 .h-ul::after { content: ""; position: absolute; left: 2px; right: 2px; bottom: -4px; height: 5px; border-radius: 4px; background: var(--brand-gradient); }
+    .hero-copy > p.hero-sub { max-width: 475px; margin-top: 22px; color: #3e4762; font-size: 16.5px; line-height: 1.66; }
+    .hero-duo { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 475px; margin-top: 20px; border-top: 1px solid rgba(32, 38, 62, .12); }
+    .hero-duo > div { padding: 14px 16px 0 0; }
+    .hero-duo > div + div { padding-left: 18px; border-left: 1px solid rgba(32, 38, 62, .12); }
+    .hero-duo strong { display: block; color: #121830; font-size: 14.5px; font-weight: 700; line-height: 1.3; }
+    .hero-duo span { display: block; margin-top: 4px; color: #4a536d; font-size: 13.5px; line-height: 1.5; }
+    .hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; margin-top: 24px; }
+    .text-link { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; }
+    .text-link svg { width: 16px; height: 16px; }
+    .hero-copy .hero-note { margin-top: 14px; font-size: 13px; color: #4e5770; }
+    .tile { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 10px; background: linear-gradient(135deg, #cef0ff, #dee8ff); color: var(--blue); flex-shrink: 0; }
+    .tile svg { width: 20px; height: 20px; }
+    .tile.lilac { background: linear-gradient(135deg, #e9d9ff, #fce0ee); color: var(--violet); }
+    .tile.peach { background: linear-gradient(135deg, #ffe0d2, #fff1c5); color: var(--orange); }
+    .tile.mint { background: linear-gradient(135deg, #caf2ef, #def4d6); color: var(--teal); }
+    .pledge { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 20px; padding-block: 24px; border-block: 1px solid var(--line); }
+    .pledge > p { font-size: 14px; font-weight: 600; color: var(--ink); }
+    .pledge-items { display: flex; flex-wrap: wrap; gap: 12px; }
+    .pledge-items span { display: flex; align-items: center; gap: 8px; padding: 7px 12px; border-radius: 999px; background: #e8f3ff; color: var(--blue); font-size: 14px; font-weight: 600; }
+    .pledge-items span:nth-child(2) { background: #fceaf3; color: var(--rose); }
+    .pledge-items span:nth-child(3) { background: #fff0df; color: var(--orange); }
+    .pledge-items span:nth-child(4) { background: #f1eaff; color: var(--violet); }
+    .pledge-items svg { width: 17px; height: 17px; }
+    .scenarios, .ct { display: flex; flex-direction: column; justify-content: center; }
+    .section-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; margin-bottom: 20px; }
+    .section-head h2 { margin-top: 12px; font-size: clamp(30px, 3.2vw, 42px); font-weight: 650; letter-spacing: -.045em; line-height: 1.17; }
+    .section-head .eyebrow { color: var(--accent); }
+    .section-head > p { max-width: 300px; margin-bottom: 3px; font-size: 16px; color: var(--muted); }
+    .scenario-picker { position: relative; min-width: 0; margin: 0; padding: 0; border: 0; }
+    .scenario-toolbar:not([hidden]) { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 8px; color: var(--muted); font-size: 14px; }
+    .scenario-toolbar button { flex-shrink: 0; min-height: 44px; padding: 8px 12px; border: 1px solid #cdb5ec; border-radius: 8px; background: white; color: var(--accent); font-size: 14px; font-weight: 600; cursor: pointer; }
+    .scenario-toolbar button:hover { background: #f2eaff; }
+    .sr-only, .scenario-radio { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+    #context-panel, label[for="scenario-context"] { --accent: var(--blue); --tint: #eaf4ff; }
+    #action-panel, label[for="scenario-action"] { --accent: var(--violet); --tint: #f3edff; }
+    #agents-panel, label[for="scenario-agents"] { --accent: var(--orange); --tint: #fff1e3; }
+    .scenario-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 4px; border: 1px solid var(--line); border-radius: 12px; background: white; }
+    .scenario-tabs label { display: flex; align-items: center; justify-content: center; gap: 11px; min-height: 44px; padding: 12px 10px; border: 1px solid transparent; border-radius: 7px; background: var(--tint); color: var(--accent); font-size: 14px; font-weight: 600; cursor: pointer; transition: background .18s; }
+    .scenario-tabs label span { font: 12px Consolas, monospace; }
+    .scenario-tabs label:hover { border-color: var(--accent); }
+    #scenario-context:checked ~ .scenario-tabs label[for="scenario-context"],
+    #scenario-action:checked ~ .scenario-tabs label[for="scenario-action"],
+    #scenario-agents:checked ~ .scenario-tabs label[for="scenario-agents"] { border-color: var(--accent); background: var(--accent); color: white; box-shadow: 0 4px 12px #34496925; }
+    #scenario-context:focus-visible ~ .scenario-tabs label[for="scenario-context"],
+    #scenario-action:focus-visible ~ .scenario-tabs label[for="scenario-action"],
+    #scenario-agents:focus-visible ~ .scenario-tabs label[for="scenario-agents"] { outline: 3px solid var(--accent); outline-offset: 2px; }
+    .scenario-panel { display: none; grid-template-columns: minmax(0, .65fr) minmax(0, 1.35fr); align-items: center; gap: 32px; min-height: 440px; padding: 24px; margin-top: 12px; border: 1px solid var(--line); border-radius: 20px; background: linear-gradient(120deg, var(--tint), white 65%); box-shadow: inset 0 3px var(--accent), 0 8px 35px #40206506; }
+    .scenario-panel .message { position: relative; }
+    .scenario-panel .message[data-pending] { visibility: hidden; }
+    .demo-typing { position: absolute; inset: 0; display: flex; align-items: flex-start; gap: 10px; visibility: visible; }
+    .demo-typing[hidden] { display: none; }
+    .typing-label { display: block; color: #625b79; font-size: 12px; margin-bottom: 6px; }
+    .typing-dots { display: flex; gap: 5px; width: fit-content; padding: 12px 15px; border: 1px solid #dddde8; border-radius: 2px 10px 10px 10px; background: white; }
+    .typing-dots i { width: 6px; height: 6px; border-radius: 50%; background: #79749b; }
+    @media (prefers-reduced-motion: no-preference) {
+      .scenario-panel .message-arrived { animation: message-arrival 350ms ease-out both; }
+      @keyframes message-arrival { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+      .typing-dots i { animation: typing-dot 900ms ease-in-out infinite; }
+      .typing-dots i:nth-child(2) { animation-delay: 150ms; }
+      .typing-dots i:nth-child(3) { animation-delay: 300ms; }
+      @keyframes typing-dot { 0%, 60%, 100% { transform: translateY(0); opacity: .45; } 30% { transform: translateY(-4px); opacity: 1; } }
+    }
+    #scenario-context:checked ~ .scenario-panels #context-panel,
+    #scenario-action:checked ~ .scenario-panels #action-panel,
+    #scenario-agents:checked ~ .scenario-panels #agents-panel { display: grid; visibility: visible; }
+    .scenario-copy .eyebrow { margin-top: 21px; color: var(--accent); font-size: 12px; }
+    .scenario-copy h3 { max-width: 320px; margin-top: 11px; font-size: 31px; font-weight: 650; line-height: 1.2; letter-spacing: -.035em; }
+    .scenario-copy > p { margin-top: 17px; color: var(--muted); font-size: 16px; line-height: 1.75; }
+    .outcome { display: flex; align-items: flex-start; gap: 8px; margin-top: 25px; color: var(--accent); font-size: 14px; font-weight: 600; }
+    .outcome svg { width: 17px; height: 17px; margin-top: 2px; }
+    .demo { --accent: #5b5fc7; --tint: #e8ebfa; --muted: #616161; --line: #e1e1e1; container-type: inline-size; min-width: 0; border: 1px solid #d7d7df; border-radius: 13px; background: #f5f5f5; color: #242424; overflow: hidden; font-family: "Segoe UI", sans-serif; }
+    .teams-topbar { display: flex; align-items: center; gap: 9px; min-height: 44px; padding: 7px 12px; border-bottom: 1px solid #dedee5; background: #e9e9f2; color: #424242; font-size: 12px; font-weight: 600; }
+    .teams-topbar > svg { width: 18px; height: 18px; color: #5b5fc7; }
+    .teams-search { display: flex; align-items: center; gap: 7px; width: 48%; margin-inline: auto; padding: 4px 9px; border: 1px solid #dddde7; border-radius: 5px; background: #f8f8fc; color: #616161; font-size: 12px; font-weight: 400; }
+    .teams-search svg { width: 12px; height: 12px; }
+    .teams-topbar .avatar { width: 28px; height: 28px; margin-left: auto; font-size: 12px; }
+    .teams-body { display: grid; grid-template-columns: 58px 146px minmax(0, 1fr); }
+    .teams-rail { display: flex; flex-direction: column; gap: 4px; padding: 10px 0; border-right: 1px solid #dedee5; background: #ebebf1; }
+    .teams-rail span { display: grid; justify-items: center; gap: 3px; padding: 9px 2px; color: #616161; font-size: 12px; }
+    .teams-rail svg { width: 18px; height: 18px; }
+    .teams-rail .active { border-left: 2px solid #5b5fc7; background: #e0e0ed; color: #4f52b2; }
+    .teams-rail span:last-child { margin-top: auto; }
+    .teams-chatlist { padding: 17px 7px; border-right: 1px solid #e1e1e6; background: #f4f4f9; }
+    .teams-chatlist > strong { display: block; margin: 0 5px 14px; font-size: 15px; }
+    .teams-filter { display: inline-block; margin: 0 3px 17px; padding: 2px 8px; border: 1px solid #d6d6df; border-radius: 20px; color: #616161; font-size: 12px; }
+    .teams-chatlist small { display: block; margin: 0 5px 8px; color: #616161; font-size: 12px; }
+    .teams-chatlist > span { display: flex; align-items: center; gap: 6px; padding: 9px 5px; border-radius: 5px; font-size: 13px; }
+    .teams-chatlist > span svg { width: 17px; height: 17px; color: #6264a7; }
+    .teams-group .chat-launch, .teams-personal .chat-twin { background: #e5e5f3; color: #35366b; font-weight: 600; }
+    .teams-chat { display: flex; flex-direction: column; min-width: 0; }
+    .teams-chat-head { display: flex; align-items: center; gap: 9px; min-height: 58px; padding: 11px 14px; background: white; }
+    .teams-chat-icon { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: #e8e9f8; color: #5b5fc7; flex-shrink: 0; }
+    .teams-chat-icon svg { width: 18px; height: 18px; }
+    .teams-chat-head strong { display: block; font-size: 15px; font-weight: 600; }
+    .teams-chat-head small { display: block; margin-top: 1px; color: #616161; font-size: 12px; }
+    .teams-call-tools { display: flex; gap: 9px; margin-left: auto; color: #616161; }
+    .teams-call-tools svg { width: 15px; height: 15px; }
+    .teams-chat-tabs { display: flex; align-items: center; gap: 19px; padding-inline: 14px; border-bottom: 1px solid #e1e1e1; background: white; color: #616161; font-size: 14px; }
+    .teams-chat-tabs span { padding: 7px 0; }
+    .teams-chat-tabs .active { border-bottom: 2px solid #5b5fc7; color: #242424; font-weight: 600; }
+    .teams-date { display: flex; align-items: center; gap: 9px; margin-bottom: 17px; color: #616161; font-size: 12px; }
+    .teams-date::before, .teams-date::after { content: ""; flex: 1; border-top: 1px solid #dedede; }
+    .demo .messages { flex: 1; padding: 16px 15px 20px; }
+    .demo .message { margin-bottom: 17px; gap: 8px; }
+    .demo .message:last-child { margin-bottom: 0; }
+    .demo .message-name { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; font-size: 14px; font-weight: 600; }
+    .message-name time { color: #616161; font-size: 12px; font-weight: 400; }
+    .bot-badge { padding: 0 3px; border: 1px solid #dedee3; border-radius: 3px; background: #efeff4; color: #616161; font-size: 12px; font-weight: 400; }
+    .demo .message p { border: 0; border-radius: 7px; background: white; box-shadow: 0 1px 1px #0000000a; font-size: 14px; line-height: 1.65; }
+    .demo .message.self { display: block; margin-left: 36px; }
+    .demo .message.self .message-name { justify-content: flex-end; }
+    .demo .message.self p { background: #e8ebfa; }
+    .teams-reaction { display: inline-block; margin-top: 5px; padding: 1px 7px; border: 1px solid #dcdce5; border-radius: 20px; background: white; font-size: 12px; }
+    .teams-composer { margin: 0 13px 13px; padding: 10px 11px 8px; border: 1px solid #c7c7d1; border-bottom: 2px solid #9295d4; border-radius: 6px; background: white; color: #616161; font-size: 14px; }
+    .teams-compose-tools { display: flex; justify-content: space-between; align-items: center; margin-top: 14px; }
+    .teams-compose-tools > span { display: flex; align-items: center; gap: 12px; }
+    .teams-compose-tools svg { width: 15px; height: 15px; }
+    .teams-compose-tools > svg { color: #5b5fc7; }
+    .teams-work-card { margin-top: 9px; padding: 12px; border: 1px solid #d1d1db; border-radius: 7px; background: white; }
+    .teams-work-card > strong { display: block; font-size: 14px; font-weight: 600; }
+    .teams-work-card .agent-list { gap: 0; margin: 8px 0 0; }
+    .teams-work-card .agent-row { flex-wrap: wrap; padding: 12px 0; border: 0; border-top: 1px solid #e8e8ed; border-radius: 0; gap: 8px; }
+    .teams-work-card .agent-row:last-child { padding-bottom: 0; }
+    .teams-work-card .agent-row strong { font-size: 14px; }
+    .teams-work-card .agent-row small { font-size: 12px; }
+    @container (max-width: 600px) {
+      .teams-body { grid-template-columns: 58px minmax(0, 1fr); }
+      .teams-chatlist { display: none; }
+    }
+    @container (max-width: 400px) {
+      .teams-body { grid-template-columns: minmax(0, 1fr); }
+      .teams-rail, .teams-search { display: none; }
+      .teams-call-tools svg:last-child { display: none; }
+      .demo .messages { padding-inline: 10px; }
+      .demo .message { grid-template-columns: 24px minmax(0, 1fr); gap: 7px; }
+      .demo .avatar { width: 24px; height: 24px; }
+      .teams-work-card { padding: 9px; }
+      .teams-work-card .agent-row { flex-wrap: wrap; }
+    }
+    .messages { padding: 21px 19px; }
+    .message { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 10px; margin-bottom: 20px; }
+    .message:last-child { margin-bottom: 0; }
+    .avatar { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: #e9e3f3; color: #66517d; font-size: 12px; font-weight: 700; }
+    .avatar.bot { border-radius: 8px; background: var(--accent); color: var(--highlight); }
+    .avatar.bot svg { width: 21px; height: 21px; }
+    .avatar.human { background: #f4e4d6; color: #845735; }
+    .message-name { margin-bottom: 5px; font-size: 14px; font-weight: 650; }
+    .message-name small { margin-left: 5px; color: var(--muted); font-size: 12px; font-weight: 400; }
+    .message p { padding: 10px 12px; border: 1px solid #e1e6dc; border-radius: 0 9px 9px 9px; background: white; font-size: 14px; line-height: 1.65; }
+    .message .bot-bubble { background: var(--tint); border-color: var(--line); }
+    .context-tag { display: inline-flex; align-items: center; gap: 5px; margin-top: 9px; color: var(--accent); font-size: 12px; }
+    .context-tag svg { width: 12px; height: 12px; }
+    .demo-foot { padding: 12px 18px; border-top: 1px solid #e0e4dc; color: #616161; font-size: 12px; line-height: 1.7; }
+    .demo-scroll-hint { display: none; }
+    @media (min-width: 1001px) {
+      .scenario-panel .demo { display: flex; flex-direction: column; height: clamp(450px, calc(100svh - 330px), 720px); }
+      .scenario-panel .teams-topbar, .scenario-panel .demo-foot, .scenario-panel .teams-chat > :not(.messages) { flex-shrink: 0; }
+      .scenario-panel .teams-body { flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr); }
+      .scenario-panel .teams-chat { min-height: 0; }
+      .scenario-panel .teams-rail { gap: 2px; padding-block: 8px; }
+      .scenario-panel .teams-rail span { padding-block: 4px; }
+      .scenario-panel .messages { position: relative; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; }
+      .scenario-panel .messages:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
+      .scenario-panel .demo-scroll-hint { display: block; margin-left: auto; font-size: 12px; }
+    }
+    .mention { color: #615386; font-weight: 600; }
+    .agent-list { display: grid; gap: 9px; margin: 15px 18px; }
+    .agent-row { display: flex; align-items: center; gap: 11px; padding: 10px 12px; border: 1px solid #e0e4dc; border-radius: 9px; background: white; }
+    .agent-row .tile { width: 30px; height: 30px; border-radius: 8px; }
+    .agent-row .tile svg { width: 16px; height: 16px; }
+    .agent-row strong { display: block; font-size: 14px; }
+    .agent-row small { display: block; color: var(--muted); font-size: 12px; }
+    .status { margin-left: auto; padding: 3px 7px; border-radius: 4px; background: #edf4e5; color: #466932; font-size: 12px; white-space: nowrap; }
+    .status.working { background: #f3eedc; color: #786027; }
+    .action-queue { margin: 9px 0 0; padding: 0 12px 0 30px; border: 1px solid var(--line); border-radius: 9px; background: white; font-size: 14px; }
+    .action-queue li { padding: 10px 0 10px 3px; }
+    .action-queue li + li { border-top: 1px solid var(--line); }
+    .action-queue li::marker { color: var(--accent); font-weight: 700; }
+    .action-queue strong { display: block; font-weight: 650; }
+    .action-queue span { display: block; margin-top: 3px; color: var(--muted); font-size: 14px; line-height: 1.65; }
+    .teams-native { display: grid; grid-template-columns: .85fr 1.15fr; align-items: center; gap: 48px; }
+    .teams-copy > .eyebrow { color: var(--accent); }
+    .teams-copy h2 { margin-top: 15px; font-size: clamp(32px, 3.4vw, 44px); font-weight: 650; line-height: 1.15; letter-spacing: -.045em; }
+    .teams-copy h2 em { color: var(--accent); font-family: Georgia, serif; font-weight: 400; }
+    .platform-feature { display: grid; grid-template-columns: 40px 1fr; align-items: start; gap: 15px; margin-top: 26px; }
+    .platform-feature h3 { font-size: 16px; font-weight: 650; line-height: 1.4; }
+    .platform-feature p { margin-top: 7px; color: var(--muted); font-size: 16px; line-height: 1.75; }
+    .platform-note { display: flex; align-items: flex-start; gap: 9px; margin-top: 24px; padding-top: 19px; border-top: 1px solid var(--line); color: var(--muted); font-size: 14px; line-height: 1.7; }
+    .platform-note svg { width: 17px; height: 17px; margin-top: 2px; color: var(--accent); }
+    .teams-copy .text-link { margin-top: 20px; color: var(--accent); }
+    .mobile-demo { container-type: inline-size; min-width: 0; width: 100%; max-width: 680px; justify-self: center; padding: 24px 18px 17px; border: 1px solid #d2dcf2; border-radius: 24px; background: radial-gradient(ellipse at 0% 12%, #beeaff, transparent 58%), radial-gradient(ellipse at 100% 25%, #e0c8ff, transparent 58%), radial-gradient(ellipse at 5% 95%, #ffd49d, transparent 60%), radial-gradient(ellipse at 95% 85%, #ffc9df, transparent 60%), #f4f0ff; }
+    .phone { position: relative; display: grid; grid-template-rows: minmax(min-content, 1fr); width: min(360px, 100%); aspect-ratio: 78 / 163.4; min-height: min-content; margin-inline: auto; padding: 8px; border: 2px solid #a5a6ae; border-radius: 44px; background: #202027; box-shadow: inset 0 0 0 2px #52535d, 0 18px 30px #3c215d24; }
+    .phone::before, .phone::after { content: ""; position: absolute; width: 3px; border-radius: 2px; background: #8b8c96; pointer-events: none; }
+    .phone::before { left: -5px; top: 110px; height: 54px; }
+    .phone::after { right: -5px; top: 145px; height: 70px; }
+    @container (max-width: 359px) {
+      .phone { aspect-ratio: auto; }
+    }
+    .phone-screen { --accent: #5b5fc7; --tint: #e8ebfa; --muted: #616161; --line: #e1e1e1; display: flex; flex-direction: column; min-width: 0; overflow: hidden; border-radius: 34px; background: #f5f5f5; color: #242424; }
+    .phone-screen > :not(.messages) { flex-shrink: 0; }
+    .phone-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 16px 8px; background: white; font-size: 12px; font-weight: 600; }
+    .phone-island { width: 84px; height: 24px; border-radius: 20px; background: #111115; }
+    .phone-top svg { width: 18px; height: 18px; }
+    .phone-chat { display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: white; }
+    .phone-back { width: 18px; height: 18px; color: #5b5fc7; }
+    .phone-chat-actions { display: flex; gap: 9px; margin-left: auto; color: #616161; }
+    .phone-chat-actions svg { width: 18px; height: 18px; }
+    .phone-chat strong { display: block; font-size: 14px; }
+    .phone-chat small { display: block; color: var(--muted); font-size: 12px; }
+    .phone .messages { flex: 1 0 auto; padding: 10px; }
+    .phone .teams-chat-tabs span { padding-block: 4px; }
+    .phone .teams-date { margin-bottom: 12px; }
+    .phone .message { grid-template-columns: 24px minmax(0, 1fr); gap: 7px; margin-bottom: 14px; }
+    .phone .message:last-child { margin-bottom: 0; }
+    .phone .avatar { width: 24px; height: 24px; }
+    .phone .message-name { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+    .phone .message p { padding: 10px 12px; border: 0; border-radius: 8px; background: white; font-size: 14px; }
+    .phone .message.self { display: block; margin-left: 30px; }
+    .phone .message.self .message-name { justify-content: flex-end; }
+    .phone .message.self p { background: #e8ebfa; }
+    .phone-receipt { display: block; margin-top: 4px; color: #616161; font-size: 12px; text-align: right; }
+    .phone-progress { margin: 9px 0 0; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: white; }
+    .phone-progress > strong { display: block; margin-bottom: 8px; color: #242424; font-size: 14px; }
+    .phone-progress div { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 6px; padding-block: 8px; font-size: 14px; }
+    .phone-progress div + div { border-top: 1px solid var(--line); }
+    .phone-progress strong { color: #7148a0; font-weight: 600; }
+    .phone-composer { display: flex; align-items: center; gap: 9px; margin: 5px 10px 10px; padding: 10px; border: 1px solid #d1d1db; border-radius: 22px; background: white; color: #616161; font-size: 14px; }
+    .phone-composer > span { flex: 1; }
+    .phone-composer svg { width: 18px; height: 18px; }
+    .phone-composer svg:last-child { color: #5b5fc7; }
+    .phone-nav { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-top: 1px solid #e1e1e1; background: white; }
+    .phone-nav > span { display: grid; justify-items: center; align-content: start; gap: 4px; padding: 6px 2px 4px; color: #616161; font-size: 12px; }
+    .phone-nav svg { width: 21px; height: 21px; }
+    .phone-nav .active { background: #f1f1fc; color: #5b5fc7; font-weight: 600; }
+    .phone-home-area { padding: 6px 0; background: white; }
+    .phone-home { width: 78px; height: 4px; margin: auto; border-radius: 4px; background: #30213f; }
+    .mobile-demo > figcaption { margin-top: 17px; color: var(--muted); text-align: center; font-size: 12px; }
+    footer { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 22px; padding-block: 32px; color: var(--muted); }
+    footer .brand { color: var(--ink); font-size: 16px; letter-spacing: -.5px; }
+    footer .mark { width: 26px; height: 26px; border-radius: 8px; }
+    footer .mark svg { width: 26px; height: 26px; }
+    footer .brand .wordmark { height: 16px; }
+    footer p { font-size: 14px; }
+    .footer-links { display: flex; flex-wrap: wrap; gap: 14px 22px; font-size: 14px; }
+    @supports (background-clip: text) {
+      .hero h1 em, .teams-copy h2 em { background: var(--spectrum); background-clip: text; color: transparent; }
+    }
+    @media (forced-colors: active) {
+      .hero h1 em, .teams-copy h2 em { background: none; color: CanvasText; }
+    }
+    @media (max-width: 1000px) {
+      .hero-stage { min-height: 0; }
+      .hero { aspect-ratio: auto; min-height: 0; max-height: none; margin-block: 16px 20px; display: flex; flex-direction: column; align-items: stretch; }
+      .hero::after { display: none; }
+      .hero-copy { max-width: 100%; padding: 32px 28px 22px; }
+      .hero-visual { position: static; width: 100%; height: clamp(240px, 54vw, 390px); object-fit: cover; object-position: 80% 42%; display: block; border-top: 1px solid rgba(223, 229, 240, .6); }
+      .hero h1 { font-size: clamp(40px, 7.5vw, 58px); }
+      .pledge-items { gap: 20px; }
+      .scenario-panel { gap: 30px; }
+      .nav-links { gap: 20px; }
+      .nav-actions { gap: 16px; }
+      .teams-native { grid-template-columns: 1fr; gap: 32px; }
+    }
+    @media (max-width: 760px) {
+      :root { --nav-height: 78px; }
+      .wrap { width: calc(100% - 32px); }
+      .nav { gap: 16px; }
+      .nav-links { display: none; }
+      .hero { border-radius: 22px; }
+      .hero-copy { padding: 24px 20px 18px; }
+      .hero-copy > p { max-width: 100%; font-size: 16px; }
+      .pledge { align-items: flex-start; flex-direction: column; gap: 14px; }
+      .pledge-items { gap: 12px 22px; }
+      .section-head { align-items: flex-start; flex-direction: column; gap: 16px; }
+      .section-head > p { max-width: 100%; }
+      .scenario-tabs { gap: 4px; padding: 4px; }
+      .scenario-tabs label { flex-direction: column; gap: 3px; padding: 10px 6px; font-size: 14px; text-align: center; }
+      .scenario-panel { grid-template-columns: 1fr; padding: 25px; gap: 28px; min-height: 0; }
+      .scenario-copy h3 { max-width: 100%; font-size: 29px; }
+      .scenario-copy .eyebrow { margin-top: 14px; }
+      .scenario-copy > p { margin-top: 12px; }
+      .outcome { margin-top: 16px; }
+      .teams-native { grid-template-columns: 1fr; gap: 30px; }
+      .platform-feature { gap: 12px; margin-top: 23px; }
+      footer { gap: 18px; }
+      footer > p { width: 100%; order: 3; }
+    }
+    @media (max-width: 390px) {
+      .brand { font-size: 21px; }
+      .brand .wordmark { height: 19px; }
+      .nav .button { padding: 8px 12px; gap: 10px; }
+      .scenario-tabs { grid-template-columns: 1fr; }
+      .scenario-tabs label { flex-direction: row; gap: 11px; }
+      .scenario-panel { padding: 21px 16px; }
+      .messages { padding: 18px 12px; }
+    }
+    /* ---- Buttons & nav ---- */
+    .button.ghost { gap: 10px; background: #ffffff; border-color: #c9d3ea; color: var(--ink); box-shadow: 0 4px 14px #4468cf14; }
+    .button.ghost:hover { background: #f3f0ff; border-color: #a98ae6; box-shadow: 0 8px 20px #8058ca24; }
+    .hero-actions { gap: 16px 22px; }
+    .nav-github svg { width: 18px; height: 18px; }
+    .inline-link { color: var(--accent); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+    .platform-note strong { color: var(--ink); font-weight: 600; }
+    code { padding: 1px 6px; border: 1px solid #dfe3f1; border-radius: 6px; background: #f1f3fb; color: #2a2f55; font: 13px/1.5 Consolas, "Cascadia Code", monospace; overflow-wrap: anywhere; }
+    pre code { padding: 0; border: 0; border-radius: 0; background: none; color: inherit; font: inherit; overflow-wrap: normal; }
+    .tile.rose { background: linear-gradient(135deg, #fde0ee, #f3e3ff); color: var(--rose); }
+    /* ---- Security ---- */
+    .security, .quickstart { display: flex; flex-direction: column; justify-content: center; }
+    .section-head .eyebrow svg { width: 18px; height: 18px; }
+    .security .section-head > p, .quickstart .section-head > p { max-width: 400px; }
+    .pillars { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin: 8px 0 0; padding: 0; list-style: none; }
+    .pillar { --accent: var(--blue); --tint: #eaf4ff; display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 24px 22px; border: 1px solid var(--line); border-radius: 20px; background: linear-gradient(160deg, var(--tint), #ffffff 62%); box-shadow: inset 0 3px var(--accent), 0 8px 30px #40206508; }
+    .pillar.secretless { --accent: var(--violet); --tint: #f3edff; }
+    .pillar.sandbox { --accent: var(--rose); --tint: #fdebf4; }
+    .pillar.loopback { --accent: var(--teal); --tint: #e6f6f3; }
+    .pillar-top { display: flex; align-items: center; justify-content: space-between; }
+    .pillar-num { color: var(--accent); font: 700 13px/1 Consolas, monospace; letter-spacing: .08em; }
+    .pillar h3 { margin-top: 6px; font-size: 19px; font-weight: 650; line-height: 1.3; letter-spacing: -.02em; }
+    .pillar > p { color: var(--muted); font-size: 15px; line-height: 1.65; }
+    .facts { display: grid; gap: 9px; margin: auto 0 0; padding: 14px 0 0; border-top: 1px solid var(--line); list-style: none; font-size: 14px; line-height: 1.55; }
+    .facts li { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 8px; }
+    .facts svg { width: 16px; height: 16px; margin-top: 3px; color: var(--accent); stroke-width: 2.2; }
+    .security-foot { display: flex; align-items: flex-start; gap: 10px; margin-top: 20px; color: var(--muted); font-size: 14px; }
+    .security-foot svg { width: 18px; height: 18px; margin-top: 2px; color: var(--violet); }
+    .security-foot .inline-link { color: var(--violet); }
+    /* ---- Quickstart ---- */
+    .prereqs { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-bottom: 18px; font-size: 14px; }
+    .prereqs > p { color: var(--ink); font-weight: 650; }
+    .prereqs ul { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
+    .prereqs li { padding: 5px 11px; border: 1px solid var(--line); border-radius: 999px; background: #ffffff; color: var(--ink); font-weight: 600; }
+    .steps { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
+    .step { --accent: var(--blue); --tint: #eaf4ff; display: grid; grid-template-columns: minmax(0, .78fr) minmax(0, 1.22fr); align-items: stretch; gap: 24px 32px; min-width: 0; padding: 26px 28px; border: 1px solid var(--line); border-radius: 20px; background: linear-gradient(125deg, var(--tint), #ffffff 48%); box-shadow: inset 0 3px var(--accent), 0 8px 30px #40206508; }
+    .step.local { --accent: var(--orange); --tint: #fff1e3; align-items: center; }
+    .step-copy { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+    .step-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+    .step-num { padding: 3px 10px; border-radius: 999px; background: var(--accent); color: #ffffff; font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+    .step-role { color: var(--accent); font-size: 13px; font-weight: 600; }
+    .step h3 { font-size: 22px; font-weight: 650; line-height: 1.3; letter-spacing: -.02em; }
+    .step-copy > p { color: var(--muted); font-size: 15px; line-height: 1.7; }
+    .step-copy code { white-space: nowrap; }
+    .step-list { display: grid; gap: 9px; margin: 2px 0 0; padding: 14px 0 0; border-top: 1px solid var(--line); list-style: none; font-size: 14px; line-height: 1.55; color: var(--ink); }
+    .step-list li { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 9px; align-items: start; }
+    .step-list .step-idx { display: grid; place-items: center; width: 20px; height: 20px; margin-top: 1px; border-radius: 50%; background: var(--accent); color: #ffffff; font: 700 11px/1 Consolas, monospace; }
+    .step-copy > .step-note { margin-top: auto; padding-top: 12px; border-top: 1px solid var(--line); font-size: 13.5px; line-height: 1.65; }
+    .code-block { min-width: 0; border: 1px solid #2d2f5e; border-radius: 14px; background: #161a38; box-shadow: 0 10px 28px #1a12402a; overflow: hidden; }
+    .code-head { display: flex; align-items: center; gap: 12px; min-height: 50px; padding: 6px 8px 6px 16px; border-bottom: 1px solid #2d2f5e; color: #c7d2fe; font: 600 12px/1.5 Consolas, monospace; }
+    .copy-status { margin-left: auto; color: #b9f3d0; font: 600 12px/1.4 "Segoe UI", sans-serif; text-align: right; }
+    .copy-btn { display: inline-flex; align-items: center; gap: 7px; min-width: 44px; min-height: 36px; padding: 6px 12px; border: 1px solid #7477c2; border-radius: 8px; background: #23264d; color: #f1f3ff; font-size: 13px; font-weight: 600; cursor: pointer; }
+    .copy-btn:hover { background: #30346a; }
+    .copy-btn:focus-visible { outline: 3px solid #c4a8ff; outline-offset: 2px; }
+    .copy-btn svg { width: 16px; height: 16px; }
+    .copy-btn[hidden] { display: none; }
+    .code-block pre { margin: 0; padding: 16px 18px 18px; overflow-x: auto; color: #eef1ff; font: 13.5px/1.75 Consolas, "Cascadia Code", "Courier New", monospace; white-space: pre; tab-size: 2; scrollbar-color: #5b5f9e transparent; }
+    .code-block pre:focus-visible { outline: 3px solid #c4a8ff; outline-offset: -3px; }
+    .code-block .c { color: #a9b3d9; }
+    .code-block .ph { color: #ffb8de; }
+    .copy-buffer { position: fixed; top: 0; left: 0; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+    .docs { margin-top: 28px; }
+    .docs h3 { margin-bottom: 12px; font-size: 18px; font-weight: 650; }
+    .docs-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; }
+    .doc-card { display: grid; grid-template-columns: 40px minmax(0, 1fr) 18px; align-items: center; gap: 14px; height: 100%; padding: 16px; border: 1px solid var(--line); border-radius: 16px; background: #ffffff; transition: border-color .18s, transform .18s, box-shadow .18s; }
+    .doc-card:hover { border-color: #a98ae6; box-shadow: 0 8px 22px #4b2a9a14; transform: translateY(-2px); }
+    .doc-card strong { display: block; font-size: 15px; font-weight: 650; line-height: 1.35; }
+    .doc-card small { display: block; margin-top: 3px; color: var(--muted); font-size: 13px; line-height: 1.5; }
+    .doc-card > svg { width: 18px; height: 18px; color: var(--violet); }
+    .footer-license a { text-decoration: underline; text-underline-offset: 3px; }
+    @media (max-width: 1180px) {
+      .pillars, .docs-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 1100px) and (min-width: 761px) {
+      .nav-github { display: none; }
+    }
+    @media (max-width: 1000px) {
+      .step { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+    }
+    @media (max-width: 640px) {
+      .pillars, .docs-grid { grid-template-columns: minmax(0, 1fr); }
+      .step, .pillar { padding: 20px 18px; }
+    }
+    @media (max-width: 520px) {
+      .nav-github { display: none; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .doc-card { transition: none; }
+      .doc-card:hover { transform: none; }
+    }
+    @media (forced-colors: active) {
+      .hero, .pillar, .step, .doc-card, .code-block { border: 1px solid CanvasText; }
+      .code-block pre:focus-visible, .copy-btn:focus-visible { outline-color: Highlight; }
+    }
+    /* Brand spec is light-only: dark-OS viewers deliberately keep the light palette that contrast was verified against. */
+    @media (prefers-color-scheme: dark) {
+      :root { color-scheme: light; }
+    }
+    @keyframes arrive { from { opacity: 0; translate: 0 12px; } to { opacity: 1; translate: 0 0; } }
+    @media (prefers-reduced-motion: no-preference) {
+      .hero-copy, .hero-visual { animation: arrive .65s both; }
+      .hero-visual { animation-delay: .08s; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      .button, .scenario-tabs label { transition: none; }
+      .button:hover { transform: none; }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="i-twin" viewBox="0 0 40 40"><path d="M10 13h14v7H10zm6 7h14v7H16z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M4 12h15m-6-6 6 6-6 6"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6 4V6a2 2 0 0 1 2-2Z"/><path d="M7 9h10M7 13h6"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+    <symbol id="i-task" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="17" rx="3"/><path d="M9 4V2h6v2m-7 9 3 3 5-6"/></symbol>
+    <symbol id="i-agents" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="5" rx="1"/><rect x="2" y="17" width="6" height="5" rx="1"/><rect x="16" y="17" width="6" height="5" rx="1"/><path d="M12 7v5m-7 5v-5h14v5"/></symbol>
+    <symbol id="i-queue" viewBox="0 0 24 24"><path d="m3 6 2 2 3-4M12 6h9M3 13h3m6 0h9M3 20h3m6 0h9"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 6-2 6-2 9h16c0-3-2-3-2-9M10 21h4"/></symbol>
+    <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 2v5M17 2v5M3 11h18M7 15h2m6 0h2M7 18h2"/></symbol>
+    <symbol id="i-video" viewBox="0 0 24 24"><rect x="2" y="5" width="14" height="14" rx="3"/><path d="m16 10 6-4v12l-6-4"/></symbol>
+    <symbol id="i-call" viewBox="0 0 24 24"><path d="m7 3 3 5-2 2a15 15 0 0 0 6 6l2-2 5 3-1 4C10 23 1 14 3 4l4-1Z"/></symbol>
+    <symbol id="i-attach" viewBox="0 0 24 24"><path d="m8 13 7-7a3 3 0 0 1 4 4l-9 9a5 5 0 0 1-7-7l10-10"/></symbol>
+    <symbol id="i-smile" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 9h.01M16 9h.01M8 15a5 5 0 0 0 8 0"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="m3 3 18 9-18 9 3-9-3-9M6 12h15"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><circle cx="4" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="20" cy="12" r="1"/></symbol>
+    <symbol id="i-context" viewBox="0 0 24 24"><path d="m12 3 10 5-10 5L2 8l10-5Zm-9 10 9 5 9-5M3 18l9 5 9-5"/></symbol>
+    <symbol id="i-people" viewBox="0 0 24 24"><circle cx="9" cy="7" r="3"/><path d="M3 21v-3a6 6 0 0 1 12 0v3m1-17a3 3 0 0 1 0 6m2 4a5 5 0 0 1 3 4v3"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="m12 2 9 4v6c0 5-9 10-9 10S3 17 3 12V6l9-4Z"/><path d="m8 12 3 3 5-6"/></symbol>
+    <symbol id="i-mobile" viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="3"/><path d="M10 5h4M10 19h4"/></symbol>
+    <symbol id="i-code" viewBox="0 0 24 24"><path d="m7 6-6 6 6 6m10-12 6 6-6 6M14 3l-4 18"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
+    <symbol id="i-teams" viewBox="0 0 24 24"><rect x="2" y="7" width="12" height="12" rx="2"/><path d="M5 10h6m-3 0v6m7-8h5v7a4 4 0 0 1-6 3"/><circle cx="17" cy="4" r="2"/></symbol>
+    <symbol id="i-github" viewBox="0 0 16 16"><path fill="currentColor" stroke="none" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/></symbol>
+    <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7 19h10a5 5 0 0 0 .6-9.96A6 6 0 0 0 6.2 9.6 4.7 4.7 0 0 0 7 19Z"/><path d="m10 14 2-2 2 2m-2-2v5"/></symbol>
+    <symbol id="i-laptop" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="11" rx="2"/><path d="M2 19h20M9 8l-2 2 2 2m6-4 2 2-2 2"/></symbol>
+    <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="5"/><path d="m11.5 11.5 9-9M17 6l3 3m-6 0 2 2"/></symbol>
+    <symbol id="i-box" viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7l9-5Z"/><path d="m3 7 9 5 9-5m-9 5v10"/></symbol>
+    <symbol id="i-loop" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4M9 9.5a3 3 0 1 1 0 3m6-3a3 3 0 1 0 0 3"/></symbol>
+    <symbol id="i-building" viewBox="0 0 24 24"><path d="M4 21V5l8-3v19m0-12h8v12M2 21h20M7 8h2m-2 4h2m-2 4h2m6-3h2m-2 4h2"/></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2V5Z"/><path d="M4 19a2 2 0 0 1 2-2h13v4H6M9 7h6"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3m5 0h6"/></symbol>
+    <symbol id="i-updown" viewBox="0 0 24 24"><path d="m8 7 4-4 4 4M12 3v18m-4-4 4 4 4-4"/></symbol>
+  </svg>
+  <header class="wrap">
+    <nav class="nav" aria-label="Main navigation">
+      <a class="brand" href="./" aria-label="TwinX home"><span class="mark"><svg aria-hidden="true"><use href="#i-twin"/></svg></span><svg class="wordmark" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 -2 366 104" width="366" height="104"><defs><linearGradient id="wm-g-d-nav" gradientUnits="userSpaceOnUse" x1="325" y1="0" x2="364.47" y2="50"><stop offset="0" stop-color="#2366d1"/><stop offset=".52" stop-color="#7039c7"/><stop offset="1" stop-color="#ba357a"/></linearGradient></defs><path fill="#181d38" d="M0 0 L70 0 L70 18 L0 18ZM25 0 L45 0 L45 100 L25 100ZM64.44 29 L84.1 29 L100.23 100 L86.07 100ZM109.5 29 L128.5 29 L99.99 100 L86.31 100ZM109.5 29 L128.5 29 L151.69 100 L138.01 100ZM153.9 29 L173.56 29 L151.93 100 L137.77 100ZM182 29 L202 29 L202 100 L182 100ZM181.5 11.5a10.5 10.5 0 1 1 21 0a10.5 10.5 0 1 1 -21 0ZM210 29 L230 29 L230 100 L210 100ZM210 61.5C210 42.72 225.22 27.5 244 27.5C262.78 27.5 278 42.72 278 61.5L258 61.5C258 52.66 251.73 45.5 244 45.5C236.27 45.5 230 52.66 230 61.5L210 61.5ZM258 61.49 L278 61.49 L278 100 L258 100ZM285.53 0 L308.98 0 L364.47 100 L341.02 100ZM336.72 50 L308.98 100 L285.53 100 L325 28.87Z"/><path fill="url(#wm-g-d-nav)" d="M341.02 0 L364.47 0 L336.72 50 L325 28.87Z"/></svg><span class="sr-only">TwinX</span></a>
+      <div class="nav-links"><a href="#scenarios">See it in action</a><a href="#your-twin">Teams + mobile</a><a href="#security">Security</a><a href="#quickstart">Quickstart</a></div>
+      <div class="nav-actions"><a class="text-link nav-github" href="https://github.com/microsoft/TwinX"><svg aria-hidden="true"><use href="#i-github"/></svg>View on GitHub</a><a class="button" href="#quickstart">Quickstart <svg aria-hidden="true"><use href="#i-arrow"/></svg></a></div>
+    </nav>
+  </header>
+  <main id="main" class="wrap" tabindex="-1">
+    <div class="hero-stage">
+      <section class="hero" aria-labelledby="hero-title">
+        <div class="hero-copy">
+          <p class="hero-kicker">Open source &middot; MIT License</p>
+          <h1 id="hero-title"><span class="h-light">Multiplayer AI,</span><span class="h-heavy">right in <span class="h-ul">Teams.</span></span></h1>
+          <p class="hero-sub">Everyone brings their own AI Twins&mdash;running locally with their own code, context, and specialist agents. Twins split up tasks, hand off work peer-to-peer across owners, and build together in the Teams chats you already use.</p>
+          <div class="hero-duo">
+            <div><strong>People decide</strong><span>Your keys, your allowlist, your final approval.</span></div>
+            <div><strong>Twins team up</strong><span>Peer-to-peer across owners, with each person&rsquo;s code and tools.</span></div>
+          </div>
+          <div class="hero-actions"><a class="button" href="#quickstart">Quickstart <svg aria-hidden="true"><use href="#i-arrow"/></svg></a><a class="button ghost" href="https://github.com/microsoft/TwinX"><svg aria-hidden="true"><use href="#i-github"/></svg>View on GitHub</a><a class="text-link" href="#scenarios">See it in action <svg aria-hidden="true"><use href="#i-arrow"/></svg></a></div>
+          <p class="hero-note">MIT licensed &middot; Self-hosted in your Entra tenant &middot; Secretless by default.</p>
+        </div>
+        <img class="hero-visual" src="./hero-team.webp" width="1600" height="900" fetchpriority="high" alt="Three teammates in blue, purple, and coral hoodies leaning around a sunlit studio table while their personal AI Twin mini-bots collaborate across owners to assemble a glowing modular hologram of code, charts, and a verified shield.">
+      </section>
+      <div class="pledge">
+        <p>Split the work. Ship it together&mdash;with every human in command.</p>
+        <div class="pledge-items"><span><svg aria-hidden="true"><use href="#i-teams"/></svg>Teams native</span><span><svg aria-hidden="true"><use href="#i-mobile"/></svg>Mobile ready</span><span><svg aria-hidden="true"><use href="#i-agents"/></svg>Cross-owner Twins</span><span><svg aria-hidden="true"><use href="#i-lock"/></svg>Self-hosted &amp; secretless</span></div>
+      </div>
+    </div>
+    <section class="scenarios" id="scenarios" aria-labelledby="scenarios-title">
+      <div class="section-head"><div><p class="eyebrow">TwinX in action</p><h2 id="scenarios-title">See what another you makes possible.</h2></div><p>One launch. Your know-how, your teammates, and your agent army moving it forward.</p></div>
+      <div class="scenario-toolbar" hidden>
+        <span id="scenario-rotation-status"></span>
+        <button id="scenario-rotation" type="button" aria-controls="context-panel action-panel agents-panel">Pause auto-play</button>
+      </div>
+      <fieldset class="scenario-picker">
+        <legend class="sr-only">Choose a TwinX scenario</legend>
+        <input class="scenario-radio" type="radio" name="scenario" id="scenario-context" aria-controls="context-panel" checked>
+        <input class="scenario-radio" type="radio" name="scenario" id="scenario-action" aria-controls="action-panel">
+        <input class="scenario-radio" type="radio" name="scenario" id="scenario-agents" aria-controls="agents-panel">
+        <div class="scenario-tabs">
+          <label for="scenario-context"><span>01</span>Respond with context</label>
+          <label for="scenario-action"><span>02</span>Collaborate with humans</label>
+          <label for="scenario-agents"><span>03</span>Orchestrate agents</label>
+        </div>
+        <div class="scenario-panels">
+          <section class="scenario-panel" id="context-panel" aria-labelledby="context-title">
+            <div class="scenario-copy">
+              <span class="tile"><svg aria-hidden="true"><use href="#i-chat"/></svg></span>
+              <p class="eyebrow">Your context. Across time zones.</p>
+              <h3 id="context-title">Your know-how.<br>Even when you&rsquo;re not there.</h3>
+              <p>Share your project context and response guidance. TwinX helps colleagues in other time zones find answers and plan their next steps, without waiting for you to come online.</p>
+              <div class="outcome"><svg aria-hidden="true"><use href="#i-check"/></svg>Your expertise crosses time zones. Your team keeps moving.</div>
+            </div>
+            <figure class="demo teams-group" aria-label="Example Teams conversation: Alex's Twin uses Alex's shared launch context to help a colleague in London while Alex is away in Seattle">
+              <div class="teams-topbar" aria-hidden="true"><svg><use href="#i-teams"/></svg><span>Microsoft Teams</span><div class="teams-search"><svg><use href="#i-search"/></svg>Search (Ctrl+E)</div><span class="avatar human">AK</span></div>
+              <div class="teams-body">
+                <div class="teams-rail" aria-hidden="true"><span><svg><use href="#i-bell"/></svg>Activity</span><span class="active"><svg><use href="#i-chat"/></svg>Chat</span><span><svg><use href="#i-teams"/></svg>Teams</span><span><svg><use href="#i-calendar"/></svg>Calendar</span><span><svg><use href="#i-call"/></svg>Calls</span><span><svg><use href="#i-agents"/></svg>Apps</span></div>
+                <div class="teams-chatlist" aria-hidden="true"><strong>Chat</strong><div class="teams-filter">Unread</div><small>Favorites</small><span class="chat-launch"><svg><use href="#i-people"/></svg>Launch team</span><span class="chat-twin"><svg><use href="#i-twin"/></svg>Alex&rsquo;s Twin</span><span><svg><use href="#i-people"/></svg>Jamie Lee</span><span><svg><use href="#i-people"/></svg>Sam Chen</span></div>
+                <div class="teams-chat">
+                  <div class="teams-chat-head"><span class="teams-chat-icon"><svg aria-hidden="true"><use href="#i-people"/></svg></span><div><strong>Launch team</strong><small>Alex, Jamie, Sam + Alex&rsquo;s Twin</small></div><span class="teams-call-tools" aria-hidden="true"><svg><use href="#i-video"/></svg><svg><use href="#i-people"/></svg></span></div>
+                  <div class="teams-chat-tabs" aria-hidden="true"><span class="active">Chat</span><span>Shared</span><span>+</span><span class="demo-scroll-hint">Scroll to explore</span></div>
+                  <div class="messages" tabindex="0" role="region" aria-label="Example Teams conversation: respond with context">
+                    <div class="teams-date">Tuesday &middot; London time</div>
+                    <div class="message"><span class="avatar">JL</span><div><div class="message-name">Jamie Lee <time>9:10 AM</time></div><p>Morning <span class="mention">@Alex&rsquo;s Twin</span>. It&rsquo;s 1:10 AM for Alex in Seattle. Can I put Thursday in the partner brief? What&rsquo;s still open?</p></div></div>
+                    <div class="message"><span class="avatar bot"><svg aria-hidden="true"><use href="#i-twin"/></svg></span><div><div class="message-name">Alex&rsquo;s Twin <span class="bot-badge">Bot</span><time>9:11 AM</time></div><p class="bot-bubble">Alex&rsquo;s launch notes list Thursday as the provisional target. Sam&rsquo;s design sign-off and sign-in fix validation are still open.<br><br>You can prepare the partner brief with Thursday marked provisional; final confirmation stays with Alex.</p><span class="context-tag"><svg aria-hidden="true"><use href="#i-context"/></svg>Using the project context Alex shared</span><br><span class="teams-reaction"><span aria-hidden="true">&#128077; 1</span><span class="sr-only">1 thumbs-up reaction</span></span></div></div>
+                    <div class="message"><span class="avatar">JL</span><div><div class="message-name">Jamie Lee <time>9:12 AM</time></div><p>Thanks&mdash;I can prepare the partner brief now and flag those two dependencies. No need to wake Alex.</p></div></div>
+                  </div>
+                  <div class="teams-composer" aria-hidden="true">Type a message<div class="teams-compose-tools"><span>A<svg><use href="#i-smile"/></svg><svg><use href="#i-attach"/></svg></span><svg><use href="#i-send"/></svg></div></div>
+                </div>
+              </div>
+              <figcaption class="demo-foot">Example conversation &middot; Shared context helps Jamie plan without waiting for Alex. Alex&rsquo;s Twin stays clearly identified as a bot.</figcaption>
+            </figure>
+          </section>
+          <section class="scenario-panel" id="action-panel" aria-labelledby="action-title">
+            <div class="scenario-copy">
+              <span class="tile lilac"><svg aria-hidden="true"><use href="#i-people"/></svg></span>
+              <p class="eyebrow">Your teammate. Not another handoff.</p>
+              <h3 id="action-title">Your team keeps moving.<br>Without you in the middle.</h3>
+              <p>TwinX works directly with people in Teams&mdash;asking for missing input, using their replies, and returning completed work for your review. Delegate a task and step away; you don&rsquo;t have to relay every question and answer.</p>
+              <div class="outcome"><svg aria-hidden="true"><use href="#i-check"/></svg>A review-ready brief. No back-and-forth through you.</div>
+            </div>
+            <figure class="demo teams-group" aria-label="Example Teams conversation: Alex steps away while Alex's Twin gets Sam's design sign-off and completes the Thursday launch brief">
+              <div class="teams-topbar" aria-hidden="true"><svg><use href="#i-teams"/></svg><span>Microsoft Teams</span><div class="teams-search"><svg><use href="#i-search"/></svg>Search (Ctrl+E)</div><span class="avatar human">AK</span></div>
+              <div class="teams-body">
+                <div class="teams-rail" aria-hidden="true"><span><svg><use href="#i-bell"/></svg>Activity</span><span class="active"><svg><use href="#i-chat"/></svg>Chat</span><span><svg><use href="#i-teams"/></svg>Teams</span><span><svg><use href="#i-calendar"/></svg>Calendar</span><span><svg><use href="#i-call"/></svg>Calls</span><span><svg><use href="#i-agents"/></svg>Apps</span></div>
+                <div class="teams-chatlist" aria-hidden="true"><strong>Chat</strong><div class="teams-filter">Unread</div><small>Favorites</small><span class="chat-launch"><svg><use href="#i-people"/></svg>Launch team</span><span class="chat-twin"><svg><use href="#i-twin"/></svg>Alex&rsquo;s Twin</span><span><svg><use href="#i-people"/></svg>Jamie Lee</span><span><svg><use href="#i-people"/></svg>Sam Chen</span></div>
+                <div class="teams-chat">
+                  <div class="teams-chat-head"><span class="teams-chat-icon"><svg aria-hidden="true"><use href="#i-people"/></svg></span><div><strong>Launch team</strong><small>Alex, Jamie, Sam + Alex&rsquo;s Twin</small></div><span class="teams-call-tools" aria-hidden="true"><svg><use href="#i-video"/></svg><svg><use href="#i-people"/></svg></span></div>
+                  <div class="teams-chat-tabs" aria-hidden="true"><span class="active">Chat</span><span>Shared</span><span>+</span><span class="demo-scroll-hint">Scroll to explore</span></div>
+                  <div class="messages" tabindex="0" role="region" aria-label="Example Teams conversation: collaborate with humans">
+                    <div class="teams-date">Tuesday &middot; Seattle time</div>
+                    <div class="message self"><div><div class="message-name">Alex <time>4:00 PM</time></div><p><span class="mention">@Alex&rsquo;s Twin</span>, prepare the launch brief for Thursday while I&rsquo;m away. Check the design status with Sam. Keep validation and release approval as open items.</p></div></div>
+                    <div class="message"><span class="avatar bot"><svg aria-hidden="true"><use href="#i-twin"/></svg></span><div><div class="message-name">Alex&rsquo;s Twin <span class="bot-badge">Bot</span><time>4:01 PM</time></div><p class="bot-bubble">The draft is ready. <span class="mention">@Sam</span>, can you confirm the onboarding flow&rsquo;s design sign-off? I&rsquo;ll add your answer to the brief.</p></div></div>
+                    <div class="message"><span class="avatar">SC</span><div><div class="message-name">Sam Chen <time>4:26 PM</time></div><p>Signed off. The final flow is in the design handoff. Keep the sign-in fix on the risk list until validation passes.</p></div></div>
+                    <div class="message"><span class="avatar bot"><svg aria-hidden="true"><use href="#i-twin"/></svg></span><div><div class="message-name">Alex&rsquo;s Twin <span class="bot-badge">Bot</span><time>4:27 PM</time></div><p class="bot-bubble"><strong>Thursday launch brief</strong><br>Target: Thursday, provisional.<br>Design: signed off by Sam.<br>Remaining: sign-in validation and release approval.<br><br>Ready for your review, Alex.</p></div></div>
+                  </div>
+                  <div class="teams-composer" aria-hidden="true">Type a message<div class="teams-compose-tools"><span>A<svg><use href="#i-smile"/></svg><svg><use href="#i-attach"/></svg></span><svg><use href="#i-send"/></svg></div></div>
+                </div>
+              </div>
+              <figcaption class="demo-foot">Example conversation &middot; Alex&rsquo;s Twin asks Sam directly and returns a review-ready brief. Alex does not relay the conversation.</figcaption>
+            </figure>
+          </section>
+          <section class="scenario-panel" id="agents-panel" aria-labelledby="agents-title">
+            <div class="scenario-copy">
+              <span class="tile peach"><svg aria-hidden="true"><use href="#i-agents"/></svg></span>
+              <p class="eyebrow">Your agent army. Working through the night.</p>
+              <h3 id="agents-title">Set the ambition.<br>Wake up to progress.</h3>
+              <p>Give TwinX a goal before you sign off. Specialist agents work in parallel, then TwinX brings the completed work and the decisions that need you into one prioritized queue in Teams. You stay in command of what ships.</p>
+              <div class="outcome"><svg aria-hidden="true"><use href="#i-queue"/></svg>Start the day with deliverables, not a backlog of follow-ups.</div>
+            </div>
+            <figure class="demo teams-personal" aria-label="Example Teams conversation: overnight agents prepare a reviewed sign-in fix and an EU market brief for Alex's morning decisions">
+              <div class="teams-topbar" aria-hidden="true"><svg><use href="#i-teams"/></svg><span>Microsoft Teams</span><div class="teams-search"><svg><use href="#i-search"/></svg>Search (Ctrl+E)</div><span class="avatar human">AK</span></div>
+              <div class="teams-body">
+                <div class="teams-rail" aria-hidden="true"><span><svg><use href="#i-bell"/></svg>Activity</span><span class="active"><svg><use href="#i-chat"/></svg>Chat</span><span><svg><use href="#i-teams"/></svg>Teams</span><span><svg><use href="#i-calendar"/></svg>Calendar</span><span><svg><use href="#i-call"/></svg>Calls</span><span><svg><use href="#i-agents"/></svg>Apps</span></div>
+                <div class="teams-chatlist" aria-hidden="true"><strong>Chat</strong><div class="teams-filter">Unread</div><small>Favorites</small><span class="chat-launch"><svg><use href="#i-people"/></svg>Launch team</span><span class="chat-twin"><svg><use href="#i-twin"/></svg>Alex&rsquo;s Twin</span><span><svg><use href="#i-people"/></svg>Jamie Lee</span><span><svg><use href="#i-people"/></svg>Sam Chen</span></div>
+                <div class="teams-chat">
+                  <div class="teams-chat-head"><span class="teams-chat-icon"><svg aria-hidden="true"><use href="#i-twin"/></svg></span><div><strong>Alex&rsquo;s Twin</strong><small>Bot &middot; Your AI teammate</small></div><span class="teams-call-tools" aria-hidden="true"><svg><use href="#i-search"/></svg><svg><use href="#i-people"/></svg></span></div>
+                  <div class="teams-chat-tabs" aria-hidden="true"><span class="active">Chat</span><span>Shared</span><span>+</span><span class="demo-scroll-hint">Scroll to explore</span></div>
+                  <div class="messages" tabindex="0" role="region" aria-label="Example Teams conversation: orchestrate agents">
+                    <div class="teams-date">Tuesday evening &rarr; Wednesday morning &middot; Seattle time</div>
+                    <div class="message self"><div><div class="message-name">Alex <time>Tuesday 6:00 PM</time></div><p>For Thursday&rsquo;s launch, prepare a sign-in fix and an EU market brief overnight. Coordinate the code, review, and research agents. Bring me the results tomorrow; keep release and market decisions for me.</p></div></div>
+                    <div class="message"><span class="avatar bot"><svg aria-hidden="true"><use href="#i-twin"/></svg></span><div><div class="message-name">Alex&rsquo;s Twin <span class="bot-badge">Bot</span><time>Tuesday 6:01 PM</time></div><p class="bot-bubble">The code and research agents are working in parallel. Once the fix is ready, the review agent will check it. I&rsquo;ll collect the deliverables here for your morning review.</p></div></div>
+                    <div class="message"><span class="avatar bot"><svg aria-hidden="true"><use href="#i-twin"/></svg></span><div><div class="message-name">Alex&rsquo;s Twin <span class="bot-badge">Bot</span><time>Wednesday 7:30 AM</time></div><p class="bot-bubble">Your reviewed fix and EU market brief are ready. Two decisions need you before the teams continue; production release and market spend are on hold.</p>
+                      <div class="teams-work-card"><strong>Overnight deliverables &middot; Ready for review</strong><div class="agent-list">
+                        <div class="agent-row"><span class="tile lilac"><svg aria-hidden="true"><use href="#i-code"/></svg></span><div><strong>Release team</strong><small>sign-in-fix.patch &middot; Code + review agents</small></div><span class="status">Reviewed</span></div>
+                        <div class="agent-row"><span class="tile"><svg aria-hidden="true"><use href="#i-search"/></svg></span><div><strong>Research team</strong><small>EU-market-brief.md &middot; Research agent</small></div><span class="status">Ready</span></div>
+                      </div></div>
+                      <ol class="action-queue" aria-label="Prioritized actions across agent teams"><li><strong>Release team &middot; Decide first</strong><span>Approve staging validation; production release stays on hold.</span></li><li><strong>Research team &middot; Decide next</strong><span>Choose a customer segment for deeper EU research.</span></li></ol>
+                    </div></div>
+                    <div class="message self"><div><div class="message-name">Alex <time>Wednesday 8:05 AM</time></div><p>Validate the fix in staging and expand the EU brief for enterprise buyers. Keep production release and market spend on hold.</p></div></div>
+                    <div class="message"><span class="avatar bot"><svg aria-hidden="true"><use href="#i-twin"/></svg></span><div><div class="message-name">Alex&rsquo;s Twin <span class="bot-badge">Bot</span><time>Wednesday 8:45 AM</time></div><p class="bot-bubble">I routed your decisions back to both teams.<br><br><strong>Staging validation report:</strong> sign-in checks passed.<br><strong>EU enterprise brief:</strong> buyer analysis ready.<br><br>Both are ready for your launch review. Production release still needs your approval; market spend remains on hold.</p></div></div>
+                  </div>
+                  <div class="teams-composer" aria-hidden="true">Type a message<div class="teams-compose-tools"><span>A<svg><use href="#i-smile"/></svg><svg><use href="#i-attach"/></svg></span><svg><use href="#i-send"/></svg></div></div>
+                </div>
+              </div>
+              <figcaption class="demo-foot">Example workflow in Teams &middot; Illustrative timeline with your TwinX host online. Production release waits for your approval.</figcaption>
+            </figure>
+          </section>
+        </div>
+      </fieldset>
+    </section>
+    <section class="teams-native" id="your-twin" aria-labelledby="teams-title">
+      <div class="teams-copy">
+        <p class="eyebrow">Teams native. Possibilities everywhere.</p>
+        <h2 id="teams-title">All your agent teams.<br>Now <em>in your pocket.</em></h2>
+        <div class="platform-feature"><span class="tile"><svg aria-hidden="true"><use href="#i-teams"/></svg></span><div><h3>A teammate. And an all-in-one control panel.</h3><p>You and your colleagues talk to TwinX like another teammate. Ask questions, assign tasks, bring in people, and follow your agents&rsquo; progress&mdash;all in Teams.</p></div></div>
+        <div class="platform-feature"><span class="tile peach"><svg aria-hidden="true"><use href="#i-mobile"/></svg></span><div><h3>Big ideas don&rsquo;t need a desk.</h3><p>Open Teams on your phone to kick off work, work through your action queue, or check the result. Your agent teams&rsquo; potential is no longer tied to where you&rsquo;re sitting.</p></div></div>
+        <p class="platform-note"><svg aria-hidden="true"><use href="#i-shield"/></svg><span><strong>Your phone is the command center; your connected machine runs TwinX.</strong> Keep it online, set your access rules, and choose which tools and agents TwinX can use.</span></p>
+        <a class="text-link" href="https://github.com/microsoft/TwinX/blob/main/twin-relay/handbook/collaboration.md">Read the collaboration guide <svg aria-hidden="true"><use href="#i-arrow"/></svg></a>
+      </div>
+      <figure class="mobile-demo" aria-label="Example Teams mobile conversation showing a task delegated to Alex's Twin and specialist-agent progress">
+        <div class="phone">
+          <div class="phone-screen">
+            <div class="phone-top" aria-hidden="true"><span>9:41</span><span class="phone-island"></span><span>5G</span></div>
+            <div class="phone-chat"><svg class="phone-back" aria-hidden="true"><use href="#i-back"/></svg><span class="avatar bot"><svg aria-hidden="true"><use href="#i-twin"/></svg></span><div><strong>Alex&rsquo;s Twin</strong><small>Bot</small></div><span class="phone-chat-actions" aria-hidden="true"><svg><use href="#i-more"/></svg></span></div>
+            <div class="teams-chat-tabs" aria-hidden="true"><span class="active">Chat</span><span>Shared</span></div>
+            <div class="messages">
+              <div class="teams-date">Today</div>
+              <div class="message self"><div><div class="message-name">You <time>9:41 AM</time></div><p>Investigate the sign-in issue.</p><span class="phone-receipt">Read</span></div></div>
+              <div class="message"><span class="avatar bot"><svg aria-hidden="true"><use href="#i-twin"/></svg></span><div><div class="message-name">Alex&rsquo;s Twin <span class="bot-badge">Bot</span><time>9:42 AM</time></div><p class="bot-bubble">On it. I&rsquo;ll bring the fix back here for review.</p><div class="phone-progress"><strong>Agent progress</strong><div><span>Research agent</span><strong>Complete</strong></div><div><span>Code agent</span><strong>Working</strong></div><div><span>Review agent</span><strong>Next up</strong></div></div></div></div>
+            </div>
+            <div class="phone-composer" aria-hidden="true"><svg><use href="#i-attach"/></svg><span>Type a message</span><svg><use href="#i-smile"/></svg><svg><use href="#i-send"/></svg></div>
+            <div class="phone-nav" aria-hidden="true"><span><svg><use href="#i-bell"/></svg>Activity</span><span class="active"><svg><use href="#i-chat"/></svg>Chat</span><span><svg><use href="#i-calendar"/></svg>Calendar</span><span><svg><use href="#i-more"/></svg>More</span></div>
+            <div class="phone-home-area" aria-hidden="true"><div class="phone-home"></div></div>
+          </div>
+        </div>
+        <figcaption>Example Teams mobile conversation. The whole exchange, at a glance.</figcaption>
+      </figure>
+    </section>
+    <section class="security" id="security" aria-labelledby="security-title">
+      <div class="section-head"><div><p class="eyebrow"><svg aria-hidden="true"><use href="#i-shield"/></svg>Architecture &amp; security by default</p><h2 id="security-title">Runs in your organization.<br>Locked down out of the box.</h2></div><p>Every part of TwinX is open source and deploys into infrastructure you own. No shared service sits between your tenant and your machine.</p></div>
+      <ul class="pillars" role="list">
+        <li class="pillar tenant">
+          <div class="pillar-top"><span class="tile"><svg aria-hidden="true"><use href="#i-building"/></svg></span><span class="pillar-num" aria-hidden="true">01</span></div>
+          <h3>Single-tenant, self-hosted</h3>
+          <p>Deployed exclusively in your own Microsoft Entra ID tenant and Azure subscription&mdash;no Microsoft-hosted SaaS intermediary.</p>
+          <ul class="facts" role="list">
+            <li><svg aria-hidden="true"><use href="#i-check"/></svg><span>Entra app registered as <code>AzureADMyOrg</code></span></li>
+            <li><svg aria-hidden="true"><use href="#i-check"/></svg><span>Relay, Portal, and Storage live in your resource group</span></li>
+            <li><svg aria-hidden="true"><use href="#i-check"/></svg><span>Tokens from other tenants are rejected</span></li>
+          </ul>
+        </li>
+        <li class="pillar secretless">
+          <div class="pillar-top"><span class="tile lilac"><svg aria-hidden="true"><use href="#i-key"/></svg></span><span class="pillar-num" aria-hidden="true">02</span></div>
+          <h3>Secretless Entra &amp; UAMI</h3>
+          <p>Workload Identity Federation with a user-assigned managed identity replaces client secrets. Storage accepts OAuth only.</p>
+          <ul class="facts" role="list">
+            <li><svg aria-hidden="true"><use href="#i-check"/></svg><span><code>allowSharedKeyAccess=false</code></span></li>
+            <li><svg aria-hidden="true"><use href="#i-check"/></svg><span><code>defaultToOAuthAuthentication=true</code></span></li>
+            <li><svg aria-hidden="true"><use href="#i-check"/></svg><span>Native MSAL sign-in for end users&mdash;no <code>az login</code> required</span></li>
+          </ul>
+        </li>
+        <li class="pillar sandbox">
+          <div class="pillar-top"><span class="tile rose"><svg aria-hidden="true"><use href="#i-box"/></svg></span><span class="pillar-num" aria-hidden="true">03</span></div>
+          <h3>Copilot MXC sandbox</h3>
+          <p>Agent commands run inside the Copilot MXC sandbox by default, and only people you allow can put your Twin to work.</p>
+          <ul class="facts" role="list">
+            <li><svg aria-hidden="true"><use href="#i-check"/></svg><span>Command sandboxing on by default</span></li>
+            <li><svg aria-hidden="true"><use href="#i-check"/></svg><span>Caller allowlist decides who can task your Twin</span></li>
+            <li><svg aria-hidden="true"><use href="#i-check"/></svg><span><code>ExternalToolPolicy = none</code> out of the box; WorkIQ MCP off by default</span></li>
+          </ul>
+        </li>
+        <li class="pillar loopback">
+          <div class="pillar-top"><span class="tile mint"><svg aria-hidden="true"><use href="#i-loop"/></svg></span><span class="pillar-num" aria-hidden="true">04</span></div>
+          <h3>Local loopback Console</h3>
+          <p>The local Console is strictly bound to <code>127.0.0.1</code>, so it is never exposed to your network.</p>
+          <ul class="facts" role="list">
+            <li><svg aria-hidden="true"><use href="#i-check"/></svg><span>Host-header checks block DNS rebinding</span></li>
+            <li><svg aria-hidden="true"><use href="#i-check"/></svg><span>Path containment for file access</span></li>
+            <li><svg aria-hidden="true"><use href="#i-check"/></svg><span>Rate limiting on Console endpoints</span></li>
+          </ul>
+        </li>
+      </ul>
+      <p class="security-foot"><svg aria-hidden="true"><use href="#i-shield"/></svg><span>Found a vulnerability? Please report it privately, as described in our <a class="inline-link" href="https://github.com/microsoft/TwinX/blob/main/SECURITY.md">Security Policy</a>.</span></p>
+    </section>
+    <section class="quickstart" id="quickstart" aria-labelledby="quickstart-title">
+      <div class="section-head"><div><p class="eyebrow"><svg aria-hidden="true"><use href="#i-terminal"/></svg>Quickstart &amp; install</p><h2 id="quickstart-title">From clone to Teams chat<br>in two steps.</h2></div><p>An org admin deploys the relay once per tenant. Each person then runs TwinX from source on their own machine.</p></div>
+      <div class="prereqs"><p>You&rsquo;ll need</p><ul role="list"><li>Node.js 24 or later</li><li>Azure CLI (admin)</li><li>GitHub Copilot CLI, signed in</li><li>Teams custom app upload enabled</li></ul></div>
+      <div class="steps">
+        <article class="step admin" aria-labelledby="step1-title">
+          <div class="step-copy">
+            <div class="step-meta"><span class="step-num">Step 1</span><span class="step-role">Org admin &middot; once per tenant</span></div>
+            <h3 id="step1-title">Clone &amp; deploy the relay</h3>
+            <p>Provision a single-tenant Entra app, OAuth-only Storage, and an App Service Web App in your own subscription&mdash;secretless by default.</p>
+            <ol class="step-list">
+              <li><span class="step-idx" aria-hidden="true">1</span><span>Clone the repo and sign in to your tenant with Azure CLI.</span></li>
+              <li><span class="step-idx" aria-hidden="true">2</span><span>Preview offline with <code>--plan-only</code>, then omit that flag to provision.</span></li>
+              <li><span class="step-idx" aria-hidden="true">3</span><span>Deploy <code>twin-relay</code> using the generated service plan and storage account.</span></li>
+            </ol>
+            <p class="step-note">Needs Azure Owner (or Contributor + User Access Administrator), Entra Application Administrator, and Teams Administrator rights. Full walkthrough in the <a class="inline-link" href="https://github.com/microsoft/TwinX/blob/main/docs/external-tenant-deployment.md">Self-Hosted Deployment Guide</a>.</p>
+          </div>
+          <div class="code-block">
+            <div class="code-head"><span aria-hidden="true">bash &middot; zsh</span><span class="copy-status" role="status" aria-live="polite"></span><button class="copy-btn" type="button" data-copy="cmd-step1" hidden><svg aria-hidden="true"><use href="#i-copy"/></svg><span class="copy-label">Copy</span><span class="sr-only"> Step 1 commands</span></button></div>
+            <pre id="cmd-step1" tabindex="0" role="region" aria-label="Step 1 commands"><code>git clone https://github.com/microsoft/TwinX.git &amp;&amp; cd TwinX
+az login --tenant "<span class="ph">&lt;TENANT_ID&gt;</span>"
+
+<span class="c"># Preview offline first; omit --plan-only to provision for real</span>
+node twin-relay/scripts/provision-external.mjs \
+  --tenant-id "<span class="ph">&lt;TENANT_ID&gt;</span>" --subscription-id "<span class="ph">&lt;SUBSCRIPTION_ID&gt;</span>" \
+  --region "eastus" --resource-group "rg-twinx" \
+  --web-app-name "<span class="ph">&lt;APP_NAME&gt;</span>" --admins "<span class="ph">&lt;ADMIN_UPN&gt;</span>" \
+  --plan-only
+
+<span class="c"># Build and deploy twin-relay (use the plan and storage account created above)</span>
+node twin-relay/scripts/deploy-external.mjs \
+  --tenant-id "<span class="ph">&lt;TENANT_ID&gt;</span>" --subscription-id "<span class="ph">&lt;SUBSCRIPTION_ID&gt;</span>" \
+  --resource-group "rg-twinx" --web-app-name "<span class="ph">&lt;APP_NAME&gt;</span>" \
+  --service-plan "<span class="ph">&lt;SERVICE_PLAN&gt;</span>" --storage-account "<span class="ph">&lt;STORAGE_ACCOUNT&gt;</span>"</code></pre>
+          </div>
+        </article>
+        <article class="step local" aria-labelledby="step2-title">
+          <div class="step-copy">
+            <div class="step-meta"><span class="step-num">Step 2</span><span class="step-role">Each person &middot; Windows, macOS, or Linux</span></div>
+            <h3 id="step2-title">Run the local client</h3>
+            <p>Build and start <code>twin-main</code> from source. Sign-in uses native MSAL with your work account, and agents run locally inside the Copilot MXC sandbox.</p>
+            <ol class="step-list">
+              <li><span class="step-idx" aria-hidden="true">1</span><span>Register your bot in your organization&rsquo;s TwinX Portal.</span></li>
+              <li><span class="step-idx" aria-hidden="true">2</span><span>Import its app package in the local Console at <code>127.0.0.1:7321</code>.</span></li>
+              <li><span class="step-idx" aria-hidden="true">3</span><span>Upload the package to Microsoft Teams and say hi.</span></li>
+            </ol>
+          </div>
+          <div class="code-block">
+            <div class="code-head"><span aria-hidden="true">bash &middot; pwsh 7</span><span class="copy-status" role="status" aria-live="polite"></span><button class="copy-btn" type="button" data-copy="cmd-step2" hidden><svg aria-hidden="true"><use href="#i-copy"/></svg><span class="copy-label">Copy</span><span class="sr-only"> Step 2 commands</span></button></div>
+            <pre id="cmd-step2" tabindex="0" role="region" aria-label="Step 2 commands"><code><span class="c"># From the TwinX repository root</span>
+cd twin-main
+npm ci &amp;&amp; npm run build
+node dist/index.js start</code></pre>
+          </div>
+        </article>
+      </div>
+      <div class="docs">
+        <h3 id="docs-title">Documentation</h3>
+        <ul class="docs-grid" role="list" aria-labelledby="docs-title">
+          <li><a class="doc-card" href="https://github.com/microsoft/TwinX/blob/main/docs/external-tenant-deployment.md"><span class="tile"><svg aria-hidden="true"><use href="#i-cloud"/></svg></span><span><strong>Self-Hosted Deployment Guide</strong><small>Provision, deploy, and verify TwinX in your tenant.</small></span><svg aria-hidden="true"><use href="#i-arrow"/></svg></a></li>
+          <li><a class="doc-card" href="https://github.com/microsoft/TwinX/tree/main/twin-relay/handbook"><span class="tile lilac"><svg aria-hidden="true"><use href="#i-book"/></svg></span><span><strong>User Handbook</strong><small>Everyday use, collaboration, and agent teams.</small></span><svg aria-hidden="true"><use href="#i-arrow"/></svg></a></li>
+          <li><a class="doc-card" href="https://github.com/microsoft/TwinX/blob/main/SECURITY.md"><span class="tile rose"><svg aria-hidden="true"><use href="#i-shield"/></svg></span><span><strong>Security Policy</strong><small>How to report a vulnerability privately.</small></span><svg aria-hidden="true"><use href="#i-arrow"/></svg></a></li>
+          <li><a class="doc-card" href="https://github.com/microsoft/TwinX"><span class="tile mint"><svg aria-hidden="true"><use href="#i-github"/></svg></span><span><strong>GitHub Repository</strong><small>Source, issues, and releases for microsoft/TwinX.</small></span><svg aria-hidden="true"><use href="#i-arrow"/></svg></a></li>
+        </ul>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap">
+    <a class="brand" href="./" aria-label="TwinX home"><span class="mark"><svg aria-hidden="true"><use href="#i-twin"/></svg></span><svg class="wordmark" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 -2 366 104" width="366" height="104"><defs><linearGradient id="wm-g-d-foot" gradientUnits="userSpaceOnUse" x1="325" y1="0" x2="364.47" y2="50"><stop offset="0" stop-color="#2366d1"/><stop offset=".52" stop-color="#7039c7"/><stop offset="1" stop-color="#ba357a"/></linearGradient></defs><path fill="#181d38" d="M0 0 L70 0 L70 18 L0 18ZM25 0 L45 0 L45 100 L25 100ZM64.44 29 L84.1 29 L100.23 100 L86.07 100ZM109.5 29 L128.5 29 L99.99 100 L86.31 100ZM109.5 29 L128.5 29 L151.69 100 L138.01 100ZM153.9 29 L173.56 29 L151.93 100 L137.77 100ZM182 29 L202 29 L202 100 L182 100ZM181.5 11.5a10.5 10.5 0 1 1 21 0a10.5 10.5 0 1 1 -21 0ZM210 29 L230 29 L230 100 L210 100ZM210 61.5C210 42.72 225.22 27.5 244 27.5C262.78 27.5 278 42.72 278 61.5L258 61.5C258 52.66 251.73 45.5 244 45.5C236.27 45.5 230 52.66 230 61.5L210 61.5ZM258 61.49 L278 61.49 L278 100 L258 100ZM285.53 0 L308.98 0 L364.47 100 L341.02 100ZM336.72 50 L308.98 100 L285.53 100 L325 28.87Z"/><path fill="url(#wm-g-d-foot)" d="M341.02 0 L364.47 0 L336.72 50 L325 28.87Z"/></svg><span class="sr-only">TwinX</span></a>
+    <p>More possibility. More momentum. More you. <span class="footer-license">Open source under the <a href="https://github.com/microsoft/TwinX/blob/main/LICENSE">MIT License</a>.</span></p>
+    <nav class="footer-links" aria-label="Footer navigation"><a href="https://github.com/microsoft/TwinX/blob/main/docs/external-tenant-deployment.md">Deployment Guide</a><a href="https://github.com/microsoft/TwinX/tree/main/twin-relay/handbook">User Handbook</a><a href="https://github.com/microsoft/TwinX/blob/main/SECURITY.md">Security</a><a href="https://github.com/microsoft/TwinX">GitHub <span aria-hidden="true">&nearr;</span></a></nav>
+  </footer>
+  <script id="scenario-autoplay">
+    (() => {
+      const picker = document.querySelector('.scenario-picker');
+      if (!picker) return;
+      const choices = [...picker.querySelectorAll('.scenario-radio')];
+      const control = document.getElementById('scenario-rotation');
+      const status = document.getElementById('scenario-rotation-status');
+      const motion = matchMedia('(prefers-reduced-motion: reduce)');
+      const conversations = [...picker.querySelectorAll('.scenario-panel')]
+        .map(panel => [...panel.querySelectorAll('.messages > .message')]);
+      const panes = conversations.map(messages => messages[0].parentElement);
+      const arrivalTime = 350;
+      const typingDelay = 1800;
+      const indicators = new Map();
+      const messageText = new Map();
+      for (const message of conversations.flat()) {
+        messageText.set(message, message.textContent);
+        if (!message.querySelector('.avatar.bot')) continue;
+        const indicator = document.createElement('div');
+        indicator.className = 'demo-typing';
+        indicator.hidden = true;
+        indicator.setAttribute('role', 'status');
+        indicator.setAttribute('aria-label', 'Alex\u2019s Twin is typing');
+        const avatar = document.createElement('span');
+        avatar.className = 'avatar bot';
+        avatar.setAttribute('aria-hidden', 'true');
+        const svgEl = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        const useEl = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+        useEl.setAttribute('href', '#i-twin');
+        svgEl.appendChild(useEl);
+        avatar.appendChild(svgEl);
+        const bodyWrap = document.createElement('span');
+        const label = document.createElement('span');
+        label.className = 'typing-label';
+        label.textContent = 'Alex\u2019s Twin is typing';
+        const dots = document.createElement('span');
+        dots.className = 'typing-dots';
+        dots.setAttribute('aria-hidden', 'true');
+        dots.append(document.createElement('i'), document.createElement('i'), document.createElement('i'));
+        bodyWrap.append(label, dots);
+        indicator.append(avatar, bodyWrap);
+        message.appendChild(indicator);
+        indicators.set(message, indicator);
+      }
+      let playing = !motion.matches;
+      let inView = false;
+      let timer;
+      let playback = -1;
+      let shown = 0;
+      let typing = null;
+
+      function followMessage(message) {
+        const pane = message.parentElement;
+        if (pane.scrollHeight <= pane.clientHeight) return;
+        const top = message.offsetHeight > pane.clientHeight ? message.offsetTop
+          : Math.max(0, message.offsetTop + message.offsetHeight - pane.clientHeight + 16);
+        pane.scrollTo({ top, behavior: motion.matches ? 'instant' : 'smooth' });
+      }
+
+      function reveal(message, animate = false) {
+        message.removeAttribute('data-pending');
+        message.removeAttribute('aria-hidden');
+        message.classList.toggle('message-arrived', animate && !motion.matches);
+        if (animate) followMessage(message);
+      }
+
+      function resetPlayback() {
+        for (const indicator of indicators.values()) indicator.hidden = true;
+        typing = null;
+        conversations.flat().forEach(message => reveal(message));
+        playback = -1;
+        shown = 0;
+      }
+
+      function readingTime(message) {
+        const words = messageText.get(message).trim().split(/\s+/).length;
+        return Math.min(5000, Math.max(1600, words * 220));
+      }
+
+      function schedule() {
+        clearTimeout(timer);
+        const current = choices.findIndex(choice => choice.checked);
+        const waiting = !inView || document.hidden || picker.contains(document.activeElement);
+        control.textContent = playing ? 'Pause auto-play' : 'Resume auto-play';
+        if (!playing) {
+          resetPlayback();
+          status.textContent = 'Auto-play paused. Full conversation shown.';
+          return;
+        }
+        if (waiting) {
+          if (typing) indicators.get(typing).hidden = true;
+          status.textContent = 'Auto-play waiting. Conversations play message by message.';
+          return;
+        }
+        const messages = conversations[current];
+        if (playback !== current) {
+          playback = current;
+          shown = 0;
+          panes[current].scrollTop = 0;
+          messages.forEach(message => {
+            message.classList.remove('message-arrived');
+            message.setAttribute('data-pending', '');
+            message.setAttribute('aria-hidden', 'true');
+          });
+        }
+        const complete = shown === messages.length;
+        if (typing) {
+          indicators.get(typing).hidden = false;
+          typing.removeAttribute('aria-hidden');
+          followMessage(typing);
+        }
+        status.textContent = typing ? 'Reply in progress in the Teams demo.'
+          : complete ? 'Conversation complete. Next scenario shortly.'
+          : `Message ${shown + 1} of ${messages.length} - auto-play on`;
+        // Finish the last entrance and give it reading time before rotating.
+        const delay = typing ? typingDelay : shown === 0 ? 450
+          : arrivalTime + Math.max(complete ? 3500 : 0, readingTime(messages[shown - 1]));
+        timer = setTimeout(() => {
+          if (typing) {
+            indicators.get(typing).hidden = true;
+            typing = null;
+            reveal(messages[shown++], true);
+          } else if (shown < messages.length) {
+            if (indicators.has(messages[shown])) typing = messages[shown];
+            else reveal(messages[shown++], true);
+          } else {
+            resetPlayback();
+            choices[(current + 1) % choices.length].checked = true;
+          }
+          schedule();
+        }, delay);
+      }
+
+      function pause() {
+        playing = false;
+        schedule();
+      }
+
+      control.addEventListener('click', () => {
+        playing = !playing;
+        schedule();
+      });
+      picker.addEventListener('change', pause);
+      picker.addEventListener('focusin', pause);
+      for (const pane of panes) {
+        pane.addEventListener('wheel', pause, { passive: true });
+        pane.addEventListener('pointerdown', pause);
+      }
+      document.addEventListener('visibilitychange', schedule);
+      motion.addEventListener('change', () => {
+        if (motion.matches) playing = false;
+        schedule();
+      });
+      new IntersectionObserver(([entry]) => {
+        inView = entry.isIntersecting;
+        schedule();
+      }, { threshold: 0, rootMargin: '-80px 0px' }).observe(picker);
+
+      document.querySelector('.scenario-toolbar').hidden = false;
+      schedule();
+    })();
+  </script>
+  <script id="copy-commands">
+    (() => {
+      const buttons = document.querySelectorAll('.copy-btn[data-copy]');
+      const canClipboard = Boolean(navigator.clipboard && window.isSecureContext);
+      const canExec = typeof document.execCommand === 'function';
+      if (!buttons.length || (!canClipboard && !canExec)) return;
+
+      function legacyCopy(text) {
+        const area = document.createElement('textarea');
+        area.value = text;
+        area.setAttribute('readonly', '');
+        area.className = 'copy-buffer';
+        document.body.appendChild(area);
+        area.select();
+        let ok = false;
+        try { ok = document.execCommand('copy'); } catch (error) { ok = false; }
+        area.remove();
+        return ok;
+      }
+
+      function selectContents(node) {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        const selection = getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+      }
+
+      for (const button of buttons) {
+        const target = document.getElementById(button.dataset.copy);
+        const block = button.closest('.code-block');
+        const status = block && block.querySelector('.copy-status');
+        const label = button.querySelector('.copy-label');
+        if (!target || !status || !label) continue;
+        const name = target.getAttribute('aria-label') || 'Commands';
+        let reset;
+        button.hidden = false;
+        button.addEventListener('click', async () => {
+          const text = target.textContent.replace(/\s+$/, '') + '\n';
+          let ok = false;
+          if (canClipboard) {
+            try { await navigator.clipboard.writeText(text); ok = true; } catch (error) { ok = false; }
+          }
+          if (!ok && canExec) {
+            ok = legacyCopy(text);
+            button.focus();
+          }
+          clearTimeout(reset);
+          if (ok) {
+            label.textContent = 'Copied';
+            status.textContent = `${name} copied to clipboard.`;
+          } else {
+            selectContents(target);
+            status.textContent = 'Copy failed. The commands are selected; press Ctrl+C or Cmd+C.';
+          }
+          reset = setTimeout(() => { label.textContent = 'Copy'; status.textContent = ''; }, 3000);
+        });
+      }
+    })();
+  </script>
+</body>
+</html>

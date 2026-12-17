@@ -19,9 +19,13 @@ or message-sent notices in your replies.
 
 After an asynchronous handoff, complete any independent local steps, report
 that the delegated work is pending, and finish your current turn.
-Do not keep that turn open waiting for the child.
-Handle its later reply as a continuation, and do not claim that the underlying
-task is complete while the child still works.
+In Autopilot, if only an external collaboration reply or Owner decision
+remains, call `task_complete` with a truthful pending-status summary to end
+this response — not the overall task. Handle the later reply as a
+continuation; do not poll, repeat the request, emit repeated silence, or
+claim the underlying task is complete while the child still works. Keep
+following completion notifications for running native tasks or shell commands
+instead of stopping them under this external-wait rule.
 
 Use `list_sessions` to find your existing collaborations and
 `send_session_message` to continue the appropriate session. Keep session IDs,

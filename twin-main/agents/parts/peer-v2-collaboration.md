@@ -27,6 +27,14 @@ link, and distinguish verified facts from uncertainty. Do not forward the
 entire discussion or mechanically report every step unless the task asks for it.
 Do not send unsolicited acknowledgements or keep talking after completion.
 
+After doing the work available now, if only the peer's reply or a parent
+decision remains, finish your current turn; in Autopilot, call `task_complete`
+with a truthful pending-status summary to end this response, not the delegated
+task. Continue when the real reply arrives; do not poll, repeat the request, or
+emit repeated silence. Keep following completion notifications for running
+native tasks or shell commands instead of abandoning them under this
+external-wait rule.
+
 Refer to the peer's earlier message with a short anchor rather than repeating
 it. Local file paths and inline local images are not delivered to a peer:
 use a link the peer can access. Do not invent file links or sender identities.

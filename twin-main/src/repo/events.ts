@@ -1172,12 +1172,15 @@ export class EventsRepo {
    * the model on the next @mention. See migration v25.
    */
   listUndelivered(conversationId: string, limit = 50): { rows: EventRow[]; total: number } {
+    // Match JavaScript trim() before counting and limiting; SQLite trims only spaces by default.
+    const whitespace = ' \t\n\v\f\r\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff';
+    const filter = `conversation_id = ? AND fed_to_model = 0 AND kind = 'message'
+      AND TRIM(text, ?) != ''
+      AND (delivery_status IS NULL OR delivery_status != 'canceled')`;
     const total = (
       this.db
-        .prepare(`SELECT COUNT(*) as n FROM events WHERE conversation_id = ? AND fed_to_model = 0
-          AND kind NOT IN ('peerReceipt', 'diagnosticSource', 'peerDeliveryFailed')
-          AND (delivery_status IS NULL OR delivery_status != 'canceled')`)
-        .get(conversationId) as { n: number }
+        .prepare(`SELECT COUNT(*) as n FROM events WHERE ${filter}`)
+        .get(conversationId, whitespace) as { n: number }
     ).n;
     const rows = (
       this.db
@@ -1189,12 +1192,11 @@ export class EventsRepo {
                   fed_to_model as fedToModel,
                   delivery_status as deliveryStatus
              FROM events
-            WHERE conversation_id = ? AND fed_to_model = 0 AND kind NOT IN ('peerReceipt', 'diagnosticSource', 'peerDeliveryFailed')
-              AND (delivery_status IS NULL OR delivery_status != 'canceled')
+            WHERE ${filter}
             ORDER BY ts DESC
             LIMIT ?`,
         )
-        .all(conversationId, limit) as EventRow[]
+        .all(conversationId, whitespace, limit) as EventRow[]
     ).reverse();
     return { rows, total };
   }

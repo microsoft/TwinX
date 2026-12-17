@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import { ConversationWorker } from '../dist/agent/worker.js';
 
@@ -105,6 +107,45 @@ function makeWorker(session, extra = {}) {
   });
   return { worker, calls };
 }
+
+test('resume explains an unavailable destination only for a foreign live marker, without replacing the session', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'twin-sdk-resume-'));
+  const session = makeFakeSession();
+  const dir = join(root, 'session-state', session.sessionId);
+  mkdirSync(dir, { recursive: true });
+  const lock = join(dir, `inuse.${process.ppid}.lock`);
+  writeFileSync(lock, String(process.ppid));
+  const unavailable = new Error('Request session.management.configure failed with message: The destination session is not available');
+  let failure = unavailable, attempts = 0;
+  const disconnect = t.mock.method(session, 'disconnect');
+  const { worker } = makeWorker(session, {
+    sessionFactory: undefined, resumeSessionId: session.sessionId, configDir: root,
+    clientFactory: async () => ({ resumeSession: async () => session }),
+    onSessionReady: async () => { attempts++; throw failure; },
+  });
+  t.after(async () => {
+    await worker.shutdownAndWait();
+    rmSync(root, { recursive: true, force: true });
+  });
+  await assert.rejects(worker.warmUp(), err => {
+    assert.equal(err.cause, unavailable);
+    assert.ok(err.message.startsWith(unavailable.message));
+    assert.match(err.message, /reused PID.*retry/);
+    assert.ok(!err.message.includes(String(process.ppid)) && !err.message.includes(root));
+    return true;
+  });
+  assert.equal(worker.hasLiveSession(), false);
+  assert.equal(readFileSync(lock, 'utf8'), String(process.ppid));
+  failure = new Error('unrelated setup error');
+  await assert.rejects(worker.warmUp(), err => err === failure);
+  rmSync(lock);
+  writeFileSync(join(dir, `inuse.${process.pid}.lock`), String(process.pid));
+  failure = unavailable;
+  await assert.rejects(worker.warmUp(), err => err === unavailable);
+  assert.equal(attempts, 3);
+  assert.equal(disconnect.mock.callCount(), 3);
+  assert.deepEqual(session.sends, []);
+});
 
 test('immediate send with prepareInput succeeds during active native/spontaneous SDK turn and still aborts on real cancellation', async t => {
   const session = makeFakeSession();

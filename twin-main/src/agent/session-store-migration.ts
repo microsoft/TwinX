@@ -190,9 +190,9 @@ export async function migrateConversationLegacySession(
   }
 
   const locks = await listInuseLocks(sessionId, legacyDir, { includeHold: true });
-  const liveLocks = locks.filter(lock => lock.isAlive);
+  const liveLocks = locks.filter(lock => lock.isAlive !== false);
   if (liveLocks.length > 0) {
-    log.warn('legacy session migration skipped: live inuse lock/hold present', {
+    log.warn('legacy session migration skipped: live or unverified inuse lock/hold present', {
       conversationId: conv.id, sessionId, from: srcDir, liveLocks: toLogShape(liveLocks),
     });
     persistFallbackDirectory(options.conversations, conv, legacyDir);

@@ -129,7 +129,7 @@ import { migrateBotIsolatedSessions } from './agent/session-store-migration.js';
 import { loadEffectiveMainAgent } from './agent-files/index.js';
 import { ensureSqlite } from './native-sqlite.js';
 import { maybeAckInboundMessage, defaultReactionLimiter } from './agent/reaction-ack.js';
-import { listInuseLocks, summarizeLocks, toLogShape } from './agent/sdk-session-locks.js';
+import { listInuseLocks, reclaimDeadSdkLocks, summarizeLocks, toLogShape } from './agent/sdk-session-locks.js';
 import { SseBroker } from './web/sse-broker.js';
 import { SDK_EVENT_LOG_LIMITS, SdkEventLog } from './web/sdk-event-log.js';
 import type { TeamsCommandReply } from '../../protocol/relay.js';
@@ -3147,21 +3147,7 @@ function ownedSdkSessionStores(bundle: OrchestratorBundle, botAppId: string) {
   return { sessions, testChats, stores };
 }
 
-/**
- * Pure-observation pass: for every SDK session twin-main owns, scan the
- * on-disk lock files at `~/.copilot/session-state/<sessionId>/inuse.<PID>.lock`.
- *
- * Goal: detect the 2026-05-29 wedge class — two twin processes sharing
- * the same sessionId (because both inherited the same bundle/migration),
- * each independently appending to `events.jsonl`, producing phantom
- * `user.message` events that the orchestrator never authored.
- *
- * No writes, no behavior change. Emits:
- *   - per-session info line with every lock + alive/mine classification
- *   - warn line if more than one live lock exists for a single session
- *   - warn line if the ONLY live lock is foreign (i.e. someone else owns
- *     a session we think we own)
- */
+/** Check only saved sessions at startup, before abandoned Windows PIDs can be reused. */
 async function surveyOwnedSdkSessions(bundle: OrchestratorBundle, botAppId: string): Promise<void> {
   const { sessions, testChats, stores } = ownedSdkSessionStores(bundle, botAppId);
   const slog = blog.child({ phase: 'sdk-lock-survey' });
@@ -3203,11 +3189,21 @@ async function surveyOwnedSdkSessions(bundle: OrchestratorBundle, botAppId: stri
       });
     }
     if (sum.foreignLive.length > 0) {
-      slog.warn('sdk lock survey: foreign live process holds lock on session twin owns', {
+      slog.warn('sdk lock survey: marker references a foreign live PID on a saved Twin session', {
         sessionId,
         myPid: process.pid,
         foreign: toLogShape(sum.foreignLive),
       });
+    }
+    if (sum.staleCount) {
+      try {
+        for (const { pid, result } of await reclaimDeadSdkLocks(sessionId, configDirectory, locks)) {
+          if (result === 'removed') slog.info('sdk lock survey: reclaimed dead marker pair', { sessionId, pid });
+          else slog.warn('sdk lock survey: incomplete marker cleanup', { sessionId, pid, result });
+        }
+      } catch (err) {
+        slog.warn('sdk lock survey: marker cleanup failed', { sessionId, err: String(err) });
+      }
     }
   }
   slog.info('sdk lock survey: done', {

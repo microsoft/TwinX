@@ -4,7 +4,7 @@
   <meta charset="utf-8"><meta name="MSRAI_Label_c3feb43e-95d4-42a1-ae97-85d136991a95_AI_Disclosure" content="Made with AI">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#fafcff">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'sha256-cOjh/nF7PjJ9cB8C+HeBUyv+38ltXrQp8X+nsz7vsCs=' 'sha256-o7l3ocD4ojl8MpcFcNE5TsfHRXnosPZGMEe6zkA52Mo='; base-uri 'none'; form-action 'none'">
   <meta name="description" content="TwinX is an open-source AI teammate for Microsoft Teams. Self-host it in your own Microsoft Entra tenant and Azure subscription, secretless by default, with your machine running the agents and you in command.">
   <meta name="referrer" content="strict-origin-when-cross-origin">
   <meta property="og:title" content="TwinX | Multiplayer AI, right in Teams.">
@@ -408,6 +408,7 @@
     .step-list li { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 9px; align-items: start; }
     .step-list .step-idx { display: grid; place-items: center; width: 20px; height: 20px; margin-top: 1px; border-radius: 50%; background: var(--accent); color: #ffffff; font: 700 11px/1 Consolas, monospace; }
     .step-copy > .step-note { margin-top: auto; padding-top: 12px; border-top: 1px solid var(--line); font-size: 13.5px; line-height: 1.65; }
+    .step-codes { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
     .code-block { min-width: 0; border: 1px solid #2d2f5e; border-radius: 14px; background: #161a38; box-shadow: 0 10px 28px #1a12402a; overflow: hidden; }
     .code-head { display: flex; align-items: center; gap: 12px; min-height: 50px; padding: 6px 8px 6px 16px; border-bottom: 1px solid #2d2f5e; color: #c7d2fe; font: 600 12px/1.5 Consolas, monospace; }
     .copy-status { margin-left: auto; color: #b9f3d0; font: 600 12px/1.4 "Segoe UI", sans-serif; text-align: right; }
@@ -740,23 +741,33 @@
             </ol>
             <p class="step-note">Needs Azure Owner (or Contributor + User Access Administrator), Entra Application Administrator, and Teams Administrator rights. Full walkthrough in the <a class="inline-link" href="https://github.com/microsoft/TwinX/blob/main/docs/external-tenant-deployment.md">Self-Hosted Deployment Guide</a>.</p>
           </div>
-          <div class="code-block">
-            <div class="code-head"><span aria-hidden="true">bash &middot; zsh</span><span class="copy-status" role="status" aria-live="polite"></span><button class="copy-btn" type="button" data-copy="cmd-step1" hidden><svg aria-hidden="true"><use href="#i-copy"/></svg><span class="copy-label">Copy</span><span class="sr-only"> Step 1 commands</span></button></div>
-            <pre id="cmd-step1" tabindex="0" role="region" aria-label="Step 1 commands"><code>git clone https://github.com/microsoft/TwinX.git &amp;&amp; cd TwinX
+          <div class="step-codes">
+            <div class="code-block">
+              <div class="code-head"><span aria-hidden="true">1a &middot; Preview plan offline (bash &middot; zsh)</span><span class="copy-status" role="status" aria-live="polite"></span><button class="copy-btn" type="button" data-copy="cmd-step1-preview" hidden><svg aria-hidden="true"><use href="#i-copy"/></svg><span class="copy-label">Copy</span><span class="sr-only"> Step 1a preview commands</span></button></div>
+              <pre id="cmd-step1-preview" tabindex="0" role="region" aria-label="Step 1a preview commands"><code>git clone https://github.com/microsoft/TwinX.git &amp;&amp; cd TwinX
 az login --tenant "<span class="ph">&lt;TENANT_ID&gt;</span>"
 
-<span class="c"># Preview offline first; omit --plan-only to provision for real</span>
+<span class="c"># Preview the resource plan offline (creates no Azure resources)</span>
 node twin-relay/scripts/provision-external.mjs \
   --tenant-id "<span class="ph">&lt;TENANT_ID&gt;</span>" --subscription-id "<span class="ph">&lt;SUBSCRIPTION_ID&gt;</span>" \
   --region "eastus" --resource-group "rg-twinx" \
   --web-app-name "<span class="ph">&lt;APP_NAME&gt;</span>" --admins "<span class="ph">&lt;ADMIN_UPN&gt;</span>" \
-  --plan-only
+  --plan-only</code></pre>
+            </div>
+            <div class="code-block">
+              <div class="code-head"><span aria-hidden="true">1b &middot; Provision &amp; deploy (bash &middot; zsh)</span><span class="copy-status" role="status" aria-live="polite"></span><button class="copy-btn" type="button" data-copy="cmd-step1-deploy" hidden><svg aria-hidden="true"><use href="#i-copy"/></svg><span class="copy-label">Copy</span><span class="sr-only"> Step 1b provision and deploy commands</span></button></div>
+              <pre id="cmd-step1-deploy" tabindex="0" role="region" aria-label="Step 1b provision and deploy commands"><code><span class="c"># Provision Azure &amp; Entra resources (secretless)</span>
+node twin-relay/scripts/provision-external.mjs \
+  --tenant-id "<span class="ph">&lt;TENANT_ID&gt;</span>" --subscription-id "<span class="ph">&lt;SUBSCRIPTION_ID&gt;</span>" \
+  --region "eastus" --resource-group "rg-twinx" \
+  --web-app-name "<span class="ph">&lt;APP_NAME&gt;</span>" --admins "<span class="ph">&lt;ADMIN_UPN&gt;</span>"
 
-<span class="c"># Build and deploy twin-relay (use the plan and storage account created above)</span>
+<span class="c"># Build and deploy twin-relay (use the plan and storage account printed above)</span>
 node twin-relay/scripts/deploy-external.mjs \
   --tenant-id "<span class="ph">&lt;TENANT_ID&gt;</span>" --subscription-id "<span class="ph">&lt;SUBSCRIPTION_ID&gt;</span>" \
   --resource-group "rg-twinx" --web-app-name "<span class="ph">&lt;APP_NAME&gt;</span>" \
   --service-plan "<span class="ph">&lt;SERVICE_PLAN&gt;</span>" --storage-account "<span class="ph">&lt;STORAGE_ACCOUNT&gt;</span>"</code></pre>
+            </div>
           </div>
         </article>
         <article class="step local" aria-labelledby="step2-title">

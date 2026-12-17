@@ -750,6 +750,7 @@ export class TestChatRegistry {
       configDir: mainFm.configDir,
       manageScheduleEnabled: mainFm.manageScheduleEnabled,
       agentMode: mainFm.agentMode,
+      getMessageEditingEnabled: this.opts.getMessageEditingEnabled,
       resumeSessionId: tcRow.sdkSessionId ?? undefined,
       preserveSdkModel: options?.preserveSdkModel,
       onSessionId: (sid) => {
@@ -840,7 +841,7 @@ export class TestChatRegistry {
     // assistant.message may carry more than one JSON envelope (e.g. text +
     // image back-to-back) — every valid one is recorded, in order, matching
     // production's delivery behavior.
-    const messages = parseAssistantMessages(text);
+    const messages = parseAssistantMessages(text, this.opts.getMessageEditingEnabled?.() ?? false);
     const monologueFilterEnabled = resolveMonologueFilterEnabled(this.opts.getMonologueFilterEnabled?.());
 
     // Last-block rule (mirror of orchestrator.handleAssistantMessage): feed the
@@ -870,7 +871,7 @@ export class TestChatRegistry {
   }
 
   private recordHeldProse(testChatId: string, rawText: string): void {
-    for (const { envelope, parseMode } of parseAssistantMessages(rawText)) {
+    for (const { envelope, parseMode } of parseAssistantMessages(rawText, this.opts.getMessageEditingEnabled?.() ?? false)) {
       this.recordDelivered(testChatId, envelope, parseMode);
     }
   }

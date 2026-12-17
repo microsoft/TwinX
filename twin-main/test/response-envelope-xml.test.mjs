@@ -362,4 +362,172 @@ test('legacy JSON envelope followed by trailing <suggested-action> is not clobbe
   assert.deepEqual(r.envelope, { type: 'send', content: 'Legacy JSON' });
 });
 
+test('<reply ref="..."> captures ref (double/single quotes, trimmed) while omitting empty ref', () => {
+  assert.deepEqual(
+    only('<reply ref="2026-12-14-alert">**[Need Attention]** down</reply>').envelope,
+    { type: 'send', content: '**[Need Attention]** down', ref: '2026-12-14-alert' },
+  );
+  assert.deepEqual(
+    only("<reply ref='  2026-12-14-single  '>Body</reply>").envelope,
+    { type: 'send', content: 'Body', ref: '2026-12-14-single' },
+  );
+  assert.deepEqual(
+    only('<reply ref="   ">No ref kept</reply>').envelope,
+    { type: 'send', content: 'No ref kept' },
+  );
+  assert.deepEqual(
+    only('<reply ref="2026-12-14-alert">Body</reply><suggested-action>Next</suggested-action>').envelope,
+    { type: 'send', content: 'Body', ref: '2026-12-14-alert', suggestions: ['Next'] },
+  );
+});
+
+test('disabled XML editing preserves prose, plain replies, suggestions and legacy operations', () => {
+  const prose = '<edit ref="status">Example only</edit>';
+  assert.deepEqual(parseAssistantMessages(prose, false), [
+    { envelope: { type: 'send', content: prose }, parseMode: 'prose-fallback' },
+  ]);
+  const reply = '<reply ref="status">Answer</reply><suggested-action>Next</suggested-action>';
+  assert.deepEqual(parseAssistantMessages(reply, false), parseAssistantMessages(reply.replace(' ref="status"', '')));
+  const legacy = { type: 'edit', ref: 'status', mode: 'full', content: 'Legacy edit' };
+  assert.deepEqual(parseAssistantMessages(JSON.stringify(legacy), false)[0].envelope, legacy);
+});
+
+test('reply references are independent of unrelated quoted attributes', () => {
+  for (const raw of [
+    '<reply ref="decision" note="example">Scoped rule.</reply>',
+    `<reply note=' ref="ignored"' ref="decision">Scoped rule.</reply>`,
+  ]) {
+    assert.deepEqual(only(raw).envelope, { type: 'send', content: 'Scoped rule.', ref: 'decision' }, raw);
+  }
+});
+
+test('truncated <reply ref="..."> rescues content and ref', () => {
+  const plain = only('<reply ref="2026-12-14-cut">partial answer');
+  assert.deepEqual(plain.envelope, { type: 'send', content: 'partial answer', ref: '2026-12-14-cut' });
+
+  const withSuggestion = only('<reply ref="2026-12-14-cut">partial answer\n<suggested-action>Continue</suggested-action>');
+  assert.deepEqual(withSuggestion.envelope, {
+    type: 'send',
+    content: 'partial answer',
+    ref: '2026-12-14-cut',
+    suggestions: ['Continue'],
+  });
+});
+
+test('XML <edit ref="..."> parses full edits (default and explicit mode="full") and empty -> silent', () => {
+  assert.deepEqual(
+    only('<edit ref="2026-12-14-alert">**[Resolved]** recovered</edit>'),
+    { envelope: { type: 'edit', ref: '2026-12-14-alert', mode: 'full', content: '**[Resolved]** recovered' }, parseMode: 'envelope' },
+  );
+  assert.deepEqual(
+    only('<edit ref="2026-12-14-alert" mode="full">Replaced</edit>').envelope,
+    { type: 'edit', ref: '2026-12-14-alert', mode: 'full', content: 'Replaced' },
+  );
+  assert.deepEqual(
+    only('<edit ref="2026-12-14-alert">   </edit>').envelope,
+    { type: 'silent' },
+  );
+});
+
+test('XML <edit ref="..." mode="patch"> parses child tags, empty replace, code spans, cross-tags, and self-closing form', () => {
+  const paired = only([
+    '<edit ref="2026-12-14-progress" mode="patch">',
+    '<find>🔨 building (step 2/4)</find>',
+    '<replace>✅ built · 🧪 testing (step 3/4)</replace>',
+    '</edit>',
+  ].join('\n'));
+  assert.deepEqual(paired, {
+    envelope: {
+      type: 'edit',
+      ref: '2026-12-14-progress',
+      mode: 'patch',
+      find: '🔨 building (step 2/4)',
+      replace: '✅ built · 🧪 testing (step 3/4)',
+    },
+    parseMode: 'envelope',
+  });
+
+  // Exact whitespace preservation + empty deletion via <replace></replace> or <replace/>
+  assert.deepEqual(
+    only('<edit ref="r1" mode="patch"><find>  remove me  </find><replace></replace></edit>').envelope,
+    { type: 'edit', ref: 'r1', mode: 'patch', find: '  remove me  ', replace: '' },
+  );
+  assert.deepEqual(
+    only('<edit ref="r1" mode="patch"><find>old</find><replace/></edit>').envelope,
+    { type: 'edit', ref: 'r1', mode: 'patch', find: 'old', replace: '' },
+  );
+
+  // Code-quoted closing tags and literal <replace> inside <find>
+  assert.deepEqual(
+    only('<edit ref="r1" mode="patch"><find>keep `</find>` and <replace>x</replace></find><replace>done `</replace>`</replace></edit>').envelope,
+    {
+      type: 'edit',
+      ref: 'r1',
+      mode: 'patch',
+      find: 'keep `</find>` and <replace>x</replace>',
+      replace: 'done `</replace>`',
+    },
+  );
+
+  // Self-closing attribute form followed by a paired edit (no regex over-capture)
+  const multi = parseAssistantMessages(
+    '<edit ref="r1" mode="patch" find="old" replace="new"/><edit ref="r2">Full</edit>',
+  );
+  assert.deepEqual(multi.map((x) => x.envelope), [
+    { type: 'edit', ref: 'r1', mode: 'patch', find: 'old', replace: 'new' },
+    { type: 'edit', ref: 'r2', mode: 'full', content: 'Full' },
+  ]);
+});
+
+test('XML <edit> preserves fenced code flush with </edit>, multi-envelope order, and nested literal tags', () => {
+  const fenced = 'Code:\n```xml\n<edit ref="inner">ignore</edit>\n```';
+  assert.deepEqual(
+    only(`<edit ref="r1">${fenced}</edit>`).envelope,
+    { type: 'edit', ref: 'r1', mode: 'full', content: fenced },
+  );
+
+  // Edit followed by short pointer reply + suggested-action
+  const sequence = parseAssistantMessages(
+    '<edit ref="r1">**[Resolved]**</edit>\n<reply ref="r2">Updated above.</reply><suggested-action>View logs</suggested-action>',
+  );
+  assert.deepEqual(sequence.map((x) => x.envelope), [
+    { type: 'edit', ref: 'r1', mode: 'full', content: '**[Resolved]**' },
+    { type: 'send', ref: 'r2', content: 'Updated above.', suggestions: ['View logs'] },
+  ]);
+
+  // Nested literal tags stay content
+  assert.deepEqual(
+    only('<reply>Example: <edit ref="r1">x</edit></reply>').envelope,
+    { type: 'send', content: 'Example: <edit ref="r1">x</edit>' },
+  );
+  assert.deepEqual(
+    only('<edit ref="r1">Example: <reply ref="r2">x</reply></edit>').envelope,
+    { type: 'edit', ref: 'r1', mode: 'full', content: 'Example: <reply ref="r2">x</reply>' },
+  );
+});
+
+test('invalid, ref-less, or truncated <edit> tags do not emit invalid edit envelopes', () => {
+  for (const raw of [
+    'Use <edit>new text</edit> to revise a message.',
+    '<edit ref="r1" ref="r2">Ambiguous</edit>',
+    '<edit ref="r1" mode=patch>Malformed</edit>',
+    '<edit ref="r1" mode="patch"><find>A</find><find>B</find><replace>C</replace></edit>',
+    '<edit ref="r1">unfinished <edit ref="r2">Nested</edit>',
+    '<edit ref="r1" mode="unknown">Body</edit>',
+    '<edit ref="r1" mode="patch"><find></find><replace>x</replace></edit>',
+    '<edit ref="r1" mode="patch">missing child tags</edit>',
+    '<edit ref="r1">truncated edit should not overwrite existing message',
+  ]) {
+    const r = only(raw);
+    assert.equal(r.parseMode, 'prose-fallback', raw);
+    assert.equal(r.envelope.type, 'send', raw);
+    assert.equal(r.envelope.content, raw, raw);
+  }
+
+  // Monologue mentioning bare <edit> before a real <edit ref="..."> must not swallow the real edit.
+  assert.deepEqual(
+    only('I will use <edit> to update the alert.\n<edit ref="r1">**[Resolved]**</edit>'),
+    { envelope: { type: 'edit', ref: 'r1', mode: 'full', content: '**[Resolved]**' }, parseMode: 'envelope' },
+  );
+});
 

@@ -8332,6 +8332,7 @@ export class Orchestrator {
       configDir,
       manageScheduleEnabled: fm.manageScheduleEnabled,
       agentMode: fm.agentMode,
+      getMessageEditingEnabled: () => this.getMessageEditingEnabled(),
       resumeSessionId: prior?.mainSessionId,
       preserveSdkModel: this.opts.sessions.hasConfiguredModelChange(conv.id)
         ? false : options?.preserveSdkModel ?? this.opts.sessions.usesNativeModel(conv.id),
@@ -8398,7 +8399,7 @@ export class Orchestrator {
           : undefined;
         if (peerTask) {
           if (delivery?.provisional) return;
-          const replies = parseAssistantMessages(text)
+          const replies = this.parseReplies(text)
             .flatMap(({ envelope }) =>
               envelope.type === 'send' ? [contentToText(envelope.content).trim()] : [])
             .filter(Boolean);
@@ -8415,14 +8416,14 @@ export class Orchestrator {
           && meta.originEventId === resultCapture.origin
           && this.opts.replyResults
         ) {
-          const blocks = parseAssistantMessages(text).flatMap(({ envelope }) => envelope.type === 'send' ? [envelope.content] : []);
+          const blocks = this.parseReplies(text).flatMap(({ envelope }) => envelope.type === 'send' ? [envelope.content] : []);
           resultCapture.blocks.push(...blocks);
         }
         if (delivery?.hostPreSessionFailure && !worker?.hasLiveSession() && !worker?.currentSessionId()) {
           if (await this.deliverPreSessionHostFailure(conv, text, meta)) return;
         }
         if (delivery?.alreadyPosted) {
-          for (const { envelope } of parseAssistantMessages(text)) {
+          for (const { envelope } of this.parseReplies(text)) {
             if (envelope.type === 'edit') await this.deliverEnvelope(conv, envelope, meta);
           }
         } else {
@@ -8815,7 +8816,7 @@ export class Orchestrator {
    * see opFiltered.
    */
   private async handleAssistantMessage(conv: ConversationRow, rawText: string, meta?: TurnMeta): Promise<void> {
-    const messages = parseAssistantMessages(rawText);
+    const messages = this.parseReplies(rawText);
     const mode = this.turnMode(conv.id);
     // `on` and `auto-delete` both HOLD bare-prose for last-block resolution
     // (filterActive); `off` never holds. Identical to the pre-tri-state boolean
@@ -8884,6 +8885,10 @@ export class Orchestrator {
     // Deferring the ENTIRE sweep to the race-free turn-end path keeps the
     // "reply first, then sweep" ordering with zero flicker; the reply itself is
     // never touched by the sweep either way.
+  }
+
+  private parseReplies(text: string) {
+    return parseAssistantMessages(text, this.getMessageEditingEnabled());
   }
 
   /** Deliver a single parsed envelope through the matching op path. Shared by
@@ -8981,7 +8986,7 @@ export class Orchestrator {
    *  fire-and-forget from the (sync) turn-end hook. */
   private async deliverHeldProse(conv: ConversationRow, rawText: string, meta?: TurnMeta): Promise<void> {
     try {
-      for (const { envelope } of parseAssistantMessages(rawText)) {
+      for (const { envelope } of this.parseReplies(rawText)) {
         await this.deliverEnvelope(conv, envelope, meta);
       }
     } catch (err) {
@@ -9418,7 +9423,7 @@ export class Orchestrator {
     if (this.shouldHoldOutboundForWorkingHours(conv, this.deliveryConversation(conv), meta)) {
       return { posted: false, retract: async () => {} };
     }
-    const messages = parseAssistantMessages(text);
+    const messages = this.parseReplies(text);
     const unrestricted = this.canExecuteTools(meta);
     if (messages.some(({ envelope }) => (
       envelope.type === 'send' && this.hasPotentialPeerMention(conv, envelope.content)
@@ -10222,7 +10227,7 @@ export class Orchestrator {
         `find string not present in target message (ref="${ref}")`, { ref, find });
       return;
     }
-    const newText = target.text.replace(find, replace);
+    const newText = target.text.replace(find, () => replace);
     const delivery = this.deliveryConversation(on);
     if (!await this.preparePeerMentions(on, delivery, [normalizeTeamsMarkdown(newText)], ref)) return;
     const activity = this.buildActivity(delivery.id, newText);

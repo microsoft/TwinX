@@ -14,6 +14,8 @@ Say which reply and what to change:
 
 > Update your previous reply: the launch date is 3 December.
 
-Twin can edit only its own earlier Teams replies. It can't change your messages or anyone else's.
+Twin can edit only its own earlier Teams replies in the same conversation. It can't change your messages or anyone else's. Ask it to replace the whole reply or quote the exact passage to change. For a passage, Twin replaces the first exact match.
+
+If Twin can't identify the original reply, it may post the correction as a new message instead. When AI reply review applies, the revised text must pass review before Twin updates the message.
 
 An edit isn't guaranteed to succeed. Check the message in Teams afterward. If it didn't change, ask Twin to post a correction instead.

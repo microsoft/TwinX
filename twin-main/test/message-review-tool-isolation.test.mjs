@@ -100,11 +100,14 @@ function makeFixture({ send, acquire, compact } = {}) {
 test('Reviewer resume disables skill discovery and providers without changing the source filters', async () => {
   const provider = { async listSkills() { assert.fail('Reviewer must not load business skills'); } };
   const source = {
+    enableConfigDiscovery: true, extensions: { enabled: true },
     skills: { enabled: true, directories: ['business-skills'], provider, includedBuiltinSkills: ['example'] },
     plugins: { directories: ['business-plugins'] },
     tools: { availableTools: ['view', 'skill'], excludedTools: ['manage_schedule'] },
   };
   const config = reviewSessionConfig(source, MODEL, () => {}, resolvedSystem);
+  assert.equal(source.enableConfigDiscovery, true);
+  assert.equal(source.extensions.enabled, true);
   assert.deepEqual(config.skills, { enabled: false, directories: [], includedBuiltinSkills: [] });
   assert.deepEqual(config.plugins, { directories: [] });
   assert.deepEqual(config.tools.availableTools, ['view', 'skill']);
@@ -138,6 +141,8 @@ test('Reviewer resume disables skill discovery and providers without changing th
   };
   const session = await client.resumeSession('isolated-review-fork', config);
   try {
+    assert.equal(resume.enableConfigDiscovery, false);
+    assert.equal(resume.extensions.enabled, false);
     assert.equal(resume.skills.enabled, false);
     assert.deepEqual(resume.skills.directories, []);
     assert.equal(resume.skills.hasProvider, undefined);
@@ -145,6 +150,36 @@ test('Reviewer resume disables skill discovery and providers without changing th
     assert.deepEqual(resume.tools.excludedTools, ['manage_schedule', 'skill']);
     assert.ok(updates.some(update => update.skills?.includedBuiltinSkills?.length === 0));
   } finally { await session.disconnect(); }
+});
+
+test('Reviewer denies startup extension callbacks without hiding actual tool attempts', async () => {
+  const controller = new AbortController();
+  let permissions, sends = 0;
+  const f = makeFixture({
+    async acquire(_session, _source, config) {
+      permissions = config.permissions;
+      assert.equal((await permissions.onRequest({ kind: 'extension-env-access' })).kind, 'reject');
+    },
+    async send() {
+      const request = ++sends === 1 ? { kind: 'extension-permission-access' } : { kind: 'extension-management' };
+      assert.equal((await permissions.onRequest(request)).kind, 'reject');
+      return { data: { content: '{"verdict":"pass","reason":"Checked."}' } };
+    },
+  });
+  const options = { ...f.options, source: { ...f.options.source,
+    turn: { id: 'extension-startup', signal: controller.signal } } };
+  try {
+    assert.equal((await f.reviewer.check(candidate, options)).verdict, 'pass');
+    const blocked = await f.reviewer.check({ ...candidate, text: 'Another draft' }, options);
+    assert.equal(blocked.publicFailure.code, 'REVIEW_TOOL_ATTEMPTED');
+    assert.deepEqual(blocked.attemptedTools, ['permission:extension-management']);
+  } finally { controller.abort(); await f.reviewer.shutdown(); }
+  const attempts = [];
+  const config = reviewSessionConfig({}, MODEL, attempt => attempts.push(attempt), resolvedSystem);
+  for (const key of ['toolCallId', 'toolName', 'serverName']) {
+    assert.equal((await config.permissions.onRequest({ kind: 'extension-env-access', [key]: 'fixture' })).kind, 'reject');
+  }
+  assert.equal(attempts.length, 3);
 });
 
 function overBudget() {

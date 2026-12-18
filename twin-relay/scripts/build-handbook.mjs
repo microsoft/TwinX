@@ -10,6 +10,13 @@ import { renderGuidePage, indexTitle, homeLabel } from '../handbook/layout.mjs';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const source = join(root, 'handbook');
 const md = new MarkdownIt({ html: false, linkify: true, typographer: false });
+md.renderer.rules.link_open = (tokens, index, options, env, renderer) => {
+  const token = tokens[index];
+  const href = token.attrGet('href');
+  const chapter = href?.match(/^\.\/([a-z0-9-]+)\.md([?#].*)?$/);
+  if (chapter) token.attrSet('href', `/portal/guides/${chapter[1]}${chapter[2] ?? ''}`);
+  return renderer.renderToken(tokens, index, options);
+};
 const read = file => readFileSync(file, 'utf8');
 
 export function buildHandbook(destination) {

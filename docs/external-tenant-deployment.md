@@ -142,10 +142,11 @@ Prerequisites on the end-user workstation: **Node.js 24+** (matching `.node-vers
 
 ```bash
 cd twin-main
-npm ci
-npm run build
+npm run setup
 node dist/index.js start
 ```
+
+`npm run setup` (also callable from the repository root) checks Node.js 24+, installs locked dependencies from public npm, builds `twin-main`, and verifies local Copilot CLI sign-in without signing you in or installing a global command. If signed out, run `node dist/index.js login` and retry `node dist/index.js login --check` before starting.
 
 4. Open the local Console at `http://127.0.0.1:7321`, drop `twin-bundle.zip`, and click **Sign in** (or run `node dist/index.js auth login` from `twin-main/`) to complete native MSAL sign-in.
 5. Verify GitHub Copilot CLI sign-in from `twin-main/` with `node dist/index.js login --check` (or run `node dist/index.js login` to authenticate).

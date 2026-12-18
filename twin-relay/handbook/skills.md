@@ -32,4 +32,4 @@ Name the skill, the source and the output:
 
 A skill doesn't bypass data permissions. It can use only sources Twin is allowed to read.
 
-For services such as Teams and documents, see [Connected tools](/portal/guides/extend-your-twin).
+For services such as Teams and documents, see [Connected tools](./extend-your-twin.md).

@@ -13,4 +13,4 @@ Twin reacts to incoming messages from people.
 
 A receipt means Twin received your message. It doesn't mean the task is done or that the result is correct.
 
-To follow the work, watch for Twin's reply, or check the [Execution record](/portal/guides/execution-record). To show progress in the chat, see [Progress messages](/portal/guides/process-messages).
+To follow the work, watch for Twin's reply, or check the [Execution record](./execution-record.md). To show progress in the chat, see [Progress messages](./process-messages.md).

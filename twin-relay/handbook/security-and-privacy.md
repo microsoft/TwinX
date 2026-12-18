@@ -5,7 +5,7 @@
 You choose where to add your Twin. Share your bot package only with intended and authorized users.
 
 1. **Check the audience.** Don’t add the bot to a channel or group chat anyone in your organization can join or read. All members can see replies posted there, even if they can’t use the bot.
-2. **Check permissions.** In **Console → [Access & credits](/portal/guides/access-and-credits)**, check who can use the bot, which tools they can run, and what data those tools can access, modify or share. Grant only the permissions necessary for the bot’s intended use.
+2. **Check permissions.** In **Console → [Access & credits](./access-and-credits.md)**, check who can use the bot, which tools they can run, and what data those tools can access, modify or share. Grant only the permissions necessary for the bot’s intended use.
 3. **Protect sensitive information.** Would you share your private notes or other confidential information with everyone here? If not, restrict the bot’s access before adding it. A reply could disclose such information to people who do not have access to the original source.
 4. **Review access regularly.** Reassess the bot’s permissions and sharing settings when its audience or intended use changes. Remove access that is no longer needed.
 
@@ -25,7 +25,7 @@ TwinX blocks recognizable plaintext credentials in incoming Teams text, quotes, 
 
 When risk protection is enabled, Twin records risky requests from non-owners. Their risk score increases with these requests. Once it reaches the threshold, Twin blocks that person across this bot's chats and channels. Resetting a score doesn't unblock or allow anyone.
 
-To manage admission, roles, caller tool permissions and recorded credits, see [Access and credits](/portal/guides/access-and-credits).
+To manage admission, roles, caller tool permissions and recorded credits, see [Access and credits](./access-and-credits.md).
 
 ## Pending tool permission approvals
 

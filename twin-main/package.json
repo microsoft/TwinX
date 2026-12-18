@@ -16,6 +16,7 @@
     "twin-main": "./dist/index.js"
   },
   "scripts": {
+    "setup": "node scripts/setup-local.mjs",
     "build": "node scripts/migration-hashes.cjs && tsc -p tsconfig.json && node scripts/copy-static.mjs --no-finalize && npm run build:frontend",
     "build:frontend": "tsc -p frontend/tsconfig.json --noEmit && vite build --config frontend/vite.config.ts && node scripts/hash-static.mjs",
     "predev": "npm run build",

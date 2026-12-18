@@ -6,6 +6,12 @@ updates:
       interval: "weekly"
       day: "monday"
     open-pull-requests-limit: 5
+    groups:
+      # CodeQL requires init, analyze, and upload-sarif steps in a workflow
+      # to share one action version; group them so updates land in a single PR.
+      codeql-action:
+        patterns:
+          - "github/codeql-action*"
 
   - package-ecosystem: "npm"
     directory: "/twin-main"
@@ -20,6 +26,15 @@ updates:
         update-types:
           - "minor"
           - "patch"
+    # Keep @types/node aligned with the Node 24 CI baseline and TypeScript on 5.x
+    # until a coordinated repo-wide TypeScript major upgrade.
+    ignore:
+      - dependency-name: "@types/node"
+        versions:
+          - ">=25.0.0"
+      - dependency-name: "typescript"
+        versions:
+          - ">=6.0.0"
 
   - package-ecosystem: "npm"
     directory: "/twin-main/config/workiq-mcp"
@@ -40,6 +55,14 @@ updates:
         update-types:
           - "minor"
           - "patch"
+    # Keep @types/node aligned with the Node 24 CI / >=22 engine baseline and TypeScript on 5.x.
+    ignore:
+      - dependency-name: "@types/node"
+        versions:
+          - ">=25.0.0"
+      - dependency-name: "typescript"
+        versions:
+          - ">=6.0.0"
 
   - package-ecosystem: "npm"
     directory: "/twin-peer-service"
@@ -54,6 +77,14 @@ updates:
         update-types:
           - "minor"
           - "patch"
+    # Keep @types/node aligned with the Node 24 CI baseline and TypeScript on 5.x.
+    ignore:
+      - dependency-name: "@types/node"
+        versions:
+          - ">=25.0.0"
+      - dependency-name: "typescript"
+        versions:
+          - ">=6.0.0"
 
   - package-ecosystem: "npm"
     directory: "/twin-identity-provider"

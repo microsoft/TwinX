@@ -38,7 +38,7 @@ These show the session and what Twin recorded locally. They don't fetch new busi
 
 These can interrupt, reset or reload work.
 
-- `/model [id] [effort=…] [tier=default|long_context]` (Copilot): shows or changes the idle session's model. In a new Owner 1:1, enabled conversation or identified thread, it saves a pending choice for the first task without starting a session or changing defaults. See [Models and runtime](/portal/guides/models-and-runtime).
+- `/model [id] [effort=…] [tier=default|long_context]` (Copilot): shows or changes the idle session's model. In a new Owner 1:1, enabled conversation or identified thread, it saves a pending choice for the first task without starting a session or changing defaults. See [Models and runtime](./models-and-runtime.md).
 - `/autopilot` (Copilot): switches this idle conversation between Interactive and Autopilot.
 - `/plan` (Copilot): switches this idle conversation to Plan mode so you can discuss an approach before making changes.
 - `/compact [focus]` (Copilot): compacts the context, optionally around a focus.
@@ -47,7 +47,7 @@ These can interrupt, reset or reload work.
 - `/new-session confirm`: clears the model context. Stored history is kept.
 - `/restart-copilot confirm`: restarts this bot's whole Copilot runtime and interrupts its active work. It doesn't restart Twin's process.
 
-To restart Twin's process, use the Console header; see [Restart Copilot or Twin](/portal/guides/updates-and-maintenance).
+To restart Twin's process, use the Console header; see [Restart Copilot or Twin](./updates-and-maintenance.md).
 
 ### Plan a change in Teams
 
@@ -59,8 +59,8 @@ The switch applies to this conversation while its worker is running. Reloading t
 
 ## Start separate work
 
-- `/fork [title | body]`: starts a separate topic in a visible post or thread. See [Chat threads](/portal/guides/chat-threads).
-- `/diagnose [instruction]`: starts a separate, visible investigation that can use tools. See [Diagnosis](/portal/guides/diagnosis-and-feedback).
+- `/fork [title | body]`: starts a separate topic in a visible post or thread. See [Chat threads](./chat-threads.md).
+- `/diagnose [instruction]`: starts a separate, visible investigation that can use tools. See [Diagnosis](./diagnosis-and-feedback.md).
 
 ## Settings and sign-in
 

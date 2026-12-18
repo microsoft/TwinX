@@ -56,9 +56,8 @@ flowchart LR
 - **End User (Local Agent):** Prerequisites are **Node.js 24+** (matching `.node-version`) and **GitHub Copilot CLI** (`@github/copilot`); no Azure CLI or Azure subscription is required. Sign in to your organization's Portal to download `twin-bundle.zip` and your Teams app `.zip`, then build and run `twin-main` locally from source:
 
 ```bash
+npm run setup
 cd twin-main
-npm ci
-npm run build
 node dist/index.js start
 ```
 

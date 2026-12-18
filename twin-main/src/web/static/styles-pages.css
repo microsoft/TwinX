@@ -3036,7 +3036,6 @@ twin-native-transcript { display: contents; }
 
 /* Wiki proposal review (#/wiki-review) — standalone chromeless view using styles-base.css theme tokens. */
 html.wiki-review-standalone body > header,
-html.wiki-review-standalone .attended-mode-banner,
 html.wiki-review-standalone .teams-app-banner,
 html.wiki-review-standalone .tz-banner { display: none; }
 .wr-page { height: 100%; width: 100%; max-width: 1120px; margin: 0 auto; padding: 16px; overflow: hidden; display: flex; flex-direction: column; }

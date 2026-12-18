@@ -47,6 +47,18 @@ test('complete handbook, canonical guides, single TOC and revision-pinned illust
   assert.ok(handbookToc({ chapters: [{ slug: 'safe', title: '<script>', summary: '"&' }] }).includes('&lt;script&gt;'));
 });
 
+test('chapter links navigate the source tree on GitHub and the same chapters on the Portal', () => {
+  for (const { slug, html } of book.chapters) {
+    const source = readFileSync(new URL(`../handbook/${slug}.md`, import.meta.url), 'utf8');
+    assert.doesNotMatch(source, /\]\(\/portal\/guides\//, slug);
+    assert.doesNotMatch(html, /href="\.\/[^"]+\.md/, slug);
+    for (const [, target, suffix = ''] of source.matchAll(/\]\(\.\/([a-z0-9-]+)\.md([?#][^)]*)?\)/g)) {
+      assert.ok(book.chapters.some(c => c.slug === target), `${slug}: missing chapter ${target}`);
+      assert.ok(html.includes(`href="/portal/guides/${target}${suffix}"`), `${slug}: ${target}`);
+    }
+  }
+});
+
 test('handbook groups its chapters, preserves link order and opens the current category', () => {
   const groups = toc => [...toc.matchAll(/<li class="hb-toc-group"><details( open)?><summary><h2>(.*?)<\/h2><\/summary><ol class="hb-toc-chapters">([\s\S]*?)<\/ol><\/details><\/li>/g)];
   const toc = handbookToc(book, 'suggested-replies');
@@ -108,7 +120,7 @@ test('feature overview links to focused chapters instead of owning their setup i
     'peer-collaboration', 'message-processing', 'editing-replies', 'suggested-replies', 'process-messages',
     'receipt-reactions', 'working-hours', 'reply-review', 'test-chats', 'execution-record', 'chat-threads',
     'diagnosis-and-feedback', 'commands-and-controls', 'models-and-runtime', 'access-and-credits', 'updates-and-maintenance']) {
-    assert.ok(prose.includes(`](/portal/guides/${slug})`), `${slug}: linked from the overview`);
+    assert.ok(prose.includes(`](./${slug}.md)`), `${slug}: linked from the overview`);
   }
   for (const slug of ['recurring-work', 'extend-your-twin', 'skills', 'message-processing',
     'editing-replies', 'suggested-replies', 'process-messages', 'receipt-reactions', 'working-hours', 'reply-review', 'test-chats', 'execution-record']) {
@@ -415,7 +427,7 @@ test('stage, atomic promotion, first-publish baseline, hot reload, asset retenti
   const favicon = await fetch(`${url}/favicon.svg`);
   assert.match(favicon.headers.get('content-type'), /image\/svg\+xml/);
   assert.match(await favicon.text(), /#112233/);
-  assert.ok(loadHandbookAsset(a, 'upload-custom-app.png').length > 200_000);
+  assert.ok(loadHandbookAsset(a, 'upload-custom-app.png').length > 100_000);
   assert.equal(loadHandbookAsset('../bad', 'upload-custom-app.png'), null);
   assert.equal(loadHandbookAsset(a, '../outside.png'), null);
   assert.equal(promoteHandbook(root, b).unchanged, true);

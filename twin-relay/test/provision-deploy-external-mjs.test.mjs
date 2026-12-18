@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -70,7 +70,14 @@ test('relay .mjs scripts and shared helper contain zero internal defaults, secre
   }
 });
 
-test('provision-external.mjs --plan-only runs offline via CLI and prints deterministic plan', () => {
+function statePath(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'relay-state-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return join(dir, 'deployment target.json');
+}
+
+test('provision-external.mjs --plan-only runs offline via CLI without writing state', t => {
+  const file = statePath(t);
   const res = runNodeScript(PROVISION_PATH, [
     '--tenant-id', TENANT_ID,
     '--subscription-id', SUB_ID,
@@ -79,9 +86,11 @@ test('provision-external.mjs --plan-only runs offline via CLI and prints determi
     '--web-app-name', 'contoso-twin-relay',
     '--admins', 'alice@contoso.example',
     '--portal-shortlink', 'https://twin.contoso.example',
+    '--state-file', file,
     '--plan-only',
   ]);
   assert.equal(res.status, 0, res.stderr);
+  assert.equal(existsSync(file), false);
   assert.match(res.stdout, new RegExp(`tenant=${TENANT_ID}`));
   assert.match(res.stdout, /Web App: contoso-twin-relay \(https:\/\/contoso-twin-relay\.azurewebsites\.net\)/);
   assert.match(
@@ -110,7 +119,8 @@ test('provision-external.mjs fails fast on invalid or missing inputs before call
   }
 });
 
-test('provision-external.mjs rejects wrong-tenant subscription before performing any write', async () => {
+test('provision-external.mjs rejects wrong-tenant subscription before performing any write', async t => {
+  const file = statePath(t);
   const calls = [];
   const az = (args) => {
     calls.push(args);
@@ -130,15 +140,18 @@ test('provision-external.mjs rejects wrong-tenant subscription before performing
           '--resource-group', 'rg-contoso-twin',
           '--web-app-name', 'contoso-twin-relay',
           '--admins', 'alice@contoso.example',
+          '--state-file', file,
         ],
         { az, log: () => {} },
       ),
     /belongs to tenant 99999999-9999-4999-8999-999999999999, expected/,
   );
   assert.equal(calls.length, 1);
+  assert.equal(existsSync(file), false);
 });
 
-test('provision-external.mjs executes secretless single-tenant provisioning with OAuth storage and FIC', async () => {
+test('provision-external.mjs executes secretless provisioning and hands only the target to deploy', async t => {
+  const file = statePath(t);
   const calls = [];
   const apiPatches = [];
   let capturedFic = null;
@@ -216,11 +229,29 @@ test('provision-external.mjs executes secretless single-tenant provisioning with
       '--admins', 'alice@contoso.example',
       '--portal-shortlink', 'https://twin.contoso.example',
       '--admin-contacts', 'Alice <alice@contoso.example>',
+      '--state-file', file,
     ],
     { az, sleep: async () => {}, log: () => {}, retryDelayMs: 0, tableRetryDelayMs: 0 },
   );
 
   assert.ok(capturedSettings && capturedFic);
+  const target = JSON.parse(readFileSync(file, 'utf8'));
+  assert.deepEqual(target, {
+    'tenant-id': TENANT_ID,
+    'subscription-id': SUB_ID,
+    'resource-group': 'rg-contoso-twin',
+    'web-app-name': 'contoso-twin-relay',
+    'service-plan': 'contoso-twin-relay-plan',
+    'storage-account': 'contosotwin01',
+  });
+  const plan = ['--plan-only', '--environment', 'test'];
+  const saved = runNodeScript(DEPLOY_PATH, ['--state-file', file, ...plan]);
+  const explicit = runNodeScript(DEPLOY_PATH, [
+    ...Object.entries(target).flatMap(([key, value]) => [`--${key}`, value]), ...plan,
+  ]);
+  assert.equal(saved.status, 0, saved.stderr);
+  assert.equal(explicit.status, 0, explicit.stderr);
+  assert.equal(saved.stdout, explicit.stdout);
   const settingsMap = Object.fromEntries(capturedSettings.map((s) => [s.name, s.value]));
   assert.equal(settingsMap.TWIN_AAD_TENANT_ID, TENANT_ID);
   assert.equal(settingsMap.TWIN_AAD_AUDIENCE, APP_REG_ID);
@@ -397,6 +428,33 @@ test('provision-external.mjs idempotently ensures Public Client redirect URIs wh
     'http://localhost',
   ]);
   assert.equal(alreadyPresent.updateCalls.length, 0, 'idempotent reuse must skip update when URIs are already configured');
+});
+
+test('state handoff rejects overwrite, invalid data, injected options and conflicting targets before az', async t => {
+  const file = statePath(t);
+  const calls = [];
+  const deps = { az: args => calls.push(args), log: () => {} };
+  const flags = ['--state-file', file];
+  const target = {
+    'tenant-id': TENANT_ID, 'subscription-id': SUB_ID, 'resource-group': 'rg-demo',
+    'web-app-name': 'demo-relay', 'service-plan': 'demo-plan', 'storage-account': 'demostorage',
+  };
+  await assert.rejects(runDeployExternal(flags, deps), /ENOENT/);
+  for (const invalid of ['{', 'null', '{}', JSON.stringify({ ...target, 'skip-rbac-check': true }),
+    JSON.stringify({ ...target, 'tenant-id': [TENANT_ID] }), JSON.stringify({ ...target, 'service-plan': '' })]) {
+    writeFileSync(file, invalid);
+    await assert.rejects(runDeployExternal(flags, deps), /Invalid --state-file/);
+  }
+  writeFileSync(file, JSON.stringify({ ...target, 'storage-account': 'invalid_name' }));
+  await assert.rejects(runDeployExternal(flags, deps), /Invalid storage-account/);
+  writeFileSync(file, JSON.stringify(target));
+  await assert.rejects(runDeployExternal([...flags, '--web-app-name', 'other-relay'], deps), /conflicts/);
+  await assert.rejects(runProvisionExternal([
+    ...flags, '--tenant-id', TENANT_ID, '--subscription-id', SUB_ID, '--region', 'eastus2',
+    '--resource-group', 'rg-demo', '--web-app-name', 'demo-relay', '--admins', 'admin@contoso.example',
+  ], deps), /already exists/);
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), target);
+  assert.deepEqual(calls, []);
 });
 
 test('deploy-external.mjs --plan-only runs offline, validates required flags, and rejects wrong tenant', async () => {

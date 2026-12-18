@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { renderSourceMarkdown } from '../dist/web/static/source-markdown.js';
-import { SETTINGS_ENTRIES } from '../dist/web/static/settings-navigation.js';
+import { SETTINGS_ENTRIES, SETTINGS_GROUPS } from '../dist/web/static/settings-navigation.js';
 
 const asset = name => readFileSync(new URL(`../dist/web/static/${name}`, import.meta.url), 'utf8');
 
@@ -101,6 +101,19 @@ test('danger text and Preview badges meet AA contrast on both themes without dim
   }
   assert.doesNotMatch(asset('styles-pages.css'),
     /(?:\.chat-header \.copy-id-btn|\.sched-row-paused td:not\(\.col-actions\)|\.msg-group-head \.when)\s*\{[^}]*opacity:/);
+});
+
+test('every settingsCard key in app.js maps to a mounted SETTINGS_GROUPS section', () => {
+  const groupIds = new Set(SETTINGS_GROUPS.map(g => g.id));
+  const blockKeys = new Set(SETTINGS_GROUPS.flatMap(g => g.blocks.flatMap(([, keys]) => keys)));
+  const cardKeys = [...asset('app.js').matchAll(/settingsCard\([^\n]*,\s*'([a-z0-9-]+)'\s*\)/g)].map(m => m[1]);
+  assert.ok(cardKeys.length > 0, 'expected settingsCard keys in app.js');
+  for (const key of cardKeys) {
+    const entry = SETTINGS_ENTRIES[key];
+    assert.ok(entry, `missing SETTINGS_ENTRIES entry for '${key}'`);
+    assert.ok(blockKeys.has(key) || groupIds.has(entry.group),
+      `settingsCard '${key}' points to unmounted group '${entry.group}'`);
+  }
 });
 
 test('Conversations, Schedules, and Access & credits empty states provide Fluent 2 hierarchy, next steps, and AA contrast', () => {

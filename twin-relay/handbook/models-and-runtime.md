@@ -7,17 +7,17 @@ These settings choose the model Twin's main sessions use, how much Twin does on 
 | This bot's main sessions | Console > Settings > Model & agent |
 | One chat or channel | Console > Conversations > select it > Capabilities & behavior > Model |
 | One conversation (current session only) | `/model` and `/autopilot` commands |
-| One chat or channel's background and tools | See [Context and control](/portal/guides/context-and-control) |
+| One chat or channel's background and tools | See [Context and control](./context-and-control.md) |
 
 ## Model, context and thinking
 
 1. Go to Console > Settings > Model & agent > Model & runtime.
 2. Choose a Main model. Where the model and your account support them, also choose Context tier and Thinking effort. Some models manage context and thinking themselves.
-3. New or reloaded main sessions use the saved choice. A running session keeps its loaded values until it's reloaded, so select Restart Copilot when it's safe (see [Updates and maintenance](/portal/guides/updates-and-maintenance)).
+3. New or reloaded main sessions use the saved choice. A running session keeps its loaded values until it's reloaded, so select Restart Copilot when it's safe (see [Updates and maintenance](./updates-and-maintenance.md)).
 
 When you change Thinking effort back to the model default, sessions that inherit it drop the previous effort on reload. You keep the conversation history.
 
-The card doesn't check the running session, so a saved choice doesn't prove what's running. Try a change in a [test chat](/portal/guides/test-chats) first.
+The card doesn't check the running session, so a saved choice doesn't prove what's running. Try a change in a [test chat](./test-chats.md) first.
 
 The saved main model (or a chat/channel model override) takes precedence over a selected Copilot agent's model.
 An agent change keeps an explicit session choice from `/model`, including
@@ -31,7 +31,7 @@ choose its own model. This does not change model selection for sub-agents.
 3. Leave **Model** blank to inherit this bot's default model, context tier and thinking effort (or override only tier/effort for that default model). Choose a specific **Model** to override it for this chat or channel; unset **Context tier** and **Thinking effort** then use that model's own defaults instead of inheriting options from the bot default model.
 4. Select **Save** so new sessions use the choice, or **Save & Restart** to apply it to existing sessions in this chat or channel. Other chats and channels aren't affected.
 
-Channel threads, chat threads and [test chats](/portal/guides/test-chats) inherit their chat or channel Model setting.
+Channel threads, chat threads and [test chats](./test-chats.md) inherit their chat or channel Model setting.
 
 Send `/model` to see the target chat or thread, available models and whether your choice is **pending** or **running**. Use only IDs it offers.
 
@@ -47,7 +47,7 @@ To switch only the current conversation, send `/autopilot` while it's idle. It d
 
 ## Starting folder
 
-The starting folder, workspaceDir, is where main sessions begin and which local Copilot configuration they discover. Set it from the Advanced session settings link on the Model & runtime card. For details, see [Context and control](/portal/guides/context-and-control).
+The starting folder, workspaceDir, is where main sessions begin and which local Copilot configuration they discover. Set it from the Advanced session settings link on the Model & runtime card. For details, see [Context and control](./context-and-control.md).
 
 ## Launch options
 

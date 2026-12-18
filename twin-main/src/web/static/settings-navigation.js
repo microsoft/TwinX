@@ -504,6 +504,7 @@ export function mountSettingsNavigation(page, location = window.location, histor
   for (const [key, label] of [['message-checks', 'AI reply review'], ['processing', 'New messages during a reply'],
     ['auto-memory', 'Memory'], ['local-history', 'Local chat history'], ['updates', 'Automatic updates'],
     ['inactivity', 'Inactive conversations']]) {
+    if (!cards.some(card => card.dataset.setting === key)) continue;
     const value = h('dd', {}, 'Loading…');
     keyValues.set(key, value);
     keySettings.appendChild(h('div', {}, h('dt', {}, h('a', { href: settingsHash({ setting: key }) },
@@ -580,7 +581,7 @@ export function mountSettingsNavigation(page, location = window.location, histor
     target.appendChild(card);
     const item = h('li', {}, h('a', { href: settingsHash({ setting: key }), title: entry.description },
       settingsIcon(SETTING_ICONS[key] || SECTION_ICONS[entry.group]), entry.label));
-    directoryLists.get(entry.group).appendChild(item);
+    directoryLists.get(entry.group)?.appendChild(item);
     directoryItems.set(key, item);
   }
   for (const [key, task] of COMMON_TASKS) {

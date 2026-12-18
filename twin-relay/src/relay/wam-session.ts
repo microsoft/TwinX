@@ -97,18 +97,27 @@ export class WamSessions {
     return this.sign(claims.oid, claims.sub, botAppId, Math.floor(Date.now() / 1000) + LOGIN_SECONDS);
   }
 
-  private async read(token: string, botAppId: string) {
+  private async readAny(token: string) {
     this.enabled();
     const { payload, protectedHeader } = await jwtVerify(token, this.key, {
       issuer: this.opts.issuer, audience: this.opts.audience, algorithms: ['HS256'],
     });
     if (protectedHeader.typ !== 'twin-wam-session' || payload.tid !== this.opts.tenantId
-      || payload.botAppId !== botAppId || typeof payload.oid !== 'string' || !payload.oid
+      || typeof payload.botAppId !== 'string' || !payload.botAppId
+      || typeof payload.oid !== 'string' || !payload.oid
       || typeof payload.sub !== 'string' || !payload.sub
       || typeof payload.exp !== 'number' || typeof payload.usableUntil !== 'number') {
       throw new AuthError('INVALID_TOKEN', 'Invalid WAM session');
     }
-    return { oid: payload.oid, sub: payload.sub, exp: payload.exp, usableUntil: payload.usableUntil };
+    return { oid: payload.oid, sub: payload.sub, botAppId: payload.botAppId, exp: payload.exp, usableUntil: payload.usableUntil };
+  }
+
+  private async read(token: string, botAppId: string) {
+    const session = await this.readAny(token);
+    if (session.botAppId !== botAppId) {
+      throw new AuthError('INVALID_TOKEN', 'Invalid WAM session');
+    }
+    return session;
   }
 
   async renew(token: string, accessToken: string, botAppId: string) {
@@ -129,6 +138,19 @@ export class WamSessions {
     }
     await this.policy(botAppId, session.oid);
     return { oid: session.oid, upn: 'unknown', expiresAt: session.usableUntil * 1000 };
+  }
+
+  /** Authorize a WAM session bearer token for narrow bot-scoped HTTP calls. */
+  async authorizeBearer(token: string, expectedBotAppId?: string) {
+    const session = await this.readAny(token);
+    if (expectedBotAppId !== undefined && session.botAppId !== expectedBotAppId) {
+      throw new AuthError('INVALID_TOKEN', 'WAM session does not match target bot');
+    }
+    if (session.usableUntil * 1000 <= Date.now()) {
+      throw new AuthError('INVALID_TOKEN', 'WAM connection session expired');
+    }
+    await this.policy(session.botAppId, session.oid);
+    return { oid: session.oid, botAppId: session.botAppId, expiresAt: session.usableUntil * 1000 };
   }
 
   mount(app: Express): void {

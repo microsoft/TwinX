@@ -1260,9 +1260,6 @@ async function refreshStatus() {
     if (typeof setUnconfiguredChrome === 'function') setUnconfiguredChrome(false);
     syncTasksVisibility(status.personalForkEnabled);
     syncSuperSessionVisibility(status.updateChannel);
-    if (typeof updateAttendedBanner === 'function') {
-      updateAttendedBanner(status.mainSessionAttended === true);
-    }
     if (typeof syncHomeTab === 'function' && (typeof homeTabSaveSeq !== 'number' || homeVersion === homeTabSaveSeq)) {
       syncHomeTab(status.consoleHomeTab);
     }
@@ -1585,48 +1582,6 @@ function openTeamsAppUploadGuide(statusLike) {
     width: 'min(560px, calc(100vw - 32px))',
     initialFocus: closeBtn,
   });
-}
-
-const ATTENDED_MODE_CONFIRM_MESSAGE = [
-  'Main-session Attended mode is debug-only and not recommended for routine use, especially in shared group chats or channels.',
-  '',
-  'While enabled, main sessions intentionally skip:',
-  '• External tool permissions (ExternalToolGate)',
-  '• Open / Guarded steering (falls back to sequential FIFO)',
-  '• Outbound Reviewer checks and automatic rejection retries',
-  '',
-  'Inbound access rules (enabled toggle, allowlist / blocklist) remain active. Continue only if you accept responsibility for sessions started in this mode.',
-].join('\n');
-
-function updateAttendedBanner(enabled) {
-  const banner = document.getElementById('attended-mode-banner');
-  if (!banner) return;
-  const shouldShow = enabled === true;
-  if (!shouldShow) {
-    banner.hidden = true;
-    banner.replaceChildren();
-    delete banner.dataset.renderKey;
-    return;
-  }
-  if (!banner.hidden && banner.dataset.renderKey === 'on') return;
-  banner.dataset.renderKey = 'on';
-  const icon = h('span', { class: 'am-banner__icon', 'aria-hidden': 'true' });
-  icon.innerHTML = '<svg viewBox="0 0 16 16" width="18" height="18" focusable="false" fill="currentColor"><path d="M6.457 1.047c.659-1.234 2.427-1.234 3.086 0l6.082 11.378A1.75 1.75 0 0 1 14.082 15H1.918a1.75 1.75 0 0 1-1.543-2.575Zm1.763.707a.25.25 0 0 0-.44 0L1.698 13.132a.25.25 0 0 0 .22.368h12.164a.25.25 0 0 0 .22-.368Zm.53 3.996v2.5a.75.75 0 0 1-1.5 0v-2.5a.75.75 0 0 1 1.5 0ZM9 11a1 1 0 1 1-2 0 1 1 0 0 1 2 0Z"/></svg>';
-  const settingsLink = h('a', {
-    href: '#/settings?setting=main-launch',
-    class: 'am-banner__link',
-  }, 'Launch settings');
-  banner.replaceChildren(
-    h('section', { class: 'am-banner' },
-      icon,
-      h('div', { class: 'am-banner__body' },
-        h('strong', { class: 'am-banner__title' }, 'Debug-only Attended mode enabled'),
-        h('span', { class: 'am-banner__msg' }, 'Main sessions skip tool permissions, steering, and outbound review. Not recommended for shared chats.'),
-      ),
-      h('div', { class: 'am-banner__actions' }, settingsLink),
-    ),
-  );
-  banner.hidden = false;
 }
 
 function updateTeamsAppUi(statusLike) {

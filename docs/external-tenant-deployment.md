@@ -102,14 +102,22 @@ node twin-relay/scripts/provision-external.mjs \
   - Configures a **Workload Identity Federation** credential trusting the Portal UAMI (`audience=api://AzureADTokenExchange`) — **zero client secrets**.
 - **Web App Settings** enabling `TWIN_WAM_OIDC_ENABLED=true` and ephemeral CSPRNG cookie signing (no stored signing secret).
 
-Record the **`Auth App ID`** (`<AUTH_APP_ID>`) and **`StorageAccount`** printed in the summary.
+Record the **`Auth App ID`** (`<AUTH_APP_ID>`) printed in the summary. To avoid copying the six deployment target flags, add `--state-file "../relay-target.json"` to the live provisioning command using a new path in an existing directory outside the checkout. Only successful provisioning writes the file; `--plan-only` never writes it. The file contains only the tenant, subscription, resource group, web app, service plan, and storage account identifiers — keep it private and use only a trusted file. Without it, also record **`StorageAccount`** from the plan/summary.
 
 ---
 
 ## Step A3 — Build and Deploy `twin-relay`
 
+Install dependencies, preview the saved deployment target offline, and check the identifiers before removing `--plan-only` to deploy (conflicting target flags are rejected; deployment options such as `--environment` remain CLI-only):
+
 ```bash
 cd twin-relay && npm ci && cd ..
+node twin-relay/scripts/deploy-external.mjs --state-file "../relay-target.json" --plan-only
+```
+
+Alternatively, pass the explicit target flags directly:
+
+```bash
 node twin-relay/scripts/deploy-external.mjs \
   --tenant-id "<TENANT_ID>" \
   --subscription-id "<SUBSCRIPTION_ID>" \
@@ -134,10 +142,11 @@ Prerequisites on the end-user workstation: **Node.js 24+** (matching `.node-vers
 
 ```bash
 cd twin-main
-npm ci
-npm run build
+npm run setup
 node dist/index.js start
 ```
+
+`npm run setup` (also callable from the repository root) checks Node.js 24+, installs locked dependencies from public npm, builds `twin-main`, and verifies local Copilot CLI sign-in without signing you in or installing a global command. If signed out, run `node dist/index.js login` and retry `node dist/index.js login --check` before starting.
 
 4. Open the local Console at `http://127.0.0.1:7321`, drop `twin-bundle.zip`, and click **Sign in** (or run `node dist/index.js auth login` from `twin-main/`) to complete native MSAL sign-in.
 5. Verify GitHub Copilot CLI sign-in from `twin-main/` with `node dist/index.js login --check` (or run `node dist/index.js login` to authenticate).

@@ -1,0 +1,72 @@
+# Deploys the static TwinX showcase site in ./site to GitHub Pages.
+# Live URL: https://microsoft.github.io/TwinX/
+# One-time repo setting: Settings -> Pages -> Build and deployment -> Source = "GitHub Actions".
+name: Deploy GitHub Pages
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "site/**"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Queue deployments instead of cancelling one that is already in progress.
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Build and deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Least privilege: read the repo, publish to Pages, and mint the OIDC token deploy-pages requires.
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verify static site
+        shell: bash
+        run: |
+          set -euo pipefail
+          for file in site/index.html site/favicon.svg site/hero-team.webp; do
+            if [ ! -f "$file" ]; then
+              echo "::error file=$file::Required site file is missing"
+              exit 1
+            fi
+          done
+          # Unreplaced template markers (for example <!--SOME_MARKER-->) must never ship.
+          if grep -nE '<!--[A-Z_]+-->' site/index.html; then
+            echo "::error file=site/index.html::Unreplaced template marker found"
+            exit 1
+          fi
+          # Root-absolute or protocol-relative links break under the /TwinX/ project subpath.
+          if grep -nE '(href|src)="/' site/index.html; then
+            echo "::error file=site/index.html::Use relative paths (./) instead of root-absolute links"
+            exit 1
+          fi
+
+      - name: Configure Pages
+        uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: './site'
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4

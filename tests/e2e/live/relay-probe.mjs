@@ -105,11 +105,20 @@ export async function runLiveProbe({ relay, tenant, rg, subscription }) {
       },
     });
     const loc = String(res.headers.location ?? '');
-    const tenantOk = !tenant || loc.toLowerCase().includes(`login.microsoftonline.com/${tenant.toLowerCase()}/oauth2/v2.0/authorize`);
-    const oidcOk = loc.includes('login.microsoftonline.com/') && loc.includes('/oauth2/v2.0/authorize');
+    let parsedLoc = null;
+    try {
+      parsedLoc = loc ? new URL(loc) : null;
+    } catch {
+      parsedLoc = null;
+    }
+    const hostOk = parsedLoc?.protocol === 'https:' && parsedLoc.hostname.toLowerCase() === 'login.microsoftonline.com';
+    const pathLower = (parsedLoc?.pathname ?? '').toLowerCase();
+    const pathOk = tenant
+      ? pathLower === `/${tenant.toLowerCase()}/oauth2/v2.0/authorize`
+      : /^\/[0-9a-f-]+\/oauth2\/v2\.0\/authorize$/i.test(pathLower);
     checks.push({
       id: 'live.portal-oidc',
-      passed: res.status === 302 && oidcOk && tenantOk,
+      passed: res.status === 302 && hostOk && pathOk,
       details: `HTTP ${res.status}, location=${loc.slice(0, 120)}`,
     });
   } catch (err) {

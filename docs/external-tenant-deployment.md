@@ -102,14 +102,22 @@ node twin-relay/scripts/provision-external.mjs \
   - Configures a **Workload Identity Federation** credential trusting the Portal UAMI (`audience=api://AzureADTokenExchange`) — **zero client secrets**.
 - **Web App Settings** enabling `TWIN_WAM_OIDC_ENABLED=true` and ephemeral CSPRNG cookie signing (no stored signing secret).
 
-Record the **`Auth App ID`** (`<AUTH_APP_ID>`) and **`StorageAccount`** printed in the summary.
+Record the **`Auth App ID`** (`<AUTH_APP_ID>`) printed in the summary. To avoid copying the six deployment target flags, add `--state-file "../relay-target.json"` to the live provisioning command using a new path in an existing directory outside the checkout. Only successful provisioning writes the file; `--plan-only` never writes it. The file contains only the tenant, subscription, resource group, web app, service plan, and storage account identifiers — keep it private and use only a trusted file. Without it, also record **`StorageAccount`** from the plan/summary.
 
 ---
 
 ## Step A3 — Build and Deploy `twin-relay`
 
+Install dependencies, preview the saved deployment target offline, and check the identifiers before removing `--plan-only` to deploy (conflicting target flags are rejected; deployment options such as `--environment` remain CLI-only):
+
 ```bash
 cd twin-relay && npm ci && cd ..
+node twin-relay/scripts/deploy-external.mjs --state-file "../relay-target.json" --plan-only
+```
+
+Alternatively, pass the explicit target flags directly:
+
+```bash
 node twin-relay/scripts/deploy-external.mjs \
   --tenant-id "<TENANT_ID>" \
   --subscription-id "<SUBSCRIPTION_ID>" \

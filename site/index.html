@@ -4,7 +4,7 @@
   <meta charset="utf-8"><meta name="MSRAI_Label_c3feb43e-95d4-42a1-ae97-85d136991a95_AI_Disclosure" content="Made with AI">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#fafcff">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'sha256-HIZT8soVnCtzGeld/pfWw/tntrcbxpt5lBnRwM35TV8=' 'sha256-rx8nUW1TshfSdYQ0vFh0xAy5vOyPzx1sFBtyluk8KP8=' 'sha256-Si6W4MiSjm065aS6Cf4w4MsGbJIubywrO4D9fi2KfAI='; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'sha256-HIZT8soVnCtzGeld/pfWw/tntrcbxpt5lBnRwM35TV8=' 'sha256-rx8nUW1TshfSdYQ0vFh0xAy5vOyPzx1sFBtyluk8KP8=' 'sha256-sZN2urbAvoHohpqcE/t7SOiLJaVdFYQ+OHu8ZIlVJJE='; base-uri 'none'; form-action 'none'">
   <meta name="description" content="TwinX is an open-source AI teammate for Microsoft Teams. Self-host it in your own Microsoft Entra tenant and Azure subscription, secretless by default, with your machine running the agents and you in command.">
   <meta name="referrer" content="strict-origin-when-cross-origin">
   <meta property="og:title" content="TwinX | Multiplayer AI, right in Teams.">
@@ -584,6 +584,7 @@
     .t2t-stage[data-step="1"] .m2, .t2t-stage[data-step="1"] .m3, .t2t-stage[data-step="2"] .m3 { display: none; }
     .t2t-stage[data-step="1"] .wire-r .flow { opacity: .28; }
     .t2t-replay { display: inline-flex; align-items: center; gap: 7px; min-height: 44px; padding: 8px 15px; border: 1px solid rgba(196, 181, 253, .45); border-radius: 999px; background: rgba(196, 181, 253, .12); color: #ede7ff; font-size: 13.5px; font-weight: 600; cursor: pointer; transition: background .25s, border-color .25s, transform .25s var(--ease); }
+    .t2t-replay[hidden], .t2t-steps[hidden], .qs-paths[hidden] { display: none; }
     .t2t-replay:hover { background: rgba(196, 181, 253, .22); border-color: rgba(255, 255, 255, .65); transform: translateY(-2px); }
     .t2t-replay svg { width: 15px; height: 15px; }
     .qs-paths { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 18px; }
@@ -595,6 +596,7 @@
     .qs-path-badge { display: inline-block; margin-bottom: 5px; padding: 2px 8px; border-radius: 999px; background: #eef2ff; color: #2254b8; font-size: 11px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; }
     .qs-path.member .qs-path-badge { background: #fff0df; color: #9c440f; }
     .quickstart[data-qs-path="member"] .step.admin, .quickstart[data-qs-path="member"] .prereq-admin { display: none; }
+    .quickstart[data-qs-path="admin"] .qs-member-only { display: none; }
     .qs-member-banner { display: none; margin-bottom: 14px; padding: 12px 16px; border: 1px solid #f5d3b0; border-radius: 12px; background: #fff7ee; color: #6e330b; font-size: 14px; line-height: 1.55; }
     .quickstart[data-qs-path="member"] .qs-member-banner { display: block; }
     @media (max-width: 760px) { .qs-paths { grid-template-columns: minmax(0, 1fr); } }
@@ -1069,7 +1071,7 @@
             </ul>
           </article>
         </div>
-        <div class="t2t-steps" role="group" aria-label="Twin-to-Twin preview steps">
+        <div class="t2t-steps" role="group" aria-label="Twin-to-Twin preview steps" hidden>
           <button class="t2t-step" type="button" data-step="1" aria-pressed="false"><span aria-hidden="true">1</span>Request review</button>
           <button class="t2t-step" type="button" data-step="2" aria-pressed="false"><span aria-hidden="true">2</span>Verified reply</button>
           <button class="t2t-step" type="button" data-step="3" aria-pressed="true"><span aria-hidden="true">3</span>Human sign-off</button>
@@ -1191,18 +1193,18 @@
     </section>
     <section class="quickstart" id="quickstart" data-qs-path="admin" aria-labelledby="quickstart-title">
       <div class="section-head" data-reveal><div><p class="eyebrow"><svg aria-hidden="true"><use href="#i-terminal"/></svg>Quickstart &amp; install</p><h2 id="quickstart-title">Deploy once for your org.<br>Connect in minutes.</h2></div><p>Choose your starting point: deploy a self-hosted Relay for the first time, or connect straight to your team&rsquo;s existing TwinX Portal.</p></div>
-      <div class="qs-paths" role="group" aria-label="Choose your Quickstart path" data-reveal>
+      <div class="qs-paths" role="group" aria-label="Choose your Quickstart path" data-reveal hidden>
         <button class="qs-path admin" type="button" data-qs-choice="admin" aria-pressed="true">
           <span class="tile"><svg aria-hidden="true"><use href="#i-cloud"/></svg></span>
           <span><span class="qs-path-badge">Org admin &middot; First-time setup</span><strong>Deploy a new tenant Relay</strong><small>Provision Entra + Azure once, then run your local TwinX client (Step 1 + Step 2).</small></span>
         </button>
         <button class="qs-path member" type="button" data-qs-choice="member" aria-pressed="false">
           <span class="tile peach"><svg aria-hidden="true"><use href="#i-laptop"/></svg></span>
-          <span><span class="qs-path-badge">Team member &middot; Relay already live</span><strong>Connect to an existing Relay</strong><small>Skip Azure setup&mdash;build and start <code>twin-main</code> locally and sign in with your work account.</small></span>
+          <span><span class="qs-path-badge">Team member &middot; Relay already live</span><strong>Connect to an existing Relay</strong><small>Skip Azure setup&mdash;clone, build, and start <code>twin-main</code> locally and sign in with your work account.</small></span>
         </button>
       </div>
       <div class="prereqs" data-reveal><p>You&rsquo;ll need</p><ul role="list"><li>Node.js 24 or later</li><li class="prereq-admin">Azure CLI (admin)</li><li>GitHub Copilot CLI, signed in</li><li>Teams custom app upload enabled</li></ul></div>
-      <p class="qs-member-banner" role="status">Your organization already runs a TwinX Relay &amp; Portal&mdash;no Azure CLI or Azure subscription needed. Start below at <strong>Step 2</strong>.</p>
+      <p class="qs-member-banner" role="status">Your organization already runs a TwinX Relay &amp; Portal&mdash;no Azure CLI or Azure subscription needed. Clone the repository below if it&rsquo;s your first time on this machine, then start at <strong>Step 2</strong>.</p>
       <div class="steps">
         <article class="step admin" data-reveal aria-labelledby="step1-title">
           <div class="step-copy">
@@ -1256,12 +1258,19 @@ node twin-relay/scripts/deploy-external.mjs \
               <li><span class="step-idx" aria-hidden="true">3</span><span>Upload the package to Microsoft Teams and say hi.</span></li>
             </ol>
           </div>
-          <div class="code-block">
-            <div class="code-head"><span class="win-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="code-title" aria-hidden="true">2 &middot; Build &amp; start</span><span class="lang-pill" aria-hidden="true">bash &middot; pwsh 7</span><span class="copy-status" role="status" aria-live="polite"></span><button class="copy-btn" type="button" data-copy="cmd-step2" hidden><svg class="ic-copy" aria-hidden="true"><use href="#i-copy"/></svg><svg class="ic-check" aria-hidden="true"><use href="#i-check"/></svg><span class="copy-label">Copy</span><span class="sr-only"> Step 2 commands</span></button></div>
-            <pre id="cmd-step2" tabindex="0" role="region" aria-label="Step 2 commands"><code><span class="c"># From the TwinX repository root</span>
+          <div class="step-codes">
+            <div class="code-block qs-member-only">
+              <div class="code-head"><span class="win-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="code-title" aria-hidden="true">2a &middot; Clone repository (first time)</span><span class="lang-pill" aria-hidden="true">bash &middot; pwsh 7</span><span class="copy-status" role="status" aria-live="polite"></span><button class="copy-btn" type="button" data-copy="cmd-step2-clone" hidden><svg class="ic-copy" aria-hidden="true"><use href="#i-copy"/></svg><svg class="ic-check" aria-hidden="true"><use href="#i-check"/></svg><span class="copy-label">Copy</span><span class="sr-only"> Step 2a clone command</span></button></div>
+              <pre id="cmd-step2-clone" tabindex="0" role="region" aria-label="Step 2a clone command"><code><span class="c"># First time on this machine: clone and enter the repository root</span>
+git clone https://github.com/microsoft/TwinX.git &amp;&amp; cd TwinX</code></pre>
+            </div>
+            <div class="code-block">
+              <div class="code-head"><span class="win-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="code-title" aria-hidden="true">2 &middot; Build &amp; start</span><span class="lang-pill" aria-hidden="true">bash &middot; pwsh 7</span><span class="copy-status" role="status" aria-live="polite"></span><button class="copy-btn" type="button" data-copy="cmd-step2" hidden><svg class="ic-copy" aria-hidden="true"><use href="#i-copy"/></svg><svg class="ic-check" aria-hidden="true"><use href="#i-check"/></svg><span class="copy-label">Copy</span><span class="sr-only"> Step 2 commands</span></button></div>
+              <pre id="cmd-step2" tabindex="0" role="region" aria-label="Step 2 commands"><code><span class="c"># From the TwinX repository root</span>
 cd twin-main
 npm ci &amp;&amp; npm run build
 node dist/index.js start</code></pre>
+            </div>
           </div>
         </article>
       </div>
@@ -1586,6 +1595,7 @@ node dist/index.js start</code></pre>
       /* Twin-to-Twin progressive step player (1 -> 2 -> 3, stops at 3, with Replay) */
       const stage = document.querySelector('.t2t-stage');
       if (stage) {
+        const stepsGroup = stage.querySelector('.t2t-steps');
         const steps = [...stage.querySelectorAll('.t2t-step')];
         const replayBtn = document.getElementById('t2t-replay');
         const caption = stage.querySelector('.t2t-caption');
@@ -1598,7 +1608,7 @@ node dist/index.js start</code></pre>
           current = n;
           stage.dataset.step = String(n);
           for (const button of steps) button.setAttribute('aria-pressed', String(Number(button.dataset.step) === n));
-          if (replayBtn) replayBtn.hidden = false;
+          if (replayBtn) replayBtn.hidden = reduce.matches;
         };
         const tick = () => {
           clearTimeout(timer);
@@ -1621,12 +1631,14 @@ node dist/index.js start</code></pre>
         }
         if (replayBtn) {
           replayBtn.addEventListener('click', () => {
+            if (reduce.matches) return;
             if (caption) caption.setAttribute('aria-live', 'polite');
-            auto = !reduce.matches;
+            auto = true;
             setStep(1);
             tick();
           });
         }
+        if (stepsGroup) stepsGroup.hidden = false;
         if ('IntersectionObserver' in window && !reduce.matches) {
           new IntersectionObserver(([entry]) => {
             if (entry.isIntersecting && !started) {
@@ -1641,12 +1653,14 @@ node dist/index.js start</code></pre>
         }
         reduce.addEventListener('change', () => {
           if (reduce.matches) { auto = false; setStep(3); }
+          else if (replayBtn) { replayBtn.hidden = false; }
           tick();
         });
       }
 
       /* Quickstart dual-entry path toggle */
       const qs = document.getElementById('quickstart');
+      const qsPaths = qs && qs.querySelector('.qs-paths');
       const qsBtns = qs ? [...qs.querySelectorAll('.qs-path[data-qs-choice]')] : [];
       for (const btn of qsBtns) {
         btn.addEventListener('click', () => {
@@ -1655,6 +1669,7 @@ node dist/index.js start</code></pre>
           for (const b of qsBtns) b.setAttribute('aria-pressed', String(b === btn));
         });
       }
+      if (qsPaths) qsPaths.hidden = false;
 
       /* Cursor spotlight on glass cards */
       for (const card of document.querySelectorAll('.peer-card, .pillar')) {

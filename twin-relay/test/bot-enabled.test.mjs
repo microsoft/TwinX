@@ -83,7 +83,7 @@ test('Peer policy is a current-bot point read with no icons or full registry que
   await assert.rejects(backend.loadBotPeerPolicy('bot'), /unavailable/);
 });
 
-test('Azure Table bot mapping persists Peer reception eligibility bookkeeping and reloads legacy absence as off', async () => {
+async function tableBot() {
   let entity;
   const save = async (value) => {
     entity = { ...value, etag: 'saved-etag' };
@@ -117,14 +117,35 @@ test('Azure Table bot mapping persists Peer reception eligibility bookkeeping an
     manifestId: 'manifest',
     peerReceptionEnabled: true,
   });
+  return { repo, backend, created, getEntity: () => entity };
+}
+
+test('Azure Table retains retirement results without restoring the bot to active registry queries', async () => {
+  const { repo, backend, created } = await tableBot();
+  const summary = JSON.stringify({ personal: 'removed', teams: 'failed', chats: 'unknown', reporter: 'Owner' });
+  const started = await repo.setStatus('bot', 'deprovisioning', created.revision, summary);
+  await repo.reload();
+  await repo.setStatus('bot', 'deprovisioned', started.revision);
+  const reloaded = new BotsRepo(backend);
+  await reloaded.init();
+  assert.equal(reloaded.getRetirement('bot').summary, summary);
+  assert.equal(reloaded.getByBotAppId('bot'), null);
+  assert.deepEqual(reloaded.listByOwnerOid('owner'), []);
+});
+
+test('Azure Table bot mapping persists Peer reception eligibility bookkeeping and reloads legacy absence as off', async () => {
+  const { repo, backend, created, getEntity } = await tableBot();
+  let entity = getEntity();
   assert.equal(entity.peerReceptionEnabled, true);
   assert.equal(entity.peerReceptionEligibilityApplied, false);
   assert.equal(entity.adminPeerSendEnabled, true);
   assert.equal(entity.adminPeerReceiveEnabled, true);
   await repo.applyPeerReceptionEligibility('bot', true, created.revision);
+  entity = getEntity();
   assert.equal(entity.peerReceptionEligibilityApplied, true);
   await repo.setAdminPeerEnabled('bot', 'send', false, repo.getByBotAppId('bot').revision);
   await repo.setAdminPeerEnabled('bot', 'receive', false, repo.getByBotAppId('bot').revision);
+  entity = getEntity();
   assert.equal(entity.adminPeerSendEnabled, false);
   assert.equal(entity.adminPeerReceiveEnabled, false);
 

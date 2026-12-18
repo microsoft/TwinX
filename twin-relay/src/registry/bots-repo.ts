@@ -239,6 +239,11 @@ export class BotsRepo {
     return this.rows.some((row) => row.botAppId === botAppId && row.status === 'deprovisioned');
   }
 
+  getRetirement(botAppId: string) {
+    const row = this.rows.find(b => b.botAppId === botAppId && (b.status === 'deprovisioning' || b.status === 'deprovisioned'));
+    return row?.retirementJson ? { bot: rowToRecord(row), summary: row.retirementJson } : null;
+  }
+
   private async saveUpdatedRow(next: BotRow, expectedRevision = next.revision): Promise<BotRecord> {
     try {
       next.revision = await this.backend.upsertBot(next, expectedRevision) ?? next.revision;
@@ -306,12 +311,14 @@ export class BotsRepo {
     botAppId: string,
     status: BotStatus,
     expectedRevision?: string,
+    retirementJson?: string,
   ): Promise<BotRecord | null> {
     const row = this.rows.find((b) => b.botAppId === botAppId);
     if (!row) return null;
     if (expectedRevision && row.revision !== expectedRevision) throw new BotRevisionConflictError();
     const saved = await this.saveUpdatedRow({
       ...row, status, updatedAt: Math.max(Date.now(), row.updatedAt + 1),
+      ...(retirementJson && { retirementJson }),
     }, expectedRevision);
     log.info('[bots-repo] lifecycle saved', { botAppId, status });
     return saved;

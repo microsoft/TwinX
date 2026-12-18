@@ -56,6 +56,7 @@ interface BotEntity extends TableEntity {
   azureBotName: string;
   azureBotResourceId?: string;
   provisioningMode?: 'auto' | 'manual';
+  retirementJson?: string;
   displayName: string;
   manifestId: string;
   manifestRevision?: number;
@@ -232,6 +233,7 @@ export class TableBackend implements RegistryBackend {
       azureBotName: row.azureBotName,
       azureBotResourceId: row.azureBotResourceId,
       provisioningMode: row.provisioningMode ?? 'auto',
+      retirementJson: row.retirementJson,
       displayName: row.displayName,
       manifestId: row.manifestId,
       manifestRevision: row.manifestRevision ?? 0,
@@ -472,6 +474,7 @@ function entityToBotRow(e: BotEntity): BotRow {
     azureBotName: e.azureBotName,
     azureBotResourceId: e.azureBotResourceId,
     provisioningMode: e.provisioningMode ?? 'auto',
+    retirementJson: e.retirementJson,
     displayName: e.displayName,
     manifestId: e.manifestId,
     manifestRevision: e.manifestRevision != null ? Math.max(0, Math.trunc(Number(e.manifestRevision)) || 0) : 0,

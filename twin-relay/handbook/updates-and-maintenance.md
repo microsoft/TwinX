@@ -86,3 +86,15 @@ Twin replies only while its computer is on and running Twin.
 - After updating a bot's display name, icons or manifest, download and upload the latest Teams app package (`.zip`) in Teams by following [Add to Teams](./add-to-teams.md).
 
 For first-time setup, see [Get started](./get-started.md).
+
+## Retire a bot permanently
+
+To pause messages, use **Disable bot** instead. To retire a bot, select **Review cleanup** on its Portal details page. Verify its name, ID and provisioning mode. **Managed** retirement deletes the Azure Bot and managed identity. **Manual** retirement leaves Azure resources intact. Neither deletes the Teams Developer Portal definition.
+
+1. In Teams, open **Apps → Manage your apps**. Remove the app from your personal apps, then teams and channels, then group and meeting chats. Coordinate with other users, team owners or organizers for installations you can't manage. Removing a team app can affect the whole team.
+2. Record each result and select **Review results**. Portal neither verifies nor uninstalls apps. Use **Retry or edit checks** for failed or unverified items. Only the owner may accept the risk of manual follow-up. Admins must resolve every item.
+3. Type the exact bot name and choose **Permanently deprovision**. This disconnects the bot and **cannot be undone**. Remaining installations may stop responding and be difficult to remove.
+
+Bookmark the summary. Owners and Portal admins can revisit the same URL after removal. Check Portal and Azure status before retrying a failed removal.
+
+If managed retirement stops with Azure error **04606**, send your Relay administrator the bot ID and time of the failure. Wait for them to confirm the identity issue is resolved. Then open **Check retirement status**, review the saved checks and confirm removal again.

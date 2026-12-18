@@ -50,6 +50,8 @@ export interface BotRow {
    */
   presetSlug?: string | null;
   status: BotStatus;
+  /** Teams checklist retained on the registration after retirement. */
+  retirementJson?: string;
   /** Optional for backward compatibility — defaulted to 'auto' on load. */
   provisioningMode?: ProvisioningMode;
   /** Owner preference; absent on legacy rows means false. */

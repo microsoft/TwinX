@@ -107,6 +107,8 @@ export function ownerOnlyTrackerRelay(
   };
 }
 export const MAIN_AGENT_STOP_ACTION = 'mainAgentStop';
+export const MAIN_AGENT_DEFAULT_TITLE = 'Main agent';
+const MAIN_AGENT_TITLE_MAX = 60;
 const MAIN_AGENT_STOP_UUID_RE = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
 const OUTPUT_MAX = 4_000;
 const INTERIM_LINES = 5;
@@ -157,6 +159,64 @@ function limitOutput(text: string, fromEnd = false): string {
   return (fromEnd ? chars.slice(-OUTPUT_MAX) : chars.slice(0, OUTPUT_MAX)).join('');
 }
 
+export function sanitizeMainAgentTitle(
+  text: string | null | undefined,
+  maxChars = MAIN_AGENT_TITLE_MAX,
+): string | undefined {
+  if (!text) return undefined;
+  const cleaned = text
+    .replace(/[\u0000-\u001F\u007F]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return undefined;
+  if (maxChars < 1) return undefined;
+  const chars = Array.from(cleaned.slice(0, 2 * maxChars + 1));
+  if (chars.length <= maxChars) return cleaned;
+  return `${chars.slice(0, maxChars - 1).join('').trimEnd()}\u2026`;
+}
+
+export function formatMainAgentTaskTitle(
+  text: string | null | undefined,
+  maxChars = MAIN_AGENT_TITLE_MAX,
+): string | undefined {
+  if (!text) return undefined;
+  // Bound work for long pasted transcripts and incomplete markup.
+  let s = text.slice(0, 4096);
+  for (;;) {
+    const next = s.replace(/^\s*<at\b[^>]*>[\s\S]*?<\/at>[\t ,，:：;；]*/i, '');
+    if (next === s) break;
+    s = next;
+  }
+  const cleaned = s
+    .replace(/<at\b[^>]*>[\s\S]*?<\/at>/gi, ' ')
+    .replace(/!\[[^\]\r\n]*\]\([^)\r\n]*\)/g, ' ')
+    .replace(/\[((?:\\[^\r\n]|[^\\\]\r\n])+)\]\([^)\r\n]*\)/g, (_, label: string) => label.replace(/\\([\\[\]])/g, '$1'))
+    .replace(/\[image(?::[^\]\r\n]*)?\]/gi, ' ')
+    .replace(/<(https?:\/\/[^>\s]+)>/gi, '$1')
+    .replace(/<\/?[a-zA-Z][^>]*>/g, ' ')
+    .replace(/&(amp|lt|gt|quot|#39|apos|nbsp);/gi, (entity) => ({
+      '&amp;': '&',
+      '&lt;': '<',
+      '&gt;': '>',
+      '&quot;': '"',
+      '&#39;': "'",
+      '&apos;': "'",
+      '&nbsp;': ' ',
+    })[entity.toLowerCase()] ?? ' ')
+    .replace(/```[^\s`]*|~~~[^\s~]*/g, ' ')
+    .replace(/`([^`\r\n]+)`/g, '$1')
+    .replace(/^[\t ]{0,3}(?:#{1,6}\s+|>\s*|(?:[-*+]|\d+\.)\s+)/gm, '')
+    .replace(/\*\*([^*\r\n]+)\*\*/g, '$1')
+    .replace(/~~([^~\r\n]+)~~/g, '$1')
+    .replace(/(^|[\s([{"'“‘])__([^_\r\n]+)__(?=$|[\s.,!?;:)\]}"'”’])/g, (full, pre: string, inner: string) =>
+      /^\s|\s$/.test(inner) ? full : `${pre}${inner}`)
+    .replace(/(^|[\s([{"'“‘])\*([^*\r\n]+)\*(?=$|[\s.,!?;:)\]}"'”’])/g, (full, pre: string, inner: string) =>
+      /^\s|\s$/.test(inner) ? full : `${pre}${inner}`)
+    .replace(/(^|[\s([{"'“‘])_([^_\r\n]+)_(?=$|[\s.,!?;:)\]}"'”’])/g, (full, pre: string, inner: string) =>
+      /^\s|\s$/.test(inner) ? full : `${pre}${inner}`);
+  return sanitizeMainAgentTitle(cleaned, maxChars);
+}
+
 function parseMainAgentCardMeta(
   ref: string | null,
 ): { audience: 'owner' | 'public' | 'default'; ownerAadId?: string; callId: string } | null {
@@ -176,9 +236,10 @@ function parseMainAgentCardRef(ref: string | null): 'owner' | 'public' | 'defaul
 function extractReconcileCardMeta(
   row: { text: string; replyEventId: string },
   events: Partial<Pick<EventsRepo, 'get'>>,
-): { name: string; model: string } {
+): { name: string; model: string; description: string } {
   let name = row.text.endsWith(': running') ? row.text.slice(0, -': running'.length).trim() : '';
   let model = '—';
+  let description = MAIN_AGENT_DEFAULT_TITLE;
   const ev = typeof events.get === 'function' ? events.get(row.replyEventId) : undefined;
   if (ev) {
     if (!name && ev.text?.endsWith(': running')) name = ev.text.slice(0, -': running'.length).trim();
@@ -189,13 +250,18 @@ function extractReconcileCardMeta(
       const cols = raw?.activity?.attachments?.[0]?.content?.body?.[0]?.columns;
       const modelText = cols?.[2]?.items?.[0]?.text;
       if (typeof modelText === 'string' && modelText.trim()) model = modelText.trim();
-      if (!name) {
-        const titleText = cols?.[1]?.items?.[0]?.text;
-        if (typeof titleText === 'string' && titleText.trim()) name = titleText.split(' · ')[0]!.trim();
+      const titleText = cols?.[1]?.items?.[0]?.text;
+      if (typeof titleText === 'string' && titleText.trim()) {
+        const trimmedTitle = titleText.trim();
+        if (!name) name = trimmedTitle.split(' · ')[0]!.trim();
+        const prefix = `${name.replace(/\s+/g, ' ')} · `;
+        if (trimmedTitle.startsWith(prefix)) {
+          description = sanitizeMainAgentTitle(trimmedTitle.slice(prefix.length)) ?? MAIN_AGENT_DEFAULT_TITLE;
+        }
       }
     } catch { /* keep fallback metadata */ }
   }
-  return { name: name || 'Twin', model };
+  return { name: name || 'Twin', model, description };
 }
 
 function isCompletedMainCardText(text: string): boolean {
@@ -247,7 +313,9 @@ function clock(timestamp?: string): string {
 export function composeNativeAgentCard(card: NativeAgentCard): Record<string, unknown> {
   if (card.visibility === 'public') {
     card = { ...card, tools: card.tools?.map(({ progress: _, ...tool }) => tool),
-      ...(!card.main ? { output: `Sub-agent ${card.status}.` } : {}),
+      ...(card.main
+        ? { description: MAIN_AGENT_DEFAULT_TITLE }
+        : { output: `Sub-agent ${card.status}.` }),
     };
   }
   const output = card.status === 'running'
@@ -420,14 +488,15 @@ export class NativeSubAgentCardTracker {
     return () => this.descriptions.delete(key);
   }
 
-  startMainTurn(conversationId: string, name: string, model: string): string | undefined {
+  startMainTurn(conversationId: string, name: string, model: string, title?: string): string | undefined {
     if (this.deps.conversations.getEffective(conversationId)?.enabled !== 1) return;
     const target = this.deps.cardTarget(conversationId);
     if (target === 'drop') return;
     const callId = randomUUID();
     const now = this.now();
+    const description = sanitizeMainAgentTitle(title) ?? MAIN_AGENT_DEFAULT_TITLE;
     this.startCard({
-      conversationId, callId, target, name: name.slice(0, 100), description: 'Main agent',
+      conversationId, callId, target, name: name.slice(0, 100), description,
       model, status: 'running', output: '',
       main: { startedAt: now },
     });
@@ -591,8 +660,10 @@ export class NativeSubAgentCardTracker {
       : this.deps.visibility?.(input.main ? 'main-agent-tracker' : 'copilot-subagent-tracker', input.conversationId);
     const relay = visibility === 'public' ? this.deps.publicRelay : this.deps.relay;
     if (!relay) throw new Error('Public progress transport is unavailable.');
+    const resolvedVisibility = relay.visibility ?? visibility ?? input.visibility;
     const card: TrackedAgentCard = {
-      ...input, relay, visibility: relay.visibility ?? visibility ?? input.visibility,
+      ...input, relay, visibility: resolvedVisibility,
+      ...(input.main && resolvedVisibility === 'public' ? { description: MAIN_AGENT_DEFAULT_TITLE } : {}),
       tools: [], hiddenToolIds: new Set(),
       mainSilentSince: input.main?.startedAt ?? this.now(), mainReplyStreaming: false, mainReplyTail: '',
       mainCompacting: false, mainRetryCount: 0,
@@ -848,16 +919,16 @@ export class NativeSubAgentCardTracker {
             if (!conv || !conv.serviceUrl.trim() || effective?.enabled !== 1) continue;
             const scopeKey = `${meta.audience}:${conv.chatParentId ? 'chatThread' : 'direct'}`;
             if (unavailableScopes.has(scopeKey)) continue;
-            const { name, model } = extractReconcileCardMeta(row, this.deps.events);
+            const { name, model, description } = extractReconcileCardMeta(row, this.deps.events);
             const activity = composeNativeAgentCard({
               conversationId: row.conversationId,
               callId: meta.callId,
               name,
-              description: 'Main agent',
+              description,
               model,
               status: 'aborted',
               output: 'Turn stopped.',
-              visibility: meta.audience === 'public' ? 'public' : meta.audience === 'owner' ? 'owner' : undefined,
+              visibility: editRelay.visibility ?? (meta.audience === 'public' ? 'public' : meta.audience === 'owner' ? 'owner' : undefined),
               main: { startedAt: row.sentAt, lastActivityAt: row.editedAt ?? row.sentAt, stopping: false },
             });
             try {

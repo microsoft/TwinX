@@ -111,6 +111,7 @@ import type { MessageOutput } from '../message-output.js';
 import type { OwnerTargetedCardOpts, RelayClient } from '../relay-client.js';
 import {
   NativeSubAgentCardTracker,
+  formatMainAgentTaskTitle,
   ownerOnlyTrackerRelay,
   parseMainAgentStopCardAction,
   publicTrackerRelay,
@@ -2878,6 +2879,18 @@ export class Orchestrator {
       updateActivity: async (input: Parameters<typeof base.updateActivity>[0]) =>
         this.holdWorkingHoursCard('update', input) ? heldError : base.updateActivity(input),
     };
+  }
+
+  private mainTurnTitle(conversationId: string, meta?: TurnMeta): string | undefined {
+    if (!meta || this.getProgressVisibility('main-agent-tracker', conversationId) !== 'owner') return;
+    if (meta.source === 'schedule') {
+      return meta.scheduleId ? this.opts.schedules.get(meta.scheduleId)?.displayName ?? undefined : undefined;
+    }
+    if (!meta.originEventId || (meta.source !== 'teams' && meta.source !== 'web-ui' && meta.source !== 'bot')) return;
+    const origin = this.opts.events.get(meta.originEventId);
+    if (origin?.conversationId === conversationId && origin.kind === 'message') {
+      return formatMainAgentTaskTitle(origin.text);
+    }
   }
 
   /** Reconcile persisted main-agent task cards still marked running after a restart or disconnect. */
@@ -8598,7 +8611,10 @@ export class Orchestrator {
         }
         const cardId = this.getMainAgentTrackerEnabled(conv.id)
           && !isPeerTaskTurn
-          ? this.nativeCardTracker().startMainTurn(conv.id, this.opts.mentionCompose?.displayName ?? 'Twin', modelConfig.model ?? '—')
+          ? this.nativeCardTracker().startMainTurn(
+              conv.id, this.opts.mentionCompose?.displayName ?? 'Twin', worker?.activeModelId?.() ?? modelConfig.model ?? '—',
+              this.mainTurnTitle(conv.id, meta),
+            )
           : undefined;
         mainCard = cardId ? { id: cardId, origin: meta?.originEventId } : undefined;
       },

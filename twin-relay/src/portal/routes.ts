@@ -50,10 +50,11 @@ import {
   type UserBotLimitRow,
   type UserBotLimitsStore,
 } from '../registry/user-bot-limits.js';
-import { AzureOps, uamiNameFor, azureBotNameFor } from './azure-ops.js';
+import { AzureOps, IdentityBindingAccessError, uamiNameFor, azureBotNameFor } from './azure-ops.js';
 import type { IdentityManager } from '../identity/manager.js';
 import { identityRouter, identityFormBody } from '../identity/routes.js';
 import { buildAuth, isAdmin, canCreate, userRole, type PortalSession } from './auth.js';
+import { needsFollowUp, readChecklist, retirementForm, retirementSummary } from './retirement.js';
 import type { WamSessions } from '../relay/wam-session.js';
 import {
   renderBotsList,
@@ -2517,10 +2518,14 @@ export function buildPortalRouter(deps: PortalDeps): Router {
     });
   });
 
-  // ---- deprovision (owner OR admin) ----
-  router.post('/bots/:botAppId/deprovision', async (req, res) => {
+  // ---- guided deprovision (owner OR admin; only the owner may override incomplete checks) ----
+  const retireBot: express.RequestHandler = async (req, res) => {
     const session = (req as { session?: PortalSession }).session!;
-    const bot = repo.getByBotAppId(req.params.botAppId);
+    res.set('Cache-Control', 'private, no-store');
+    const id = String(req.params.botAppId);
+    await repo.reload();
+    const receipt = req.method === 'POST' ? null : repo.getRetirement(id);
+    const bot = receipt?.bot ?? repo.getByBotAppId(id);
     if (!bot) {
       res.status(404).send(renderErrorPage({ session, status: 404, message: 'No such bot', ...errArgs(session) }));
       return;
@@ -2529,48 +2534,67 @@ export function buildPortalRouter(deps: PortalDeps): Router {
       res.status(403).send(renderErrorPage({ session, status: 403, message: 'Not your bot', ...errArgs(session) }));
       return;
     }
-    await repo.setStatus(bot.botAppId, 'deprovisioning');
-    kickBot(bot.botAppId, 'DEPROVISIONED');
-    onRegistryChange();
-
-    // Manual bots: caller owns the Azure resources. Don't touch them — just
-    // drop the registry row and kick the WS. The user's UAMI / Azure Bot /
-    // Teams channel keep working until THEY delete them.
-    if (bot.provisioningMode === 'manual') {
-      try {
-        await repo.setStatus(bot.botAppId, 'deprovisioned');
-        log.info('[portal] deprovisioned (manual)', { botAppId: bot.botAppId, by: session.oid.slice(0, 8) });
-        res.redirect('/portal?flash=' +
-          encodeURIComponent('Removed from registry. Your Azure resources were left intact since you provisioned them yourself.') +
-          '&flash_kind=ok');
-      } catch (err) {
-        log.warn('[portal] deprovision manual failed', { err: (err as Error).message });
-        res.redirect('/portal/bots/' + encodeURIComponent(bot.botAppId) +
-          '?flash=' + encodeURIComponent('Failed to remove the registry entry. Check its current status before retrying.') + '&flash_kind=error');
-      }
+    const show = (body: string, status = 200) => {
+      res.status(status).send(shell(receipt ? 'Retirement summary' : 'Retire bot', session, body, errArgs(session)));
+    };
+    if (req.method !== 'POST') {
+      show(receipt ? retirementSummary(bot, receipt.summary, session) : retirementForm(bot, session, 'check'));
       return;
     }
-
-    // Auto bots: tear down the Azure resources we created.
-    try {
-      const removeResources = async () => {
-        await azure.deleteAzureBot(bot.azureBotName, bot.azureBotResourceId);
-        await azure.deleteUami(bot.uamiName, bot.uamiResourceId);
-      };
-      if (deps.identities) await deps.identities.deprovision(bot, removeResources);
-      else {
-        await azure.unassignIdentityFromThisWebApp(bot.uamiResourceId);
-        await removeResources();
-      }
-      await repo.setStatus(bot.botAppId, 'deprovisioned');
-      log.info('[portal] deprovisioned', { botAppId: bot.botAppId, by: session.oid.slice(0, 8) });
-      res.redirect('/portal?flash=' + encodeURIComponent('Deprovisioned.') + '&flash_kind=ok');
-    } catch (err) {
-      log.warn('[portal] deprovision failed', { err: (err as Error).message });
-      res.redirect('/portal/bots/' + encodeURIComponent(bot.botAppId) +
-        '?flash=' + encodeURIComponent('Removal did not complete. Check the current resource and bot status before retrying.') + '&flash_kind=error');
+    const body = req.body ?? {};
+    const checks = readChecklist(body);
+    if (!checks || body.botAppId !== id || !bot.revision || body.revision !== bot.revision) {
+      show(retirementForm(bot, session, 'check', undefined, 'Missing or outdated checks. Review the current bot and try again.'), 409);
+      return;
     }
-  });
+    if (body.step === 'edit' || body.step === 'review') {
+      show(retirementForm(bot, session, body.step === 'edit' ? 'check' : 'confirm', checks));
+      return;
+    }
+    const owner = bot.ownerOid === session.oid;
+    if (needsFollowUp(checks) && (!owner || body.override !== 'accept')) {
+      show(retirementForm(bot, session, 'confirm', checks, 'Resolve the remaining items or obtain an explicit owner override.'), owner ? 400 : 403);
+      return;
+    }
+    if (body.step !== 'retire' || body.confirmName !== bot.displayName || !bot.displayName) {
+      show(retirementForm(bot, session, 'confirm', checks, 'Enter the exact bot name to confirm removal.'), 400);
+      return;
+    }
+    try {
+      // Persist the checklist before disconnect, including when Azure cleanup only partially succeeds.
+      const summary = JSON.stringify({ ...checks, reporter: owner ? 'Owner' : 'Admin' });
+      const started = await repo.setStatus(id, 'deprovisioning', bot.revision, summary);
+      if (!started) throw new Error('Bot disappeared before retirement');
+      kickBot(id, 'DEPROVISIONED');
+      onRegistryChange();
+
+      if (bot.provisioningMode !== 'manual') {
+        const removeResources = async () => {
+          await azure.deleteAzureBot(bot.azureBotName, bot.azureBotResourceId);
+          await azure.deleteUami(bot.uamiName, bot.uamiResourceId);
+        };
+        if (deps.identities) await deps.identities.deprovision(bot, removeResources);
+        else {
+          await azure.unassignIdentityFromThisWebApp(bot.uamiResourceId);
+          await removeResources();
+        }
+      }
+      if (!await repo.setStatus(id, 'deprovisioned', started.revision)) throw new Error('Bot disappeared during retirement');
+      log.info('[portal] deprovisioned', { botAppId: id, by: session.oid.slice(0, 8), override: needsFollowUp(checks) });
+      res.redirect(303, `/portal/bots/${encodeURIComponent(id)}/retire`);
+    } catch (err) {
+      log.warn('[portal] deprovision failed', { botAppId: id, errorType: err instanceof Error ? err.constructor.name : 'unknown' });
+      const conflict = err instanceof BotRevisionConflictError;
+      const message = err instanceof IdentityBindingAccessError
+        ? 'Removal stopped because Azure could not access a managed identity (04606). Ask your Relay administrator to check identity bindings and permissions before retrying.'
+        : 'Removal could not be confirmed. Check the current resource and bot status before retrying.';
+      show(`<p class="flash error" role="alert">${message}</p>
+        <a href="/portal/bots/${encodeURIComponent(id)}/retire">Check retirement status</a>`, conflict ? 409 : 500);
+    }
+  };
+  // Older Relays treat any POST to /deprovision as destructive, even a checklist review.
+  router.get('/bots/:botAppId/retire', portalRouting.page, retireBot);
+  router.post('/bots/:botAppId/retire', express.urlencoded({ extended: false }), retireBot);
 
   // ---- admin: force-disconnect laptop ----
   router.post('/bots/:botAppId/kick', (req, res) => {

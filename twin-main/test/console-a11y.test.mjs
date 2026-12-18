@@ -149,8 +149,14 @@ test('Conversations, Schedules, and Access & credits empty states provide Fluent
   assert.ok(schedulesJs.includes("buildEmptySchedules('timeline')"));
   assert.ok(schedulesJs.includes("'Reset filters'"));
 
-  // Access & credits empty state (h1 -> h2 -> h3, preserves expected empty heading + actions)
-  assert.ok(appJs.includes("class: 'empty-state empty-state-card', 'aria-labelledby': 'users-empty-title'"));
+  // Access & credits empty state (h1 -> h2 -> h3, rendered outside the 1142px
+  // horizontal-scroll table container for WCAG 1.4.10 narrow-viewport reflow)
+  assert.ok(appJs.includes("const emptySlot = h('div', { class: 'users-empty-slot', hidden: true });"));
+  assert.ok(appJs.includes('host.append(tableScroll, emptySlot, footer);'));
+  assert.ok(appJs.includes('tableScroll.hidden = !groups.length;'));
+  assert.ok(appJs.includes("emptySlot.append(h('section', { class: 'empty-state empty-state-card', 'aria-labelledby': 'users-empty-title' }"));
+  assert.ok(!appJs.includes("rows.append(h('section', { class: 'empty-state empty-state-card'"),
+    'Access & credits empty state must not be placed inside .users-groups (min-width: 1142px)');
   assert.ok(appJs.includes("h('h3', { id: 'users-empty-title', class: 'empty-state-title' }, 'No identities observed yet.')"));
   assert.ok(appJs.includes("'Add an identity by ID'"));
   assert.ok(appJs.includes("'Clear search'"));

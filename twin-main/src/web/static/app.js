@@ -2898,9 +2898,11 @@ async function loadGlobalUsers(host, usersRequest) {
     const manualForm = renderManualBlockForm(host, result);
     host.append(h('div', { class: 'users-toolbar' }, search, count), manualForm);
     const rows = h('div', { class: 'users-groups' });
+    const tableScroll = h('div', { class: 'users-table-scroll', tabindex: '0', role: 'region',
+      'aria-label': 'Users and bots columns' }, rows);
+    const emptySlot = h('div', { class: 'users-empty-slot', hidden: true });
     const footer = h('nav', { class: 'users-pagination', 'aria-label': 'Users pagination' });
-    host.append(h('div', { class: 'users-table-scroll', tabindex: '0', role: 'region',
-      'aria-label': 'Users and bots columns' }, rows), footer);
+    host.append(tableScroll, emptySlot, footer);
     const renderPage = focusGroup => {
       const groups = groupUsers(users, view.query).map(group => ({
         ...group,
@@ -2941,6 +2943,9 @@ async function loadGlobalUsers(host, usersRequest) {
         }
         rows.appendChild(section);
       }
+      tableScroll.hidden = !groups.length;
+      emptySlot.hidden = groups.length > 0;
+      emptySlot.replaceChildren();
       if (!groups.length) {
         if (users.length) {
           const clearSearchBtn = h('button', { type: 'button', class: 'secondary' }, 'Clear search');
@@ -2952,7 +2957,7 @@ async function loadGlobalUsers(host, usersRequest) {
             renderPage();
             search.focus();
           });
-          rows.append(h('section', { class: 'empty-state empty-state-card', 'aria-labelledby': 'users-empty-title' },
+          emptySlot.append(h('section', { class: 'empty-state empty-state-card', 'aria-labelledby': 'users-empty-title' },
             h('h3', { id: 'users-empty-title', class: 'empty-state-title' }, 'No matching identities'),
             h('p', { class: 'empty-state-body' }, 'Try a different display name, Microsoft Entra user ID, or bot app ID.'),
             h('div', { class: 'empty-state-actions' }, clearSearchBtn),
@@ -2964,7 +2969,7 @@ async function loadGlobalUsers(host, usersRequest) {
             manualForm.scrollIntoView({ block: 'nearest' });
             manualForm.querySelector('input[type="text"]')?.focus();
           });
-          rows.append(h('section', { class: 'empty-state empty-state-card', 'aria-labelledby': 'users-empty-title' },
+          emptySlot.append(h('section', { class: 'empty-state empty-state-card', 'aria-labelledby': 'users-empty-title' },
             h('h3', { id: 'users-empty-title', class: 'empty-state-title' }, 'No identities observed yet.'),
             h('p', { class: 'empty-state-body' },
               'People and peer bots appear here automatically once they message your Twin bot, or you can pre-configure access by Microsoft Entra ID.'),

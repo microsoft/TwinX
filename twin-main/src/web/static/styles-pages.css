@@ -2416,7 +2416,7 @@ twin-native-transcript { display: contents; }
   border-radius: var(--radius-2);
   box-shadow: var(--shadow-1);
 }
-.users-groups .empty-state.empty-state-card { margin: var(--sp-4) auto; }
+.users-empty-slot .empty-state.empty-state-card { margin: var(--sp-4) auto; }
 .empty-state-title {
   margin: 0;
   font-size: var(--fs-lg);

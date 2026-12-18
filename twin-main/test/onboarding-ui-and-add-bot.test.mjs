@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { buildOnboardLaunch, triggerOnboardNewBot } from '../dist/self-update.js';
 import { startServer } from '../dist/server.js';
 import { resolveConfigPaths } from '../dist/config.js';
-import { SETTINGS_ENTRIES, matchesSetting } from '../src/web/static/settings-navigation.js';
+import { SETTINGS_ENTRIES, SETTINGS_GROUPS, matchesSetting } from '../src/web/static/settings-navigation.js';
 import { computeOnboardingSteps } from '../src/web/static/onboarding-view.js';
 
 test('buildOnboardLaunch builds start --onboard against dataRoot and strips single-bot overrides', () => {
@@ -147,6 +147,22 @@ test('Unconfigured onboarding hides console chrome, embeds bot list inline, and 
   assert.doesNotMatch(onboardingSrc, /\.(?:innerHTML|outerHTML)\b|insertAdjacentHTML/, 'onboarding-view.js must use pure-DOM rendering without HTML sinks');
 });
 
+test('Every Settings card rendered in app.js maps to an active SETTINGS_GROUPS section (post-bundle onboarding regression)', () => {
+  const appSrc = readFileSync(new URL('../src/web/static/app.js', import.meta.url), 'utf8');
+  const activeGroups = new Set(SETTINGS_GROUPS.map(g => g.id));
+  const cardKeys = new Set();
+  for (const m of appSrc.matchAll(/settingsCard\([^)]*,\s*['"]([a-z0-9-]+)['"]\s*\)/g)) cardKeys.add(m[1]);
+  for (const m of appSrc.matchAll(/['"]data-setting['"]:\s*['"]([a-z0-9-]+)['"]/g)) cardKeys.add(m[1]);
+  assert.ok(cardKeys.size > 0, 'expected Settings cards in app.js');
+  for (const key of cardKeys) {
+    const entry = SETTINGS_ENTRIES[key];
+    assert.ok(entry, `Settings card "${key}" must exist in SETTINGS_ENTRIES`);
+    assert.ok(activeGroups.has(entry.group), `Settings card "${key}" targets removed group "${entry.group}"`);
+  }
+  assert.doesNotMatch(appSrc, /localSubagentDd/, 'Status card must not render removed localSubagent readiness row');
+  assert.doesNotMatch(appSrc, /\/api\/twin\/subagent-tracker\/config/, 'Task progress card must not target removed legacy subagent-tracker route');
+});
+
 test('computeOnboardingSteps tracks all 4 self-hosted readiness transitions accurately', () => {
   // Pre-onboard: bundle is current, Copilot CLI reports immediately even before bundle import
   const pre = computeOnboardingSteps(
@@ -164,9 +180,10 @@ test('computeOnboardingSteps tracks all 4 self-hosted readiness transitions accu
   ]);
   assert.equal(pre.steps[2].recover, 'npm install');
 
-  // Post-bundle before Entra sign-in: step 2 exposes interactive MSAL sign-in
+  // Post-bundle before Entra sign-in (even if signedInAs was optimistically seeded):
+  // live readiness.azure.ok === false must surface Action needed + interactive MSAL sign-in
   const needAuth = computeOnboardingSteps(
-    { cfgLoaded: true, displayName: 'Atlas', signedIn: false, interactiveAuthAvailable: true, relayConnected: false },
+    { cfgLoaded: true, displayName: 'Atlas', signedIn: true, signedInAs: 'owner@example.test', interactiveAuthAvailable: true, relayConnected: false },
     { copilot: { ok: true, detail: 'installed' }, azure: { ok: false, detail: 'sign-in required', recover: 'twin auth login' } },
   );
   assert.equal(needAuth.completedCount, 2);

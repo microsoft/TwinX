@@ -11994,12 +11994,8 @@ async function renderSettings() {
     page.appendChild(runtime);
     void form.load('default');
 
-    const knowledge = settingsCard(SETTINGS_ENTRIES.knowledge.title, 'Choose a channel', false, 'knowledge');
-    knowledge.append(h('p', { class: 'small muted' }, 'Choose a channel to override its Memory or Workspace setting.'),
-      h('a', { href: '#/conversations' }, 'Choose a channel in Conversations'));
-    page.appendChild(knowledge);
     const conversationTools = settingsCard('Tools for a conversation', 'Choose a chat or channel', false, 'conversation-tools');
-    conversationTools.append(h('p', {}, `Select a chat or channel, then open Capabilities & behavior for ${SETTING_LABELS.agent}, ${SETTING_LABELS.mcp} and ${SETTING_LABELS.subagents}.`),
+    conversationTools.append(h('p', {}, `Select a chat or channel, then open Capabilities & behavior for ${SETTING_LABELS.agent} and ${SETTING_LABELS.mcp}.`),
       h('a', { href: '#/conversations' }, 'Choose a conversation'));
     page.appendChild(conversationTools);
     const access = settingsCard('Access, tools & credits', 'Permissions and usage', false, 'access');
@@ -12190,15 +12186,12 @@ async function renderSettings() {
     const copilotDd = mkReadyDd();
     const githubDd = mkReadyDd();
     const azureDd = mkReadyDd();
-    const localSubagentDd = mkReadyDd();
     sdl.appendChild(h('dt', {}, 'Copilot CLI'));
     sdl.appendChild(copilotDd);
     sdl.appendChild(h('dt', {}, 'GitHub'));
     sdl.appendChild(githubDd);
     sdl.appendChild(h('dt', {}, 'Azure login'));
     sdl.appendChild(azureDd);
-    sdl.appendChild(h('dt', {}, 'Local sub-agents'));
-    sdl.appendChild(localSubagentDd);
     const fillReady = (dd, check) => {
       dd.innerHTML = '';
       if (!check) { dd.appendChild(h('span', { class: 'status-pill bad' }, 'unknown')); return; }
@@ -12228,9 +12221,8 @@ async function renderSettings() {
         fillReady(copilotDd, r.copilot);
         fillReady(githubDd, r.github);
         fillReady(azureDd, r.azure);
-        fillReady(localSubagentDd, r.localSubagent);
       } catch (err) {
-        [copilotDd, githubDd, azureDd, localSubagentDd].forEach((dd) => {
+        [copilotDd, githubDd, azureDd].forEach((dd) => {
           dd.innerHTML = '';
           dd.appendChild(h('span', { class: 'status-pill bad' }, `check failed: ${err.message}`));
         });
@@ -12405,14 +12397,14 @@ async function renderSettings() {
   }
 
   const taskProgressCard = settingsCard(SETTING_LABELS.taskProgress, 'Loading...', false, 'trackers');
-  const taskProgressValues = { main: 'Loading...', twin: 'Loading...', copilot: 'Loading...' };
+  const taskProgressValues = { main: 'Loading...', copilot: 'Loading...' };
   const visibilityLabels = { owner: 'Only you', public: 'Everyone' };
   const visibilityOptions = [['owner', 'Only you'], ['public', 'Everyone in the conversation']];
   page.appendChild(taskProgressCard);
   taskProgressCard.appendChild(h('p', { class: 'muted small' },
     'Public cards show progress metadata, not private sub-agent conversation history. Visibility changes apply to new cards.'));
   const updateTaskProgressSummary = () => setSettingsValue(taskProgressCard,
-    `Main ${taskProgressValues.main} · Twin ${taskProgressValues.twin} · Copilot ${taskProgressValues.copilot}`);
+    `Main ${taskProgressValues.main} · Copilot ${taskProgressValues.copilot}`);
 
   const refreshMainAgentTracker = (() => {
     const card = taskProgressCard;
@@ -12482,12 +12474,10 @@ async function renderSettings() {
     const stc = taskProgressCard;
     const stBody = h('div', {}, h('p', { class: 'muted' }, 'Loading…'));
     stc.appendChild(stBody);
-    let twinMode = 'per-conv';
     let copilotMode = 'off';
-    let twinVisibility = 'owner';
     let copilotVisibility = 'owner';
     let trackerSaving = false;
-    const labels = { on: 'On', off: 'Off', 'per-conv': SETTING_LABELS.perChat };
+    const labels = { on: 'On', off: 'Off' };
     const selector = (label, id, mode, endpoint, options, field = 'mode') => {
       const select = h('select', { id, style: 'max-width:100%' }, ...options.map(([value, text]) => h('option', { value }, text)));
       select.value = mode;
@@ -12497,13 +12487,8 @@ async function renderSettings() {
         stBody.querySelectorAll('select').forEach(control => { control.disabled = true; });
         try {
           const result = await put(endpoint, { [field]: select.value });
-          if (id.startsWith('subagent-tracker-')) {
-            twinMode = result.mode;
-            twinVisibility = result.visibility;
-          } else {
-            copilotMode = result.mode;
-            copilotVisibility = result.visibility;
-          }
+          copilotMode = result.mode;
+          copilotVisibility = result.visibility;
           renderSt();
           showToast(`${label}: ${field === 'visibility' ? visibilityLabels[result.visibility] : labels[result.mode]}`);
         } catch (err) {
@@ -12516,17 +12501,10 @@ async function renderSettings() {
         h('span', {}, label), select);
     };
     const renderSt = () => {
-      taskProgressValues.twin = `${labels[twinMode]} · ${visibilityLabels[twinVisibility]}`;
       taskProgressValues.copilot = `${labels[copilotMode]} · ${visibilityLabels[copilotVisibility]}`;
       updateTaskProgressSummary();
       stBody.replaceChildren(
-        h('p', { class: 'muted small' }, `On or Off applies to every chat. With ${SETTING_LABELS.perChat}, each chat or channel sets ${SETTING_LABELS.twinTracking} under ${SETTING_LABELS.subagents}.`),
-        selector(SETTING_LABELS.twinTracking, 'subagent-tracker-mode', twinMode, '/api/twin/subagent-tracker/config', [
-          ['on', 'On — every chat'], ['off', 'Off — no chats'], ['per-conv', `${SETTING_LABELS.perChat} — each chat or channel decides`],
-        ]),
-        selector('Twin sub-agent cards visible to', 'subagent-tracker-visibility', twinVisibility,
-          '/api/twin/subagent-tracker/config', visibilityOptions, 'visibility'),
-        h('p', { class: 'muted small' }, `Bot-wide only; separate from ${SETTING_LABELS.twinTracking}.`),
+        h('p', { class: 'muted small' }, 'Bot-wide progress display for native Copilot sub-agents.'),
         selector(SETTING_LABELS.copilotTracking, 'copilot-subagent-tracker-mode', copilotMode, '/api/twin/copilot-subagent-tracker/config', [
           ['on', 'On — every chat'], ['off', 'Off — no chats (default)'],
         ]),
@@ -12537,9 +12515,7 @@ async function renderSettings() {
     (async () => {
       try {
         const copilot = await get('/api/twin/copilot-subagent-tracker/status');
-        twinMode = 'off';
         copilotMode = copilot.mode;
-        twinVisibility = 'owner';
         copilotVisibility = copilot.visibility;
         renderSt();
       } catch (err) {

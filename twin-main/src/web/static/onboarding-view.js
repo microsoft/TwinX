@@ -35,6 +35,8 @@ export function computeOnboardingSteps(status = {}, readiness = null, opts = {})
       };
 
   // Step 2: Microsoft Entra MSAL sign-in
+  // When /api/env-readiness has probed azure token health, trust readiness.azure.ok
+  // over any optimistic initial status.signedInAs seeded before getToken() completes.
   let step2;
   if (!cfgLoaded) {
     step2 = {
@@ -46,7 +48,18 @@ export function computeOnboardingSteps(status = {}, readiness = null, opts = {})
       detail: 'Native Microsoft Entra sign-in (Windows WAM or browser loopback PKCE) unlocks after importing a bundle.',
       canSignIn: false,
     };
-  } else if (signedIn || readiness?.azure?.ok) {
+  } else if (readiness?.azure && readiness.azure.ok === false) {
+    step2 = {
+      id: 'auth',
+      number: 2,
+      title: 'Sign in with Microsoft Entra',
+      state: 'action',
+      badge: 'Action needed',
+      detail: readiness.azure.detail || 'Complete native Microsoft Entra sign-in to connect to your Relay.',
+      recover: readiness.azure.recover || null,
+      canSignIn: Boolean(status?.interactiveAuthAvailable),
+    };
+  } else if (readiness?.azure?.ok === true || (signedIn && relayConnected)) {
     step2 = {
       id: 'auth',
       number: 2,
@@ -67,6 +80,16 @@ export function computeOnboardingSteps(status = {}, readiness = null, opts = {})
       badge: 'Checking…',
       detail: 'Checking Microsoft Entra sign-in state…',
       canSignIn: Boolean(status?.interactiveAuthAvailable),
+    };
+  } else if (signedIn) {
+    step2 = {
+      id: 'auth',
+      number: 2,
+      title: 'Sign in with Microsoft Entra',
+      state: 'ready',
+      badge: 'Ready',
+      detail: status.signedInAs ? `Signed in as ${status.signedInAs}.` : 'Signed in.',
+      canSignIn: false,
     };
   } else {
     step2 = {

@@ -572,7 +572,12 @@ export function mountSettingsNavigation(page, location = window.location, histor
     body.appendChild(h('a', { class: 'small settings-permalink', href: settingsHash({ setting: key }),
       'aria-label': `Link to this setting: ${entry.label}` }, 'Link to this setting'));
     card.appendChild(body);
-    (blocks.get(key) || groups.get(entry.group)).appendChild(card);
+    const target = blocks.get(key) || groups.get(entry.group);
+    if (!target || !directoryLists.has(entry.group)) {
+      card.remove();
+      continue;
+    }
+    target.appendChild(card);
     const item = h('li', {}, h('a', { href: settingsHash({ setting: key }), title: entry.description },
       settingsIcon(SETTING_ICONS[key] || SECTION_ICONS[entry.group]), entry.label));
     directoryLists.get(entry.group).appendChild(item);

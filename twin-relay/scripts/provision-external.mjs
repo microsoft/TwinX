@@ -6,6 +6,8 @@
 // Zero hardcoded internal defaults, zero client secrets, zero storage keys.
 
 import { createHash, randomUUID } from 'node:crypto';
+import { accessSync, constants, existsSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import {
   assertGuid,
   assertHttpsUrlOrDisabled,
@@ -37,6 +39,7 @@ Required options:
   --admins <csv>              Comma-separated admin emails, *@domain, or AAD OIDs
 
 Optional options:
+  --state-file <path>         Create a new deployment target JSON file after successful provisioning
   --service-plan <name>       App Service Plan name (default: <web-app-name>-plan)
   --plan-sku <sku>            Linux App Service Plan SKU (default: B1)
   --portal-uami-name <name>   Portal UAMI name (default: <web-app-name>-portal-id)
@@ -51,6 +54,7 @@ Optional options:
   -h, --help                  Show this help`;
 
 const CLI_OPTIONS = {
+  'state-file': { type: 'string' },
   'tenant-id': { type: 'string' },
   'subscription-id': { type: 'string' },
   region: { type: 'string' },
@@ -135,6 +139,7 @@ export function parseProvisionExternalArgs(argv) {
 
   return {
     help: false,
+    stateFile: raw['state-file'] === undefined ? undefined : requireFlag(raw, 'state-file', 'state-file'),
     tenantId,
     subscriptionId,
     region,
@@ -190,6 +195,11 @@ export async function runProvisionExternal(argv, deps = {}) {
 
   if (opts.planOnly) {
     return { planOnly: true, config: opts };
+  }
+
+  if (opts.stateFile) {
+    if (existsSync(opts.stateFile)) throw new Error('--state-file already exists. Choose a new file.');
+    accessSync(dirname(opts.stateFile), constants.W_OK);
   }
 
   const az = deps.az ?? createAzRunner();
@@ -853,6 +863,22 @@ export async function runProvisionExternal(argv, deps = {}) {
     ]);
   });
 
+  const target = {
+    'tenant-id': opts.tenantId,
+    'subscription-id': opts.subscriptionId,
+    'resource-group': opts.resourceGroup,
+    'web-app-name': opts.webAppName,
+    'service-plan': opts.servicePlan,
+    'storage-account': opts.storageAccount,
+  };
+  if (opts.stateFile) {
+    try {
+      writeFileSync(opts.stateFile, `${JSON.stringify(target, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
+    } catch (err) {
+      throw new Error(`Relay provisioned but could not save --state-file: ${err.message}. Use explicit deploy flags.`);
+    }
+  }
+
   log('');
   log('==> DONE (External Single-Tenant Relay Provisioned)');
   log(`    Tenant ID:          ${opts.tenantId}`);
@@ -861,11 +887,13 @@ export async function runProvisionExternal(argv, deps = {}) {
   log(`    Portal UAMI Client: ${portalUami.clientId}`);
   log(`    Portal URL:         ${opts.publicUrl}/portal`);
   log(`    Bot Endpoint:       ${opts.publicUrl}/api/messages`);
+  if (opts.stateFile) log(`    Deployment target:  ${opts.stateFile}`);
   log('');
   log('    Next (1) deploy twin-relay:');
-  log(
-    `      node twin-relay/scripts/deploy-external.mjs --tenant-id ${opts.tenantId} --subscription-id ${opts.subscriptionId} --resource-group ${opts.resourceGroup} --web-app-name ${opts.webAppName} --service-plan ${opts.servicePlan} --storage-account ${opts.storageAccount}`,
-  );
+  const flags = opts.stateFile
+    ? '--state-file "<path-to-saved-json>" --plan-only'
+    : Object.entries(target).map(([key, value]) => `--${key} ${value}`).join(' ');
+  log(`      node twin-relay/scripts/deploy-external.mjs ${flags}`);
   log('    Next (2) connect local twin-main:');
   log(`      TWIN_RELAY_BOOTSTRAP_URL=${opts.publicUrl}`);
   log(`      TWIN_PORTAL_SCOPE=api://${appRegAppId}/.default`);

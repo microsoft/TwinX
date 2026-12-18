@@ -10,6 +10,7 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -47,7 +48,8 @@ const FRESH_UPTIME_SEC = 240;
 
 export const USAGE = `Usage: node twin-relay/scripts/deploy-external.mjs [options]
 
-Required options:
+Target: --state-file <path> from provision-external.mjs or all six options below.
+Explicit target values must match the file when both are supplied.
   --tenant-id <guid>               Target Microsoft Entra tenant ID
   --subscription-id <guid>         Target Azure subscription ID in --tenant-id
   --resource-group <name>          Resource Group containing the Web App and Service Plan
@@ -71,6 +73,7 @@ Optional options:
   -h, --help                       Show this help`;
 
 const CLI_OPTIONS = {
+  'state-file': { type: 'string' },
   'tenant-id': { type: 'string' },
   'subscription-id': { type: 'string' },
   'resource-group': { type: 'string' },
@@ -91,9 +94,34 @@ const CLI_OPTIONS = {
   'plan-only': { type: 'boolean', default: false },
 };
 
+function applyDeploymentTarget(raw) {
+  const path = requireFlag(raw, 'state-file', 'state-file');
+  const json = readFileSync(path, 'utf8');
+  let target;
+  try {
+    target = JSON.parse(json);
+  } catch {
+    throw new Error('Invalid --state-file: expected JSON from provision-external.mjs');
+  }
+  const keys = ['tenant-id', 'subscription-id', 'resource-group', 'web-app-name', 'service-plan', 'storage-account'];
+  if (!target || typeof target !== 'object' || Array.isArray(target) || Object.keys(target).length !== keys.length) {
+    throw new Error('Invalid --state-file: expected exactly the six deployment target fields');
+  }
+  for (const key of keys) {
+    if (typeof target[key] !== 'string' || !target[key].trim()) {
+      throw new Error(`Invalid --state-file: expected a nonempty string for ${key}`);
+    }
+    if (raw[key] !== undefined && raw[key] !== target[key]) {
+      throw new Error(`--${key} conflicts with --state-file`);
+    }
+    raw[key] = target[key];
+  }
+}
+
 export function parseDeployExternalArgs(argv) {
   const raw = parseCli(argv, CLI_OPTIONS, USAGE);
   if (raw.help) return { help: true };
+  if (raw['state-file'] !== undefined) applyDeploymentTarget(raw);
 
   const tenantId = assertGuid(requireFlag(raw, 'tenant-id', 'tenant-id'), 'tenant-id');
   const subscriptionId = assertGuid(

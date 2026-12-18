@@ -27,14 +27,14 @@ updates:
           - "minor"
           - "patch"
     # Keep @types/node aligned with the Node 24 CI baseline and TypeScript on 5.x
-    # until a coordinated repo-wide TypeScript 7 migration.
+    # until a coordinated repo-wide TypeScript major upgrade.
     ignore:
       - dependency-name: "@types/node"
         versions:
           - ">=25.0.0"
       - dependency-name: "typescript"
         versions:
-          - ">=7.0.0"
+          - ">=6.0.0"
 
   - package-ecosystem: "npm"
     directory: "/twin-main/config/workiq-mcp"
@@ -62,7 +62,7 @@ updates:
           - ">=25.0.0"
       - dependency-name: "typescript"
         versions:
-          - ">=7.0.0"
+          - ">=6.0.0"
 
   - package-ecosystem: "npm"
     directory: "/twin-peer-service"
@@ -84,7 +84,7 @@ updates:
           - ">=25.0.0"
       - dependency-name: "typescript"
         versions:
-          - ">=7.0.0"
+          - ">=6.0.0"
 
   - package-ecosystem: "npm"
     directory: "/twin-identity-provider"

@@ -33,7 +33,11 @@ choose its own model. This does not change model selection for sub-agents.
 
 Channel threads, chat threads and [test chats](/portal/guides/test-chats) inherit their chat or channel Model setting.
 
-To check or change only the current session, send `/model`. It shows the current choices and the models you can use. Use only IDs it offers.
+Send `/model` to see the target chat or thread, available models and whether your choice is **pending** or **running**. Use only IDs it offers.
+
+Before sending your first message, you can choose a model in a new Owner 1:1, an enabled conversation without a session (including after `/new-session confirm`), or an identifiable thread in an enabled chat or channel. Use `/model <id>`, `/model effort=high`, or `/model tier=default`, alone or together. TwinX saves the pending choice across restarts without starting a session or changing other chats or defaults. The first task starts the session with that choice.
+
+Omitted options inherit the configured settings for the same model. A different model uses its own defaults unless you selected compatible options. Invalid combinations leave your previous choice intact. If TwinX cannot identify the thread, it rejects the command rather than changing the parent chat.
 
 ## Agent mode
 

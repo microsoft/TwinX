@@ -97,6 +97,29 @@ export function personalMessageThreadParentId(id: string): string | null {
   return PERSONAL_MESSAGE_THREAD.exec(id)?.[1] ?? null;
 }
 
+const CHAT_THREAD_ID = /^twin\.chat-thread\.([A-Za-z0-9_-]+)\.(\d+)$/;
+
+/** Deterministic conversation ID for a Teams chat message thread rooted at `rootMessageId`. */
+export function chatThreadConversationId(
+  parentId: string,
+  parentKind: 'personal' | 'groupChat',
+  rootMessageId: string,
+): string | undefined {
+  if (!parentId || !/^\d+$/.test(rootMessageId)) return undefined;
+  if (parentKind === 'personal') {
+    return personalMessageThreadConversationId(parentId, rootMessageId)
+      ?? `twin.chat-thread.${Buffer.from(parentId).toString('base64url')}.${rootMessageId}`;
+  }
+  return `twin.chat-thread.${Buffer.from(parentId).toString('base64url')}.${rootMessageId}`;
+}
+
+export function chatThreadParentId(id: string): string | null {
+  const encoded = CHAT_THREAD_ID.exec(id)?.[1];
+  if (!encoded) return null;
+  const decoded = Buffer.from(encoded, 'base64url').toString('utf8');
+  return decoded || null;
+}
+
 /** Teams conversation scope used for Peer directory reads and cached mention targets. */
 export function peerDirectoryConversationId(id: string, chatParentId?: string | null): string {
   if (chatParentId) return chatParentId;
@@ -674,7 +697,7 @@ export class ConversationsRepo {
 
   createChatThread(parentId: string, chatId: string, rootMessageId: string | null, title: string): ConversationRow {
     const parent = this.getEffective(parentId);
-    if (!parent || parent.chatParentId || !['personal', 'groupChat'].includes(parent.kind)
+    if (!parent || parent.chatParentId || (parent.kind !== 'personal' && parent.kind !== 'groupChat')
       || parent.teamsChatId !== chatId || rootMessageId !== null && !/^\d+$/.test(rootMessageId)) {
       throw new Error('Thread requires its observed main chat and a valid root');
     }
@@ -683,10 +706,10 @@ export class ConversationsRepo {
       if (existing.chatParentId !== parentId) throw new Error('Thread already belongs to another main conversation');
       return this.getEffective(existing.id)!;
     }
-    const id = rootMessageId && parent.kind === 'personal'
-      ? personalMessageThreadConversationId(parentId, rootMessageId)
-        ?? `twin.chat-thread.${Buffer.from(parentId).toString('base64url')}.${rootMessageId}`
-      : `twin.chat-thread.${Buffer.from(parentId).toString('base64url')}.${rootMessageId ?? randomUUID()}`;
+    const id = rootMessageId
+      ? chatThreadConversationId(parentId, parent.kind, rootMessageId)
+      : `twin.chat-thread.${Buffer.from(parentId).toString('base64url')}.${randomUUID()}`;
+    if (!id) throw new Error('Invalid chat thread address');
     this.upsertOnActivity({ id, kind: parent.kind, serviceUrl: parent.serviceUrl,
       tenantId: parent.tenantId ?? undefined, displayNameHint: title.slice(0, 120) || 'Thread' });
     this.db.prepare(`UPDATE conversations SET chat_parent_id = ?, teams_chat_id = ?, chat_root_message_id = ?,

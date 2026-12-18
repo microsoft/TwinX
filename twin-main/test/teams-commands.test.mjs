@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
+import { randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { migrate } from '../dist/db.js';
 import { TeamsCommands, parseTeamsCommand, teamsCommandHelp } from '../dist/teams-commands.js';
 import { Orchestrator } from '../dist/agent/orchestrator.js';
@@ -8,6 +12,12 @@ import { ConversationsRepo } from '../dist/repo/conversations.js';
 import { ConversationWorker } from '../dist/agent/worker.js';
 import { SessionLifecycleError } from '../dist/agent/session-lifecycle.js';
 import { SessionsRepo } from '../dist/repo/sessions.js';
+import { EventsRepo } from '../dist/repo/events.js';
+import { PendingEventsRepo } from '../dist/repo/pending-events.js';
+import { MainAgentOverridesRepo } from '../dist/repo/main-agent-overrides.js';
+import { BotMessagesRepo } from '../dist/repo/bot-messages.js';
+import { SchedulesRepo } from '../dist/schedule/repo.js';
+import { handleActivity } from '../dist/server.js';
 
 const BOT = '0419f592-2268-48ab-a0e4-d432994b516e';
 const TENANT = '00000000-0000-4000-8000-000000000001';
@@ -164,7 +174,7 @@ test('first-contact personal help is static and never borrows or creates a model
   assert.equal((await f.service.handle(request)).ok, false, 'cached static help still rechecks account access');
   f.deps.users.getByStableId = () => null;
   for (const command of ['/usage', '/todos', '/stop', '/restart', '/compact',
-    '/model gpt-5-mini', '/restart-copilot confirm', '/new-session confirm']) {
+    '/restart-copilot confirm', '/new-session confirm']) {
     const result = await f.service.handle({ ...request, activityId: command, command });
     assert.equal(result.ok, false);
     assert.match(result.text, /No Copilot session/);
@@ -175,6 +185,314 @@ test('first-contact personal help is static and never borrows or creates a model
   assert.deepEqual(f.calls, []);
   for (const table of ['conversations', 'conversation_sessions', 'events', 'pending_events'])
     assert.equal(f.db.prepare(`SELECT count(*) AS n FROM ${table}`).get().n, 0);
+});
+test('pre-first-task /model routes new personal chats and reliably identified threads while failing closed on unresolved/disabled scopes', async t => {
+  const f = fixture(t);
+  const channelRoot = '19:enabled-channel@thread.tacv2';
+  const disabledChannelRoot = '19:disabled-channel@thread.tacv2';
+  const enabledGroup = '19:enabled-group@thread.v2';
+  const disabledGroup = '19:disabled-group@thread.v2';
+  const enabledPersonal = 'a:existing-personal';
+  const disabledPersonal = 'a:disabled-personal';
+  const rows = new Map([
+    [channelRoot, { id: channelRoot, kind: 'channel', enabled: 1, tenantId: TENANT }],
+    [disabledChannelRoot, { id: disabledChannelRoot, kind: 'channel', enabled: 0, tenantId: TENANT }],
+    [enabledGroup, { id: enabledGroup, kind: 'groupChat', enabled: 1, tenantId: TENANT, teamsChatId: enabledGroup }],
+    [disabledGroup, { id: disabledGroup, kind: 'groupChat', enabled: 0, tenantId: TENANT, teamsChatId: disabledGroup }],
+    [enabledPersonal, { id: enabledPersonal, kind: 'personal', enabled: 1, tenantId: TENANT, teamsChatId: '19:owner_bot@unq.gbl.spaces', chatRootMessageId: null }],
+    [disabledPersonal, { id: disabledPersonal, kind: 'personal', enabled: 0, tenantId: TENANT, teamsChatId: '19:disabled_bot@unq.gbl.spaces', chatRootMessageId: null }],
+  ]);
+  f.deps.conversations.getEffective = id => rows.get(id) ?? null;
+  f.deps.conversations.chatThreadByAddress = () => null;
+
+  // 1. Brand-new personal 1:1 chat routes to the exact conversation ID with owner actor metadata.
+  const firstPersonal = await f.service.handle({
+    ...f.request, activityId: 'm1', conversationId: 'a:brand-new-personal', command: '/model gpt-6-astra',
+  });
+  assert.equal(firstPersonal.ok, true);
+  assert.equal(f.calls.at(-1)[0], 'a:brand-new-personal');
+  assert.equal(f.calls.at(-1)[1], 'model');
+  assert.equal(f.calls.at(-1)[2], 'gpt-6-astra');
+  assert.equal(f.calls.at(-1)[3].source, 'teams');
+
+  // 2. Unseen channel thread in an enabled known channel routes to the thread ID, never the parent channel.
+  const unseenChannelThread = `${channelRoot};messageid=999`;
+  const chReply = await f.service.handle({
+    ...f.request, activityId: 'm2', conversationId: unseenChannelThread, command: '/model effort=high',
+  });
+  assert.equal(chReply.ok, true);
+  assert.equal(f.calls.at(-1)[0], unseenChannelThread);
+
+  // 3. Unseen chat thread in an enabled group chat resolves deterministically to the child thread ID.
+  const groupThreadReply = await f.service.handle({
+    ...f.request, activityId: 'm3', conversationId: enabledGroup,
+    chatId: enabledGroup, chatRootMessageId: '100', command: '/model tier=default',
+  });
+  assert.equal(groupThreadReply.ok, true);
+  assert.notEqual(f.calls.at(-1)[0], enabledGroup, 'must never target parent group chat');
+  assert.equal(f.calls.at(-1)[0], `twin.chat-thread.${Buffer.from(enabledGroup).toString('base64url')}.100`);
+
+  // 4. Unseen personal message thread in an enabled personal chat resolves to the personal thread ID.
+  const personalThreadReply = await f.service.handle({
+    ...f.request, activityId: 'm4', conversationId: enabledPersonal,
+    chatId: '19:owner_bot@unq.gbl.spaces', chatRootMessageId: '200', command: '/model gpt-6-astra',
+  });
+  assert.equal(personalThreadReply.ok, true);
+  assert.equal(f.calls.at(-1)[0], `${enabledPersonal};messageid=200`);
+
+  // 5. Unseen personal message thread in a brand-new personal chat resolves to the personal thread ID.
+  const brandNewPersonalThread = await f.service.handle({
+    ...f.request, activityId: 'm5', conversationId: 'a:fresh-threaded-personal',
+    chatId: '19:fresh_bot@unq.gbl.spaces', chatRootMessageId: '300', command: '/model gpt-6-astra',
+  });
+  assert.equal(brandNewPersonalThread.ok, true);
+  assert.equal(f.calls.at(-1)[0], 'a:fresh-threaded-personal;messageid=300');
+
+  // 5b. Personal parent whose mutable chatRootMessageId equals the replyChain root R (from a prior
+  //     top-level message with activityId === R) MUST still resolve a reply /model (activityId !== R)
+  //     to the child thread, never falling back to the parent.
+  const parentWithRecordedRoot = 'a:personal-with-root';
+  rows.set(parentWithRecordedRoot, {
+    id: parentWithRecordedRoot, kind: 'personal', enabled: 1, tenantId: TENANT,
+    teamsChatId: '19:parent_root@unq.gbl.spaces', chatRootMessageId: '400',
+  });
+  const replyUnderRecordedRoot = await f.service.handle({
+    ...f.request, activityId: '401', conversationId: parentWithRecordedRoot,
+    chatId: '19:parent_root@unq.gbl.spaces', chatRootMessageId: '400', command: '/model gpt-6-astra',
+  });
+  assert.equal(replyUnderRecordedRoot.ok, true);
+  assert.equal(f.calls.at(-1)[0], `${parentWithRecordedRoot};messageid=400`,
+    'reply /model under parent chatRootMessageId must target child thread, never parent');
+
+  // 5c. Personal chat using a `@thread.v2` Teams chat ID
+  //     resolves reply /model to the deterministic twin.chat-thread child ID.
+  const threadV2Personal = '19:chat-personal-v2@thread.v2';
+  rows.set(threadV2Personal, {
+    id: threadV2Personal, kind: 'personal', enabled: 1, tenantId: TENANT,
+    teamsChatId: threadV2Personal, chatRootMessageId: null,
+  });
+  const threadV2PersonalReply = await f.service.handle({
+    ...f.request, activityId: '411', conversationId: threadV2Personal,
+    chatId: threadV2Personal, chatRootMessageId: '410', command: '/model gpt-6-astra',
+  });
+  assert.equal(threadV2PersonalReply.ok, true);
+  assert.equal(
+    f.calls.at(-1)[0],
+    `twin.chat-thread.${Buffer.from(threadV2Personal).toString('base64url')}.410`,
+  );
+
+  const countBeforeRejects = f.calls.length;
+  // 6. Fail-closed rejections: missing chatId on reply thread, mismatched chatId, disabled/unknown parents,
+  //    bare channel scope, spoofed personal thread id without chat address, non-owner, blocked owner, non-model commands.
+  const rejected = [
+    // Missing chatId while inside a reply thread -> NEVER silently target parent!
+    { activityId: 'r1', conversationId: enabledGroup, chatRootMessageId: '100', command: '/model gpt-6-astra' },
+    // Mismatched chatId -> NEVER silently target parent!
+    { activityId: 'r2', conversationId: enabledGroup, chatId: '19:other-group@thread.v2', chatRootMessageId: '100', command: '/model gpt-6-astra' },
+    { activityId: 'r3', conversationId: enabledPersonal, chatId: '19:wrong@unq.gbl.spaces', chatRootMessageId: '200', command: '/model gpt-6-astra' },
+    // Disabled or unknown parents
+    { activityId: 'r4', conversationId: `${disabledChannelRoot};messageid=999`, command: '/model gpt-6-astra' },
+    { activityId: 'r5', conversationId: '19:unknown-channel@thread.tacv2;messageid=999', command: '/model gpt-6-astra' },
+    { activityId: 'r6', conversationId: disabledGroup, chatId: disabledGroup, chatRootMessageId: '100', command: '/model gpt-6-astra' },
+    { activityId: 'r7', conversationId: '19:unknown-group@thread.v2', chatId: '19:unknown-group@thread.v2', chatRootMessageId: '100', command: '/model gpt-6-astra' },
+    { activityId: 'r8', conversationId: disabledPersonal, chatId: '19:disabled_bot@unq.gbl.spaces', chatRootMessageId: '200', command: '/model gpt-6-astra' },
+    // Bare channel scope, pending channel thread, sandbox, spoofed personal thread ID
+    { activityId: 'r9', conversationId: channelRoot, command: '/model gpt-6-astra' },
+    { activityId: 'r10', conversationId: `${channelRoot};messageid=twin.pending.occ-1`, command: '/model gpt-6-astra' },
+    { activityId: 'r11', conversationId: 'test.sandbox', command: '/model gpt-6-astra' },
+    { activityId: 'r12', conversationId: `${disabledPersonal};messageid=200`, command: '/model gpt-6-astra' },
+    // Non-owner / wrong tenant
+    { activityId: 'r13', actorOid: OTHER, conversationId: 'a:brand-new-personal', command: '/model gpt-6-astra' },
+    { activityId: 'r14', tenantId: OTHER, conversationId: unseenChannelThread, command: '/model gpt-6-astra' },
+    // Other commands on unseen threads remain rejected
+    { activityId: 'r15', conversationId: enabledGroup, chatId: enabledGroup, chatRootMessageId: '100', command: '/new-session confirm' },
+    { activityId: 'r16', conversationId: unseenChannelThread, command: '/usage' },
+  ];
+  for (const patch of rejected) {
+    const res = await f.service.handle({ ...f.request, ...patch });
+    assert.equal(res.ok, false, `expected reject for ${patch.activityId}`);
+  }
+  f.deps.users.getByStableId = () => ({ blockedAt: 1 });
+  assert.equal((await f.service.handle({
+    ...f.request, activityId: 'r17', conversationId: 'a:brand-new-personal', command: '/model gpt-6-astra',
+  })).ok, false);
+  f.deps.users.getByStableId = () => null;
+  assert.equal(f.calls.length, countBeforeRejects, 'no rejected command may invoke executor');
+});
+
+function pendingFixture(db) {
+  migrate(db);
+  const conversations = new ConversationsRepo(db);
+  const sessions = new SessionsRepo(db);
+  const pendingEvents = new PendingEventsRepo(db);
+  const events = new EventsRepo(db);
+  const mainOverrides = new MainAgentOverridesRepo(db);
+  const botMessages = new BotMessagesRepo(db);
+  const firstTurn = Promise.withResolvers();
+  const created = [], resumed = [], live = new Map();
+  const catalog = ['model-a', 'model-b', 'auto', 'fusion'].map(id => ({
+    id, reasoningEfforts: id === 'model-a' ? ['low', 'high'] : [],
+    contextTiers: id === 'model-a' ? [{ id: 'default' }, { id: 'long_context' }] : [{ id: 'default' }],
+  }));
+  const client = {
+    async createSession(cfg) {
+      created.push(cfg);
+      const sessionId = `fixture-${created.length}`;
+      let mode = 'interactive';
+      const session = {
+        sessionId, on: () => () => {}, async getEvents() { return []; },
+        async send() {
+          firstTurn.resolve(sessionId);
+          cfg.events.onEvent({ type: 'session.idle', data: {} });
+          return 'fixture-turn';
+        },
+        async abort() {}, async disconnect() {},
+        rpc: {
+          agent: { async deselect() {} },
+          mode: { async get() { return mode; }, async set(input) { mode = input.mode; return {}; } },
+          permissions: { async getMode() { return { mode: 'manual' }; } },
+          model: {
+            async list() { return { list: catalog }; },
+            async getCurrent() { return { modelId: cfg.model, ...cfg.inference, autoTier: cfg.github?.capi?.autoTier }; },
+            async switchTo() { assert.fail('must not overwrite the saved session selection'); },
+          },
+        },
+      };
+      live.set(sessionId, session);
+      return session;
+    },
+    async resumeSession(id) { resumed.push(id); return live.get(id); },
+  };
+  const host = new Orchestrator({
+    conversations, sessions, events, pendingEvents, mainOverrides, botMessages, schedules: new SchedulesRepo(db),
+    relay: { async sendActivity() { return { messageId: 'synthetic-reply' }; } },
+    botAppId: BOT, tenantId: TENANT, ownerAadId: OWNER, ownerUpn: 'owner@example.test',
+    listCopilotModels: async () => catalog,
+    createWorker: opts => new ConversationWorker({ ...opts, clientFactory: async () => client }),
+  });
+  const service = new TeamsCommands({
+    db, conversations, config: () => ({ botAppId: BOT, aadTenantId: TENANT, ownerOid: OWNER }),
+    users: { getByStableId: () => null }, run: host.runTeamsCommand.bind(host),
+  });
+  const command = (conversationId, text, address = {}) => service.handle({
+    botAppId: BOT, tenantId: TENANT, actorOid: OWNER, conversationId, command: text,
+    deadline: Date.now() + 120_000, activityId: randomUUID(), ...address,
+  });
+  const observe = (id, kind) => {
+    conversations.upsertOnActivity({ id, kind, tenantId: TENANT, serviceUrl: 'https://example.test/' });
+    conversations.setEnabled(conversations.configScopeId(id), true);
+  };
+  const start = async id => host.getOrCreateWorker(conversations.getEffective(id)).warmUp();
+  return { host, command, observe, start, sessions, conversations, events, pendingEvents, mainOverrides,
+    created, resumed, botMessages, firstTurn: firstTurn.promise };
+}
+
+test('pending selection survives reopening, applies to the first session only and retains the native choice on restart', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'pending-model-'));
+  const path = join(dir, 'test.db');
+  let db = new Database(path);
+  let f = pendingFixture(db);
+  t.after(async () => { await f.host.shutdown(); db.close(); rmSync(dir, { recursive: true, force: true }); });
+  const personal = 'a:first-owner';
+  const defaults = { model: 'model-a', reasoningEffort: 'low', contextTier: 'long_context' };
+  f.mainOverrides.replaceAll('default', defaults);
+  assert.match((await f.command(personal, '/model')).text, /Status: pending \(inherited defaults\)/);
+  const saved = await f.command(personal, '/model effort=high');
+  assert.match(saved.text, /Model: model-a \(effort: high, tier: long_context\)/);
+  for (const invalid of ['absent', 'model-b effort=high', 'model-b tier=long_context', 'fusion tier=default']) {
+    assert.equal((await f.command(personal, `/model ${invalid}`)).ok, false);
+  }
+  assert.equal(f.sessions.getPendingModel(personal).reasoningEffort, 'high');
+  assert.equal(f.conversations.get(personal), null);
+  assert.equal(f.sessions.get(personal), null);
+  assert.equal(f.created.length, 0);
+  await f.host.shutdown();
+  db.close();
+  db = new Database(path);
+  f = pendingFixture(db);
+  assert.match((await f.command(personal, '/model')).text, /Status: pending \(saved/);
+  f.observe(personal, 'personal');
+  await f.start(personal);
+  assert.equal(f.created[0].model, 'model-a');
+  assert.equal(f.created[0].inference.reasoningEffort, 'high');
+  assert.equal(f.created[0].inference.contextTier, 'long_context');
+  assert.equal(f.sessions.getPendingModel(personal), null);
+  assert.equal(f.sessions.usesNativeModel(personal), true);
+  assert.match((await f.command(personal, '/model')).text, /Status: running/);
+  assert.equal((await f.command(personal, '/new-session confirm')).ok, true);
+  assert.equal((await f.command(personal, '/model model-b')).ok, true);
+  await f.start(personal);
+  assert.equal(f.created[1].model, 'model-b');
+  assert.equal(f.created[1].inference?.reasoningEffort, undefined);
+  assert.equal(f.created[1].inference?.contextTier, undefined);
+  assert.equal((await f.command(personal, '/restart')).ok, true);
+  assert.deepEqual(f.resumed, ['fixture-2']);
+  assert.deepEqual(f.mainOverrides.getAll('default'), defaults);
+});
+
+test('pending model is isolated to each thread and survives busy and disabled commands', async t => {
+  const db = new Database(':memory:');
+  const f = pendingFixture(db);
+  t.after(async () => { await f.host.shutdown(); db.close(); });
+  const channel = '19:project@thread.tacv2', a = `${channel};messageid=101`, b = `${channel};messageid=102`;
+  f.observe(b, 'channel');
+  f.conversations.setModelConfig(channel, { model: 'model-a', reasoningEffort: 'low', contextTier: 'default' });
+  assert.match((await f.command(a, '/model effort=high')).text, /Model: model-a \(effort: high, tier: default\)/);
+  assert.equal(f.conversations.get(a), null);
+  f.observe(a, 'channel');
+  const evt = f.events.append({ conversationId: a, source: 'user', actorKind: 'user', actorId: OWNER,
+    kind: 'message', text: 'queued', raw: {}, fedToModel: 0 });
+  f.pendingEvents.enqueue(evt.id, a);
+  assert.match((await f.command(a, '/model model-b')).text, /pending messages/);
+  f.pendingEvents.deleteByIds([evt.id]);
+  f.conversations.setEnabled(channel, false);
+  assert.equal((await f.command(a, '/model model-b')).ok, false);
+  f.conversations.setEnabled(channel, true);
+  await f.start(a);
+  await f.start(b);
+  assert.deepEqual(f.created.map(cfg => cfg.inference.reasoningEffort), ['high', 'low']);
+  const parent = 'a:main', chatId = '19:personal@unq.gbl.spaces';
+  f.observe(parent, 'personal');
+  f.conversations.recordChatAddress(parent, chatId, '100');
+  await f.start(parent);
+  const address = { chatId, chatRootMessageId: '100' };
+  assert.match((await f.command(parent, '/model fusion', address)).text, /this personal chat thread/);
+  const child = f.conversations.createChatThread(parent, chatId, '100', 'Thread');
+  assert.match((await f.command(parent, '/model', address)).text, /Tiers: router-managed/);
+  assert.equal(f.sessions.getPendingModel(parent), null);
+  await f.start(child.id);
+  assert.equal(f.created.at(-1).model, 'auto');
+  assert.equal(f.created.at(-1).github.capi.autoTier, 'hydrafusion');
+  assert.equal(f.sessions.get(parent).mainSessionId, 'fixture-3');
+});
+
+test('the first inbound Teams reply consumes only the pending child model, not the recorded personal root', { timeout: 10000 }, async t => {
+  const db = new Database(':memory:');
+  const f = pendingFixture(db);
+  t.after(async () => { await f.host.shutdown(); db.close(); });
+  const parent = 'a:personal', chatId = '19:owner_bot@unq.gbl.spaces';
+  f.observe(parent, 'personal');
+  f.conversations.recordChatAddress(parent, chatId, '201');
+  assert.equal((await f.command(parent, '/model model-a')).ok, true);
+  const saved = await f.command(parent, '/model model-b', { chatId, chatRootMessageId: '201' });
+  assert.match(saved.text, /this personal chat thread/);
+  assert.equal(f.created.length, 0);
+  await handleActivity({
+    id: '203', receivedAt: Date.now(), activity: {
+      type: 'message', id: '203', text: 'First task', serviceUrl: 'https://example.test/',
+      conversation: { id: parent, conversationType: 'personal', tenantId: TENANT },
+      from: { id: '29:owner', aadObjectId: OWNER }, recipient: { id: `28:${BOT}` },
+      replyToId: '201', channelData: { chat: { id: chatId }, replyChain: { id: '201' } },
+    },
+  }, {
+    orchestrator: f.host, conversations: f.conversations, events: f.events, botMessages: f.botMessages,
+    members: { upsert() {} }, users: { recordSeen() {}, recordBotSeen() {} },
+  }, OWNER, { relay: null });
+  assert.equal(await f.firstTurn, 'fixture-1');
+  assert.equal(f.created[0].model, 'model-b');
+  assert.equal(f.sessions.getPendingModel(`${parent};messageid=201`), null);
+  assert.equal(f.sessions.getPendingModel(parent).model, 'model-a');
+  assert.equal(f.sessions.get(parent), null);
 });
 test('first-contact help retains identity, expiry, block and all data-access boundaries', async t => {
   const f = fixture(t);
@@ -207,6 +525,7 @@ test('help is concise Markdown with one command per line and accurate allowed sy
   assert.match(help.text, /- `\/login` - Copilot accounts \(1:1\)/);
   assert.match(help.text, /- `\/todos` - Session todos/);
   assert.match(help.text, /Copilot commands need an active session/);
+  assert.match(help.text, /`\/model` also works before the first task/);
   assert.ok(help.text.length < 1000);
   const available = teamsCommandHelp(['usage', 'env', 'delete-all']);
   assert.match(available.text, /`\/usage`/);

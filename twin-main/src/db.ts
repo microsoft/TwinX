@@ -2394,6 +2394,22 @@ MIGRATIONS.push({
   },
 });
 
+MIGRATIONS.push({
+  version: 116,
+  description: 'pending_session_models: save the first session model choice per conversation or thread',
+  up: db => {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS pending_session_models (
+        conversation_id TEXT PRIMARY KEY,
+        model TEXT,
+        reasoning_effort TEXT,
+        context_tier TEXT,
+        updated_at INTEGER NOT NULL
+      );
+    `);
+  },
+});
+
 const migrationIdentities = new Map<number, { description: string; hash: string }>();
 const modulePath = fileURLToPath(import.meta.url);
 // Source-mode development and shipped JavaScript use identical TS-source hashes.

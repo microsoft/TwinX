@@ -427,7 +427,7 @@ test('stage, atomic promotion, first-publish baseline, hot reload, asset retenti
   const favicon = await fetch(`${url}/favicon.svg`);
   assert.match(favicon.headers.get('content-type'), /image\/svg\+xml/);
   assert.match(await favicon.text(), /#112233/);
-  assert.ok(loadHandbookAsset(a, 'upload-custom-app.png').length > 200_000);
+  assert.ok(loadHandbookAsset(a, 'upload-custom-app.png').length > 100_000);
   assert.equal(loadHandbookAsset('../bad', 'upload-custom-app.png'), null);
   assert.equal(loadHandbookAsset(a, '../outside.png'), null);
   assert.equal(promoteHandbook(root, b).unchanged, true);

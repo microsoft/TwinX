@@ -711,10 +711,10 @@ export class NativeSubAgentCardTracker {
       if (agent.diagnostic) this.agents.delete(agentKey);
       const cancelled = event.type === 'subagent.completed' && event.data.cancelled === true;
       const terminalStatus = cancelled ? 'aborted' : event.type === 'subagent.completed' ? 'completed' : 'failed';
-      if (card.diagnostic) card.output = cancelled ? 'Diagnosis canceled. No feedback was submitted.'
+      if (card.diagnostic) card.output = cancelled ? 'Diagnosis canceled.'
         : event.type === 'subagent.completed'
         ? 'Diagnosis completed. The findings return in this conversation.'
-        : 'Diagnosis failed. No feedback was submitted. Check the original conversation for details.';
+        : 'Diagnosis failed. Check the original conversation for details.';
       if (event.data.model) {
         card.model = event.data.model;
         agent.model = card.model;

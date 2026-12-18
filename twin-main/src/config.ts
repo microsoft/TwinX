@@ -249,8 +249,6 @@ export interface LocalOverrides {
    *  messages; when off (default) it only sends new messages. Set via the
    *  console status page or `PUT /api/twin/message-editing/config`. */
   messageEditing?: MessageEditingOverride;
-  /** Bot-wide product feedback, enabled unless explicitly turned off by the owner. */
-  feedback?: { enabled?: boolean };
   /** Bot-wide first-mention Guardrail Setup Card prompt for new non-1:1 chats/channels. Enabled by default. */
   guardrailSetupPrompt?: { enabled?: boolean };
   /** Global personal 1:1 handoff route. Off by default. */
@@ -703,7 +701,7 @@ export async function patchLocalOverridesWorkingHours(
   return validated;
 }
 
-export const OVERRIDE_KEYS: ReadonlyArray<keyof LocalOverrides> = ['mainAgentDefaultMode', 'autoStart', 'autoUpdate', 'autoUpdateChannel', 'consoleHomeTab', 'consoleTheme', 'acknowledgedTeamsAppVersion', 'dismissedTeamsAppVersion', 'shortcutsBootstrappedAt', 'terminus', 'model', 'channelAgentDefaults', 'keepWarm', 'autoGuildWebhook', 'autoEnabledBuiltinMcp', 'subagentTracker', 'copilotSubagentTracker', 'mainAgentTracker', 'messageProcessing', 'messageChecks', 'messageEditing', 'feedback', 'guardrailSetupPrompt', 'personalFork', 'personalThreads', 'mentionCompose', 'twinPeerNetwork', 'twinPeerV2', 'autoMemory', 'workspace', 'localHistory', 'monologueFilter', 'uiServerReaper', 'localSubagent', 'mainSession', 'localAgentRuntime', 'reactionAck', 'riskProtection', 'memberRefresh', 'inactiveConversations', 'idleWorkerEviction', 'workingHours', 'sandbox'];
+export const OVERRIDE_KEYS: ReadonlyArray<keyof LocalOverrides> = ['mainAgentDefaultMode', 'autoStart', 'autoUpdate', 'autoUpdateChannel', 'consoleHomeTab', 'consoleTheme', 'acknowledgedTeamsAppVersion', 'dismissedTeamsAppVersion', 'shortcutsBootstrappedAt', 'terminus', 'model', 'channelAgentDefaults', 'keepWarm', 'autoGuildWebhook', 'autoEnabledBuiltinMcp', 'subagentTracker', 'copilotSubagentTracker', 'mainAgentTracker', 'messageProcessing', 'messageChecks', 'messageEditing', 'guardrailSetupPrompt', 'personalFork', 'personalThreads', 'mentionCompose', 'twinPeerNetwork', 'twinPeerV2', 'autoMemory', 'workspace', 'localHistory', 'monologueFilter', 'uiServerReaper', 'localSubagent', 'mainSession', 'localAgentRuntime', 'reactionAck', 'riskProtection', 'memberRefresh', 'inactiveConversations', 'idleWorkerEviction', 'workingHours', 'sandbox'];
 
 export async function readLocalOverrides(paths: ConfigPaths, strict = false): Promise<LocalOverrides | null> {
   try {
@@ -1142,15 +1140,6 @@ export async function patchLocalOverridesMessageEditing(
     existing => ({ messageEditing: { ...(existing.messageEditing ?? {}), ...patch } }), beforeWrite);
   log.info('[config] local-overrides messageEditing patched', { path: paths.overridesPath, patch });
   return saved.messageEditing;
-}
-
-export async function patchLocalOverridesFeedback(
-  paths: ConfigPaths,
-  enabled: boolean,
-  beforeWrite?: () => void,
-): Promise<void> {
-  await updateConsoleOverrides(paths, () => ({ feedback: { enabled } }), beforeWrite);
-  log.info('[config] product feedback patched', { path: paths.overridesPath, enabled });
 }
 
 export function resolveGuardrailSetupPromptEnabled(override?: { enabled?: boolean }): boolean {

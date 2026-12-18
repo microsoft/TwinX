@@ -233,7 +233,7 @@ export async function handleInboundTurn(
     });
     return;
   }
-  if (await handleFeedbackView(ctx, bot, layer.authConfig.tenantId ?? '')) return;
+  if (await handleMessageCheckView(ctx, bot, layer.authConfig.tenantId ?? '')) return;
   if (activity.type === 'invoke') {
     log.info('[inbound] unsupported invoke rejected', {
       botAppId: aud, activityId: activity.id, activityName: activity.name,
@@ -380,43 +380,44 @@ export async function handleInboundTurn(
   }
 }
 
-export async function handleFeedbackView(ctx: Pick<TurnContext, 'activity' | 'sendActivity'>,
+export async function handleMessageCheckView(ctx: Pick<TurnContext, 'activity' | 'sendActivity'>,
   bot: BotRecord, tenantId: string): Promise<boolean> {
   const activity = ctx.activity;
   if (activity.type !== 'invoke' || activity.name !== 'adaptiveCard/action') return false;
   const value: unknown = activity.value;
   if (!value || typeof value !== 'object' || !('action' in value)
     || !value.action || typeof value.action !== 'object' || !('verb' in value.action)
-    || value.action.verb !== 'twinFeedbackView' && value.action.verb !== 'twinMessageCheckView') return false;
-  const capability = value.action.verb === 'twinMessageCheckView' ? 'message-check-user-views' : 'feedback-user-views';
+    || value.action.verb !== 'twinMessageCheckView') return false;
+  const capability = 'message-check-user-views';
   const current = getBotState(bot.botAppId), socket = current.socket;
   let response: { status: number; body?: Record<string, unknown> } = { status: 503 };
   try {
     if (!effectiveBotEnabled(bot) || !socket?.connected || !current.caps.includes(capability)
       || current.ownerOid?.toLowerCase() !== bot.ownerOid.toLowerCase()) {
-      throw new Error('Feedback views require a connected, enabled, compatible Twin client.');
+      throw new Error('Message check views require a connected, enabled, compatible Twin client.');
     }
     if (activity.channelId !== 'msteams' || !activity.from?.id || !activity.from.aadObjectId
       || activity.conversation?.tenantId?.toLowerCase() !== tenantId.toLowerCase()
       || activity.recipient?.id?.toLowerCase() !== `28:${bot.botAppId.toLowerCase()}`) {
-      throw new Error('Invalid authenticated feedback view envelope.');
+      throw new Error('Invalid authenticated message check view envelope.');
     }
+    // Keep the existing transport event for reply-review clients during rolling upgrades.
     const result: unknown = await socket.timeout(4_000).emitWithAck('feedbackView',
       JSON.parse(activity.toJsonString()));
     if (!result || typeof result !== 'object' || !('status' in result)
       || typeof result.status !== 'number' || !Number.isInteger(result.status)
       || result.status < 200 || result.status > 599
       || (result.status === 200 && (!('body' in result) || !result.body || typeof result.body !== 'object'))) {
-      throw new Error('Invalid feedback view response.');
+      throw new Error('Invalid message check view response.');
     }
-    if (current.socket !== socket || !socket.connected) throw new Error('Feedback view client changed.');
+    if (current.socket !== socket || !socket.connected) throw new Error('Message check view client changed.');
     response = { status: result.status,
       ...('body' in result && result.body && typeof result.body === 'object'
         ? { body: result.body as Record<string, unknown> } : {}) };
-    log.info('[feedback-view] response', { botAppId: bot.botAppId, activityId: activity.id,
+    log.info('[message-check-view] response', { botAppId: bot.botAppId, activityId: activity.id,
       conversationId: activity.conversation?.id, actorOid: activity.from.aadObjectId, status: response.status });
   } catch (error) {
-    log.warn('[feedback-view] request failed; base card remains read-only', {
+    log.warn('[message-check-view] request failed; base card remains read-only', {
       botAppId: bot.botAppId, activityId: activity.id, conversationId: activity.conversation?.id,
       error: error instanceof Error ? error.stack : String(error),
     });

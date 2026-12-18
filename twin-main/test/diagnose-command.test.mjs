@@ -1,7 +1,28 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import test from 'node:test';
 import { buildDiagnoseTools } from '../dist/agent/diagnose-tools.js';
+import { MessageChecks } from '../dist/agent/message-checks.js';
+import { readLocalOverrides } from '../dist/config.js';
+
+test('legacy product feedback settings are ignored without changing reply review', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'twinx-feedback-'));
+  try {
+    const overridesPath = join(dir, 'local-overrides.json');
+    const messageChecks = { mode: 'on', costConsent: 'fork-authorization-retry-v1' };
+    await writeFile(overridesPath, JSON.stringify({
+      feedback: { enabled: true }, messageChecks,
+    }));
+    const overrides = await readLocalOverrides({ overridesPath }, true);
+    assert.deepEqual(overrides, { messageChecks });
+    assert.equal(new MessageChecks({}, overrides.messageChecks).enabled('conv-1'), true);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
 
 test('diagnose prompt and skill enforce local-only read-only hygiene with zero external URLs or feedback instructions', () => {
   const partPath = new URL('../agents/parts/diagnose.md', import.meta.url);

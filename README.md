@@ -53,7 +53,7 @@ flowchart LR
 ## Quickstart
 
 - **Organization Admin (Azure Relay & Portal):** Follow the [Self-Hosted Single-Tenant Deployment Guide](docs/external-tenant-deployment.md) (includes prerequisites, cost estimate, and resource clean-up) using `twin-relay/scripts/provision-external.mjs` and `twin-relay/scripts/deploy-external.mjs`.
-- **End User (Local Agent):** Prerequisites are **Node.js 24+** (matching `.node-version`) and **GitHub Copilot CLI** (`@github/copilot`); no Azure CLI or Azure subscription is required. Sign in to your organization's Portal to download `twin-bundle.zip` and your Teams app `.zip`, then build and run `twin-main` locally from source:
+- **End User (Local Agent):** Prerequisites are **Node.js 24+** (matching `.node-version`) and **GitHub Copilot CLI** (`@github/copilot`); no Azure CLI or Azure subscription is required. Sign in to your organization's Portal to download your bot `.zip` (one combined package used for both local Console onboarding and Teams app upload), then build and run `twin-main` locally from source:
 
 ```bash
 npm run setup
@@ -61,7 +61,7 @@ cd twin-main
 node dist/index.js start
 ```
 
-Open `http://127.0.0.1:7321`, import `twin-bundle.zip`, complete native Microsoft Entra MSAL sign-in in Console (or run `node dist/index.js auth login`), verify GitHub Copilot CLI sign-in (`node dist/index.js login --check` or `node dist/index.js login`), and upload your Teams app `.zip` in Microsoft Teams. See [`twin-main/README.md`](twin-main/README.md) for all `node dist/index.js <command>` subcommands (including `stop --if-idle` and `restart --if-idle`).
+Open `http://127.0.0.1:7321`, import the downloaded `.zip`, complete native Microsoft Entra MSAL sign-in in Console (or run `node dist/index.js auth login`), verify GitHub Copilot CLI sign-in (`node dist/index.js login --check` or `node dist/index.js login`), and upload the same `.zip` in Microsoft Teams. See [`twin-main/README.md`](twin-main/README.md) for all `node dist/index.js <command>` subcommands (including `stop --if-idle` and `restart --if-idle`).
 
 ## Documentation
 

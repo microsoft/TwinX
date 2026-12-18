@@ -5,7 +5,7 @@
   {"slug":"feature-guide","title":"Find a feature for your task","summary":"Schedules, connected tools, skills and peer bots. Steering, editing, AI reply review, suggested replies, progress, receipts, working hours and test chats.","section":"Everyday work"},
   {"slug":"context-and-control","title":"Context and control","summary":"Set the scope. Try changes in a test chat.","section":"Everyday work"},
   {"slug":"chat-threads","title":"Chat threads","summary":"Run a task in its own thread. Fork a topic.","section":"Everyday work"},
-  {"slug":"models-and-runtime","title":"Models and runtime","summary":"Choose the model, thinking, agent mode and how sessions launch.","section":"Everyday work"},
+  {"slug":"models-and-runtime","title":"Models and runtime","summary":"Choose the model, thinking, agent mode and starting folder.","section":"Everyday work"},
   {"slug":"recurring-work","title":"Schedules","summary":"Post a report that people can ask about.","section":"Everyday work"},
   {"slug":"collaboration","title":"Collaborate with colleagues","summary":"Let teammates work with your Twin, not through you.","section":"Collaborate and extend"},
   {"slug":"peer-collaboration","title":"Twin-to-Twin collaboration","summary":"One channel, parallel threads, shared artifacts. Independent owners stay in control.","section":"Collaborate and extend"},

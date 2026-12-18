@@ -1,4 +1,4 @@
-These settings choose the model Twin's main sessions use, how much Twin does on its own and how sessions launch. They're in Console > Settings > Model & agent and apply to this bot.
+These settings choose the model Twin's main sessions use, how much Twin does on its own and where sessions start. They're in Console > Settings > Model & agent and apply to this bot.
 
 ## Where a choice applies
 
@@ -48,11 +48,3 @@ To switch only the current conversation, send `/autopilot` while it's idle. It d
 ## Starting folder
 
 The starting folder, workspaceDir, is where main sessions begin and which local Copilot configuration they discover. Set it from the Advanced session settings link on the Model & runtime card. For details, see [Context and control](./context-and-control.md).
-
-## Launch options
-
-Model & agent > Launch controls **Main session launch**: **Headless** (default, recommended) or **Attended (debug only)** for main sessions on this host.
-
-- **Headless** runs in the background on your computer with full Twin orchestration and guardrails.
-- **Attended** opens a visible local Copilot terminal window for interactive debugging only. It is **not recommended for routine use, especially in shared group chats or channels**, and requires confirming a warning dialog when enabled; Console also displays a persistent top warning banner while it is active.
-- While main-session Attended mode is enabled, new/reloaded main sessions intentionally skip **External tool permissions (`ExternalToolGate`)**, **Open / Guarded steering** (messages run in sequential FIFO order), and **Outbound Reviewer** (AI reply checks and rejection retries). Inbound conversation access rules (enabled toggle, allowlist / blocklist), local terminal process checks, and basic FIFO turn queueing remain active. New sessions use the saved choice; use **Restart Copilot** to apply changes to existing sessions. Other bots are unchanged.

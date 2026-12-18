@@ -6,7 +6,7 @@
 
 - **Node.js 24+** (see root `.node-version`)
 - **GitHub Copilot CLI** (`@github/copilot`, authenticated with a GitHub Copilot subscription or BYOK provider)
-- `twin-bundle.zip` downloaded from your organization's self-hosted TwinX Portal (`/portal`)
+- Your bot `.zip` downloaded from your organization's self-hosted TwinX Portal (`/portal`) — one combined package used for both local Console onboarding and Teams app upload
 - **No Azure CLI (`az`) or Azure subscription** is required on end-user workstations — Relay authentication uses native Microsoft Entra MSAL (Windows WAM / cross-platform loopback PKCE with OS-encrypted persistent cache).
 
 ## Quickstart
@@ -20,10 +20,10 @@ node dist/index.js start
 (`npm run setup` verifies Node.js 24+, runs `npm ci` from the public npm registry, builds `twin-main`, and verifies local GitHub Copilot CLI sign-in without auto-signing in or installing a global command. You can also run `npm run setup` from the repository root.)
 
 1. Open the local Console at `http://127.0.0.1:7321` (the port automatically floats upward if `7321` is already bound).
-2. Drag and drop `twin-bundle.zip` to complete onboarding.
+2. Drag and drop your downloaded bot `.zip` to complete onboarding.
 3. Click **Sign in** (or run `node dist/index.js auth login`) to sign in to your organization's Relay via native MSAL.
 4. Ensure GitHub Copilot CLI is signed in (`node dist/index.js login --check` or `node dist/index.js login`).
-5. Upload your Teams app `.zip` in Microsoft Teams (**Apps → Manage your apps → Upload a custom app**) and message your bot.
+5. Upload that same `.zip` in Microsoft Teams (**Apps → Manage your apps → Upload a custom app**) and message your bot.
 
 ## CLI Subcommands
 
@@ -54,7 +54,7 @@ Fresh installations apply secure-by-default settings:
 
 ### Per-workstation `local-overrides.json`
 
-Keep portable Relay onboarding config (`config.json` from `twin-bundle.zip`) separate from workstation-specific preferences. Place optional per-machine overrides in `<bot-data-dir>/local-overrides.json` (only allowlisted fields parsed by `src/config.ts` are honored; unknown keys are logged and ignored):
+Keep portable Relay onboarding config (`config.json` imported from your bot `.zip`) separate from workstation-specific preferences. Place optional per-machine overrides in `<bot-data-dir>/local-overrides.json` (only allowlisted fields parsed by `src/config.ts` are honored; unknown keys are logged and ignored):
 
 ```json
 {

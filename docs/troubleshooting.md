@@ -39,7 +39,7 @@ This guide covers common issues when deploying `twin-relay` in your Entra tenant
 ## 3. Native MSAL Sign-In (`twin-main`)
 
 ### End-user sign-in fails or prompts repeatedly
-- **Verify:** End users do **not** need Azure CLI (`az`). Run `node dist/index.js auth login` (or click **Sign in** in the local Console) and confirm the signed-in Entra account matches `ownerOid` in `twin-bundle.zip`.
+- **Verify:** End users do **not** need Azure CLI (`az`). Run `node dist/index.js auth login` (or click **Sign in** in the local Console) and confirm the signed-in Entra account matches `ownerOid` in your downloaded bot `.zip`.
 - **Redirect URIs:** Ensure the Entra Auth App has Public Client redirect URIs configured for both Windows WAM (`ms-appx-web://Microsoft.AAD.BrokerPlugin/<AUTH_APP_ID>`) and cross-platform browser loopback PKCE (`http://localhost`).
 
 ### Headless Linux `libsecret-1.so.0` warning
@@ -48,7 +48,7 @@ This guide covers common issues when deploying `twin-relay` in your Entra tenant
 
 ### WebSocket rejected with `INVALID_TOKEN` or `NOT_OWNER`
 - **Cause:** The signed-in Entra account does not match the bot's `ownerOid`, the Entra tenant differs from `TWIN_AAD_TENANT_ID`, or the delegated scope `api://<AUTH_APP_ID>/twin.connect` was not granted.
-- **Fix:** Re-download `twin-bundle.zip` from the Portal while signed in as the bot owner, re-import it, and sign in again with `node dist/index.js auth login`.
+- **Fix:** Re-download your bot `.zip` from the Portal while signed in as the bot owner, re-import it, and sign in again with `node dist/index.js auth login`.
 
 ---
 

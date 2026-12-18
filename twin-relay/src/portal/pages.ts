@@ -1603,8 +1603,8 @@ export function renderBotsList(opts: {
         <p class="portal-empty-lead">Register a personal TwinX bot to route Microsoft Teams messages to the local agent running on your machine.</p>
         <ol class="portal-empty-steps">
           <li><strong>1. Register your bot</strong>Provision its Azure Bot identity and Teams channel in one step.</li>
-          <li><strong>2. Connect local TwinX</strong>Import <code>twin-bundle.zip</code> in Local Console and sign in with Entra.</li>
-          <li><strong>3. Upload to Teams</strong>Download the Teams <code>.zip</code>, upload it in Teams, and send your first chat.</li>
+          <li><strong>2. Connect local TwinX</strong>Download your bot <code>.zip</code>, import it in Local Console, and sign in with Entra.</li>
+          <li><strong>3. Upload to Teams</strong>Upload the same <code>.zip</code> in Teams and send your first chat.</li>
         </ol>
         <div class="portal-empty-actions">
           <a class="btn" href="/portal/register">+ Register bot</a>

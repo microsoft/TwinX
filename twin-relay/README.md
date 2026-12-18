@@ -30,9 +30,9 @@ The local login provider retains the native session contract and sign-in hooks.
 The open-source TwinX distribution is **source-only**: end users build and run
 `twin-main` from source (`npm ci && npm run build && node dist/index.js start`)
 rather than pulling precompiled installers or automatic update archives from the
-relay. The Portal bot detail page provides onboarding bundles
-(`twin-bundle.zip` and the Teams app `.zip`) and source-based setup
-instructions.
+relay. The Portal bot detail page provides a single combined bot `.zip`
+(used for both local Console onboarding and Teams app upload) and source-based
+setup instructions.
 
 ## Teams installation manifest
 
@@ -679,9 +679,9 @@ separately from manual aliases; Portal prefers an alias, then the cached names.
 
 1. Visit `https://<your-relay>.azurewebsites.net/portal` and sign in.
 2. Click **Register bot**, give it a name + optional icons, submit.
-3. Click **Download Teams zip** and sideload it into Teams (Apps ▸ Manage your apps ▸ Upload a custom app).
-4. Copy the **Local Twin config block** into `<repo>/data/config.json` and restart `twin-main`.
-5. Message your bot in Teams.
+3. Click **Download zip** to download your combined bot `.zip`.
+4. Start `twin-main` locally, open `http://127.0.0.1:7321`, import the `.zip`, and complete native Microsoft Entra sign-in.
+5. Upload the same `.zip` in Teams (Apps ▸ Manage your apps ▸ Upload a custom app) and message your bot.
 
 Prerequisite: your account must be on the creator allowlist. If not, the
 register page shows your email + OID; ask a Twin admin to add either at

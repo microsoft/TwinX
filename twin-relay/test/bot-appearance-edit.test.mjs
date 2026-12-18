@@ -3,6 +3,7 @@ import { createHmac } from 'node:crypto';
 import http from 'node:http';
 import test from 'node:test';
 import express from 'express';
+import { DefaultAzureCredential } from '@azure/identity';
 import JSZip from 'jszip';
 import sharp from 'sharp';
 
@@ -11,6 +12,8 @@ import {
   BotsRepo,
 } from '../dist/registry/bots-repo.js';
 import { buildPortalRouter } from '../dist/portal/routes.js';
+import { AzureOps } from '../dist/portal/azure-ops.js';
+import { IdentityManager } from '../dist/identity/manager.js';
 import { buildAuth } from '../dist/portal/auth.js';
 import { buildTeamsZip, bumpManifestVersion } from '../dist/portal/teams-zip.js';
 import { validateTeamsIcon } from '../dist/shared/teams-icon.js';
@@ -245,6 +248,175 @@ async function seedRepo() {
   });
   return { backend, repo };
 }
+
+test('managed retirement stops on App Service 04606 and resumes only after repair and reconfirmation', async t => {
+  const cfg = { azureSubscriptionId: 'subscription', azureResourceGroup: 'resource-group' };
+  const azure = new AzureOps(cfg);
+  const site = '/subscriptions/subscription/resourceGroups/resource-group/providers/Microsoft.Web/sites/relay';
+  t.mock.method(azure, 'thisWebAppPath', async () => site);
+  t.mock.method(DefaultAzureCredential.prototype, 'getToken', async () => ({ token: 'unit-test', expiresOnTimestamp: 1 }));
+  const { repo, fields, get, post, url } = await retirementFixture(t, BOT_AUTO, azure, repo => new IdentityManager({
+    binding: async () => null, catalog: async () => ({ value: { providers: [] } }),
+  }, cfg, azure, repo));
+  const bot = repo.getByBotAppId(BOT_AUTO);
+  const submit = { ...fields, step: 'retire', confirmName: bot.displayName };
+  const remove = () => post({ ...submit, revision: repo.getByBotAppId(BOT_AUTO).revision });
+  const request = fetch;
+  const bindings = { [bot.uamiResourceId]: {}, '/other-identity': {} };
+  const calls = [];
+  let rejection = { Code: 'BadRequest', Details: [{ Message: 'private details' }, { ErrorEntity: { ExtendedCode: '04606' } }] };
+  t.mock.method(globalThis, 'fetch', async (target, options) => {
+    if (target === url) return request(target, options);
+    const path = new URL(target).pathname;
+    calls.push([options.method, path, options.body && JSON.parse(options.body)]);
+    if (options.method === 'DELETE') return new Response(null, { status: 204 });
+    if (options.method === 'PATCH') {
+      if (rejection) return Response.json(rejection, { status: 400 });
+      delete bindings[bot.uamiResourceId];
+    }
+    return Response.json({ identity: { type: 'SystemAssigned, UserAssigned', userAssignedIdentities: bindings } });
+  });
+
+  const blocked = await remove();
+  assert.equal(blocked.status, 500);
+  const page = await blocked.text();
+  assert.match(page, /04606.*administrator/);
+  assert.doesNotMatch(page, /private details|subscriptions/);
+  assert.equal(repo.getByBotAppId(BOT_AUTO).status, 'deprovisioning');
+  assert.equal((await post(submit)).status, 409);
+  assert.match(await (await get()).text(), /value="removed" selected/);
+  assert.deepEqual(calls, [['GET', site, undefined], ['PATCH', site, {
+    identity: { type: 'SystemAssigned, UserAssigned', userAssignedIdentities: { [bot.uamiResourceId]: null } },
+  }]]);
+
+  rejection = { error: { code: 'BadRequest', message: 'unrelated 04606', details: [{ code: '04607' }] } };
+  const other = await remove();
+  assert.equal(other.status, 500);
+  assert.match(await other.text(), /Check the current resource and bot status/);
+  assert.deepEqual(calls.slice(2), calls.slice(0, 2));
+
+  rejection = { error: { code: 'BadRequest', details: [{ code: '04606' }] } };
+  const wrapped = await remove();
+  assert.equal(wrapped.status, 500);
+  assert.match(await wrapped.text(), /04606.*administrator/);
+  assert.deepEqual(calls.slice(4), calls.slice(0, 2));
+
+  rejection = null;
+  const retry = await remove();
+  assert.equal(retry.status, 303);
+  assert.match(await (await get()).text(), /Registration removed/);
+  assert.deepEqual(calls.slice(6).map(([method, path]) => [method, path]), [
+    ['GET', site], ['PATCH', site], ['GET', site], ['DELETE', bot.azureBotResourceId], ['DELETE', bot.uamiResourceId],
+  ]);
+  assert.equal(repo.getByBotAppId(BOT_AUTO), null);
+});
+
+async function retirementFixture(t, botAppId, azureOperations = {}, makeIdentities) {
+  const { backend, repo } = await seedRepo();
+  const calls = [];
+  const portal = await startPortal(repo, { routerDeps: {
+    identities: makeIdentities?.(repo),
+    kickBot: (id, reason) => calls.push([id, reason]),
+    azureOperations: azureOperations instanceof AzureOps ? azureOperations : {
+      unassignIdentityFromThisWebApp: async () => calls.push('detach'),
+      deleteAzureBot: async () => calls.push('delete bot'),
+      deleteUami: async () => calls.push('delete identity'),
+      ...azureOperations,
+    },
+  } });
+  t.after(portal.close);
+  const url = `${portal.baseUrl}/portal/bots/${botAppId}/retire`;
+  const bot = repo.getByBotAppId(botAppId);
+  const fields = { botAppId, revision: bot.revision, personal: 'removed', teams: 'absent', chats: 'removed' };
+  const get = (oid = OWNER) => fetch(url, { headers: { cookie: browserCookie(oid) } });
+  const post = (values, oid = OWNER, target = url) => {
+    const cookie = browserCookie(oid);
+    return fetch(target, {
+      method: 'POST', redirect: 'manual', headers: { cookie, origin: portal.baseUrl, 'sec-fetch-site': 'same-origin' },
+      body: new URLSearchParams({ _csrf: csrfHeaders(cookie, COOKIE_SECRET)['x-twin-csrf'], ...values }),
+    });
+  };
+  return { backend, repo, calls, url, fields, get, post };
+}
+
+test('retirement checks and confirmation reject stale, unauthorized and unresolved requests before disconnect', async t => {
+  const { backend, calls, fields, url, get, post } = await retirementFixture(t, BOT_AUTO);
+  const writes = backend.writes;
+  const complete = { ...fields, step: 'retire', confirmName: 'Original Auto Bot' };
+  assert.equal((await get(OTHER)).status, 403);
+  assert.equal((await post(complete, OTHER)).status, 403);
+  assert.equal((await post({}, OWNER, new URL('deprovision', url))).status, 404);
+  assert.equal((await post({ ...complete, _csrf: '' })).status, 403);
+  assert.equal((await post({})).status, 409);
+  assert.equal((await post({ ...complete, botAppId: BOT_MANUAL })).status, 409);
+  assert.equal((await post({ ...complete, revision: 'stale' })).status, 409);
+  assert.equal((await post({ ...complete, chats: 'invalid', override: 'accept' })).status, 409);
+  assert.equal((await post({ ...complete, confirmName: 'original auto bot' })).status, 400);
+  assert.equal((await post({ ...complete, teams: 'failed' })).status, 400);
+  assert.equal((await post({ ...complete, personal: 'unknown' })).status, 400);
+  assert.equal((await post({ ...complete, chats: 'unknown', override: 'accept' }, ADMIN)).status, 403);
+  assert.equal(backend.writes, writes);
+  assert.deepEqual(calls, []);
+});
+
+test('owner can retry checks, override unresolved Teams items and revisit the manual retirement receipt', async t => {
+  const { repo, calls, url, fields, get, post } = await retirementFixture(t, BOT_MANUAL);
+  const detail = await fetch(url.slice(0, -'/retire'.length), { headers: { cookie: browserCookie(OWNER) } });
+  assert.ok((await detail.text()).includes(`href="${new URL(url).pathname}"`));
+  const preview = await (await get()).text();
+  assert.ok(preview.includes(`action="${new URL(url).pathname}"`));
+  assert.match(preview, /Manual Bot/);
+  assert.match(preview, /<b>Manual<\/b>/);
+  assert.match(preview, /name="personal"[\s\S]*name="teams"[\s\S]*name="chats"/);
+  assert.doesNotMatch(preview, /name="confirmName"/);
+  const pending = { ...fields, teams: 'failed', chats: 'unknown' };
+  const review = await (await post({ ...pending, step: 'review' })).text();
+  assert.ok(review.includes(`action="${new URL(url).pathname}"`));
+  assert.match(review, /type="checkbox" name="override" value="accept" required/);
+  assert.match(review, /name="confirmName" required/);
+  const retry = await (await post({ ...pending, step: 'edit' })).text();
+  assert.match(retry, /value="failed" selected/);
+  assert.equal((await post({ ...pending, step: 'retire', override: 'accept' })).status, 400);
+  assert.deepEqual(calls, []);
+  const submit = { ...pending, step: 'retire', override: 'accept', confirmName: 'Manual Bot' };
+  const result = await post(submit);
+  assert.equal(result.status, 303);
+  assert.equal(new URL(result.headers.get('location'), url).href, url);
+  assert.equal(repo.getByBotAppId(BOT_MANUAL), null);
+  const receipt = await (await get()).text();
+  assert.match(receipt, /Owner-confirmed removal/);
+  assert.match(receipt, /Removal failed/);
+  assert.match(receipt, /Unverified \/ manual follow-up/);
+  assert.match(receipt, /Owner override/);
+  assert.doesNotMatch(receipt, /name="confirmName"/);
+  assert.equal((await get(OTHER)).status, 403);
+  assert.equal((await post(submit)).status, 404);
+  assert.deepEqual(calls, [[BOT_MANUAL, 'DEPROVISIONED']]);
+});
+
+test('resolved managed retirement preserves admin access and reports the actual reviewer', async t => {
+  const { calls, fields, get, post } = await retirementFixture(t, BOT_AUTO);
+  const review = await (await post({ ...fields, step: 'review' }, ADMIN)).text();
+  assert.doesNotMatch(review, /name="override"/);
+  assert.deepEqual(calls, []);
+  const response = await post({ ...fields, step: 'retire', confirmName: 'Original Auto Bot' }, ADMIN);
+  assert.equal(response.status, 303);
+  assert.deepEqual(calls, [[BOT_AUTO, 'DEPROVISIONED'], 'detach', 'delete bot', 'delete identity']);
+  const receipt = await (await get()).text();
+  assert.match(receipt, /Admin-confirmed removal/);
+  assert.doesNotMatch(receipt, /Owner-confirmed removal/);
+});
+
+test('failed Azure retirement does not publish a successful receipt', async t => {
+  const { repo, fields, get, post } = await retirementFixture(t, BOT_AUTO, {
+    deleteAzureBot: async () => { throw new Error('Azure unavailable'); },
+  });
+  assert.equal((await post({ ...fields, step: 'retire', confirmName: 'Original Auto Bot' })).status, 500);
+  assert.equal(repo.getByBotAppId(BOT_AUTO).status, 'deprovisioning');
+  const incomplete = await (await get()).text();
+  assert.match(incomplete, /value="removed" selected/);
+  assert.doesNotMatch(incomplete, /Registration removed/);
+});
 
 test('bumpManifestVersion increments patch monotonically across bot edits and template bumps', () => {
   assert.equal(bumpManifestVersion('1.2.11', 0), '1.2.11');

@@ -2483,11 +2483,8 @@ export function renderBotDetail(opts: {
           </form>
         </div>` : ''}
         ${canDeprovision ? html`<div style="display:flex; align-items:flex-start; justify-content:space-between; gap:16px;">
-          <div class="help" style="margin:0;"><b>Deprovision</b> — permanently remove this bot's registration. <b>Cannot be undone.</b></div>
-          <form class="inline-form" method="POST" action="/portal/bots/${esc(bot.botAppId)}/deprovision" data-confirm="Really deprovision?">
-            ${csrfInput(session.csrfToken)}
-            <button type="submit" class="btn-danger">Deprovision</button>
-          </form>
+          <div class="help" style="margin:0;"><b>Retire bot</b> — check Teams installations before permanently removing the registration.</div>
+          <a class="btn btn-neutral" href="/portal/bots/${esc(bot.botAppId)}/retire">Review cleanup</a>
         </div>` : ''}
       </div>
       ${isOwner || admin ? html`<section class="presence-panel" data-presence-panel

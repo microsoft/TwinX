@@ -11,6 +11,7 @@ Ops manual for the self-hosted TwinX Relay & Portal Web App.
 | Verify Relay health & stream live logs | [Health checks](#health-checks) · [Tail logs](#tail-logs) |
 | Grant Portal admin access or inspect Bot registry | [Make someone an admin](#make-someone-an-admin) · [Inspect the registry](#inspect-the-registry) · [Admin Users and Bots views](#admin-users-and-bots-views) |
 | Rotate Portal cookie key or add redirect URI | [Rotate the cookie signing key](#rotate-the-cookie-signing-key) · [Add an extra redirect URI (e.g. local dev)](#add-an-extra-redirect-uri-eg-local-dev) |
+| Managed bot retirement stopped with Azure `04606` | [Check identity bindings and permissions](#portal-deprovision-stops-with-azure-04606) |
 | Portal login `AADSTS50011` reply URL mismatch | [Portal login fails with `AADSTS50011: reply URL does not match`](#portal-login-fails-with-aadsts50011-reply-url-does-not-match) |
 | Teams bot "is unable to respond" or `/api/messages` 401 | [After register, Teams says the bot "is unable to respond"](#after-register-teams-says-the-bot-is-unable-to-respond) · [`/api/messages` returns 401 for a known bot](#apimessages-returns-401-for-a-known-bot) |
 | Local `twin-main` WebSocket `INVALID_TOKEN` | [Laptop WS connect fails with `INVALID_TOKEN`](#laptop-ws-connect-fails-with-invalid_token) |
@@ -53,6 +54,7 @@ Ops manual for the self-hosted TwinX Relay & Portal Web App.
     - [Add an extra redirect URI (e.g. local dev)](#add-an-extra-redirect-uri-eg-local-dev)
 - **Troubleshooting**
   - [Troubleshooting](#troubleshooting)
+    - [Portal Deprovision stops with Azure 04606](#portal-deprovision-stops-with-azure-04606)
     - [Portal login fails with `AADSTS50011: reply URL does not match`](#portal-login-fails-with-aadsts50011-reply-url-does-not-match)
     - [After register, Teams says the bot "is unable to respond"](#after-register-teams-says-the-bot-is-unable-to-respond)
     - [`/api/messages` returns 401 for a known bot](#apimessages-returns-401-for-a-known-bot)
@@ -1197,6 +1199,33 @@ code" to Teams — visible to the user. We override it in
 becomes a user-visible Teams message.
 
 ## Troubleshooting
+
+### Portal Deprovision stops with Azure 04606
+
+App Service could not access a managed identity during a site identity PATCH.
+Even a single detach may validate other bindings. The code does not identify
+the affected binding. Leave the bot in `deprovisioning`; do not repeat the
+PATCH, reset the status or delete resources to diagnose it.
+
+1. Match the bot ID and UTC time with the Relay and Azure Activity logs
+   (`Microsoft.Web/sites/write`, HTTP 400, extended code `04606`). Identify
+   the exact Relay or identity provider site, including any migration endpoints.
+   Record its system identity and user-assigned bindings with
+   `az webapp identity show --ids <site-resource-id>`. Use an authorized reader
+   to check each suspect ID with `az identity show --ids <identity-resource-id>`.
+   Review the Portal principal's effective permissions, including inherited
+   and cross-resource-group grants. A denied read does not prove deletion.
+2. Reconcile bindings with the registry, providers and service dependencies.
+   Correct missing access with the resource owner. Repair requires separate
+   approval of the precise site, identities, maintenance window and recovery plan.
+   Detach only confirmed stale bindings explicitly approved for removal.
+   Preserve the system identity and all other bindings. Never replace the
+   full map or delete an identity as a workaround.
+3. Read back all bindings and check Relay and provider health. Stop on drift
+   or uncertainty; resolve timeouts by reading state, not repeating a write.
+   After repair, have the owner review the saved checklist and confirm
+   **Permanently deprovision** once. Verify the intended resources are gone,
+   the bot is `deprovisioned`, and unrelated bots still work.
 
 ### Portal login fails with `AADSTS50011: reply URL does not match`
 

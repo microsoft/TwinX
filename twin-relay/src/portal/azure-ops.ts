@@ -47,6 +47,27 @@ class ArmHttpError extends Error {
   }
 }
 
+export class IdentityBindingAccessError extends ArmHttpError {}
+
+interface AppServiceError {
+  error?: AppServiceError;
+  code?: string;
+  ExtendedCode?: string;
+  extendedCode?: string;
+  ErrorEntity?: { ExtendedCode?: string };
+  errorEntity?: { extendedCode?: string };
+  Details?: AppServiceError[];
+  details?: AppServiceError[];
+}
+
+function hasIdentityAccessError(error?: AppServiceError): boolean {
+  // App Service may return Details[].ErrorEntity instead of ARM's error.details.
+  const details = error?.Details ?? error?.details;
+  return [error, ...(Array.isArray(details) ? details : [])].some(e =>
+    e?.code === '04606' || e?.ExtendedCode === '04606' || e?.extendedCode === '04606' ||
+    e?.ErrorEntity?.ExtendedCode === '04606' || e?.errorEntity?.extendedCode === '04606');
+}
+
 const PRE_CONNECT_CODES = new Set(['ETIMEDOUT', 'ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH', 'EADDRNOTAVAIL']);
 const ARM_CONNECT_RETRY_DELAYS_MS = [250, 500, 1000, 2000];
 
@@ -150,9 +171,18 @@ async function armRequest<T>(method: string, urlPath: string, body?: unknown, ti
     const ms = Date.now() - started;
     if (!res.ok) {
       const text = await res.text().catch(() => '');
+      let response: AppServiceError | undefined;
+      try { response = JSON.parse(text); } catch { /* ARM can return an HTML gateway error. */ }
+      const code = response?.error?.code;
+      if (res.status === 400 && method === 'PATCH' &&
+          urlPath.toLowerCase().includes(`/providers/${SITE_RESOURCE_TYPE.toLowerCase()}/`) &&
+          (hasIdentityAccessError(response) || hasIdentityAccessError(response?.error))) {
+        log.warn('[azure-ops] App Service identity access failed', {
+          method, path: urlPath.split('?')[0], status: res.status, ms, extendedCode: '04606', requestId: res.headers.get('x-ms-request-id'),
+        });
+        throw new IdentityBindingAccessError('App Service could not access a managed identity (04606)', res.status, code);
+      }
       log.warn('[azure-ops] ARM error', { method, path: urlPath.split('?')[0].slice(-80), status: res.status, ms, body: text.slice(0, 4000) });
-      let code: string | undefined;
-      try { code = JSON.parse(text)?.error?.code; } catch { /* ARM can return an HTML gateway error. */ }
       const delayMs = armRetryDelayMs(res.headers, text, attempt);
       if (res.status === 429 && attempt < 5 && Date.now() + delayMs <= deadline) {
         log.warn('[azure-ops] ARM throttled; retrying same request', { method, path: urlPath.split('?')[0], attempt, delayMs });

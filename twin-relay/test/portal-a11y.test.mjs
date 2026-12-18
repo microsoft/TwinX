@@ -179,6 +179,24 @@ test('Portal CSS Fluent 2 Light and Dark tokens satisfy WCAG 2.1 AA 4.5:1 contra
   assert.match(html, /\.badge\.disabled\s*\{[^}]*background:\s*var\(--bad-bg\);\s*color:\s*var\(--bad-fg\)/);
   assert.match(html, /\.upd-dash\s*\{[^}]*color:\s*var\(--text-muted\)/);
   assert.match(html, /\.list-pager \.disabled\s*\{[^}]*color:\s*var\(--text-muted\)/);
+
+  // Dark-mode surface regression: Network detail, directory, cards, and form controls
+  // must use Fluent 2 theme variables rather than hardcoded light surfaces (#fff / #f7f8fa)
+  // that break dark-mode text contrast (1:1 white-on-white).
+  assert.match(html, /#network-detail\s*\{[^}]*background:\s*var\(--bg-elev\);[^}]*color:\s*var\(--text\)/);
+  assert.match(html, /#network-directory\s*\{[^}]*background:\s*var\(--bg\)/);
+  assert.match(html, /\.network-bot-card\s*\{[^}]*background:\s*var\(--bg-elev\);[^}]*color:\s*var\(--text\)/);
+  assert.match(html, /\.network-related\s*\{[^}]*background:\s*var\(--bg-elev\);[^}]*color:\s*var\(--text\)/);
+  assert.match(html, /\.network-card-editor select\s*\{[^}]*background:\s*var\(--bg-elev\);[^}]*color:\s*var\(--text\)/);
+  const styleBlock = html.match(/<style>([\s\S]*?)<\/style>/)?.[1] ?? '';
+  const rulesOnly = styleBlock
+    .replace(/:root\s*\{[^}]*\}/g, '')
+    .replace(/@media\s*\(prefers-color-scheme:\s*dark\)\s*\{[\s\S]*?\}\s*\}/g, '')
+    .replace(/:root\[data-theme="dark"\]\s*\{[^}]*\}/g, '');
+  assert.doesNotMatch(rulesOnly, /background:\s*#(?:fff(?:fff)?|f6f8fa|f7f8fa|fafbfc|fbfcfd)\b/i,
+    'Portal CSS rules outside theme token blocks must not hardcode light backgrounds that fail in Dark mode');
+  const regHtml = renderRegisterForm({ session, role: 'admin', publicBaseUrl: 'https://relay.example.test', presets: [] });
+  assert.match(regHtml, /\.preset-group\s*\{[^}]*background:\s*var\(--bg-elev\);[^}]*color:\s*var\(--text\)/);
 });
 
 test('inline links inside body/help/flash/handbook blocks are underlined (WCAG 1.4.1)', () => {

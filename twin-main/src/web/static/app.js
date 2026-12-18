@@ -10,7 +10,7 @@ import { mountMessageChecks } from './message-checks.js';
 import { mountBotIdentityEditor } from './bot-identity.js';
 import { createMainOverridesUpdater } from './main-overrides.js';
 import { createSchedulesView } from './schedules-view.js';
-import { buildOnboardingChecklist, computeOnboardingSteps, renderOnboardingScreen } from './onboarding-view.js';
+import { buildOnboardingChecklist, computeOnboardingSteps, hasRealTeamsActivity, renderOnboardingScreen } from './onboarding-view.js';
 import { waitForForgetRestart, waitForTwinRestart } from './forget-restart.js';
 import { workingHoursPanel, workingHoursSummary } from './working-hours-people.js';
 import {
@@ -459,6 +459,7 @@ async function api(method, path, body, options = {}) {
       headers: body ? { 'content-type': 'application/json' } : undefined,
       body: body ? JSON.stringify(body) : undefined,
       signal: options.signal,
+      ...(options.cache ? { cache: options.cache } : {}),
     });
   } catch (err) {
     networkErr = err;
@@ -488,7 +489,7 @@ async function api(method, path, body, options = {}) {
   return data;
 }
 
-const get = (p) => api('GET', p);
+const get = (p, o) => api('GET', p, undefined, o);
 const post = (p, b) => api('POST', p, b);
 const patch = (p, b) => api('PATCH', p, b);
 const put = (p, b) => api('PUT', p, b);
@@ -11920,42 +11921,48 @@ async function renderSettings() {
   const setupChecklistSummary = h('summary', {}, 'First-run setup checklist');
   const setupChecklistBody = h('div', { class: 'onboarding-settings-checklist-body' });
   setupChecklistDetails.append(setupChecklistSummary, setupChecklistBody);
+  let liveStatus = status;
   let setupReadiness = null;
-  let setupHasConversations = Number(status.replyCount ?? 0) > 0;
+  let setupHasConversations = hasRealTeamsActivity(liveStatus, null);
   const paintSettingsChecklist = () => {
-    const model = computeOnboardingSteps(status, setupReadiness, { hasConversations: setupHasConversations });
+    const model = computeOnboardingSteps(liveStatus, setupReadiness, { hasConversations: setupHasConversations });
     setupChecklistSummary.replaceChildren(
       h('span', { class: 'onboarding-summary-title' }, 'First-run setup checklist'),
       h('span', { class: `status-pill ${model.allReady ? 'ok' : ''}` }, `${model.completedCount} / ${model.totalCount} ready`),
     );
     setupChecklistBody.replaceChildren(buildOnboardingChecklist({
-      status,
+      status: liveStatus,
       readiness: setupReadiness,
       hasConversations: setupHasConversations,
       headingTag: 'h2',
       title: 'Self-hosted setup steps',
-      portalZipUrl: portalBotUrlFromStatus(status, 'teams-zip'),
+      portalZipUrl: portalBotUrlFromStatus(liveStatus, 'teams-zip'),
       wireExternalLink,
       showToast,
       onRefresh: () => void refreshSettingsChecklist(),
       onSignIn: (btn) => void triggerEntraSignIn(btn, () => renderSettings()),
-      onOpenUploadSteps: (s) => openTeamsAppUploadGuide(s ?? status),
+      onOpenUploadSteps: (s) => openTeamsAppUploadGuide(s ?? liveStatus),
     }));
   };
   const refreshSettingsChecklist = async () => {
     setupReadiness = null;
     paintSettingsChecklist();
-    const [r, convs] = await Promise.all([
-      get('/api/env-readiness').catch((err) => ({
+    const [freshStatus, r, convs] = await Promise.all([
+      get('/api/status', { cache: 'no-store' }).catch(() => null),
+      get('/api/env-readiness', { cache: 'no-store' }).catch((err) => ({
         copilot: { ok: false, detail: `check failed: ${err.message}` },
         azure: { ok: false, detail: `check failed: ${err.message}` },
       })),
-      get('/api/twin/conversations').catch(() => null),
+      get('/api/twin/conversations', { cache: 'no-store' }).catch(() => null),
     ]);
     if (!setupChecklistBody.isConnected) return;
+    if (freshStatus && typeof freshStatus === 'object') {
+      liveStatus = freshStatus;
+      lastBotStatus = freshStatus;
+    }
     setupReadiness = r;
-    if (Array.isArray(convs) && convs.length > 0) setupHasConversations = true;
-    const model = computeOnboardingSteps(status, setupReadiness, { hasConversations: setupHasConversations });
+    setupHasConversations = hasRealTeamsActivity(liveStatus, convs);
+    const model = computeOnboardingSteps(liveStatus, setupReadiness, { hasConversations: setupHasConversations });
     if (model.allReady) setupChecklistDetails.open = false;
     paintSettingsChecklist();
   };
@@ -12217,7 +12224,7 @@ async function renderSettings() {
     };
     (async () => {
       try {
-        const r = await get('/api/env-readiness');
+        const r = await get('/api/env-readiness', { cache: 'no-store' });
         fillReady(copilotDd, r.copilot);
         fillReady(githubDd, r.github);
         fillReady(azureDd, r.azure);

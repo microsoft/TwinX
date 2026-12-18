@@ -4,6 +4,17 @@
 import { h } from './presentation.js';
 
 /**
+ * Return true only when real Teams message activity has been observed
+ * (a bot reply or at least one recorded message event in a conversation),
+ * not merely an empty conversation row created when adding the bot.
+ */
+export function hasRealTeamsActivity(status = {}, conversations = null) {
+  if (Number(status?.replyCount ?? 0) > 0) return true;
+  if (!Array.isArray(conversations)) return false;
+  return conversations.some((conv) => Number(conv?.eventCount ?? 0) > 0);
+}
+
+/**
  * Compute the 4-step self-hosted onboarding checklist state from `/api/status`
  * and `/api/env-readiness` snapshots.
  */
@@ -363,7 +374,7 @@ export function renderOnboardingScreen({
     currentReadiness = null;
     paintChecklist();
     try {
-      const r = await get('/api/env-readiness');
+      const r = await get('/api/env-readiness', { cache: 'no-store' });
       if (!checklistHost.isConnected) return;
       currentReadiness = r;
       paintChecklist();

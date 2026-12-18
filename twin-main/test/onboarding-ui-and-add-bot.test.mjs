@@ -8,7 +8,7 @@ import { buildOnboardLaunch, triggerOnboardNewBot } from '../dist/self-update.js
 import { startServer } from '../dist/server.js';
 import { resolveConfigPaths } from '../dist/config.js';
 import { SETTINGS_ENTRIES, SETTINGS_GROUPS, matchesSetting } from '../src/web/static/settings-navigation.js';
-import { computeOnboardingSteps } from '../src/web/static/onboarding-view.js';
+import { computeOnboardingSteps, hasRealTeamsActivity } from '../src/web/static/onboarding-view.js';
 
 test('buildOnboardLaunch builds start --onboard against dataRoot and strips single-bot overrides', () => {
   const launch = buildOnboardLaunch({
@@ -97,6 +97,12 @@ test('POST /api/onboard-new-bot enforces same-origin, resolves dataRoot, and han
     assert.equal(crossSite.status, 403);
     assert.equal(launched.length, 0);
 
+    // Pre-onboard /api/env-readiness must never emit a 60s max-age cache header
+    // (azure.ok=true pre-onboard is only a placeholder until a bundle is imported).
+    const preReady = await fetch(`${base}/api/env-readiness`);
+    assert.equal(preReady.status, 200);
+    assert.equal(preReady.headers.get('cache-control'), 'no-store');
+
     const ok = await fetch(`${base}/api/onboard-new-bot`, {
       method: 'POST',
       headers: { 'sec-fetch-site': 'same-origin' },
@@ -142,6 +148,9 @@ test('Unconfigured onboarding hides console chrome, embeds bot list inline, and 
   assert.match(appSrc, /\/api\/onboard-new-bot/);
   assert.match(appSrc, /\/api\/auth\/login/, 'Entra MSAL interactive sign-in action must be wired');
   assert.match(appSrc, /settings-onboarding-checklist/);
+  assert.match(appSrc, /get\('\/api\/status',\s*\{\s*cache:\s*'no-store'\s*\}\)/, 'Re-check must refresh live /api/status without cache');
+  assert.match(appSrc, /get\('\/api\/env-readiness',\s*\{\s*cache:\s*'no-store'\s*\}\)/, 'Checklist readiness probe must bypass browser HTTP cache');
+  assert.match(appSrc, /hasRealTeamsActivity\(liveStatus,\s*convs\)/, 'Step 4 must require real message activity rather than an empty conversation row');
 
   const onboardingSrc = readFileSync(new URL('../src/web/static/onboarding-view.js', import.meta.url), 'utf8');
   assert.doesNotMatch(onboardingSrc, /\.(?:innerHTML|outerHTML)\b|insertAdjacentHTML/, 'onboarding-view.js must use pure-DOM rendering without HTML sinks');
@@ -209,4 +218,9 @@ test('computeOnboardingSteps tracks all 4 self-hosted readiness transitions accu
   assert.equal(done.completedCount, 4);
   assert.equal(done.allReady, true);
   assert.equal(done.steps[3].state, 'ready');
+
+  // Empty conversation row (e.g. bot added to chat with 0 messages) must not mark Step 4 complete
+  assert.equal(hasRealTeamsActivity({ replyCount: 0 }, [{ id: 'c1', eventCount: 0 }]), false);
+  assert.equal(hasRealTeamsActivity({ replyCount: 0 }, [{ id: 'c1', eventCount: 0 }, { id: 'c2', eventCount: 2 }]), true);
+  assert.equal(hasRealTeamsActivity({ replyCount: 1 }, []), true);
 });

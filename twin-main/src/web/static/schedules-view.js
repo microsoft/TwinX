@@ -427,10 +427,41 @@ export function createSchedulesView({
       });
     }
 
+    function buildEmptySchedules(mode) {
+      if (rows.length > 0) {
+        const resetBtn = h('button', {
+          type: 'button',
+          class: 'secondary',
+          onclick: () => {
+            statusFilter = 'all';
+            searchQuery = '';
+            searchInput.value = '';
+            syncToolbar();
+            paintContent();
+          },
+        }, 'Reset filters');
+        return h('section', { class: 'empty-state empty-state-card', 'aria-labelledby': 'schedules-empty-title' },
+          h('h2', { id: 'schedules-empty-title', class: 'empty-state-title' }, 'No matching schedules'),
+          h('p', { class: 'empty-state-body' }, 'No schedules match the current status filter or search query.'),
+          h('div', { class: 'empty-state-actions' }, resetBtn),
+        );
+      }
+      const description = mode === 'timeline'
+        ? 'Create a recurring schedule to run prompts or local script gates on a cron cadence and see upcoming runs on the timeline.'
+        : 'Automate recurring prompts or local script gates on a cron cadence for any registered Teams chat or channel.';
+      return h('section', { class: 'empty-state empty-state-card', 'aria-labelledby': 'schedules-empty-title' },
+        h('h2', { id: 'schedules-empty-title', class: 'empty-state-title' }, 'No schedules yet'),
+        h('p', { class: 'empty-state-body' }, description),
+        h('div', { class: 'empty-state-actions' },
+          h('a', { href: '#/schedules/new', class: 'primary-link' }, '+ New schedule'),
+          h('a', { href: '#/conversations', class: 'empty-state-secondary-link' }, 'Browse conversations'),
+        ),
+      );
+    }
+
     function buildTableView(list) {
       if (list.length === 0) {
-        return h('div', { class: 'empty-state' },
-          rows.length === 0 ? 'No schedules yet.' : 'No schedules match the current filter.');
+        return buildEmptySchedules('table');
       }
       return h('table', { class: 'console-table schedules-table' },
         h('thead', {}, h('tr', {},
@@ -567,8 +598,8 @@ export function createSchedulesView({
     }
 
     function buildTimelineView(list) {
-      if (rows.length === 0) {
-        return h('div', { class: 'empty-state' }, 'No schedules yet. Create one to see it on the timeline.');
+      if (list.length === 0) {
+        return buildEmptySchedules('timeline');
       }
       const visible = list.filter((s) => timelineShowPaused || s.enabled);
       const frequent = visible.filter((s) => isFrequentCron(s.cron));

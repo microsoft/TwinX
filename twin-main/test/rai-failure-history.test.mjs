@@ -668,13 +668,15 @@ test('RaiDailyDigestScheduler runs isolated post-hoc LLM audit with pre-send Off
   });
   duringAudit = () => conversations.setEnabled(ownerPersonalId, false);
   assert.equal((await restarted.tick(day3)).status, 'owner_personal_unavailable');
+  const pending = restarted.listReports()[0];
+  assert.equal(pending.deliveryStatus, 'pending');
   conversations.setEnabled(ownerPersonalId, true);
   duringAudit = () => restarted.onConfigChange({ ...config, dailyAuditModel: 'other' });
   await assert.rejects(restarted.runManual(day3), /ACTIVITY_AUDIT_CONSENT_CHANGED/);
   duringAudit = () => { config.dailyAuditEnabled = false; };
-  assert.equal((await restarted.tick(day3 + 60_000)).error, 'ACTIVITY_AUDIT_CONSENT_CHANGED');
+  await assert.rejects(restarted.runManual(day3 + 60_000), /ACTIVITY_AUDIT_CONSENT_CHANGED/);
   assert.equal(sent.length, 1);
-  assert.equal(restarted.listReports()[0].id, 'manual-30');
+  assert.equal(restarted.listReports()[0].id, pending.id);
 
   // Disabled toggle rejects manual run even if stale dailyAuditCostConsent remains in config
   config = { mode: 'off', dailyAuditEnabled: false, dailyAuditCostConsent: DAILY_AUDIT_COST_CONSENT };
@@ -683,6 +685,135 @@ test('RaiDailyDigestScheduler runs isolated post-hoc LLM audit with pre-send Off
 
   config = { mode: 'off', dailyAuditEnabled: false };
   await assert.rejects(() => restarted.runManual(), /Enable and approve/);
+});
+
+const auditDay = Date.UTC(2026, 11, 18, 9, 5);
+const cooldown = 10 * 60_000;
+
+function deliveryFixture(t, send, audit) {
+  const db = openDb(':memory:');
+  t.after(() => db.close());
+  migrate(db);
+  const conversations = new ConversationsRepo(db);
+  const events = new EventsRepo(db);
+  seedConversation(conversations, { id: 'shared', kind: 'groupChat', displayName: 'Group' });
+  seedConversation(conversations, { id: 'owner', kind: 'personal', displayName: 'Owner',
+    personalIdentity: { tenantId: TENANT, botAppId: BOT, userId: OWNER } });
+  appendPublicReply(db, events, new BotMessagesRepo(db), {
+    conversationId: 'shared', ts: auditDay - 1000, botText: 'All green', messageId: 'reply',
+  });
+  const counts = { audits: 0, sends: 0 };
+  const relay = { async sendActivity(req) {
+    counts.sends++;
+    return send(req);
+  } };
+  const scheduler = () => new RaiDailyDigestScheduler({
+    db, conversations, events, ownerAadId: OWNER, botAppId: BOT, tenantId: TENANT, timeZone: 'UTC',
+    getConfig: () => ({ mode: 'off', dailyAuditEnabled: true, dailyAuditCostConsent: DAILY_AUDIT_COST_CONSENT }),
+    getRelay: () => relay, isRelayConnected: () => true,
+    runAudit: async () => {
+      counts.audits++;
+      audit?.();
+      return { model: 'fixture', output: { overview: 'Report', riskCallouts: [], conversationSummaries: [] } };
+    },
+  });
+  return { db, scheduler, counts, conversations, events };
+}
+
+test('bounded digest keeps the overview, highest risks, omission counts and intact Console link', () => {
+  const item = {
+    conversationName: 'Group 🚀 中文'.repeat(12), consoleHref: '#/conversations/group',
+    teamsThreadUrl: null, category: 'other', severity: 'low', summary: '详细风险说明'.repeat(64),
+  };
+  const report = {
+    replyCount: 40, activeConversations: 20, overview: 'Overview 🚀',
+    riskCallouts: [...Array(19).fill(item), { ...item, severity: 'high', summary: 'Urgent' }],
+    presendFailures: { total: 20, items: Array(15).fill({ ...item, reason: 'PRIVATE', code: 'blocked' }) },
+    conversationSummaries: Array(20).fill({ ...item, replyCount: 2 }),
+  };
+  const consoleBaseUrl = 'http://127.0.0.1:7321';
+  for (const maxBytes of [undefined, 1200]) {
+    const text = formatDailyActivityAuditDigest(report, { consoleBaseUrl, maxBytes });
+    assert.ok(Buffer.byteLength(text) <= (maxBytes ?? 24 * 1024));
+    assert.match(text, /Overview 🚀/);
+    assert.match(text, /\[HIGH\].*Urgent/);
+    assert.match(text, /…and \d+ more/);
+    assert.match(text, /AI reply review in Console\]\(http:\/\/127\.0\.0\.1:7321\/#\/settings\?setting=message-checks\)/);
+    assert.doesNotMatch(text, /PRIVATE|\uFFFD|\\…/);
+  }
+});
+
+test('retry reuses the paid report across restarts, respects cooldown, retention and owner checks', async t => {
+  let result = { error: { code: 'NOT_CONNECTED' } };
+  const { db, scheduler, counts, conversations, events } = deliveryFixture(t, () => result);
+  const first = scheduler();
+  assert.equal((await first.tick(auditDay)).status, 'send_failed');
+  const report = first.listReports()[0];
+  assert.equal(report.deliveryAttempts, 1);
+  assert.equal(report.deliveryStatus, 'failed');
+  const repo = new ActivityAuditReportsRepo(db);
+  for (let i = 0; i < 31; i++) {
+    repo.save({ ...report, trigger: 'manual', id: `manual-${i}`, createdAt: auditDay + i + 1 });
+  }
+  events.querySharedActivityWindow = () => assert.fail('must not query activity again');
+  assert.equal((await scheduler().tick(auditDay + cooldown - 1)).status, 'retry_backoff');
+  conversations.setEnabled('owner', false);
+  assert.equal((await scheduler().tick(auditDay + cooldown)).status, 'owner_personal_unavailable');
+  conversations.setEnabled('owner', true);
+  result = { messageId: 'confirmed' };
+  const sent = await scheduler().tick(auditDay + cooldown);
+  assert.equal(sent.status, 'sent');
+  assert.equal(sent.reportId, report.id);
+  assert.equal((await scheduler().tick(auditDay + cooldown * 2)).status, 'already_sent');
+  assert.deepEqual(counts, { audits: 1, sends: 2 });
+});
+
+test('delivery and model failures have separate three-attempt caps and a ten-minute backoff', async t => {
+  for (const failAudit of [true, false]) {
+    const f = deliveryFixture(t, () => ({ error: { code: 'NO_CONVERSATION_REF' } }), () => {
+      if (failAudit) throw new Error('ACTIVITY_AUDIT_TIMEOUT');
+    });
+    const s = f.scheduler();
+    for (let i = 0; i < 3; i++) {
+      const res = await s.tick(auditDay + i * cooldown);
+      assert.equal(res.status, failAudit ? 'audit_failed' : 'send_failed');
+      if (!failAudit) assert.equal(res.exhausted, i === 2);
+      if (i < 2) assert.equal((await s.tick(auditDay + i * cooldown + 1)).status, 'retry_backoff');
+    }
+    assert.equal((await f.scheduler().tick(auditDay + 4 * cooldown)).status, 'already_sent');
+    assert.deepEqual(f.counts, failAudit ? { audits: 3, sends: 0 } : { audits: 1, sends: 3 });
+  }
+});
+
+test('empty, conflicting, timed-out and thrown acknowledgments never resend across restart', async t => {
+  for (const result of [{}, { error: { code: 'TIMEOUT' } }, { error: { code: 'DELIVERY_UNCERTAIN' } },
+    { error: { code: 'SEND_FAILED', message: 'No message ID returned by the Connector' } },
+    { messageId: 'ambiguous', error: { code: 'SEND_FAILED' } }, new Error('lost acknowledgment')]) {
+    const f = deliveryFixture(t, () => {
+      if (result instanceof Error) throw result;
+      return result;
+    });
+    assert.equal((await f.scheduler().tick(auditDay)).status, 'delivery_uncertain');
+    assert.equal(f.scheduler().listReports()[0].deliveryStatus, 'uncertain');
+    assert.equal((await f.scheduler().tick(auditDay + cooldown)).status, 'already_sent');
+    assert.deepEqual(f.counts, { audits: 1, sends: 1 });
+  }
+});
+
+test('failure to persist the acknowledgement or watermark cannot turn an attempted send into a retry', async t => {
+  for (const state of ['sending', 'uncertain', 'sent']) {
+    const f = deliveryFixture(t, () => state === 'sent' ? { messageId: 'ok' } : {});
+    const trigger = state === 'sending'
+      ? `BEFORE UPDATE ON activity_audit_reports WHEN json_extract(NEW.report_json, '$.deliveryStatus') = 'uncertain'`
+      : 'BEFORE INSERT ON rai_digest_state';
+    f.db.exec(`CREATE TRIGGER fail_write ${trigger} BEGIN SELECT RAISE(ABORT, 'simulated failure'); END`);
+    await assert.rejects(f.scheduler().tick(auditDay), /simulated failure/);
+    assert.equal(f.scheduler().listReports()[0].deliveryStatus, state);
+    f.db.exec('DROP TRIGGER fail_write');
+    assert.equal((await f.scheduler().tick(auditDay + cooldown)).status, 'already_sent');
+    assert.equal(f.scheduler().listReports()[0].deliveryStatus, state === 'sent' ? 'sent' : 'uncertain');
+    assert.deepEqual(f.counts, { audits: 1, sends: 1 });
+  }
 });
 
 test('Owner Console audit-reports & history HTTP routes enforce auth, same-origin, no-store, and manual run', async (t) => {

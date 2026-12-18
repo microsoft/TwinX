@@ -11,7 +11,7 @@ import {
 } from '../repo/conversations.js';
 import type { EventsRepo } from '../repo/events.js';
 import type { TurnCreditUsage } from '../repo/user-telemetry.js';
-import type { MessageOutput } from '../message-output.js';
+import type { MessageOutput, MessageOutputResult } from '../message-output.js';
 import { isValidIanaTimeZone } from '../working-hours.js';
 import { stopManagedCopilotClient } from './copilot-client.js';
 import { requireCopilotCli, resolveCopilotCliPath } from './sdk-manager.js';
@@ -29,6 +29,9 @@ export const RAI_HISTORY_DEFAULT_LIMIT = 100;
 export const RAI_HISTORY_MAX_LIMIT = 200;
 export const RAI_DIGEST_WINDOW_MS = 24 * 60 * 60 * 1000;
 export const RAI_DIGEST_MAX_ITEMS = 15;
+export const RAI_DIGEST_MAX_UTF8_BYTES = 24 * 1024;
+export const RAI_DIGEST_MAX_DELIVERY_ATTEMPTS = 3;
+export const RAI_DIGEST_MAX_AUDIT_ATTEMPTS = 3;
 export const ACTIVITY_AUDIT_MAX_CONVERSATIONS = 20;
 export const ACTIVITY_AUDIT_MAX_MESSAGES_PER_CONV = 12;
 export const ACTIVITY_AUDIT_MAX_MESSAGE_CHARS = 800;
@@ -36,7 +39,7 @@ export const ACTIVITY_AUDIT_MAX_PROMPT_BYTES = 48 * 1024;
 export const ACTIVITY_AUDIT_TIMEOUT_MS = 120_000;
 export const ACTIVITY_AUDIT_RETENTION_LIMIT = 30;
 const RAI_DIGEST_TICK_INTERVAL_MS = 60_000;
-const RAI_FAILURE_ERROR_COOLDOWN_MS = 10 * 60 * 1000;
+export const RAI_FAILURE_ERROR_COOLDOWN_MS = 10 * 60 * 1000;
 
 export type RaiFailureVerdict = 'needs_review' | 'check_unknown';
 export type RaiHistoryStatusFilter = 'all' | RaiFailureVerdict;
@@ -143,6 +146,11 @@ export interface ActivityAuditReport {
   };
   deliveredMessageId: string | null;
   truncatedConversations: boolean;
+  deliveryDateKey?: string;
+  deliveryStatus?: 'pending' | 'sending' | 'sent' | 'failed' | 'uncertain';
+  deliveryAttempts?: number;
+  lastDeliveryAttemptAt?: number;
+  lastDeliveryError?: string | null;
 }
 
 export interface ActivityAuditPromptConversation {
@@ -519,15 +527,28 @@ export class ActivityAuditReportsRepo {
       JSON.stringify(report),
       report.deliveredMessageId,
     );
-    // Keep bounded history in local SQLite.
+    // Manual runs must not evict today's retry or crash-recovery record.
     this.db.prepare(`
       DELETE FROM activity_audit_reports
        WHERE id NOT IN (
          SELECT id FROM activity_audit_reports
-          ORDER BY created_at DESC, rowid DESC
+          ORDER BY (trigger = 'scheduled' AND created_at >= ?
+            AND json_extract(report_json, '$.deliveryDateKey') IS NOT NULL
+            AND json_extract(report_json, '$.deliveryDateKey') IS NOT
+              (SELECT last_sent_date FROM rai_digest_state WHERE id = 1)) DESC,
+            created_at DESC, rowid DESC
           LIMIT ?
        )
-    `).run(ACTIVITY_AUDIT_RETENTION_LIMIT);
+    `).run(report.createdAt - 2 * RAI_DIGEST_WINDOW_MS, ACTIVITY_AUDIT_RETENTION_LIMIT);
+  }
+
+  findScheduledForDate(dateKey: string): ActivityAuditReport | undefined {
+    const row = this.db.prepare(`
+      SELECT report_json AS reportJson FROM activity_audit_reports
+       WHERE trigger = 'scheduled' AND json_extract(report_json, '$.deliveryDateKey') = ?
+       ORDER BY created_at DESC, rowid DESC LIMIT 1
+    `).get(dateKey) as { reportJson: string } | undefined;
+    return row && JSON.parse(row.reportJson);
   }
 
   list(limit = 20): ActivityAuditReport[] {
@@ -621,15 +642,25 @@ function formatItemLinks(
   return links.length ? ` — ${links.join(' · ')}` : '';
 }
 
-/**
- * Format an Owner 1:1 daily activity summary & post-hoc risk audit digest.
- * Places risk callouts and pre-send RAI blocks first, followed by per-chat
- * activity summaries. Never includes withheld draft text.
- */
+function truncateUtf8(text: string, budget: number): string {
+  if (Buffer.byteLength(text) <= budget) return text;
+  if (budget < 3) return '';
+  let remaining = budget - 3;
+  let prefix = '';
+  for (const ch of text) {
+    remaining -= Buffer.byteLength(ch);
+    if (remaining < 0) break;
+    prefix += ch;
+  }
+  return `${prefix.trimEnd().replace(/\\+$/, '')}…`;
+}
+
+/** Reserve space for the Console link and omit whole rows rather than splitting links. */
 export function formatDailyActivityAuditDigest(
   report: ActivityAuditReport,
-  opts: { consoleBaseUrl?: string } = {},
+  opts: { consoleBaseUrl?: string; maxBytes?: number } = {},
 ): string {
+  const limit = Math.min(RAI_DIGEST_MAX_UTF8_BYTES, opts.maxBytes ?? RAI_DIGEST_MAX_UTF8_BYTES);
   const lines: string[] = [
     '**Twin Daily Activity Summary & Risk Audit (Experimental · last 24h)**',
     '',
@@ -641,59 +672,72 @@ export function formatDailyActivityAuditDigest(
       + '.',
   ];
 
-  if (report.overview) {
-    lines.push('', escapeMarkdownInline(report.overview));
-  }
+  const settingsUrl = buildConsoleUrl(opts.consoleBaseUrl, '#/settings?setting=message-checks');
+  const header = lines.join('\n');
+  let footer = settingsUrl
+    ? `\n\nPost-hoc audit is best-effort over recorded visible messages and omits withheld drafts. Open [AI reply review in Console](${settingsUrl}) for full details.`
+    : '\n\nPost-hoc audit is best-effort over recorded visible messages and omits withheld drafts. Open Console > Settings > Messages & replies > AI reply review for full details.';
+  if (Buffer.byteLength(header + footer) > limit) footer = '\n\nOpen Console for the complete report.';
+  if (Buffer.byteLength(header + footer) > limit) return truncateUtf8(header, limit);
+
+  let remaining = limit - Buffer.byteLength(header + footer);
+  const rows: { section: string; text: string; links: string }[] = [];
+  const attention = '**Needs owner attention**';
+  const activity = '**Activity overview**';
+  const add = (section: string, item: { conversationName: string; teamsThreadUrl: string | null; consoleHref: string },
+    prefix: string, detail: string) => {
+    const name = truncateUtf8(escapeMarkdownInline(item.conversationName), 400);
+    rows.push({ section, text: `- ${prefix}**${name}** ${detail}`,
+      links: formatItemLinks(item.teamsThreadUrl, item.consoleHref, opts.consoleBaseUrl) });
+  };
 
   if (report.riskCallouts.length > 0 || report.presendFailures.total > 0) {
-    lines.push('', '**Needs owner attention**');
     const severityOrder = { high: 0, medium: 1, low: 2 } as const;
     const sortedRisks = [...report.riskCallouts]
       .sort((a, b) => severityOrder[a.severity] - severityOrder[b.severity])
       .slice(0, RAI_DIGEST_MAX_ITEMS);
     for (const risk of sortedRisks) {
-      const name = escapeMarkdownInline(risk.conversationName);
-      const summary = escapeMarkdownInline(risk.summary);
-      const linkSuffix = formatItemLinks(risk.teamsThreadUrl, risk.consoleHref, opts.consoleBaseUrl);
-      lines.push(`- [${risk.severity.toUpperCase()}] **${name}** (\`${risk.category}\`): ${summary}${linkSuffix}`);
+      add(attention, risk, `[${risk.severity.toUpperCase()}] `, `(\`${risk.category}\`): ${escapeMarkdownInline(risk.summary)}`);
     }
     const presendDisplayed = report.presendFailures.items.slice(0, RAI_DIGEST_MAX_ITEMS);
     for (const item of presendDisplayed) {
       const statusLabel = item.verdict === 'needs_review' ? 'Pre-send blocked' : 'Pre-send incomplete';
       const code = item.publicReasonCode || item.publicFailure?.code || item.code;
       const codeTag = /^[a-z0-9_-]{1,80}$/i.test(code) ? code : 'unknown';
-      const name = escapeMarkdownInline(item.conversationName);
-      const linkSuffix = formatItemLinks(item.teamsThreadUrl, item.consoleHref, opts.consoleBaseUrl);
-      lines.push(`- **${name}** (${statusLabel} · \`${codeTag}\`)${linkSuffix}`);
-    }
-    const remainingPresend = report.presendFailures.total - presendDisplayed.length;
-    if (remainingPresend > 0) {
-      lines.push(`- …and ${remainingPresend} more pre-send flagged checks in Console.`);
+      add(attention, item, '', `(${statusLabel} · \`${codeTag}\`)`);
     }
   }
 
-  if (report.conversationSummaries.length > 0) {
-    lines.push('', '**Activity overview**');
-    for (const conv of report.conversationSummaries.slice(0, RAI_DIGEST_MAX_ITEMS)) {
-      const name = escapeMarkdownInline(conv.conversationName);
-      const summary = escapeMarkdownInline(conv.summary);
-      const linkSuffix = formatItemLinks(conv.teamsThreadUrl, conv.consoleHref, opts.consoleBaseUrl);
-      lines.push(`- **${name}** (${conv.replyCount} ${conv.replyCount === 1 ? 'reply' : 'replies'}): ${summary}${linkSuffix}`);
-    }
-    if (report.truncatedConversations || report.activeConversations > report.conversationSummaries.length) {
-      lines.push('- …additional active conversations omitted to keep the summary bounded.');
-    }
+  for (const conv of report.conversationSummaries.slice(0, RAI_DIGEST_MAX_ITEMS)) {
+    add(activity, conv, '', `(${conv.replyCount} ${conv.replyCount === 1 ? 'reply' : 'replies'}): ${escapeMarkdownInline(conv.summary)}`);
   }
 
-  const settingsUrl = buildConsoleUrl(opts.consoleBaseUrl, '#/settings?setting=message-checks');
-  lines.push('');
-  lines.push(settingsUrl
-    ? `Post-hoc audit is best-effort over recorded visible messages and omits withheld drafts. Open [AI reply review in Console](${settingsUrl}) for full details.`
-    : 'Post-hoc audit is best-effort over recorded visible messages and omits withheld drafts. Open Console > Settings > Messages & replies > AI reply review for full details.');
-
-  const digest = lines.join('\n');
-  if (Buffer.byteLength(digest, 'utf8') <= 24 * 1024) return digest;
-  return [...lines.slice(0, 3), '', 'Open Console for the complete report.', lines.at(-1)].join('\n');
+  const total = report.riskCallouts.length + report.presendFailures.total
+    + Math.max(report.activeConversations, report.conversationSummaries.length);
+  const omitted = (shown: number) => shown < total
+    ? `\n- …and ${total - shown} more ${total - shown === 1 ? 'item' : 'items'} omitted from this digest.` : '';
+  const reserve = Buffer.byteLength(omitted(0));
+  if (report.overview && remaining > reserve + 5) {
+    const overview = truncateUtf8(escapeMarkdownInline(report.overview),
+      Math.min(remaining - reserve - 2, rows.length ? Math.floor(remaining / 3) : remaining));
+    lines.push('', overview);
+    remaining -= Buffer.byteLength(overview) + 2;
+  }
+  let shown = 0;
+  for (const { section, text, links } of rows) {
+    const heading = rows[shown - 1]?.section === section ? '' : `\n${section}\n`;
+    const available = remaining - Buffer.byteLength(omitted(shown + 1)) - Buffer.byteLength(heading) - 1;
+    let line = text + links;
+    if (Buffer.byteLength(line) > available) {
+      if (shown || available < 48) break;
+      line = truncateUtf8(text, available);
+    }
+    lines.push(heading + line);
+    remaining -= Buffer.byteLength(heading + line) + 1;
+    shown++;
+  }
+  const note = omitted(shown);
+  return lines.join('\n') + (Buffer.byteLength(note) <= remaining ? note : '') + footer;
 }
 
 export type RaiDailyDigestTickResult =
@@ -701,10 +745,12 @@ export type RaiDailyDigestTickResult =
   | { status: 'not_due'; dateKey: string }
   | { status: 'already_sent'; dateKey: string }
   | { status: 'silent_no_activity'; dateKey: string }
+  | { status: 'retry_backoff'; dateKey: string; reportId?: string }
   | { status: 'relay_unavailable'; dateKey: string }
   | { status: 'owner_personal_unavailable'; dateKey: string }
   | { status: 'audit_failed'; dateKey: string; error: string }
-  | { status: 'send_failed'; dateKey: string; error: string }
+  | { status: 'delivery_uncertain'; dateKey: string; reportId: string; error: string }
+  | { status: 'send_failed'; dateKey: string; reportId: string; error: string; attempts: number; exhausted: boolean }
   | {
     status: 'sent';
     dateKey: string;
@@ -744,7 +790,7 @@ export class RaiDailyDigestScheduler {
   private readonly reportsRepo: ActivityAuditReportsRepo;
   private timer?: NodeJS.Timeout;
   private running = false;
-  private lastFailureAt = 0;
+  private auditFailure?: { dateKey: string; count: number; at: number };
   private activeAbort?: AbortController;
 
   constructor(private readonly deps: RaiDailyDigestSchedulerDeps) {
@@ -983,13 +1029,34 @@ export class RaiDailyDigestScheduler {
         return { status: 'already_sent', dateKey };
       }
 
-      if (this.lastFailureAt && nowMs - this.lastFailureAt < RAI_FAILURE_ERROR_COOLDOWN_MS) {
-        return { status: 'not_due', dateKey };
+      const finishDay = (lastWindowEndTs: number) => {
+        this.stateRepo.record({ lastSentDate: dateKey, lastSentAt: nowMs, lastWindowEndTs });
+      };
+      let report = this.reportsRepo.findScheduledForDate(dateKey);
+      if (report?.deliveryStatus === 'sending') {
+        // A previous process may have posted successfully before losing the acknowledgement.
+        report.deliveryStatus = 'uncertain';
+        report.lastDeliveryError = 'DELIVERY_UNCERTAIN';
+        this.reportsRepo.save(report);
+      }
+      if (report && (report.deliveredMessageId || report.deliveryStatus === 'sent'
+        || report.deliveryStatus === 'uncertain' || (report.deliveryAttempts ?? 0) >= RAI_DIGEST_MAX_DELIVERY_ATTEMPTS)) {
+        finishDay(report.windowEndTs);
+        return { status: 'already_sent', dateKey };
+      }
+      const failure = this.auditFailure?.dateKey === dateKey ? this.auditFailure : undefined;
+      if (!report && failure && failure.count >= RAI_DIGEST_MAX_AUDIT_ATTEMPTS) {
+        finishDay(nowMs);
+        return { status: 'already_sent', dateKey };
+      }
+      const lastAttempt = report ? report.lastDeliveryAttemptAt : failure?.at;
+      if (lastAttempt !== undefined && nowMs - lastAttempt < RAI_FAILURE_ERROR_COOLDOWN_MS) {
+        return { status: 'retry_backoff', dateKey, ...(report ? { reportId: report.id } : {}) };
       }
       const windowStartTs = Math.max(0, nowMs - RAI_DIGEST_WINDOW_MS);
-      const preview = this.buildReportInput(windowStartTs, nowMs);
-      if (preview.activity.totalReplies === 0 && preview.presend.total === 0) {
-        this.stateRepo.record({ lastSentDate: dateKey, lastSentAt: nowMs, lastWindowEndTs: nowMs });
+      const preview = report ? undefined : this.buildReportInput(windowStartTs, nowMs);
+      if (preview && preview.activity.totalReplies === 0 && preview.presend.total === 0) {
+        finishDay(nowMs);
         return { status: 'silent_no_activity', dateKey };
       }
 
@@ -1001,21 +1068,27 @@ export class RaiDailyDigestScheduler {
 
       const ownerPersonal = this.resolveVerifiedOwnerPersonal();
       if (!ownerPersonal) {
-        log.info('daily activity audit skipped: verified Owner 1:1 conversation unavailable', {
-          dateKey, replies: preview.activity.totalReplies, presendFailures: preview.presend.total,
-        });
+        log.info('daily activity audit skipped: verified Owner 1:1 conversation unavailable', { dateKey });
         return { status: 'owner_personal_unavailable', dateKey };
       }
 
-      let report: ActivityAuditReport;
-      try {
-        report = await this.generateReport(windowStartTs, nowMs, 'scheduled', config.dailyAuditModel, preview);
-      } catch (err) {
-        const errMsg = err instanceof Error && /^ACTIVITY_AUDIT_[A-Z_]+$/.test(err.message)
-          ? err.message : 'ACTIVITY_AUDIT_FAILED';
-        this.lastFailureAt = nowMs;
-        log.warn('daily post-hoc activity audit failed', { dateKey, error: errMsg });
-        return { status: 'audit_failed', dateKey, error: errMsg };
+      if (!report) {
+        try {
+          report = await this.generateReport(windowStartTs, nowMs, 'scheduled', config.dailyAuditModel, preview);
+        } catch (err) {
+          const error = err instanceof Error && /^ACTIVITY_AUDIT_[A-Z_]+$/.test(err.message)
+            ? err.message : 'ACTIVITY_AUDIT_FAILED';
+          const count = (failure?.count ?? 0) + 1;
+          this.auditFailure = { dateKey, count, at: nowMs };
+          if (count >= RAI_DIGEST_MAX_AUDIT_ATTEMPTS) finishDay(nowMs);
+          log.warn('daily post-hoc activity audit failed', { dateKey, count, error });
+          return { status: 'audit_failed', dateKey, error };
+        }
+        report.deliveryDateKey = dateKey;
+        report.deliveryStatus = 'pending';
+        report.deliveryAttempts = 0;
+        this.reportsRepo.save(report);
+        this.auditFailure = undefined;
       }
 
       const current = this.deps.getConfig();
@@ -1027,49 +1100,54 @@ export class RaiDailyDigestScheduler {
       const destination = this.resolveVerifiedOwnerPersonal();
       if (!destination || destination.id !== ownerPersonal.id) return { status: 'owner_personal_unavailable', dateKey };
       const text = formatDailyActivityAuditDigest(report, { consoleBaseUrl: this.deps.consoleBaseUrl });
+      const attempts = (report.deliveryAttempts ?? 0) + 1;
+      report.deliveryAttempts = attempts;
+      report.deliveryStatus = 'sending';
+      report.lastDeliveryAttemptAt = nowMs;
+      this.reportsRepo.save(report);
+      let res: MessageOutputResult;
       try {
-        const res = await relay.sendActivity({
+        res = await relay.sendActivity({
           conversationId: destination.id,
           serviceUrl: destination.serviceUrl,
           tenantId: destination.tenantId ?? undefined,
           conversationName: destination.displayName?.trim() || undefined,
           activity: { type: 'message', text },
         });
-        if (res.messageId && !res.error) {
-          this.lastFailureAt = 0;
-          report.deliveredMessageId = res.messageId;
-          this.stateRepo.record({ lastSentDate: dateKey, lastSentAt: nowMs, lastWindowEndTs: nowMs });
-          this.reportsRepo.save(report);
-          log.info('daily activity audit delivered to Owner 1:1', {
-            dateKey,
-            reportId: report.id,
-            replies: report.replyCount,
-            risks: report.riskCallouts.length,
-            presendFailures: report.presendFailures.total,
-            conversationId: ownerPersonal.id,
-            messageId: res.messageId,
-          });
-          return {
-            status: 'sent',
-            dateKey,
-            reportId: report.id,
-            replyCount: report.replyCount,
-            riskCount: report.riskCallouts.length,
-            presendFailureCount: report.presendFailures.total,
-            conversationId: ownerPersonal.id,
-            messageId: res.messageId,
-          };
-        }
-        const errMsg = res.error?.code ?? 'DELIVERY_UNCERTAIN';
-        this.lastFailureAt = nowMs;
-        log.warn('daily activity audit delivery failed', { dateKey, reportId: report.id, error: errMsg });
-        return { status: 'send_failed', dateKey, error: errMsg };
       } catch (err) {
-        const errMsg = err instanceof Error ? err.name : 'DELIVERY_UNCERTAIN';
-        this.lastFailureAt = nowMs;
-        log.warn('daily activity audit delivery threw', { dateKey, reportId: report.id, error: errMsg });
-        return { status: 'send_failed', dateKey, error: errMsg };
+        // A transport exception does not establish whether Teams accepted the message.
+        res = { error: { code: 'DELIVERY_UNCERTAIN', message: 'Unconfirmed delivery' } };
+        log.warn('daily audit send threw', { reportId: report.id, errorType: err instanceof Error ? err.name : 'unknown' });
       }
+
+      // Keep persistence outside the transport catch: a failed write must never authorize a retry.
+      const reportId = report.id;
+      if (res.messageId?.trim() && !res.error) {
+        report.deliveredMessageId = res.messageId;
+        report.deliveryStatus = 'sent';
+        report.lastDeliveryError = null;
+        this.reportsRepo.save(report);
+        finishDay(report.windowEndTs);
+        log.info('daily activity audit delivered to Owner 1:1', { dateKey, reportId, attempts });
+        return {
+          status: 'sent', dateKey, reportId, replyCount: report.replyCount, riskCount: report.riskCallouts.length,
+          presendFailureCount: report.presendFailures.total, conversationId: destination.id, messageId: res.messageId,
+        };
+      }
+
+      const error = res.error?.code?.trim().toUpperCase() || 'DELIVERY_UNCERTAIN';
+      // SEND_FAILED can also mean the Connector returned success without a message ID.
+      const rejected = !res.messageId && ['NOT_CONNECTED', 'NO_CONVERSATION_REF', 'MISSING_SERVICE_URL',
+        'BAD_REQUEST', 'RELAY_UPGRADE_REQUIRED'].includes(error);
+      const exhausted = attempts >= RAI_DIGEST_MAX_DELIVERY_ATTEMPTS;
+      report.deliveryStatus = rejected ? 'failed' : 'uncertain';
+      report.lastDeliveryError = error;
+      this.reportsRepo.save(report);
+      if (!rejected || exhausted) finishDay(report.windowEndTs);
+      log.warn('daily activity audit not confirmed', { dateKey, reportId, attempts, error, status: report.deliveryStatus });
+      return rejected
+        ? { status: 'send_failed', dateKey, reportId, error, attempts, exhausted }
+        : { status: 'delivery_uncertain', dateKey, reportId, error };
     } finally {
       this.running = false;
     }

@@ -55,6 +55,7 @@ async function fixture(t, { fromParent = false, onResumeTarget, externalToolPoli
         sessionId,
         rpc: {
           name: { set: async () => {} },
+          model: { switchTo: async () => ({ status: 'applied' }) },
           agent: { deselect: async () => {}, select: async () => {} },
           tools: { getCurrentMetadata: async () => ({ tools: [] }) },
           mode: { get: async () => 'autopilot', set: async ({ mode }) => ({ mode, modeApplied: true }) },

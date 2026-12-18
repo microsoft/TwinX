@@ -90,6 +90,38 @@ function makeFakeSession(sessionId, eventLog) {
   };
 }
 
+test('configured resume resets stale effort and clears only an unrequested retained context tier', async t => {
+  for (const [reasoningEffort, contextTier, expected] of [
+    [undefined, undefined, null],
+    ['max', 'long_context', 'max'],
+    ['unsupported', 'long_context', null],
+  ]) {
+    const session = makeFakeSession('resume-model', createEventLogMock([]));
+    const calls = [];
+    session.rpc.model = {
+      async switchTo(request) {
+        calls.push(request);
+        return { status: 'applied', modelState: { contextTier: 'long_context' } };
+      },
+    };
+    session.setModel = async (...args) => calls.push(args);
+    const worker = new ConversationWorker({
+      conversationId: 'resume-model', resumeSessionId: session.sessionId,
+      systemPrompt: 'system', workspaceDir: process.cwd(),
+      model: 'fixture', reasoningEffort, contextTier,
+      clientFactory: async () => ({ resumeSession: async () => session }),
+      listCopilotModels: async () => [{ id: 'fixture', reasoningEfforts: ['max'], contextTiers: [{ id: 'long_context' }] }],
+      onSessionId() {}, async onReply() {}, log() {},
+    });
+    t.after(() => worker.shutdownAndWait());
+    await worker.warmUp(session.sessionId);
+    assert.deepEqual(calls, [
+      { modelId: 'fixture', reasoningEffort: expected, ...(contextTier ? { contextTier } : {}) },
+      ...(!contextTier ? [['fixture']] : []),
+    ]);
+  }
+});
+
 function makePolicy(t, mode = 'none') {
   const dir = mkdtempSync(join(tmpdir(), 'twin-origin-restore-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

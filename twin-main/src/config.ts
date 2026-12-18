@@ -1312,8 +1312,7 @@ export async function initializeTwinPeerNetwork(
   z.boolean().parse(eligible);
   const saved = await updateConsoleOverrides(paths, existing => {
     const config = twinPeerNetworkSchema.parse(existing.twinPeerNetwork) ?? {};
-    return { twinPeerNetwork: { ...config, eligible,
-      ...(eligible && config.enabled === undefined ? { enabled: true } : {}) } };
+    return { twinPeerNetwork: { ...config, eligible } };
   });
   log.info('[config] Twin Peer Network eligibility cached', { eligible });
   return eligible && saved.twinPeerNetwork.enabled === true;

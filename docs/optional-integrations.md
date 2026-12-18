@@ -15,7 +15,7 @@ The basic **Teams ↔ Azure Relay/Portal ↔ local `twin-main` ↔ Copilot CLI/S
 
 | Component / Integration | How to enable | Behavior when absent / disabled |
 |---|---|---|
-| **TwinX Peer Service** (`twin-peer-service`) | Deploy via `twin-peer-service/scripts/provision.mjs` & `deploy.mjs`; set `TWIN_PEER_AUDIENCE` + `TWIN_PEER_RELAY_AUDIENCE` on Relay | Peer A2A channel is disabled on Relay; single-bot chats and channels operate normally. |
+| **TwinX Peer Service** (`twin-peer-service`) | Deploy via `twin-peer-service/scripts/provision.mjs` & `deploy.mjs`; set `TWIN_PEER_AUDIENCE` + `TWIN_PEER_RELAY_AUDIENCE` on Relay; explicitly enable Peer traffic in Relay Admin and Twin Peer Network in the Client Console | Relay Peer traffic and the Client's Twin Peer Network default **OFF**, even for eligible accounts. Single-bot chats and channels operate normally. |
 | **TwinX Identity Provider** (`twin-identity-provider`) | Deploy via `twin-identity-provider/scripts/provision.mjs` & `deploy.mjs`; register in Portal Admin > Identities | Not required for core Relay auth or standard single-Relay bot scale; only needed when scaling past single-App-Service UAMI attachment limits. |
 | **WorkIQ built-in MCP** (`@microsoft/workiq`) | Per-chat MCP toggle in local Console (defaults **OFF**) | Not injected into Copilot sessions; no M365 WorkIQ dependency on basic turns. |
 | **Full Fluent Emoji preset icon pack** | Run `node twin-relay/scripts/fetch-preset-icons.mjs` | 32 curated icons ship in-repo under `twin-relay/public/preset-icons/`; custom image uploads also work out of the box. |

@@ -12,6 +12,7 @@ import { loadPart } from '../agent-files/index.js';
 import { ReviewFault, reviewFailureReason, reviewPublicFailure, type PublicFailureCode, type ReviewPublicFailure } from './review-errors.js';
 import type { PeerReplyReceipt } from './peer-receipts.js';
 import { ReviewCacheRequestHandler, supportsReviewCacheBoundaries } from './review-prompt-cache.js';
+import { isExtensionAccessRequest } from './native-permissions.js';
 
 const log = getLogger('message-review');
 
@@ -284,7 +285,9 @@ export function reviewSessionConfig(
     inference: { ...inference, capabilities: { ...inference.capabilities,
       limits: { ...inference.capabilities?.limits, max_output_tokens: REVIEW_LIMITS.maxOutputTokens } } },
     state: { ...source.state, infiniteSessions: { ...source.state?.infiniteSessions, enabled: true } },
-    // A compacted fork can inherit mandatory skill instructions. Keep other schemas for history compatibility.
+    // Keep tool schemas for fork history without loading business extensions or skill instructions.
+    enableConfigDiscovery: false,
+    extensions: { enabled: false },
     skills: { enabled: false, directories: [], includedBuiltinSkills: [] },
     plugins: { directories: [] },
     tools: {
@@ -304,7 +307,11 @@ export function reviewSessionConfig(
       },
     },
     permissions: { ...source.permissions,
-      onRequest: (request?: { kind?: unknown; toolName?: unknown; serverName?: unknown }) => {
+      onRequest: (request?: { kind?: unknown; toolCallId?: unknown; toolName?: unknown; serverName?: unknown }) => {
+        if (isExtensionAccessRequest(request?.kind) && !request?.toolCallId && !request?.toolName && !request?.serverName) {
+          log.info('review denied extension startup access', { kind: request?.kind });
+          return { kind: 'reject', feedback: 'Review is read-only.' };
+        }
         const server = safeToolName(request?.serverName);
         const tool = safeToolName(request?.toolName);
         const kind = safeToolName(request?.kind);

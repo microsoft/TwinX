@@ -14,6 +14,48 @@ const OWNER = '11111111-1111-4111-8111-111111111111';
 const OTHER = '22222222-2222-4222-8222-222222222222';
 const PEER_BOT = '33333333-3333-4333-8333-333333333333';
 
+test('restricted startup callbacks return before tool origin restoration completes', { timeout: 10000 }, async t => {
+  const owner = { source: 'teams', actorAadId: OWNER, originEventId: 'fixture' };
+  const kinds = ['extension-permission-access', 'extension-env-access'];
+  for (const resume of [false, true]) {
+    const sessionId = resume ? 'existing' : 'new';
+    let config;
+    const open = async cfg => {
+      config = cfg;
+      for (const kind of kinds) {
+        const decision = await cfg.permissions.onRequest({ kind, extensionName: 'example' }, { sessionId });
+        assert.equal(decision.kind, 'reject');
+        assert.ok(decision.feedback.includes(kind));
+      }
+      const anonymous = await cfg.permissions.onRequest({ kind: 'custom-tool' }, { sessionId });
+      assert.equal(anonymous.kind, 'reject');
+      assert.match(anonymous.feedback, /TOOL_ORIGIN_UNAVAILABLE/);
+      const pre = await cfg.hooks.handlers.onPreToolUse({ sessionId, toolName: 'view' });
+      assert.equal(pre.permissionDecision, 'deny');
+      return { sessionId, on: () => () => {}, getEvents: async () => [],
+        async send() {}, async abort() {}, async disconnect() {} };
+    };
+    const worker = new ConversationWorker({
+      conversationId: `startup-${sessionId}`, systemPrompt: 'fixture', workspaceDir: process.cwd(),
+      resumeSessionId: resume ? sessionId : undefined,
+      canExecuteTools: caller => caller?.actorAadId === OWNER,
+      allCallersUnrestricted: () => false,
+      clientFactory: async () => ({ createSession: open, resumeSession: (_id, cfg) => open(cfg) }),
+      onSessionId() {}, async onReply() {}, log() {},
+    });
+    t.after(() => worker.shutdownAndWait());
+    await worker.warmUp();
+    await worker.toolGate.bind(owner, Promise.resolve('owner'));
+    emitToolFrame({ observe: event => config.events.onEvent(event) }, 'owner', 'read');
+    const ask = kind => config.permissions.onRequest({ kind, toolCallId: 'read' }, { sessionId });
+    assert.equal((await ask('read')).kind, 'approve-once');
+    for (const kind of kinds) assert.equal((await ask(kind)).kind, 'reject');
+  }
+  const unrestricted = new ExternalToolGate(() => true, undefined, undefined, () => true).permissionHandler();
+  assert.equal((await unrestricted({ kind: kinds[0] })).kind, 'approve-once');
+  assert.equal((await unrestricted({ kind: kinds[0], managedApprovalRequired: true })).kind, 'no-result');
+});
+
 test('ExternalToolPolicy defaults to secure-by-default enabled with mode=none for non-owners and peers', t => {
   const dir = mkdtempSync(join(tmpdir(), 'twin-ext-policy-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

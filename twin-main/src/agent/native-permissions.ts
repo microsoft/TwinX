@@ -20,6 +20,10 @@ const CARD_BYTE_LIMIT = 24_000;
 const RECENT_RESOLVED_TTL_MS = 5 * 60_000;
 const STANDARD_PROMPT_KINDS = new Set(['commands', 'read', 'write', 'url', 'workflow']);
 
+export function isExtensionAccessRequest(kind: unknown): boolean {
+  return kind === 'extension-permission-access' || kind === 'extension-env-access';
+}
+
 export type NativePermissionDecisionKind = 'approve-once' | 'reject';
 export type NativePermissionState = 'pending' | 'deciding' | 'approved' | 'denied' | 'cancelled' | 'expired';
 export type NativePermissionSurface = 'console' | 'teams';

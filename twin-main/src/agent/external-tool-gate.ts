@@ -9,9 +9,10 @@ import { AAD_OBJECT_ID_PATTERN, BOT_USER_ID_PATTERN, botUserId } from '../repo/g
 import { isNativeSessionToolOverride, preserveNativeSessionToolOverride,
   LIST_SESSIONS_TOOL_ID, SESSION_MESSAGE_INPUT_SOURCE, SESSION_MESSAGE_TOOL_ID } from './native-session-message.js';
 import type { NativeScheduleOrigins } from './native-schedule-origins.js';
-import { evaluateSandboxBypassDecision, isManagedHumanApprovalRequired } from './native-permissions.js';
+import { evaluateSandboxBypassDecision, isExtensionAccessRequest, isManagedHumanApprovalRequired } from './native-permissions.js';
 
 const log = getLogger('external-tool-gate');
+const missingOrigin = 'TOOL_ORIGIN_UNAVAILABLE: The original caller could not be verified. Submit a new request.';
 const encodeToolPart = (name: string) => encodeURIComponent(name).replace(/[!'()*]/g, char => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
 const toolId = z.string().regex(/^(?:builtin|custom):[A-Za-z0-9_.-]+$|^mcp:[A-Za-z0-9_.%~!-]+\/[A-Za-z0-9_.%~!-]+$/);
 export const ExternalToolPolicySchema = z.discriminatedUnion('mode', [
@@ -608,9 +609,14 @@ export class ExternalToolGate<T extends ToolCaller> {
         return execute(executionCaller && structuredClone(executionCaller), activeCall);
       }
     }
+    // Startup callbacks may block session creation, which must finish before origin restore.
+    if (!callId) {
+      log.warn('tool origin unavailable: missing call ID');
+      throw new Error(missingOrigin);
+    }
     try {
       await this.ready;
-      await this.waitForHostBinding(callId ? this.calls.get(callId)?.input : undefined);
+      await this.waitForHostBinding(this.calls.get(callId)?.input);
     }
     catch (error) {
       if (this.allCallersUnrestricted?.())
@@ -637,10 +643,10 @@ export class ExternalToolGate<T extends ToolCaller> {
     }
     if (this.allCallersUnrestricted?.())
       return epoch === this.epoch ? this.authorize(callId, expectedTool, execute) : execute(undefined);
-    if (epoch !== this.epoch || !callId || !call?.tool || !caller || this.calls.get(callId) !== call
+    if (epoch !== this.epoch || !call?.tool || !caller || this.calls.get(callId) !== call
       || call.tool !== tool || call.agentId !== undefined && this.agents.get(call.agentId) !== call.input) {
       log.warn('tool origin unavailable', { toolCallId: callId, input: call?.input });
-      throw new Error('TOOL_ORIGIN_UNAVAILABLE: The original caller could not be verified. Submit a new request.');
+      throw new Error(missingOrigin);
     }
     if (expectedTool !== undefined && call.tool !== expectedTool || caller && !this.allowed(caller, call.tool)) {
       log.warn('tool denied', { toolCallId: callId, source: caller?.source });
@@ -668,8 +674,12 @@ export class ExternalToolGate<T extends ToolCaller> {
         }
         return {};
       }
-      await this.ready;
       const id = input.toolCallId;
+      if (!id) {
+        log.warn('tool pre-use denied: missing call ID', { sessionId: input.sessionId, toolName: input.toolName });
+        return { permissionDecision: 'deny', permissionDecisionReason: missingOrigin };
+      }
+      await this.ready;
       log.info('tool pre-use permission requested', { sessionId: input.sessionId,
         toolCallId: id, toolName: input.toolName, agentId: input.agentId });
       // Native child hooks can precede their forwarded tool frames.
@@ -753,6 +763,10 @@ export class ExternalToolGate<T extends ToolCaller> {
         return { kind: 'approve-once' as const };
       };
       if (this.allCallersUnrestricted?.()) return approve();
+      if (isExtensionAccessRequest(request.kind)) {
+        log.warn('extension access denied under restricted policy', { sessionId: invocation?.sessionId, kind: request.kind });
+        return { kind: 'reject', feedback: `Extension access (${request.kind}) is not permitted under a restricted External Tool Policy.` };
+      }
       log.info('tool permission callback received', { sessionId: invocation?.sessionId, toolCallId: request.toolCallId });
       try {
         return await this.authorize(request.toolCallId, undefined, caller => {

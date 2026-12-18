@@ -1,4 +1,4 @@
-AI reply review adds a second check before some replies go out. A separate model, with its own policy, reviews eligible outgoing replies before Twin sends them.
+A separate model checks eligible outgoing replies only, before Twin sends them.
 
 ## Turn it on
 
@@ -8,9 +8,11 @@ AI reply review adds a second check before some replies go out. A separate model
 
 ## What it reviews
 
-Review applies to eligible outgoing replies only. Some replies are exempt, such as replies to the verified owner in a 1:1 chat and older sessions that weren't marked for review.
+Exemptions include replies to the verified owner in a 1:1 chat and older sessions not marked for review.
 
-Review doesn't check every message, and it doesn't guarantee a reply is correct. For important replies, still read them yourself.
+Review cannot guarantee correctness. Read important replies yourself.
+
+The Reviewer does not load your extensions. It denies extension startup requests without treating them as model tool use. A tool attempt by the reviewing model still blocks the draft.
 
 ## See a saved review
 

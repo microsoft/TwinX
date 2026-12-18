@@ -10,6 +10,10 @@ Twin might ask first. When you agree, or if you asked directly, a separate read-
 
 The diagnosis doesn't change code or configuration.
 
+Diagnosis reports stay in your deployment's conversation. TwinX does not offer
+product-feedback draft cards, submit issues or email from diagnosis results,
+or run a product-feedback follow-up loop.
+
 ## Start a separate engineering investigation
 
 As the owner, send `/diagnose` followed by an instruction. This starts a separate investigation, not a quick side answer, and it can use tools. Your original session continues.

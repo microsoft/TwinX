@@ -96,6 +96,7 @@ async function main() {
   const profile = JSON.parse(await readFile(resolve(values.profile), 'utf8'));
   const bin = values['workiq-bin'];
   const timeoutMs = Number(values['timeout-ms']);
+  assert.ok(Number.isInteger(timeoutMs) && timeoutMs >= 5_000 && timeoutMs <= 600_000, 'Invalid --timeout-ms (expected 5000..600000).');
   const { ownerUpn, ownerOid, botAppId, botDisplayName, teams } = profile;
   assert.ok(ownerUpn && ownerOid && botAppId && botDisplayName && teams, 'Profile missing required fields.');
   assert.equal(teams.kind, 'channel', 'Currently supports channel targets (kind: "channel").');
@@ -152,7 +153,7 @@ async function main() {
       if (r.id === sent.id) return false;
       const appId = r.from?.application?.id?.toLowerCase();
       const text = stripHtml(r.body?.content);
-      return (!appId || appId === botAppId.toLowerCase()) && text.includes(expected);
+      return appId === botAppId.toLowerCase() && text.includes(expected);
     });
     if (matched) break;
     await sleep(5_000);

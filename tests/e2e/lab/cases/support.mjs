@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import { consoleApi, queryDb } from '../../harness/lab.mjs';
 
 export function textChallenge(nonce = randomUUID().slice(0, 8)) {
@@ -13,13 +12,11 @@ export function textChallenge(nonce = randomUUID().slice(0, 8)) {
 }
 
 export async function setMode(bot, workspaceDir, model, mode) {
-  const contextTier = /terra/i.test(model ?? '') ? 'default' : undefined;
   const setup = await consoleApi(bot, '/api/twin/agents/main/default/overrides', 'PUT', {
     overrides: {
       agentMode: mode,
-      model,
       workspaceDir,
-      ...(contextTier ? { contextTier } : {}),
+      ...(model ? { model } : {}),
     },
   });
   assert.equal(setup.effective.agentMode, mode);

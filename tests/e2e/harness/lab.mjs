@@ -89,6 +89,7 @@ export async function withLab(name, options, run) {
   const clients = [];
   const pids = [];
   const errors = [];
+  let result;
 
   try {
     relay = await startLocalRelay(teams, botSpecs, runDir, { enablePeer });
@@ -195,7 +196,7 @@ export async function withLab(name, options, run) {
       return next;
     };
 
-    return await run({
+    result = await run({
       runDir,
       teams,
       relay,
@@ -241,4 +242,5 @@ export async function withLab(name, options, run) {
 
   if (errors.length === 1) throw errors[0];
   if (errors.length > 1) throw new AggregateError(errors, `E2E scenario '${name}' had ${errors.length} failures`);
+  return result;
 }

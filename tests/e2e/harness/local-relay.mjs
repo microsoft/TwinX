@@ -24,7 +24,6 @@ export async function startLocalRelay(teams, bots, runDir, { enablePeer = false,
   const tenantId = first.aadTenantId;
   const owners = [...new Set(bots.map((b) => b.config.ownerOid))];
 
-  await mkdir(join(runDir, 'relay'), { recursive: true });
   const cfg = {
     port: 0,
     tenantId,

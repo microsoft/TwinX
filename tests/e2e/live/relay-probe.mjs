@@ -7,10 +7,15 @@
 import { spawnSync } from 'node:child_process';
 import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { productRequire } from '../harness/env.mjs';
 
 const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const RG_NAME_RE = /^[a-zA-Z0-9._-]{1,90}$/;
+const APP_NAME_RE = /^[a-zA-Z0-9-]{1,60}$/;
+const SAFE_AZ_ARG_RE = /^[a-zA-Z0-9._:-]+$/;
 const SECRET_NAME_RE =
   /(?:CLIENT_SECRET|APP_PASSWORD|BOT_PASSWORD|MICROSOFTAPPPASSWORD|STORAGE[_A-Z]*KEY|ACCOUNT_KEY|AZURE_STORAGE_CONNECTION_STRING|STORAGE_CONNECTION_STRING|COSMOS[_A-Z]*KEY|SERVICEBUS[_A-Z]*KEY)/i;
 const SECRET_VALUE_RE = /(?:AccountKey=[^;\s]+|SharedAccessKey=[^;\s]+)/i;
@@ -66,11 +71,17 @@ async function probeWsNegative(relayUrl, token) {
 }
 
 function runAz(args) {
+  for (const arg of args) {
+    if (typeof arg !== 'string' || !SAFE_AZ_ARG_RE.test(arg)) {
+      throw new Error(`Unsafe az argument rejected: ${String(arg)}`);
+    }
+  }
   const isWin = process.platform === 'win32';
-  const res = spawnSync(isWin ? (process.env.ComSpec ?? 'cmd.exe') : 'az', isWin ? ['/d', '/s', '/c', `az ${args.join(' ')}`] : args, {
-    encoding: 'utf8',
-    timeout: 60_000,
-  });
+  const res = spawnSync(
+    isWin ? (process.env.ComSpec ?? 'cmd.exe') : 'az',
+    isWin ? ['/d', '/s', '/c', 'az', ...args] : args,
+    { encoding: 'utf8', timeout: 60_000 },
+  );
   if (res.status !== 0) {
     throw new Error(`az ${args.join(' ')} failed (${res.status}): ${(res.stderr || res.stdout || '').trim()}`);
   }
@@ -154,11 +165,16 @@ export async function runLiveProbe({ relay, tenant, rg, subscription }) {
   // 5. Optional read-only Azure RG security posture
   if (rg) {
     try {
+      if (!RG_NAME_RE.test(rg)) throw new Error(`Invalid resource group name: ${rg}`);
       const subArgs = subscription ? ['--subscription', subscription] : [];
       const apps = runAz(['webapp', 'list', '-g', rg, ...subArgs, '-o', 'json']);
       const storage = runAz(['storage', 'account', 'list', '-g', rg, ...subArgs, '-o', 'json']);
       const failures = [];
       for (const app of apps) {
+        if (!APP_NAME_RE.test(String(app.name ?? ''))) {
+          failures.push(`webapp name rejected by allowlist: ${String(app.name)}`);
+          continue;
+        }
         if (!app.httpsOnly) failures.push(`webapp ${app.name}: httpsOnly=false`);
         const cfg = runAz(['webapp', 'config', 'show', '-g', rg, '-n', app.name, ...subArgs, '-o', 'json']);
         if (Number(cfg.minTlsVersion ?? 0) < 1.2) failures.push(`webapp ${app.name}: minTlsVersion=${cfg.minTlsVersion}`);
@@ -193,7 +209,7 @@ export async function runLiveProbe({ relay, tenant, rg, subscription }) {
   };
 }
 
-if (import.meta.url === `file:///${process.argv[1].replaceAll('\\', '/')}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const { values } = parseArgs({
     options: {
       relay: { type: 'string' },
@@ -207,6 +223,7 @@ if (import.meta.url === `file:///${process.argv[1].replaceAll('\\', '/')}`) {
     console.error('Usage: node tests/e2e/live/relay-probe.mjs --relay <https-url> [--tenant <guid>] [--rg <name>] [--subscription <guid>] [--json]');
     process.exit(2);
   }
+  if (values.rg && !RG_NAME_RE.test(values.rg)) throw new Error(`Invalid --rg name: ${values.rg}`);
   if (values.tenant && !GUID_RE.test(values.tenant)) throw new Error(`Invalid --tenant GUID: ${values.tenant}`);
   if (values.subscription && !GUID_RE.test(values.subscription)) throw new Error(`Invalid --subscription GUID: ${values.subscription}`);
 

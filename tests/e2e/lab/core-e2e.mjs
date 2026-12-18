@@ -42,7 +42,7 @@ const CASES = new Map([
 const { values } = parseArgs({
   options: {
     case: { type: 'string', multiple: true },
-    model: { type: 'string', default: 'gpt-6.1-terra' },
+    model: { type: 'string' },
     nonce: { type: 'string' },
     'timeout-ms': { type: 'string', default: '90000' },
   },

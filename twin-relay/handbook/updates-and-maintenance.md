@@ -64,14 +64,14 @@ Both Console header buttons affect only this bot. Save edits and confirm only wh
 - **Restart Copilot** restarts this bot's main Copilot sessions and shared runtime, loading saved launch settings, global plugins and skills. Active replies and test-chat work stop and aren't replayed.
 - **Restart Twin** restarts this bot's Twin process, and the Console reconnects. Saved settings and history remain, but unsaved edits can be lost, active work stops and queued messages aren't replayed.
 
-To restart one conversation's worker, see [Commands and controls](/portal/guides/commands-and-controls).
+To restart one conversation's worker, see [Commands and controls](./commands-and-controls.md).
 
 ## Stay online
 
 Twin replies only while its computer is on and running Twin.
 
 - Console > Settings > Connection & identity > Connection and sign-in shows relay, sign-in, quota and readiness.
-- Use `/login` in your Owner 1:1 chat to inspect, sign in (`github.com` or `*.ghe.com` via device code), switch, or sign out GitHub Copilot CLI accounts, or run `node dist/index.js login` from `twin-main/` on your computer. Relay sign-in is separate and uses native Microsoft Entra MSAL via Console **Sign in** or `node dist/index.js auth login` (no Azure CLI is required for end users; Azure CLI is only needed by admins deploying the Relay). For more sign-in troubleshooting, see [Troubleshooting](/portal/guides/troubleshooting).
+- Use `/login` in your Owner 1:1 chat to inspect, sign in (`github.com` or `*.ghe.com` via device code), switch, or sign out GitHub Copilot CLI accounts, or run `node dist/index.js login` from `twin-main/` on your computer. Relay sign-in is separate and uses native Microsoft Entra MSAL via Console **Sign in** or `node dist/index.js auth login` (no Azure CLI is required for end users; Azure CLI is only needed by admins deploying the Relay). For more sign-in troubleshooting, see [Troubleshooting](./troubleshooting.md).
 
 ## Manage your bot's identity and Portal settings
 
@@ -83,6 +83,6 @@ Twin replies only while its computer is on and running Twin.
 - In the Portal, you can enable or disable a bot you own. Disabling stops it receiving messages; it doesn't delete data or remove the bot from Teams.
 - The Portal's online, unknown or offline status is separate from the enabled setting, and neither starts Twin on your computer.
 - The local Console runs on `127.0.0.1` on the machine running your Client. The Portal cannot open it remotely or wake the computer.
-- After updating a bot's display name, icons or manifest, download and upload the latest Teams app package (`.zip`) in Teams by following [Add to Teams](/portal/guides/add-to-teams).
+- After updating a bot's display name, icons or manifest, download and upload the latest Teams app package (`.zip`) in Teams by following [Add to Teams](./add-to-teams.md).
 
-For first-time setup, see [Get started](/portal/guides/get-started).
+For first-time setup, see [Get started](./get-started.md).

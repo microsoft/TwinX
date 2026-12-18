@@ -11,6 +11,7 @@
     "node": ">=24.0.0"
   },
   "scripts": {
+    "setup": "npm --prefix twin-main run setup",
     "check:lockfiles": "node scripts/public-lockfiles.mjs",
     "install:all": "npm --prefix twin-main ci && npm --prefix twin-relay ci && npm --prefix twin-peer-service ci && npm --prefix twin-identity-provider ci",
     "build:all": "npm --prefix twin-main run build && npm --prefix twin-relay run build && npm --prefix twin-peer-service run build && npm --prefix twin-identity-provider run build",

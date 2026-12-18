@@ -1,4 +1,4 @@
-Bring the right colleague's Twin into an existing discussion. First, [add the bot to Teams](/portal/guides/add-to-teams).
+Bring the right colleague's Twin into an existing discussion. First, [add the bot to Teams](./add-to-teams.md).
 
 {{ui}}
 
@@ -14,8 +14,8 @@ Bring the right colleague's Twin into an existing discussion. First, [add the bo
 - Mention the Twin with the needed context and tools.
 - Review the result with the team; the owner approves privileged changes.
 
-To set what a colleague or bot may ask for, assign a role in [Access and credits](/portal/guides/access-and-credits).
+To set what a colleague or bot may ask for, assign a role in [Access and credits](./access-and-credits.md).
 
-Share reusable skills and clear source links with the bot. Keep its access within the [owner's sharing scope](/portal/guides/security-and-privacy).
+Share reusable skills and clear source links with the bot. Keep its access within the [owner's sharing scope](./security-and-privacy.md).
 
-For independent bots working with each other, see [Twin-to-Twin collaboration](/portal/guides/peer-collaboration).
+For independent bots working with each other, see [Twin-to-Twin collaboration](./peer-collaboration.md).

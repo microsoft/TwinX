@@ -15,6 +15,7 @@ Every package in **TwinX** can be built and unit-tested locally without Azure cr
 From the repository root, you can run the convenience scripts defined in root `package.json`:
 
 ```bash
+npm run setup            # Verify Node.js 24+, install & build twin-main, and check Copilot CLI login
 npm run install:all      # Clean-install all 4 packages from public npmjs lockfiles
 npm run build:all        # Build all 4 packages
 npm run test:all         # Lockfile check + all 4 package test suites + root tests

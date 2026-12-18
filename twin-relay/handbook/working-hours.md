@@ -38,4 +38,4 @@ Always-on selections do not bypass permissions or blocklists.
 - Replies, edits, public progress cards, and Peer Task results crossing window close wait for the next window.
 - When the window opens, queued messages per conversation run together in order with a first-line arrival and wait notice (20/sender, 500/bot, 7-day expiry). Crash-interrupted items are flagged for owner review instead of retried; dismiss them from the bottom queue strip.
 
-See [Security & privacy](/portal/guides/security-and-privacy) for access rules and blocklists.
+See [Security & privacy](./security-and-privacy.md) for access rules and blocklists.

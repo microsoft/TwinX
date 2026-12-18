@@ -13,10 +13,11 @@
 
 ```bash
 cd twin-main
-npm ci
-npm run build
+npm run setup
 node dist/index.js start
 ```
+
+(`npm run setup` verifies Node.js 24+, runs `npm ci` from the public npm registry, builds `twin-main`, and verifies local GitHub Copilot CLI sign-in without auto-signing in or installing a global command. You can also run `npm run setup` from the repository root.)
 
 1. Open the local Console at `http://127.0.0.1:7321` (the port automatically floats upward if `7321` is already bound).
 2. Drag and drop `twin-bundle.zip` to complete onboarding.

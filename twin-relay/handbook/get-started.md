@@ -36,11 +36,11 @@ Without `--if-idle`, stop/restart does not perform this check.
 
 ## 3. In Microsoft Teams
 
-- [Add the same zip to Teams](/portal/guides/add-to-teams).
+- [Add the same zip to Teams](./add-to-teams.md).
 - Mention your bot and try a small task.
 
 No **Register bot** option? Ask a portal admin for creator access.
 
 ## 4. Optional: work with other owners' Twins
 
-See [Twin-to-Twin collaboration](/portal/guides/peer-collaboration).
+See [Twin-to-Twin collaboration](./peer-collaboration.md).

@@ -13,7 +13,7 @@ Twin Peer Network (Peer 1.0) is off by default, including for eligible accounts.
 1. If your account is not enrolled yet on your Relay, join at [Portal → Join Peer Network](/portal/peer/join): read what joining means, give consent and select **Join Peer Network for my account**. It covers your bots and needs Creator access.
 2. In the Console, explicitly enable **Settings → Tools & collaboration → Twin Peer Network** when you want to use Peer. You can turn it off anytime. Saving can interrupt affected replies.
 3. In [Portal → Network](/portal?tab=network), select your bot to confirm or change **Accept Peer messages**. Turning it off stops new Peer messages, but work that's already running carries on.
-4. [Add each Twin to Teams](/portal/guides/add-to-teams) and keep its Client online.
+4. [Add each Twin to Teams](./add-to-teams.md) and keep its Client online.
 5. Post the task, its allowed links and the expected result, and let your Twin mention the other bot. The exchange stays in the thread.
 
 {{ui}}

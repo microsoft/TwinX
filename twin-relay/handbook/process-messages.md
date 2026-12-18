@@ -24,4 +24,4 @@ including on the first turn in a new channel post. When a later turn posts a new
 earlier completed main-agent cards are removed automatically so only the latest card remains (unfinished, failed, or stopped cards stay). A loading animation alone is not proof that work is
 still running; check the Execution record if a card appears stale.
 
-To see what Twin did after the fact, use the [Execution record](/portal/guides/execution-record). To know that Twin received your message, see [Receipt reactions](/portal/guides/receipt-reactions).
+To see what Twin did after the fact, use the [Execution record](./execution-record.md). To know that Twin received your message, see [Receipt reactions](./receipt-reactions.md).

@@ -38,7 +38,6 @@ header {
 html.console-unconfigured header nav,
 html.console-unconfigured #page-switcher,
 html.console-unconfigured header .status,
-html.console-unconfigured .attended-mode-banner,
 html.console-unconfigured .main-update-banner,
 html.console-unconfigured .teams-app-banner {
   display: none !important;
@@ -363,68 +362,6 @@ main {
   }
 }
 
-.attended-mode-banner {
-  margin: var(--sp-3) var(--sp-4) 0;
-}
-.attended-mode-banner[hidden],
-.super-session-dialog .attended-mode-banner { display: none; }
-.am-banner {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  grid-template-areas: "icon body actions";
-  align-items: center;
-  column-gap: var(--sp-3);
-  min-height: 44px;
-  padding: var(--sp-2) var(--sp-3);
-  background: var(--warn-bg);
-  color: var(--warn-fg);
-  border: 1px solid var(--warn);
-  border-radius: var(--radius-2);
-  font-size: var(--fs-md);
-  line-height: 20px;
-}
-.am-banner__icon {
-  grid-area: icon;
-  display: flex;
-  align-items: center;
-  color: var(--warn);
-}
-.am-banner__icon svg { width: 18px; height: 18px; display: block; flex: none; }
-.am-banner__body {
-  grid-area: body;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  column-gap: var(--sp-2);
-  row-gap: 2px;
-  min-width: 0;
-}
-.am-banner__title { flex: none; font-weight: 700; color: var(--warn-fg); }
-.am-banner__msg { color: var(--warn-fg); }
-.am-banner__actions {
-  grid-area: actions;
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-}
-.am-banner__link {
-  display: inline-flex;
-  align-items: center;
-  min-height: 30px;
-  padding: 0 10px;
-  border: 1px solid var(--warn);
-  border-radius: var(--radius-1);
-  color: var(--warn-fg);
-  font-size: var(--fs-sm);
-  font-weight: 600;
-  white-space: nowrap;
-  text-decoration: none;
-}
-.am-banner__link:hover {
-  background: color-mix(in srgb, var(--warn) 18%, transparent);
-  text-decoration: none;
-}
-
 .teams-app-banner {
   margin: var(--sp-3) var(--sp-4) 0;
 }
@@ -689,13 +626,6 @@ main {
 }
 
 @media (max-width: 820px) {
-  .am-banner {
-    grid-template-columns: auto minmax(0, 1fr);
-    grid-template-areas: "icon body" ". actions";
-    align-items: start;
-    row-gap: var(--sp-2);
-  }
-  .am-banner__icon { margin-top: 2px; }
   .tz-banner {
     grid-template-columns: auto minmax(0, 1fr) auto;
     grid-template-areas: "icon body dismiss" ". actions actions";

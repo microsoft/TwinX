@@ -154,10 +154,6 @@ export function finalizeStaticAssets(staticDir, indexTemplate = join(staticDir, 
       `$1${base}/$2$3`,
     )
     .replace(
-      /(src=")(?:_static\/[a-f0-9]{16}\/)?conv\/fixture\.js(")/g,
-      `$1${base}/conv/fixture.js$2`,
-    )
-    .replace(
       /window\.__twinStaticBase = '(?:\/_static\/[a-f0-9]{16})?';/,
       `window.__twinStaticBase = '/${base}';`,
     );
@@ -165,13 +161,6 @@ export function finalizeStaticAssets(staticDir, indexTemplate = join(staticDir, 
   const manifest = `${JSON.stringify({ schema: 1, assetHash }, null, 2)}\n`;
   writeAtomic(join(staticDir, STATIC_MANIFEST), manifest);
   writeAtomic(join(staticDir, 'index.html'), html);
-  const fixtureTemplate = join(dirname(indexTemplate), 'conv-layout-fixture.html');
-  if (existsSync(fixtureTemplate)) {
-    writeAtomic(
-      join(staticDir, 'conv-layout-fixture.html'),
-      rewriteReferences(readFileSync(fixtureTemplate, 'utf8')),
-    );
-  }
   verifyStaticAssets(staticDir);
   for (const entry of readdirSync(join(staticDir, STATIC_SNAPSHOTS_DIR), { withFileTypes: true })) {
     if (entry.isDirectory() && !entry.name.startsWith('.tmp-') && entry.name !== assetHash) {

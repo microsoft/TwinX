@@ -2450,8 +2450,8 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
   // DIAGNOSTIC (localhost-only; posts to the conversation's REAL Teams chat,
   // same as /api/twin/trigger): probe raw delivery shapes to answer
   // empirically whether Teams accepts text+image in one activity, and to
-  // exercise the markdown-image split. Driven by the twin-devloop
-  // probe-teams-delivery.ps1 script. Body: { conversationId, shape, imagePath?, content? }.
+  // exercise the markdown-image split. Used by diagnostic delivery-probe
+  // scripts. Body: { conversationId, shape, imagePath?, content? }.
   app.post('/api/twin/_probe/send', async (req, res) => {
     const { conversationId, shape, imagePath, imageUrl, content } = req.body ?? {};
     if (!conversationId || !shape) {

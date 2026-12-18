@@ -1,6 +1,6 @@
 // Headless tests for the creator-allowlist APPEND path used by the
-// `POST /portal/admin/creators/add` endpoint (routes.ts) and the twin-devloop
-// `add-creators.ps1` skill script.
+// `POST /portal/admin/creators/add` endpoint (routes.ts) and programmatic
+// creator-allowlist scripts.
 //
 // Dependency-free: uses node:test + node:assert against the COMPILED output in
 // dist/. No Azure, no AAD, no HTTP — this exercises the two pieces the endpoint

@@ -11,12 +11,14 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import express from 'express';
 import {
   computeAssetHash,
   copyStaticSource,
   finalizeStaticAssets,
   verifyStaticAssets,
 } from '../scripts/static-assets.mjs';
+import { mountStaticUi } from '../dist/web/server.js';
 
 const staticDir = join(import.meta.dirname, '..', 'dist', 'web', 'static');
 
@@ -117,4 +119,34 @@ test('hash binding versions eager app dependencies without preloading editor or 
   const themeScript = `<script src="_static/${assetHash}/theme.js"></script>`;
   assert.ok(html.includes(themeScript));
   assert.ok(html.indexOf(themeScript) < html.indexOf('</head>'), 'saved appearance applies before the body can paint');
+});
+
+test('layout-contract fixture is kept out of shipped runtime static output', async () => {
+  assert.equal(existsSync(join(staticDir, 'conv-layout-fixture.html')), false);
+  assert.equal(existsSync(join(staticDir, 'conv', 'fixture.js')), false);
+
+  const app = express();
+  assert.equal(mountStaticUi(app, () => {}), true);
+  const server = await new Promise((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  try {
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const htmlRes = await fetch(`${base}/conv-layout-fixture.html`);
+    assert.equal(htmlRes.status, 404);
+    await htmlRes.arrayBuffer();
+
+    const fixtureJs = await fetch(`${base}/conv/fixture.js`);
+    assert.equal(fixtureJs.status, 404);
+    await fixtureJs.arrayBuffer();
+  } finally {
+    await new Promise((resolve) => { server.close(resolve); server.closeAllConnections(); });
+  }
+
+  const fixtureTemplate = readFileSync(
+    join(import.meta.dirname, '..', 'frontend', 'src', 'fixtures', 'conv-layout-fixture.html'),
+    'utf8',
+  );
+  assert.match(fixtureTemplate, /twin-fixture-root/);
+  assert.match(fixtureTemplate, /conv\/fixture\.js/);
 });

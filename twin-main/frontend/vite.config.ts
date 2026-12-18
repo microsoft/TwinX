@@ -22,25 +22,28 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { resolve } from 'node:path';
 
-export default defineConfig({
-  root: __dirname,
-  base: './',
-  plugins: [react()],
-  build: {
-    target: 'es2022',
-    outDir: resolve(__dirname, '../dist/web/static/conv'),
-    emptyOutDir: true,
-    cssCodeSplit: false,
-    rollupOptions: {
-      input: {
-        main: resolve(__dirname, 'src/main.tsx'),
-        fixture: resolve(__dirname, 'src/fixture-entry.tsx'),
-      },
-      output: {
-        entryFileNames: '[name].js',
-        chunkFileNames: 'chunks/[name]-[hash].js',
-        assetFileNames: 'assets/[name]-[hash][extname]',
+export default defineConfig(({ mode }) => {
+  const isFixture = mode === 'fixture';
+  const input: Record<string, string> = isFixture
+    ? { fixture: resolve(__dirname, 'src/fixture-entry.tsx') }
+    : { main: resolve(__dirname, 'src/main.tsx') };
+  return {
+    root: __dirname,
+    base: './',
+    plugins: [react()],
+    build: {
+      target: 'es2022',
+      outDir: resolve(__dirname, isFixture ? '../dist/web/fixture/conv' : '../dist/web/static/conv'),
+      emptyOutDir: true,
+      cssCodeSplit: false,
+      rollupOptions: {
+        input,
+        output: {
+          entryFileNames: '[name].js',
+          chunkFileNames: 'chunks/[name]-[hash].js',
+          assetFileNames: 'assets/[name]-[hash][extname]',
+        },
       },
     },
-  },
+  };
 });

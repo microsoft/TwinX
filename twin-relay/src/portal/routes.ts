@@ -54,6 +54,7 @@ import { AzureOps, uamiNameFor, azureBotNameFor } from './azure-ops.js';
 import type { IdentityManager } from '../identity/manager.js';
 import { identityRouter, identityFormBody } from '../identity/routes.js';
 import { buildAuth, isAdmin, canCreate, userRole, type PortalSession } from './auth.js';
+import type { WamSessions } from '../relay/wam-session.js';
 import {
   renderBotsList,
   renderPeerJoinPage,
@@ -253,6 +254,8 @@ export interface PortalDeps {
   listConnectedBotIds?: () => string[];
   /** Owner "Update" button — pushes an update+restart command to the bot's WS. */
   sendCommand: SendCommand;
+  /** Optional WAM session verifier for local-agent Bearer calls on bot-scoped routes. */
+  wamSessions?: Pick<WamSessions, 'authorizeBearer'>;
   /** Owner-only Peer membership read; central service enforces relay bot ownership. */
   readPeerMemberships?: (botAppId: string, serviceKey?: PeerServiceKey) => Promise<PeerMembershipView[]>;
   /** Scoped published-card directory; source ownership and current participation are rechecked. */
@@ -310,7 +313,26 @@ export function buildPortalRouter(deps: PortalDeps): Router {
   const routingStore = deps.routingStore ?? openRoutingStore(cfg);
   const instanceId = deps.instanceId ?? getInstanceId();
   const portalRouting = createPortalRouting(routingStore, { publicBaseUrl: cfg.publicBaseUrl, instanceId }, isAdminNow);
+  const WAM_BOT_ROUTE_RE = /^\/bots\/([^/]+)\/(?:appearance|edit|icon\/(?:color|outline)|teams-zip)$/i;
+  const WAM_PRESET_ICON_RE = /^\/preset-icons\/[^/]+\/[^/]+$/i;
+  const WAM_GUIDES_RE = /^\/guides(?:\/[^/]+)?$/i;
   const auth = (deps.authFactory ?? buildAuth)(cfg, {
+    verifyWamSession: deps.wamSessions
+      ? async (token, req) => {
+          const botMatch = WAM_BOT_ROUTE_RE.exec(req.path);
+          let expectedBotAppId: string | undefined;
+          if (botMatch) {
+            try { expectedBotAppId = decodeURIComponent(botMatch[1]); } catch { return null; }
+          } else if (!(req.method === 'GET' && (WAM_PRESET_ICON_RE.test(req.path) || WAM_GUIDES_RE.test(req.path)))) {
+            return null;
+          }
+          const verified = await deps.wamSessions!.authorizeBearer(token, expectedBotAppId);
+          const bot = repo.getByBotAppId(verified.botAppId);
+          const upn = bot?.ownerUpn ?? 'unknown';
+          const name = bot?.ownerDisplayName || upn;
+          return { oid: verified.oid, upn, name, exp: verified.expiresAt };
+        }
+      : undefined,
     onSignIn: (sess) => {
       // Track every successful sign-in so admins see the full portal user list.
       users.upsertSignIn({ oid: sess.oid, upn: sess.upn, name: sess.name })

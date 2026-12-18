@@ -400,6 +400,18 @@ async function main(): Promise<void> {
       : undefined,
   );
 
+  const joseVerifier = buildAadTokenVerifier(cfg.tenantId, cfg.appRegClientId);
+  const wamSessions = new WamSessions({
+    enabled: cfg.wamOidcEnabled, tenantId: cfg.tenantId, audience: cfg.appRegClientId,
+    issuer: cfg.publicBaseUrl, signingSecret: cfg.cookieSecret, verifyIdToken: joseVerifier,
+    authorizeBot: async (botAppId, oid) => {
+      const bot = await repo.readAuthPolicy(botAppId);
+      if (!bot || bot.ownerOid !== oid || !effectiveBotEnabled(bot)) {
+        throw new AuthError('INVALID_TOKEN', 'Bot is unavailable or owned by another user');
+      }
+    },
+  });
+
   // Portal at /portal
   app.use(
     '/portal',
@@ -412,6 +424,7 @@ async function main(): Promise<void> {
       identities,
       users,
       userBotLimits,
+      wamSessions,
       onPresenceSettingsChanged: (botAppId) => presence.settingsChanged(botAppId),
       get presenceHistory() { return presenceHistory; },
       onPresenceRetentionChanged: () => { void prunePresence(); },
@@ -501,17 +514,6 @@ async function main(): Promise<void> {
     pingTimeout: 20_000,
   });
 
-  const joseVerifier = buildAadTokenVerifier(cfg.tenantId, cfg.appRegClientId);
-  const wamSessions = new WamSessions({
-    enabled: cfg.wamOidcEnabled, tenantId: cfg.tenantId, audience: cfg.appRegClientId,
-    issuer: cfg.publicBaseUrl, signingSecret: cfg.cookieSecret, verifyIdToken: joseVerifier,
-    authorizeBot: async (botAppId, oid) => {
-      const bot = await repo.readAuthPolicy(botAppId);
-      if (!bot || bot.ownerOid !== oid || !effectiveBotEnabled(bot)) {
-        throw new AuthError('INVALID_TOKEN', 'Bot is unavailable or owned by another user');
-      }
-    },
-  });
   wamSessions.mount(app);
   mountRelayNotFound(app);
 

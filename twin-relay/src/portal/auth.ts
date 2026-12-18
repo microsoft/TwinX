@@ -68,6 +68,8 @@ export interface AuthHooks {
   sessionStore?: PortalSessionStore;
   /** Fired after a successful AAD callback validation. Used to track sign-ins. */
   onSignIn?: (session: PortalSession) => void;
+  /** Optional verifier for Relay-issued WAM session bearer tokens on narrow bot routes. */
+  verifyWamSession?: (token: string, req: Request) => Promise<PortalSession | null>;
 }
 
 interface OidcState {
@@ -207,6 +209,13 @@ export function buildAuth(cfg: AppConfig, hooks: AuthHooks = {}): AuthMiddleware
     try {
       payload = await verifyAccessToken(token);
     } catch {
+      if (hooks.verifyWamSession) {
+        try {
+          return await hooks.verifyWamSession(token, req);
+        } catch {
+          return null;
+        }
+      }
       return null;
     }
     if (payload.tid !== cfg.tenantId) return null;

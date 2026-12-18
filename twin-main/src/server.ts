@@ -83,6 +83,7 @@ import {
   resolveSuggestedActionsMode,
   type MentionComposeOverride,
   readTwinPeerNetworkConfig,
+  resolveTwinPeerNetworkEnabled,
   initializeTwinPeerNetwork,
 } from './config.js';
 import { AzCliTokenSource, formatAuthFailure, InteractiveSignInRequired, type TokenSource } from './auth/az-cli-source.js';
@@ -2281,7 +2282,7 @@ async function buildOrchestratorBundle(state: RuntimeState, opts: ServerOptions)
   const twinPeerV2Enabled = await readTwinPeerV2Enabled(opts.paths);
   const twinPeerNetwork = await readTwinPeerNetworkConfig(opts.paths);
   const twinPeerNetworkEligible = twinPeerNetwork.eligible === true;
-  const twinPeerNetworkEnabled = twinPeerNetworkEligible && twinPeerNetwork.enabled !== false;
+  const twinPeerNetworkEnabled = twinPeerNetworkEligible && resolveTwinPeerNetworkEnabled(twinPeerNetwork.enabled);
   blog.info('Peer Network cache restored', { eligible: twinPeerNetworkEligible, enabled: twinPeerNetworkEnabled });
   blog.info('Twin Peer 2.0 configured', { enabled: twinPeerV2Enabled });
   const dogfoodDefaults = await readAutoUpdateChannel(opts.paths) === 'preview';

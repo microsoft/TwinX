@@ -144,13 +144,18 @@ test('buildPortalRouter allows WAM bearer only on scoped bot/guides/preset route
   const headers = { authorization: `Bearer ${session.token}`, accept: 'application/json' };
 
   const appearance = await fetch(`${base}/portal/bots/bot/appearance`, { headers });
+  await appearance.text();
   assert.equal(appearance.status, 200);
   const guides = await fetch(`${base}/portal/guides`, { headers });
+  await guides.text();
   assert.equal(guides.status, 200);
   const crossBot = await fetch(`${base}/portal/bots/other-bot/appearance`, { headers });
+  await crossBot.text();
   assert.equal(crossBot.status, 401);
   const adminRoute = await fetch(`${base}/portal/admin`, { headers });
+  await adminRoute.text();
   assert.equal(adminRoute.status, 401);
   const registerRoute = await fetch(`${base}/portal/register`, { headers });
+  await registerRoute.text();
   assert.equal(registerRoute.status, 401);
 });

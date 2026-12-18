@@ -691,6 +691,7 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
         addedByIsOwner:
           !!opts.ownerAadId && c.addedByOid != null && c.addedByOid === opts.ownerAadId,
         eventCount: opts.events.countByConversation(c.id),
+        inboundUserMessageCount: opts.events.countInboundTeamsUserMessages(c.id),
         memberCount: memberCounts.get(memberConversationId(c.id)) ?? 0,
         membersFetchedAt: memberFetchTimes.get(memberConversationId(c.id)) ?? null,
         pendingDepth: opts.orchestrator.describe(c.id).pendingDepth,

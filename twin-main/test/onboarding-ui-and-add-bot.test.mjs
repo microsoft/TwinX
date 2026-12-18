@@ -7,7 +7,11 @@ import { join } from 'node:path';
 import { buildOnboardLaunch, triggerOnboardNewBot } from '../dist/self-update.js';
 import { startServer } from '../dist/server.js';
 import { resolveConfigPaths } from '../dist/config.js';
-import { SETTINGS_ENTRIES, matchesSetting } from '../src/web/static/settings-navigation.js';
+import { openDb, migrate } from '../dist/db.js';
+import { ConversationsRepo } from '../dist/repo/conversations.js';
+import { EventsRepo } from '../dist/repo/events.js';
+import { SETTINGS_ENTRIES, SETTINGS_GROUPS, matchesSetting } from '../src/web/static/settings-navigation.js';
+import { computeOnboardingSteps, hasRealTeamsActivity } from '../src/web/static/onboarding-view.js';
 
 test('buildOnboardLaunch builds start --onboard against dataRoot and strips single-bot overrides', () => {
   const launch = buildOnboardLaunch({
@@ -96,6 +100,12 @@ test('POST /api/onboard-new-bot enforces same-origin, resolves dataRoot, and han
     assert.equal(crossSite.status, 403);
     assert.equal(launched.length, 0);
 
+    // Pre-onboard /api/env-readiness must never emit a 60s max-age cache header
+    // (azure.ok=true pre-onboard is only a placeholder until a bundle is imported).
+    const preReady = await fetch(`${base}/api/env-readiness`);
+    assert.equal(preReady.status, 200);
+    assert.equal(preReady.headers.get('cache-control'), 'no-store');
+
     const ok = await fetch(`${base}/api/onboard-new-bot`, {
       method: 'POST',
       headers: { 'sec-fetch-site': 'same-origin' },
@@ -139,4 +149,117 @@ test('Unconfigured onboarding hides console chrome, embeds bot list inline, and 
   assert.match(appSrc, /settings-header-onboard-new-bot/);
   assert.match(appSrc, /settings-bot-onboard-new-bot/);
   assert.match(appSrc, /\/api\/onboard-new-bot/);
+  assert.match(appSrc, /\/api\/auth\/login/, 'Entra MSAL interactive sign-in action must be wired');
+  assert.match(appSrc, /settings-onboarding-checklist/);
+  assert.match(appSrc, /get\('\/api\/status',\s*\{\s*cache:\s*'no-store'\s*\}\)/, 'Re-check must refresh live /api/status without cache');
+  assert.match(appSrc, /get\('\/api\/env-readiness',\s*\{\s*cache:\s*'no-store'\s*\}\)/, 'Checklist readiness probe must bypass browser HTTP cache');
+  assert.match(appSrc, /hasRealTeamsActivity\(liveStatus,\s*convs\)/, 'Step 4 must require real message activity rather than an empty conversation row');
+
+  const onboardingSrc = readFileSync(new URL('../src/web/static/onboarding-view.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(onboardingSrc, /\.(?:innerHTML|outerHTML)\b|insertAdjacentHTML/, 'onboarding-view.js must use pure-DOM rendering without HTML sinks');
+});
+
+test('Every Settings card rendered in app.js maps to an active SETTINGS_GROUPS section (post-bundle onboarding regression)', () => {
+  const appSrc = readFileSync(new URL('../src/web/static/app.js', import.meta.url), 'utf8');
+  const activeGroups = new Set(SETTINGS_GROUPS.map(g => g.id));
+  const cardKeys = new Set();
+  for (const m of appSrc.matchAll(/settingsCard\([^)]*,\s*['"]([a-z0-9-]+)['"]\s*\)/g)) cardKeys.add(m[1]);
+  for (const m of appSrc.matchAll(/['"]data-setting['"]:\s*['"]([a-z0-9-]+)['"]/g)) cardKeys.add(m[1]);
+  assert.ok(cardKeys.size > 0, 'expected Settings cards in app.js');
+  for (const key of cardKeys) {
+    const entry = SETTINGS_ENTRIES[key];
+    assert.ok(entry, `Settings card "${key}" must exist in SETTINGS_ENTRIES`);
+    assert.ok(activeGroups.has(entry.group), `Settings card "${key}" targets removed group "${entry.group}"`);
+  }
+  assert.doesNotMatch(appSrc, /localSubagentDd/, 'Status card must not render removed localSubagent readiness row');
+  assert.doesNotMatch(appSrc, /\/api\/twin\/subagent-tracker\/config/, 'Task progress card must not target removed legacy subagent-tracker route');
+});
+
+test('computeOnboardingSteps tracks all 4 self-hosted readiness transitions accurately', () => {
+  // Pre-onboard: bundle is current, Copilot CLI reports immediately even before bundle import
+  const pre = computeOnboardingSteps(
+    { cfgLoaded: false },
+    { copilot: { ok: false, detail: 'missing', recover: 'npm install' }, azure: { ok: true, detail: 'ready after bundle' } },
+  );
+  assert.equal(pre.totalCount, 4);
+  assert.equal(pre.completedCount, 0);
+  assert.equal(pre.allReady, false);
+  assert.deepEqual(pre.steps.map(s => [s.id, s.state]), [
+    ['bundle', 'current'],
+    ['auth', 'pending'],
+    ['copilot', 'action'],
+    ['teams', 'pending'],
+  ]);
+  assert.equal(pre.steps[2].recover, 'npm install');
+
+  // Post-bundle before Entra sign-in (even if signedInAs was optimistically seeded):
+  // live readiness.azure.ok === false must surface Action needed + interactive MSAL sign-in
+  const needAuth = computeOnboardingSteps(
+    { cfgLoaded: true, displayName: 'Atlas', signedIn: true, signedInAs: 'owner@example.test', interactiveAuthAvailable: true, relayConnected: false },
+    { copilot: { ok: true, detail: 'installed' }, azure: { ok: false, detail: 'sign-in required', recover: 'twin auth login' } },
+  );
+  assert.equal(needAuth.completedCount, 2);
+  assert.equal(needAuth.steps[1].state, 'action');
+  assert.equal(needAuth.steps[1].canSignIn, true);
+  assert.equal(needAuth.steps[2].state, 'ready');
+  assert.equal(needAuth.steps[3].state, 'pending');
+
+  // Connected but zero chats yet: step 4 is current
+  const awaitingChat = computeOnboardingSteps(
+    { cfgLoaded: true, displayName: 'Atlas', signedIn: true, signedInAs: 'owner@example.test', relayConnected: true, replyCount: 0 },
+    { copilot: { ok: true, detail: 'installed' }, azure: { ok: true, detail: 'signed in' } },
+  );
+  assert.equal(awaitingChat.completedCount, 3);
+  assert.equal(awaitingChat.allReady, false);
+  assert.equal(awaitingChat.steps[3].state, 'current');
+
+  // All 4 ready once first conversation/reply observed
+  const done = computeOnboardingSteps(
+    { cfgLoaded: true, displayName: 'Atlas', signedIn: true, signedInAs: 'owner@example.test', relayConnected: true, replyCount: 1 },
+    { copilot: { ok: true, detail: 'installed' }, azure: { ok: true, detail: 'signed in' } },
+  );
+  assert.equal(done.completedCount, 4);
+  assert.equal(done.allReady, true);
+  assert.equal(done.steps[3].state, 'ready');
+
+  // Empty conversation rows and system/schedule-only events (eventCount > 0 but
+  // inboundUserMessageCount === 0) must not mark Step 4 complete
+  assert.equal(hasRealTeamsActivity({ replyCount: 0 }, [{ id: 'c1', eventCount: 0, inboundUserMessageCount: 0 }]), false);
+  assert.equal(hasRealTeamsActivity({ replyCount: 0 }, [{ id: 'c1', eventCount: 5, inboundUserMessageCount: 0 }]), false);
+  assert.equal(hasRealTeamsActivity({ replyCount: 0 }, [
+    { id: 'c1', eventCount: 3, inboundUserMessageCount: 0 },
+    { id: 'c2', eventCount: 1, inboundUserMessageCount: 1 },
+  ]), true);
+  assert.equal(hasRealTeamsActivity({ replyCount: 1 }, []), true);
+});
+
+test('EventsRepo.countInboundTeamsUserMessages counts only real inbound Teams user messages', () => {
+  const db = openDb(':memory:');
+  migrate(db);
+  try {
+    const convs = new ConversationsRepo(db);
+    const events = new EventsRepo(db);
+    const convId = '19:user-chat@thread.v2';
+    convs.upsertOnActivity({ id: convId, kind: 'personal', displayNameHint: 'Owner 1:1', serviceUrl: 'https://smba.trafficmanager.net/amer/', tenantId: 't1' });
+
+    // Non-Teams / non-user events must NOT be counted
+    events.append({ conversationId: convId, source: 'system', actorKind: 'system', kind: 'message', text: 'system notice', raw: {} });
+    events.append({ conversationId: convId, source: 'schedule', actorKind: 'system', kind: 'message', text: 'scheduled run', raw: {} });
+    events.append({ conversationId: convId, source: 'bot', actorKind: 'bot', kind: 'botPosted', text: 'bot reply', raw: {} });
+    events.append({
+      conversationId: convId, source: 'user', actorKind: 'user', kind: 'message', text: 'console trigger',
+      raw: { event: { provenanceSource: 'web-ui' } },
+    });
+    assert.equal(events.countByConversation(convId), 4);
+    assert.equal(events.countInboundTeamsUserMessages(convId), 0);
+
+    // Real inbound Teams user message IS counted
+    events.append({
+      conversationId: convId, source: 'user', actorKind: 'user', kind: 'message', text: 'hello from Teams',
+      raw: { event: { provenanceSource: 'teams' } },
+    });
+    assert.equal(events.countInboundTeamsUserMessages(convId), 1);
+  } finally {
+    db.close();
+  }
 });

@@ -134,35 +134,69 @@ test('rendered Portal pages expose one <main>, one <h1>, and a skip-to-content l
   }
 });
 
-test('Portal CSS color pairs satisfy WCAG 2.1 AA 4.5:1 contrast', () => {
+test('Portal CSS Fluent 2 Light and Dark tokens satisfy WCAG 2.1 AA 4.5:1 contrast', () => {
   const html = shell('Contrast', session, '', { isAdmin: true, role: 'admin' });
-  const rule = (re, label) => {
-    const m = html.match(re);
-    assert.ok(m, `missing CSS rule for ${label}`);
-    return m[1];
+  const parseTokens = (block) => {
+    const tokens = new Map();
+    for (const [, name, hex] of block.matchAll(/(--[a-z0-9-]+):\s*(#[0-9a-fA-F]{3,6})/g)) {
+      tokens.set(name, hex);
+    }
+    return tokens;
   };
+  const lightMatch = html.match(/:root\s*\{([^}]+)\}/);
+  const darkMatch = html.match(/:root\[data-theme="dark"\]\s*\{([^}]+)\}/);
+  assert.ok(lightMatch, 'missing :root Light Fluent 2 tokens');
+  assert.ok(darkMatch, 'missing :root[data-theme="dark"] Dark Fluent 2 tokens');
+  assert.match(html, /@media\s*\(prefers-color-scheme:\s*dark\)/, 'missing system dark-mode readiness');
+  assert.match(html, /id="portal-theme-toggle"/, 'missing Portal Light/Dark theme toggle');
 
-  const btnBg = rule(/button,\s*\.btn\s*\{[^}]*background:\s*(#[0-9a-fA-F]{3,6})/, 'button background');
-  const btnHoverBg = rule(/button:hover,\s*\.btn:hover\s*\{[^}]*background:\s*(#[0-9a-fA-F]{3,6})/, 'button:hover background');
-  const instanceMetaColor = rule(/header \.instance-meta\s*\{[^}]*color:\s*(#[0-9a-fA-F]{3,6})/, 'header .instance-meta');
-  const adminBadgeMatch = html.match(/\.badge\.role-admin\s*\{[^}]*background:\s*(#[0-9a-fA-F]{3,6});[^}]*color:\s*(#[0-9a-fA-F]{3,6})/);
-  assert.ok(adminBadgeMatch, 'missing .badge.role-admin rule');
-  const disabledBadgeMatch = html.match(/\.badge\.disabled\s*\{[^}]*background:\s*(#[0-9a-fA-F]{3,6});[^}]*color:\s*(#[0-9a-fA-F]{3,6})/);
-  assert.ok(disabledBadgeMatch, 'missing .badge.disabled rule');
-  const mutedClasses = [
-    ['.upd-dash', /\.upd-dash\s*\{[^}]*color:\s*(#[0-9a-fA-F]{3,6})/],
-    ['.list-pager .disabled', /\.list-pager \.disabled\s*\{[^}]*color:\s*(#[0-9a-fA-F]{3,6})/],
-  ];
-
-  assert.ok(contrastRatio('#ffffff', btnBg) >= 4.5, `primary button contrast ${btnBg} < 4.5`);
-  assert.ok(contrastRatio('#ffffff', btnHoverBg) >= 4.5, `primary button hover contrast ${btnHoverBg} < 4.5`);
-  assert.ok(contrastRatio(instanceMetaColor, '#ffffff') >= 4.5, `instance-meta contrast ${instanceMetaColor} < 4.5`);
-  assert.ok(contrastRatio(adminBadgeMatch[2], adminBadgeMatch[1]) >= 4.5, `role-admin badge contrast < 4.5`);
-  assert.ok(contrastRatio(disabledBadgeMatch[2], disabledBadgeMatch[1]) >= 4.5, `disabled badge contrast < 4.5`);
-  for (const [label, re] of mutedClasses) {
-    const fg = rule(re, label);
-    assert.ok(contrastRatio(fg, '#f7f8fa') >= 4.5, `${label} contrast on #f7f8fa (${fg}) < 4.5`);
+  for (const [themeName, block] of [['light', lightMatch[1]], ['dark', darkMatch[1]]]) {
+    const t = parseTokens(block);
+    const get = (name) => {
+      const value = t.get(name);
+      assert.ok(value, `missing ${themeName} token ${name}`);
+      return value;
+    };
+    assert.ok(contrastRatio(get('--accent-on'), get('--brand-bg')) >= 4.5, `${themeName} primary button contrast < 4.5`);
+    assert.ok(contrastRatio(get('--accent-on'), get('--brand-bg-hover')) >= 4.5, `${themeName} primary button hover contrast < 4.5`);
+    assert.ok(contrastRatio('#ffffff', get('--danger-bg')) >= 4.5, `${themeName} danger button contrast < 4.5`);
+    assert.ok(contrastRatio(get('--text'), get('--bg')) >= 4.5, `${themeName} body text on canvas < 4.5`);
+    assert.ok(contrastRatio(get('--text'), get('--bg-elev')) >= 4.5, `${themeName} body text on card < 4.5`);
+    assert.ok(contrastRatio(get('--text-muted'), get('--bg')) >= 4.5, `${themeName} muted text on canvas < 4.5`);
+    assert.ok(contrastRatio(get('--text-muted'), get('--bg-elev')) >= 4.5, `${themeName} muted text on card < 4.5`);
+    assert.ok(contrastRatio(get('--accent'), get('--bg-elev')) >= 4.5, `${themeName} link on card < 4.5`);
+    assert.ok(contrastRatio(get('--accent'), get('--bg')) >= 4.5, `${themeName} link on canvas < 4.5`);
+    assert.ok(contrastRatio(get('--ok-fg'), get('--ok-bg')) >= 4.5, `${themeName} ok badge contrast < 4.5`);
+    assert.ok(contrastRatio(get('--warn-fg'), get('--warn-bg')) >= 4.5, `${themeName} warn badge contrast < 4.5`);
+    assert.ok(contrastRatio(get('--bad-fg'), get('--bad-bg')) >= 4.5, `${themeName} disabled/error badge contrast < 4.5`);
+    assert.ok(contrastRatio(get('--info-fg'), get('--info-bg')) >= 4.5, `${themeName} info/creator badge contrast < 4.5`);
+    assert.ok(contrastRatio(get('--role-admin-fg'), get('--role-admin-bg')) >= 4.5, `${themeName} role-admin badge contrast < 4.5`);
   }
+
+  assert.match(html, /button,\s*\.btn\s*\{[^}]*background:\s*var\(--brand-bg\)/);
+  assert.match(html, /header \.instance-meta\s*\{[^}]*color:\s*var\(--text-muted\)/);
+  assert.match(html, /\.badge\.role-admin\s*\{[^}]*background:\s*var\(--role-admin-bg\);\s*color:\s*var\(--role-admin-fg\)/);
+  assert.match(html, /\.badge\.disabled\s*\{[^}]*background:\s*var\(--bad-bg\);\s*color:\s*var\(--bad-fg\)/);
+  assert.match(html, /\.upd-dash\s*\{[^}]*color:\s*var\(--text-muted\)/);
+  assert.match(html, /\.list-pager \.disabled\s*\{[^}]*color:\s*var\(--text-muted\)/);
+
+  // Dark-mode surface regression: Network detail, directory, cards, and form controls
+  // must use Fluent 2 theme variables rather than hardcoded light surfaces (#fff / #f7f8fa)
+  // that break dark-mode text contrast (1:1 white-on-white).
+  assert.match(html, /#network-detail\s*\{[^}]*background:\s*var\(--bg-elev\);[^}]*color:\s*var\(--text\)/);
+  assert.match(html, /#network-directory\s*\{[^}]*background:\s*var\(--bg\)/);
+  assert.match(html, /\.network-bot-card\s*\{[^}]*background:\s*var\(--bg-elev\);[^}]*color:\s*var\(--text\)/);
+  assert.match(html, /\.network-related\s*\{[^}]*background:\s*var\(--bg-elev\);[^}]*color:\s*var\(--text\)/);
+  assert.match(html, /\.network-card-editor select\s*\{[^}]*background:\s*var\(--bg-elev\);[^}]*color:\s*var\(--text\)/);
+  const styleBlock = html.match(/<style>([\s\S]*?)<\/style>/)?.[1] ?? '';
+  const rulesOnly = styleBlock
+    .replace(/:root\s*\{[^}]*\}/g, '')
+    .replace(/@media\s*\(prefers-color-scheme:\s*dark\)\s*\{[\s\S]*?\}\s*\}/g, '')
+    .replace(/:root\[data-theme="dark"\]\s*\{[^}]*\}/g, '');
+  assert.doesNotMatch(rulesOnly, /background:\s*#(?:fff(?:fff)?|f6f8fa|f7f8fa|fafbfc|fbfcfd)\b/i,
+    'Portal CSS rules outside theme token blocks must not hardcode light backgrounds that fail in Dark mode');
+  const regHtml = renderRegisterForm({ session, role: 'admin', publicBaseUrl: 'https://relay.example.test', presets: [] });
+  assert.match(regHtml, /\.preset-group\s*\{[^}]*background:\s*var\(--bg-elev\);[^}]*color:\s*var\(--text\)/);
 });
 
 test('inline links inside body/help/flash/handbook blocks are underlined (WCAG 1.4.1)', () => {
@@ -266,4 +300,15 @@ test('manifest editor role="tablist" contains only role="tab" children and /port
 
   const registerHtml = renderRegisterForm({ session, role: 'admin', publicBaseUrl: 'https://relay.example.test', presets: [] });
   assert.doesNotMatch(registerHtml, /role="tablist"/, '/portal/register must not render a broken subtabs tablist');
+
+  const emptyBotsHtml = renderBotsList({ session, myBots: [], canCreate: true, showNetwork: true, isAdmin: false, role: 'creator' });
+  assert.match(emptyBotsHtml, /class="card portal-empty"/);
+  assert.match(emptyBotsHtml, /class="portal-empty-steps"/);
+  assert.equal((emptyBotsHtml.match(/<h1\b/gi) ?? []).length, 1);
+
+  const detailHtml = renderBotDetail({
+    session, bot: sampleBot, isOwner: true, canDeprovision: true, isAdmin: false, role: 'creator', connection: null,
+  });
+  assert.match(detailHtml, /class="steps portal-steps"/);
+  assert.match(detailHtml, /data-cf="cf-tpl-zip"/);
 });

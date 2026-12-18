@@ -1468,8 +1468,6 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
       running: pkgVersion(),
     });
     autoUpdater.stop();
-    const relayUrl = state.cfg.relayUrl;
-    const target = { botAppId: state.cfg.botAppId, dataDir: opts.paths.dataDir, port: opts.port };
     const update = async (candidate: UpdateMetadata): Promise<void> => {
       try {
         const progress = (phase: UpdatePhase, reason: string): void =>
@@ -2293,7 +2291,7 @@ async function buildOrchestratorBundle(state: RuntimeState, opts: ServerOptions)
     relayPortalUrl: new URL('/portal', new URL(cfg.relayPublicBaseUrl).origin).href,
   };
   const orchestrator = new Orchestrator({
-    ownerPortalUrl: `${cfg.relayPublicBaseUrl.replace(/\/$/, '')}/portal/bots/${cfg.botAppId}`,
+    ownerPortalUrl: runtimeUrls.localConsoleUrl,
     idleWorkerEviction: progressOverrides?.idleWorkerEviction,
     localHistory,
     localHistoryEnabled: historyOverride?.enabled,

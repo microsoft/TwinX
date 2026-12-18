@@ -38,12 +38,11 @@
 Check active work first, then update from source in your checkout directory:
 
 ```text
-git pull
-npm ci
-npm run build
+git pull --ff-only
+cd twin-main
+npm ci && npm run build
+node dist/index.js restart
 ```
-
-Then restart your local client (`node dist/index.js start`).
 
 ## Get help
 

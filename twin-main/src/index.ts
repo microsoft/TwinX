@@ -24,7 +24,7 @@ import { openUrlInBrowser } from './env/open-browser.js';
 import { openDb, migrate as migrateDb, SCHEMA_VERSION } from './db.js';
 import { ConversationsRepo } from './repo/conversations.js';
 import { findPackageRoot } from './agent/sdk-manager.js';
-import { isSelfUpdateDisabled, SELF_UPDATE_DISABLED_REASON } from './capabilities.js';
+import { SELF_UPDATE_DISABLED_REASON } from './capabilities.js';
 import { buildRestartLaunch } from './self-update.js';
 import {
   decideGate,
@@ -640,29 +640,6 @@ program
       console.log(`relay-health:   FAIL ${(err as Error).message}`);
     }
   });
-
-/**
- * Pick the shell that runs the Windows updater one-liner. Prefer PowerShell 7+
- * (`pwsh`) and fall back to Windows PowerShell 5.1 (`powershell`) only when pwsh
- * isn't installed. 5.1's native-argument quoting mangles the embedded
- * double-quotes in `install.ps1`'s better-sqlite3 probe, which spuriously fails
- * and triggers an `npm rebuild better-sqlite3` against the RUNNING agent's
- * locked binary. pwsh 7+ quotes correctly and matches the shell the rest of the
- * codebase already standardizes on (`schedule/runner.ts`, `db.ts`
- * `script_shell DEFAULT 'pwsh'`). Synchronous PATH scan — no subprocess.
- */
-function resolveWindowsPowerShell(): string {
-  const exe = process.platform === 'win32' ? 'pwsh.exe' : 'pwsh';
-  for (const dir of (process.env.PATH ?? '').split(pathDelimiter)) {
-    if (!dir) continue;
-    try {
-      if (existsSync(pathJoin(dir, exe))) return 'pwsh';
-    } catch {
-      /* unreadable PATH entry — keep scanning */
-    }
-  }
-  return 'powershell';
-}
 
 program
   .command('update [version]')

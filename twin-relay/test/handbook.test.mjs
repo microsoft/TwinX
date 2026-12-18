@@ -286,7 +286,7 @@ test('architecture explains the real message path and guide layouts fit their pu
 test('handbook retains key TSG recovery and privacy information without links to the retired page', () => {
   const tsg = book.chapters.find(c => c.slug === 'troubleshooting').html;
   for (const text of ['SHA256', 'twin start --onboard', 'gh auth login --web', 'az login',
-    'NOT_OWNER', 'BOT_DISABLED', 'git pull', 'npm ci', 'npm run build', '/logs/']) {
+    'NOT_OWNER', 'BOT_DISABLED', 'git pull --ff-only', 'cd twin-main', 'npm ci', 'npm run build', 'node dist/index.js restart', '/logs/']) {
     assert.ok(tsg.includes(text), `${text} migrated from TSG`);
   }
   assert.doesNotMatch(tsg, /\btwin update\b/);

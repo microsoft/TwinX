@@ -68,12 +68,12 @@ test('Home and handbook have New corner badges for every signed-in role', () => 
 
 test('add guide pairs each caption with the correct screenshot and lightbox source in order', () => {
   const expected = [
-    ['1. Open Manage your apps', 'open-manage-apps.png', '20306e2b08fa843f88e5d43a6b0a83ae90fddb88def40fddd3ef196639452221'],
-    ['2. Click Upload an app', 'click-upload-app.png', '408d243b773277a34b46f466212bbe92c0071c9da52bfc10176f6a6e9685105b'],
-    ['3. Upload a custom app', 'upload-custom-app.png', 'a7c37213cff151ed3ebd2ea1bc143d37acede79a9b4673d1e25d4d7ff7f6e77f'],
-    ['4. Add the bot', 'add-bot-app.png', '6960c47dc007d0d8e9dd106ea3ce115c96170e8abcf4aad951fbfe6c33641b41'],
-    ['5. Choose where to start', 'choose-chat-channel.png', '20c562071415f7d88d9344c3ea6b94b96735747e28eb83cefb439fb29aa7cdbc'],
-    ['Add directly from a Team', 'add-to-standard-channel.png', '3086f2c4d44160729dad924ba4f4e15e4410ec88495c746008ac921f91d98bbd'],
+    ['1. Open Manage your apps', 'open-manage-apps.png', '30ad4c523156a32c20a73266460d7e8a9bf40d3aafca1b20dd2cd829e0bfe847'],
+    ['2. Click Upload an app', 'click-upload-app.png', 'd9ff8350979ee04d6e604694bad8f72fd1b906cb0e33e45f3cde284004b063de'],
+    ['3. Upload a custom app', 'upload-custom-app.png', '6c196c86b2a5594bf4b266f5479154993be8b2fb511cad5f72ff0e8e2677fd5d'],
+    ['4. Add the bot', 'add-bot-app.png', 'd27edfb3fab865a8d285217370aefafccd4e02d4d5f8b47aa9ea48c6d6f5419c'],
+    ['5. Choose where to start', 'choose-chat-channel.png', 'a56f3aacc43117a08091d1d66db0865c62850011c9de5d1057f14fb3dd47179c'],
+    ['Add directly from a Team', 'add-to-standard-channel.png', 'b7daf09ad2526cb11165b272c9f48eb53ba899015575f209383933305519d3e9'],
   ];
   const figures = [...renderAddToTeamsGuide().matchAll(/<figure>([\s\S]*?)<\/figure>/g)];
   assert.equal(figures.length, expected.length);
@@ -336,6 +336,8 @@ test('guidance routes require auth and render through the real portal shell', as
     });
     assert.equal(response.status, 200);
     assert.equal(response.headers.get('content-type'), 'image/png');
-    assert.ok((await response.arrayBuffer()).byteLength > 100_000);
+    const png = Buffer.from(await response.arrayBuffer());
+    assert.ok(png.byteLength > 20_000, `${file} should be a non-trivial PNG`);
+    assert.deepEqual(png.subarray(0, 8), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
   }
 });

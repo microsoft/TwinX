@@ -1,9 +1,10 @@
-// Twin Console — Bot identity (Name & Avatar) editor for Settings.
+// Twin Console — Bot identity (name, persona and avatar) editor for Settings.
 import { h } from './presentation.js';
 
 const PAGE_SIZE = 96;
 const MAX_UPLOAD_BYTES = 8 * 1024 * 1024;
 const DEFAULT_MAX_NAME = 30;
+const DEFAULT_MAX_PERSONA = 4000;
 const ALLOWED_UPLOAD_MIME = new Set(['image/png', 'image/jpeg', 'image/webp']);
 
 function safeImageSrc(src) {
@@ -41,10 +42,12 @@ export function mountBotIdentityEditor(container, opts) {
   const root = h('div', { class: 'bi-root', 'data-testid': 'bot-identity-editor' });
   container.appendChild(root);
 
-  let currentStatus = initialStatus || {}, serverData = null, maxNameLen = DEFAULT_MAX_NAME;
+  let currentStatus = initialStatus || {}, serverData = null, serverLoadError = '', maxNameLen = DEFAULT_MAX_NAME;
   let draftName = currentStatus.displayName || '', activeTab = 'preset', selectedPreset = null;
   let uploadColorFile = null, uploadColorUrl = '', uploadOutlineFile = null;
   let selectedAvatarId = null, selectedAvatarUrl = '', saving = false, saveNotice = null;
+  let savedPersona = '', draftPersona = '', maxPersonaLen = DEFAULT_MAX_PERSONA;
+  let personaLoaded = false, personaSaving = false, personaNotice = null;
   let searchQuery = '', activeGroup = '';
   let avatarsLoaded = false, avatarsLoading = false, avatarsError = '', avatarItems = [], avatarNext = null, avatarStudioUrl = null;
   const revokeUploadUrl = () => { uploadColorUrl = ''; };
@@ -71,14 +74,21 @@ export function mountBotIdentityEditor(container, opts) {
   };
 
   const hasNameChange = () => draftName.trim() !== (serverData?.displayName ?? currentStatus.displayName ?? '');
-  const isDirty = () => Boolean(serverData?.supported) && (hasNameChange() || resolvedIconMode() !== 'keep');
+  const hasPersonaChange = () => personaLoaded && draftPersona.trim() !== savedPersona;
+  const isAppearanceDirty = () => Boolean(serverData?.supported) && (hasNameChange() || resolvedIconMode() !== 'keep');
+  const isDirty = () => isAppearanceDirty() || hasPersonaChange();
+  const personaValidationError = () => {
+    if (draftPersona.trim().length > maxPersonaLen) return `Bot persona must be ${maxPersonaLen} characters or fewer.`;
+    return '';
+  };
+  const canSavePersona = () => personaLoaded && !personaSaving && !personaValidationError() && hasPersonaChange();
   const nameValidationError = () => {
     const trimmed = draftName.trim();
     if (!trimmed) return 'Display name is required.';
     if (trimmed.length > maxNameLen) return `Display name must be ${maxNameLen} characters or fewer.`;
     return '';
   };
-  const canSave = () => !saving && Boolean(serverData?.supported) && !nameValidationError() && isDirty();
+  const canSave = () => !saving && Boolean(serverData?.supported) && !nameValidationError() && isAppearanceDirty();
 
   const previewLgImg = h('img', { class: 'bi-avatar-img', alt: '' });
   const previewLgFallback = h('span', { class: 'bi-avatar-fallback', 'aria-hidden': 'true' }, '🤖');
@@ -98,6 +108,16 @@ export function mountBotIdentityEditor(container, opts) {
   });
   const nameCounter = h('span', { class: 'bi-counter' });
   const nameErrorEl = h('div', { class: 'bi-field-error', role: 'alert', hidden: true });
+  const personaInput = h('textarea', {
+    id: 'bi-bot-persona', class: 'bi-persona-input', rows: '4',
+    maxlength: String(DEFAULT_MAX_PERSONA),
+    placeholder: 'Describe this bot’s role, introduction and tone. Leave blank for the default.',
+  });
+  const personaCounter = h('span', { class: 'bi-counter' });
+  const personaErrorEl = h('div', { class: 'bi-field-error', role: 'alert', hidden: true });
+  const personaNoticeBox = h('div', { class: 'bi-notice', role: 'status', hidden: true });
+  const personaSaveBtn = h('button', { type: 'button', class: 'primary-link btn small', disabled: true }, 'Save persona');
+  const personaResetBtn = h('button', { type: 'button', class: 'btn small', disabled: true }, 'Reset to default');
   const noticeBox = h('div', { class: 'bi-notice', role: 'status', hidden: true });
   const saveBtn = h('button', { type: 'button', class: 'primary-link bi-save-btn', disabled: true }, 'Save changes');
   const resetBtn = h('button', { type: 'button', class: 'btn bi-reset-btn', disabled: true }, 'Reset');
@@ -123,9 +143,9 @@ export function mountBotIdentityEditor(container, opts) {
     const ver = currentStatus.teamsApp?.latestVersion;
     previewMetaEl.textContent = [currentStatus.port && `:${currentStatus.port}`, ver && `Teams package v${ver}`].filter(Boolean).join(' · ') || 'Personal Twin bot';
 
-    const dirty = isDirty();
+    const appearanceDirty = isAppearanceDirty();
     if (saving) { previewStatusEl.className = 'bi-sync-pill is-saving'; previewStatusEl.textContent = 'Saving…'; }
-    else if (dirty) { previewStatusEl.className = 'bi-sync-pill is-dirty'; previewStatusEl.textContent = 'Unsaved changes'; }
+    else if (appearanceDirty) { previewStatusEl.className = 'bi-sync-pill is-dirty'; previewStatusEl.textContent = 'Unsaved changes'; }
     else if (currentStatus.teamsApp?.updateAvailable || currentStatus.teamsApp?.needsConfirmation) {
       previewStatusEl.className = 'bi-sync-pill is-pending'; previewStatusEl.textContent = ver ? `Teams update pending (v${ver})` : 'Teams update pending';
     } else if (ver) { previewStatusEl.className = 'bi-sync-pill is-ok'; previewStatusEl.textContent = `In sync with Teams v${ver}`; }
@@ -139,9 +159,69 @@ export function mountBotIdentityEditor(container, opts) {
     nameInput.setAttribute('aria-invalid', nameErr ? 'true' : 'false');
     saveBtn.disabled = !canSave();
     saveBtn.textContent = saving ? 'Saving…' : 'Save changes';
-    resetBtn.disabled = saving || !dirty;
-    footerNote.textContent = dirty ? 'Applies immediately to Console, Azure Bot Service and Relay.' : 'Capability cards and channel settings stay in Portal.';
-    onDirtyChange?.(dirty);
+    resetBtn.disabled = saving || !appearanceDirty;
+    footerNote.textContent = appearanceDirty ? 'Applies immediately to Console, Azure Bot Service and Relay.' : 'Capability cards and channel settings stay in Portal.';
+    syncPersonaActions();
+    onDirtyChange?.(isDirty());
+  };
+
+  const renderPersonaNotice = () => {
+    personaNoticeBox.replaceChildren();
+    if (!personaNotice) { personaNoticeBox.hidden = true; personaNoticeBox.className = 'bi-notice'; return; }
+    personaNoticeBox.hidden = false;
+    personaNoticeBox.className = `bi-notice is-${personaNotice.kind}`;
+    personaNoticeBox.append(
+      makeTextEl('span', 'bi-notice-text', personaNotice.text),
+      h('span', { class: 'bi-notice-actions' }, h('button', {
+        type: 'button', class: 'bi-notice-close', 'aria-label': 'Dismiss persona notice',
+        onclick: () => { personaNotice = null; renderPersonaNotice(); },
+      }, '×')),
+    );
+  };
+
+  const syncPersonaActions = () => {
+    const pErr = personaValidationError();
+    const len = draftPersona.trim().length;
+    personaCounter.textContent = `${len} / ${maxPersonaLen}`;
+    personaCounter.classList.toggle('is-bad', Boolean(pErr));
+    personaErrorEl.textContent = pErr;
+    personaErrorEl.hidden = !pErr;
+    personaInput.disabled = !personaLoaded || personaSaving;
+    personaInput.setAttribute('aria-invalid', pErr ? 'true' : 'false');
+    personaSaveBtn.disabled = !canSavePersona();
+    personaSaveBtn.textContent = personaSaving ? 'Saving…' : 'Save persona';
+    personaResetBtn.disabled = !personaLoaded || personaSaving || (!savedPersona && !draftPersona.trim());
+  };
+
+  const persistPersona = async (nextText, reset = false) => {
+    if (!personaLoaded || personaSaving) return;
+    personaSaving = true;
+    personaNotice = null;
+    renderPersonaNotice();
+    syncPersonaActions();
+    try {
+      const res = await fetch(withBase('/api/bot-identity/persona'), {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ persona: nextText }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
+      if (data?.ok !== true || typeof data.persona !== 'string') throw new Error('Invalid persona response.');
+      savedPersona = data.persona;
+      draftPersona = personaInput.value = savedPersona;
+      personaNotice = reset || !savedPersona
+        ? { kind: 'ok', text: 'Default introduction restored. Applies on the next turn.' }
+        : { kind: 'ok', text: 'Bot persona saved locally. Preserved across updates and applies on the next turn.' };
+      showToast?.(reset || !savedPersona ? 'Bot persona reset to default' : 'Bot persona saved');
+    } catch (err) {
+      personaNotice = { kind: 'err', text: `Save failed: ${err.message || String(err)}` };
+    } finally {
+      personaSaving = false;
+      renderPersonaNotice();
+      syncPersonaActions();
+      onDirtyChange?.(isDirty());
+    }
   };
 
   const renderNotice = () => {
@@ -451,14 +531,60 @@ export function mountBotIdentityEditor(container, opts) {
     if (saveNotice?.kind === 'err') { saveNotice = null; renderNotice(); }
     syncPreviewAndActions();
   });
+  personaInput.addEventListener('input', () => {
+    draftPersona = personaInput.value;
+    if (personaNotice) { personaNotice = null; renderPersonaNotice(); }
+    syncPersonaActions();
+    onDirtyChange?.(isDirty());
+  });
+  personaSaveBtn.addEventListener('click', () => { if (canSavePersona()) void persistPersona(draftPersona, false); });
+  personaResetBtn.addEventListener('click', () => { void persistPersona('', true); });
   saveBtn.addEventListener('click', () => { void handleSave(); });
   resetBtn.addEventListener('click', resetDraft);
 
+  const buildPersonaSection = () => {
+    personaInput.maxLength = maxPersonaLen;
+    personaInput.value = draftPersona;
+    return h('div', { class: 'bi-field bi-persona-section', 'data-testid': 'bot-persona-editor' },
+      h('label', { for: 'bi-bot-persona', class: 'bi-label' }, 'Bot persona ', h('span', { class: 'small muted', style: 'font-weight:400' }, '(local, optional)')),
+      personaInput,
+      h('div', { class: 'bi-field-meta' },
+        h('span', { class: 'small muted' }, 'Replaces the default introduction on the next turn. Saved locally for this bot, even after updates or Forget. AI disclosure and safety rules still apply.'),
+        personaCounter),
+      personaErrorEl,
+      personaNoticeBox,
+      h('div', { class: 'bi-persona-actions' }, personaSaveBtn, personaResetBtn),
+    );
+  };
+
   const renderLoadedShell = () => {
     root.replaceChildren();
-    if (!serverData) { root.appendChild(h('p', { class: 'small muted' }, 'Loading bot name and avatar options…')); return; }
+    const personaSection = buildPersonaSection();
+    if (!serverData && !serverLoadError) {
+      root.append(h('p', { class: 'small muted' }, 'Loading bot name and avatar options…'), personaSection);
+      renderPersonaNotice();
+      syncPersonaActions();
+      return;
+    }
+    if (serverLoadError) {
+      root.append(
+        h('div', { class: 'bi-notice is-err' },
+          makeTextEl('span', 'bi-notice-text', `Could not load cloud name/avatar settings: ${serverLoadError}`),
+          h('span', { class: 'bi-notice-actions' }, h('button', { type: 'button', class: 'btn small', onclick: () => { void loadServerData(); } }, 'Retry')),
+        ),
+        personaSection,
+      );
+      renderPersonaNotice();
+      syncPersonaActions();
+      return;
+    }
     if (!serverData.supported) {
-      root.appendChild(h('div', { class: 'bi-notice is-info' }, h('span', { class: 'bi-notice-text' }, 'This Relay version does not yet support editing bot name and avatar from Console. Use “Manage this bot in Portal ↗” below until the Relay is updated.')));
+      root.append(
+        h('div', { class: 'bi-notice is-info' }, h('span', { class: 'bi-notice-text' }, 'This Relay version does not yet support editing bot name and avatar from Console. Use “Manage this bot in Portal ↗” below until the Relay is updated.')),
+        personaSection,
+      );
+      renderPersonaNotice();
+      syncPersonaActions();
       return;
     }
     maxNameLen = Number(serverData.maxDisplayNameLength) > 0 ? Number(serverData.maxDisplayNameLength) : DEFAULT_MAX_NAME;
@@ -508,28 +634,48 @@ export function mountBotIdentityEditor(container, opts) {
       tabPanelsHost,
     );
 
-    root.append(previewStrip, noticeBox, nameSection, avatarSection, h('div', { class: 'bi-footer' }, h('div', { class: 'bi-footer-actions' }, saveBtn, resetBtn), footerNote));
+    root.append(previewStrip, noticeBox, nameSection, personaSection, avatarSection, h('div', { class: 'bi-footer' }, h('div', { class: 'bi-footer-actions' }, saveBtn, resetBtn), footerNote));
     renderNotice();
+    renderPersonaNotice();
     renderActiveTab();
     syncPreviewAndActions();
   };
 
+  const loadPersonaData = async () => {
+    try {
+      const data = await apiFetch('/api/bot-identity/persona');
+      if (data?.ok !== true || typeof data.persona !== 'string') throw new Error('Invalid persona response.');
+      maxPersonaLen = Number(data.maxLength) > 0 ? Number(data.maxLength) : DEFAULT_MAX_PERSONA;
+      savedPersona = data.persona;
+      personaNotice = null;
+      draftPersona = savedPersona;
+      personaInput.maxLength = maxPersonaLen;
+      personaInput.value = draftPersona;
+      personaLoaded = true;
+    } catch (err) {
+      personaLoaded = false;
+      personaNotice = { kind: 'err', text: `Could not load local Bot persona: ${err.message || String(err)}` };
+    }
+    renderPersonaNotice();
+    syncPersonaActions();
+  };
+
   const loadServerData = async () => {
-    root.replaceChildren(h('p', { class: 'small muted' }, 'Loading bot name and avatar options…'));
+    serverData = null;
+    serverLoadError = '';
+    renderLoadedShell();
     try {
       const data = await apiFetch('/api/bot-identity');
       serverData = data;
       if (data.status) currentStatus = { ...currentStatus, ...data.status };
       if (data.supported) { draftName = data.displayName ?? currentStatus.displayName ?? ''; selectedPreset = data.presetSlug ?? null; }
-      renderLoadedShell();
     } catch (err) {
-      root.replaceChildren(h('div', { class: 'bi-notice is-err' },
-        makeTextEl('span', 'bi-notice-text', `Could not load bot identity settings: ${err.message || String(err)}`),
-        h('span', { class: 'bi-notice-actions' }, h('button', { type: 'button', class: 'btn small', onclick: () => { void loadServerData(); } }, 'Retry')),
-      ));
+      serverLoadError = err.message || String(err);
     }
+    renderLoadedShell();
   };
 
+  void loadPersonaData();
   void loadServerData();
-  return { reload: loadServerData, isDirty, destroy: revokeUploadUrl };
+  return { reload: async () => { await Promise.all([loadPersonaData(), loadServerData()]); }, isDirty, destroy: revokeUploadUrl };
 }

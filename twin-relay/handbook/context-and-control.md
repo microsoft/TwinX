@@ -4,6 +4,15 @@
 | One chat or channel | Console > Conversations > select it > Conversation instructions |
 | All your chats | Console > System Prompt > Custom prompt (overlay) |
 
+## Bot name, persona and working rules
+
+TwinX uses the configured **Display name** for introductions, or **Twin** if no name is set. You can specify a different introduction or name in your persona or custom prompt. Neither can override truthful AI disclosure, access controls or risk protections.
+
+1. In **Console > Settings > Connection & identity > Bot identity & Portal**, enter a **Bot persona** (up to 4,000 characters) for the role, introduction and tone. Choose **Save persona**. It replaces the default digital-twin introduction on the next turn, including in test chats. **Reset to default** restores that introduction without changing the display name.
+2. For working rules and approved sources, open **System Prompt**. It opens `Bot data/custom-main-prompt.md` by default. Save your instructions and select **Full prompt** to inspect the combined result.
+
+The persona (`bot-persona.md`) and custom prompt are local to this bot's data folder and survive updates and **Forget**. Editing the persona works offline; it does not rename the Teams app. Edits to bundled `agents/` files affect all bots sharing the installation and may be overwritten by updates.
+
 ## Threads and history
 
 In personal and group chats, ordinary top-level messages can continue a context, but threads keep separate history. With Threads for my 1:1 messages on, each new top-level message you send in your 1:1 chat with Twin starts a separate thread. Channel posts share settings but keep separate history. Continue a task in its thread. To start or fork one, see [Chat threads](./chat-threads.md).

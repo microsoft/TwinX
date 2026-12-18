@@ -9528,6 +9528,11 @@ function buildAgentsShell(monaco, renderSourceMarkdown) {
       saveBtn, reloadBtn, openInCodeBtn, h('span', { class: 'spacer' }), frontmatterHelp),
   );
 
+  const bundledWarning = h('div', { class: 'bundled-prompt-warning hidden', role: 'note' },
+    h('span', {}, 'Bundled file: edits affect every bot sharing this installation and may be overwritten by updates. For lasting changes, edit ',
+      h('a', { href: '#/settings?setting=bot' }, 'Bot persona'), ' or ',
+      h('a', { href: '#/agents/custom-main-prompt' }, 'Bot data/custom-main-prompt.md'), '.'));
+
   // Restart reminder shown after saving the main agent. Per-conversation
   // workers each hold their own SDK session, so there is no single global
   // restart — the user restarts each running worker (or opens a fresh chat).
@@ -9541,7 +9546,7 @@ function buildAgentsShell(monaco, renderSourceMarkdown) {
   // ---- workspace context and preview options ----
   const sidebar = h('aside', { class: 'agents-sidebar' });
   const agentSelect = h('select', { 'aria-label': 'Agent prompt context' },
-    h('option', { value: '#/agents/main/default' }, 'Twin main prompt'),
+    h('option', { value: '#/agents/custom-main-prompt' }, 'Twin main prompt'),
     h('option', { value: '#/agents/sub-contract' }, 'Sub-agent contract'));
   agentSelect.onchange = () => { location.hash = agentSelect.value; };
   const contractOptions = h('div');
@@ -9587,6 +9592,7 @@ function buildAgentsShell(monaco, renderSourceMarkdown) {
 
   const leftZone = h('div', { class: 'agents-zone agents-left' },
     toolbar,
+    bundledWarning,
     restartReminder,
     h('div', { class: 'agents-left-row' }, editorHost),
   );
@@ -9958,7 +9964,7 @@ function buildAgentsShell(monaco, renderSourceMarkdown) {
         && typeof sec.origin.editRoute === 'string'
         && sec.origin.editRoute.startsWith('#/agents/')
         ? sec.origin.editRoute : null;
-      const editLabel = navRoute ? 'Edit source' : 'Open Conversations';
+      const editLabel = navRoute ? 'Edit source' : sec.id === 'bot-persona' ? 'Edit in Settings' : 'Open Conversations';
       const onEdit = (e) => {
         e.stopPropagation();
         if (navRoute && typeof setActivePane === 'function') setActivePane('editor');
@@ -9997,7 +10003,7 @@ function buildAgentsShell(monaco, renderSourceMarkdown) {
           href: sec.origin.editRoute,
           title: sec.origin.hint,
           onclick: onEdit,
-        }, 'per-chat data'));
+        }, sec.id === 'bot-persona' ? 'Bot data' : 'per-chat data'));
         originRow.appendChild(h('a', {
           class: 'section-card-edit',
           href: sec.origin.editRoute,
@@ -10033,7 +10039,7 @@ function buildAgentsShell(monaco, renderSourceMarkdown) {
       fullSec.appendChild(originRow);
       fullSec.appendChild(h('div', { class: 'section-card-desc small muted' }, sec.description));
       if (sec.id === 'custom-overlay') fullSec.appendChild(h('div', { class: 'custom-prompt-guide small' },
-        'Customize Twin’s instructions across conversations in the source editor.'));
+        'Edit lasting working rules and approved sources for this bot in the source editor.'));
       fullSec.appendChild(h('pre', { class: 'prompt-section-body' }, sec.body || '(empty)'));
       fullSec.onclick = () => selectSection(sec.id);
       rightBody.appendChild(fullSec);
@@ -10208,7 +10214,7 @@ function buildAgentsShell(monaco, renderSourceMarkdown) {
     const cur = agentsShell?.current;
     if (!cur) return;
     const route = cur.scope === 'sub' ? cur.editRoute
-      : cur.scope === 'sub-contract' ? '#/agents/sub-contract' : '#/agents/main/default';
+      : cur.scope === 'sub-contract' ? '#/agents/sub-contract' : '#/agents/custom-main-prompt';
     for (const option of Array.from(agentSelect.options)) {
       if (option.value.startsWith('#/agents/sub/')) option.remove();
     }
@@ -10236,7 +10242,7 @@ function buildAgentsShell(monaco, renderSourceMarkdown) {
     validate, handlers,
     renderComposition,
     isDirty, setLoaded, syncSelection, setActivePane, dispose,
-    sessionConfig, restartReminder,
+    sessionConfig, bundledWarning, restartReminder,
     current: null,
   };
 }
@@ -10331,19 +10337,7 @@ async function loadAgentEditor({ section, slug }) {
   let scope, getUrl, putUrl, previewUrl, highlightSectionId = null;
 
   // What's the file in the editor?
-  if (section === 'index') {
-    const mains = await get('/api/twin/agents/main').catch(() => []);
-    if (!isCurrent()) return;
-    if (mains.some((m) => m.slug === 'default')) {
-      scope = 'main'; slug = 'default';
-      getUrl = `/api/twin/agents/main/${encodeURIComponent(slug)}`;
-      highlightSectionId = 'persona';
-    } else {
-      scope = 'sub-contract';
-      getUrl = '/api/twin/agents/sub-contract';
-      highlightSectionId = 'sub-contract';
-    }
-  } else if (section === 'main') {
+  if (section === 'main') {
     scope = 'main';
     getUrl = `/api/twin/agents/main/${encodeURIComponent(slug)}`;
     highlightSectionId = 'persona';
@@ -10351,7 +10345,7 @@ async function loadAgentEditor({ section, slug }) {
     scope = 'sub-contract';
     getUrl = '/api/twin/agents/sub-contract';
     highlightSectionId = 'sub-contract';
-  } else if (section === 'custom-main') {
+  } else if (section === 'custom-main' || section === 'index') {
     scope = 'custom-main';
     getUrl = '/api/twin/agents/custom-main-prompt';
     highlightSectionId = 'custom-overlay';
@@ -10412,6 +10406,7 @@ async function loadAgentEditor({ section, slug }) {
     if (!isCurrent()) return;
     shell.current = null;
     shell.loadError = err.message;
+    shell.bundledWarning.classList.add('hidden');
     shell.setLoaded(`Load failed: ${err.message}`);
     shell.filePathEl.textContent = '(load failed)';
     shell.filePathEl.setAttribute('title', '(load failed)');
@@ -10437,6 +10432,7 @@ async function loadAgentEditor({ section, slug }) {
   // Session config override form + restart reminder only apply to the main agent.
   const hasMainConfig = ['main', 'part', 'custom-main'].includes(scope);
   shell.sessionConfig.setVisible(hasMainConfig);
+  shell.bundledWarning.classList.toggle('hidden', scope === 'custom-main');
   shell.restartReminder.classList.add('hidden');
   if (hasMainConfig) {
     const mainSlug = scope === 'main' ? slug : await defaultMainSlug();
@@ -12104,7 +12100,7 @@ async function renderSettings() {
 
     const botIdentityHost = h('div', { class: 'bi-card-host' });
     bot.appendChild(botIdentityHost);
-    mountBotIdentityEditor(botIdentityHost, {
+    const identityEditor = mountBotIdentityEditor(botIdentityHost, {
       status,
       withBase,
       apiFetch: get,
@@ -12121,11 +12117,13 @@ async function renderSettings() {
         if (nameDd) nameDd.textContent = updatedStatus.displayName || '—';
       },
     });
+    registerUnsavedForm(botIdentityHost, identityEditor.isDirty);
     bot.appendChild(h('hr', { class: 'bi-divider' }));
     dl.appendChild(h('dt', {}, 'Teams package'));
     dl.appendChild(h('dd', { id: 'settings-bot-teams-package' }, teamsAppSummaryText(status.teamsApp)));
     bot.appendChild(dl);
     const portalActions = h('div', { class: 'settings-portal-actions' }, ...teamsAppSettingsActions(status, 'settings'));
+    portalActions.appendChild(h('a', { href: '#/agents/custom-main-prompt', class: 'btn' }, 'Edit custom prompt'));
     portalActions.appendChild(createOnboardNewBotButton({ id: 'settings-bot-onboard-new-bot', className: 'btn' }));
     for (const [task, label] of [['profile', 'Manage this bot in Portal ↗'], ['capability', 'Edit this bot’s capability card ↗']]) {
       const url = portalBotUrlFromStatus(status, task);

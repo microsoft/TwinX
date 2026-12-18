@@ -171,7 +171,7 @@ import {
   captureScheduleAuthorizationSource, scheduledAuthorizationContext, scheduledAuthorizationEvidence,
   scheduledAuthorizationSnapshot, type ScheduleAuthorizationSource,
 } from '../schedule/authorization.js';
-import { loadEffectiveMainAgent, loadPart, composeMainPrompt, loadCustomMainPrompt, resolveConversationModelConfig, type PromptPartOverride } from '../agent-files/index.js';
+import { loadEffectiveMainAgent, loadPart, composeMainPrompt, loadBotPersona, loadCustomMainPrompt, resolveConversationModelConfig, type PromptPartOverride } from '../agent-files/index.js';
 import {
   isSelectableModel, parseModelCommand, planModelSettings, planPendingModelSelection,
   renderModelSummary, resolvePendingModelConfig,
@@ -358,6 +358,7 @@ export interface OrchestratorOptions {
   loginClientFactory?: () => Promise<LoginClientLike>;
   ownerUpn: string;
   ownerAadId: string;
+  botPersonaPath?: string;
   /** Path to the per-bot custom main-prompt overlay (ConfigPaths.customMainPromptPath).
    *  Read fresh each turn so edits apply on the next message without a restart. */
   customMainPromptPath?: string;
@@ -7863,12 +7864,14 @@ export class Orchestrator {
     const chatThreadToolEnabled = () => this.canCreateChatThread(conv.id);
     let ownerAuthorizationConfiguration: OwnerAuthorizationConfiguration | undefined;
     const composeConversationPrompt = (includeSoftCustomPrompt: boolean) => {
-      const customPrompt = loadCustomMainPrompt(this.opts.customMainPromptPath);
       const authRecording = authorizationRecordingEnabled();
+      const includeOwnerText = includeSoftCustomPrompt || authRecording;
+      const botPersona = includeOwnerText ? loadBotPersona(this.opts.botPersonaPath) : '';
+      const customPrompt = includeOwnerText ? loadCustomMainPrompt(this.opts.customMainPromptPath) : '';
       if (includeSoftCustomPrompt) {
         ownerAuthorizationConfiguration = authRecording
           ? captureOwnerAuthorizationConfiguration(this.opts.events, conv.id, this.opts.ownerAadId,
-            [customPrompt, conv.contextPrompt ?? ''].filter(text => text.length > 0).join('\n\n'))
+            [botPersona, customPrompt, conv.contextPrompt ?? ''].filter(text => text.length > 0).join('\n\n'))
           : undefined;
       }
       const authorizationRecordsPart = authRecording ? loadPart('authorization-records') : undefined;
@@ -7897,7 +7900,8 @@ export class Orchestrator {
         ? loadPart('suggested-actions') : undefined,
       scheduleToolsPart,
       chatThreadsPart: chatThreadToolEnabled() ? loadPart('chat-threads') : undefined,
-      customPrompt: { text: includeSoftCustomPrompt || authRecording ? customPrompt : '' },
+      botPersona: { text: botPersona },
+      customPrompt: { text: customPrompt },
       conversationContext: { conversationId: conv.id, text: conv.contextPrompt },
       currentConversation: this.getConversationContext(conv.id),
       consoleSettingsPart: loadPart('console-settings'),

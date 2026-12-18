@@ -173,6 +173,21 @@ test('startServer exposes pre-Relay auth failures on healthz/status/readiness an
 
   assert.equal(health.ok, true, 'HTTP liveness stays true');
   assert.equal(health.ready, false, 'readiness must be false when pre-Relay auth fails');
+
+  const personaUrl = `${base}/api/bot-identity/persona`;
+  const savePersona = (persona, headers = {}) => fetch(personaUrl, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify({ persona }),
+  });
+  assert.equal((await savePersona('invalid origin', { Origin: 'https://example.test' })).status, 403);
+  assert.equal((await savePersona(null)).status, 400);
+  const limit = 'a'.repeat(4000);
+  assert.equal((await savePersona(limit)).status, 200);
+  assert.equal((await savePersona(limit + 'b')).status, 400);
+  const saved = await fetch(personaUrl);
+  assert.equal(saved.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await saved.json(), { ok: true, persona: limit, maxLength: 4000 });
+  assert.equal((await savePersona('')).status, 200);
+  assert.equal((await (await fetch(personaUrl)).json()).persona, '');
   assert.deepEqual(await readdir(archive), [], 'startup expires archives even before relay sign-in');
   assert.equal(health.relayConnected, false);
   assert.equal(health.uiMounted, false);

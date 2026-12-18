@@ -7,7 +7,10 @@
 // .github/skills/twin-test/references/testing.md.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { composeMainPrompt, loadPart } from '../dist/agent-files/index.js';
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { BOT_PERSONA_MAX_LENGTH, composeMainPrompt, loadBotPersona, loadPart, writeBotPersona } from '../dist/agent-files/index.js';
 import { teamsCommandHelp } from '../dist/teams-commands.js';
 
 const part = (name) => ({
@@ -76,6 +79,91 @@ test('teams-commands keeps compact guardrails without preloading the /help comma
     promptPartOverride: { name: 'teams-commands', raw: 'COMMAND_FIXTURE' },
   });
   assert.equal(replacement.sections.find(section => section.id === 'teams-commands').body, 'COMMAND_FIXTURE');
+});
+
+test('bot identity, bot persona replacement, custom-overlay order, and whitespace fallbacks', () => {
+  const normal = composeMainPrompt(base());
+  assert.deepEqual(composeMainPrompt(base({ botDisplayName: '   ' })), normal);
+  assert.deepEqual(composeMainPrompt(base({ botPersona: { text: '   ' } })), normal);
+  assert.deepEqual(composeMainPrompt(base({ customPrompt: { text: '   ' } })), normal);
+
+  const markedMainDef = {
+    slug: 'default', filePath: 'agents/main/default.md', raw: '', frontmatter: {},
+    body: [
+      '<!-- default-persona:start -->',
+      'DEFAULT_OPENING_SENTINEL',
+      '<!-- default-persona:end -->',
+      '',
+      'GUARDRAIL_BODY_SENTINEL',
+    ].join('\n'),
+  };
+
+  // Empty botPersona retains the default opening block and strips comment markers.
+  const defaultComposed = composeMainPrompt(base({ mainDef: markedMainDef, botDisplayName: 'Acme Triage' }));
+  const defaultPersonaBody = defaultComposed.sections.find(s => s.id === 'persona').body;
+  assert.ok(defaultPersonaBody.includes('DEFAULT_OPENING_SENTINEL'));
+  assert.ok(defaultPersonaBody.includes('GUARDRAIL_BODY_SENTINEL'));
+  assert.ok(!defaultPersonaBody.includes('default-persona:'));
+  assert.equal(defaultComposed.sections.some(s => s.id === 'bot-persona'), false);
+
+  // Non-empty botPersona replaces only the default opening block and preserves guardrails + ordering.
+  const combined = composeMainPrompt(base({
+    mainDef: markedMainDef,
+    botDisplayName: 'Acme Triage',
+    botPersona: { text: 'BOT_PERSONA_SENTINEL' },
+    customPrompt: { text: 'CUSTOM_INSTRUCTIONS_SENTINEL' },
+  }));
+  const ids = combined.sections.map(s => s.id);
+  const personaIdx = ids.indexOf('persona');
+  const botIdx = ids.indexOf('bot-identity');
+  const botPersonaIdx = ids.indexOf('bot-persona');
+  const customIdx = ids.indexOf('custom-overlay');
+  const ownerIdx = ids.indexOf('owner-identity');
+  assert.ok(personaIdx < botIdx && botIdx < botPersonaIdx && botPersonaIdx < customIdx && customIdx < ownerIdx,
+    `expected persona < bot-identity < bot-persona < custom-overlay < owner-identity, got ${ids.join(', ')}`);
+
+  assert.ok(!combined.sections[personaIdx].body.includes('DEFAULT_OPENING_SENTINEL'));
+  assert.ok(combined.sections[personaIdx].body.includes('GUARDRAIL_BODY_SENTINEL'));
+  assert.ok(!combined.sections[personaIdx].body.includes('default-persona:'));
+  assert.ok(combined.sections[botIdx].body.includes(JSON.stringify('Acme Triage')));
+  assert.ok(combined.sections[botPersonaIdx].body.includes('BOT_PERSONA_SENTINEL'));
+  assert.equal(combined.sections[botPersonaIdx].origin.editRoute, '#/settings?setting=bot');
+  assert.ok(combined.sections[customIdx].body.includes('CUSTOM_INSTRUCTIONS_SENTINEL'));
+
+  const previewPlaceholder = composeMainPrompt(base({
+    botPersona: { text: '', placeholderForPreview: true },
+    customPrompt: { text: '', placeholderForPreview: true },
+  }));
+  assert.ok(previewPlaceholder.sections.some(s => s.id === 'bot-persona'));
+  assert.ok(previewPlaceholder.sections.some(s => s.id === 'custom-overlay'));
+  assert.equal(normal.sections.some(s => s.id === 'bot-persona'), false);
+  assert.equal(normal.sections.some(s => s.id === 'custom-overlay'), false);
+
+  const unmarked = composeMainPrompt(base({ botPersona: { text: 'New role' } }));
+  assert.equal(unmarked.sections[0].body, normal.sections[0].body);
+});
+
+test('bot persona storage normalizes, bounds and resets only the selected bot', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'twin-bot-persona-'));
+  try {
+    const file = join(dir, 'bot-persona.md');
+    const other = join(dir, 'other', 'bot-persona.md');
+    writeBotPersona(other, 'Other bot');
+    assert.equal(loadBotPersona(file), '');
+    assert.equal(writeBotPersona(file, '  Line 1\r\nLine 2  '), 'Line 1\nLine 2\n');
+    assert.equal(existsSync(file), true);
+    assert.throws(() => writeBotPersona(file, 'x'.repeat(BOT_PERSONA_MAX_LENGTH + 1)), /4000/);
+    assert.equal(loadBotPersona(file), 'Line 1\nLine 2\n');
+    assert.equal(writeBotPersona(file, '   '), '');
+    assert.equal(existsSync(file), false);
+    assert.equal(loadBotPersona(file), '');
+    assert.equal(loadBotPersona(other), 'Other bot\n');
+    // Non-ENOENT I/O errors must surface rather than pretending the persona is empty.
+    mkdirSync(file);
+    assert.throws(() => loadBotPersona(file));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('bot identity adds only the configured bot name and stays independent of owner visibility', () => {

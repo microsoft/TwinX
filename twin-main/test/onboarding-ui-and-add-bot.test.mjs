@@ -93,6 +93,13 @@ test('POST /api/onboard-new-bot enforces same-origin, resolves dataRoot, and han
     });
     const base = `http://127.0.0.1:${handle.port}`;
 
+    const persona = `${base}/api/bot-identity/persona`;
+    assert.equal((await fetch(persona)).status, 409);
+    assert.equal((await fetch(persona, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ persona: 'Not configured' }),
+    })).status, 409);
+    assert.throws(() => readFileSync(join(stagingDir, 'bot-persona.md')), { code: 'ENOENT' });
+
     const crossSite = await fetch(`${base}/api/onboard-new-bot`, {
       method: 'POST',
       headers: { 'sec-fetch-site': 'cross-site' },

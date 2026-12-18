@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import { openDb, migrate } from '../dist/db.js';
 import { configureLogDir, flushLogsSync } from '../dist/log.js';
 import { Orchestrator } from '../dist/agent/orchestrator.js';
+import { writeBotPersona } from '../dist/agent-files/index.js';
+import { TestChatRegistry } from '../dist/test-chats/registry.js';
 import { ConversationWorker } from '../dist/agent/worker.js';
 import { ConversationsRepo } from '../dist/repo/conversations.js';
 import {
@@ -119,6 +121,49 @@ test('recent session query filters only bare channel scopes before cutoff, order
   } finally {
     h.close();
   }
+});
+
+test('running workers refresh persona on the next turn and only record changes for active authorization review', t => {
+  const h = createFixture();
+  t.after(() => h.close());
+  const id = 'persona-fixture';
+  h.conversations.upsertOnActivity({ id, kind: 'personal', serviceUrl: 'https://example.test', tenantId: 'tenant' });
+  const botPersonaPath = join(h.dir, 'bot-persona.md');
+  const options = {
+    ...h, ownerAadId: 'owner', ownerUpn: 'owner@example.test', botPersonaPath,
+    schedules: new SchedulesRepo(h.db), botMessages: new BotMessagesRepo(h.db),
+    createWorker: opts => opts, log() {},
+  };
+  let review = false;
+  const host = new Orchestrator({ ...options, messageChecks: {
+    status: () => ({ mode: review ? 'on' : 'off' }), enabled: () => review,
+  } });
+  const registry = new TestChatRegistry({ ...options, testChats: { get: () => ({ baseConversationId: id }) } });
+  const main = host.getOrCreateWorker(h.conversations.getEffective(id));
+  const sandbox = registry.getOrSpawnWorker('test');
+  const revision = () => h.events.authorizationConfiguration(id, 'owner')?.id;
+  const initialHard = [main, sandbox].map(worker => worker.getHardSystemPrompt());
+  writeBotPersona(botPersonaPath, 'FIRST_PERSONA');
+  for (const [i, worker] of [main, sandbox].entries()) {
+    const updated = worker.getSystemPrompt();
+    assert.match(updated, /FIRST_PERSONA/);
+    assert.doesNotMatch(updated, /default-persona:|You are the owner's digital twin/);
+    assert.match(updated, /AI assistant/);
+    assert.equal(worker.getHardSystemPrompt(), initialHard[i]);
+  }
+  assert.equal(revision(), undefined);
+  review = true;
+  main.getSystemPrompt();
+  const first = revision();
+  assert.ok(first);
+  writeBotPersona(botPersonaPath, 'SECOND_PERSONA');
+  assert.match(main.getHardSystemPrompt(), /SECOND_PERSONA/);
+  assert.equal(revision(), first);
+  assert.match(main.getSystemPrompt(), /SECOND_PERSONA/);
+  const second = revision();
+  assert.notEqual(second, first);
+  main.getSystemPrompt();
+  assert.equal(revision(), second);
 });
 
 test('startup warmup triggers best-effort native schedule observation without blocking or failing warmup', async () => {

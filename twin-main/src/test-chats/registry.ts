@@ -19,7 +19,7 @@ import { classifyLlmMessage } from '../agent/message-dispatcher.js';
 import type { MessageAdmission } from '../agent/message-dispatcher.js';
 import { buildActorContext, wrapPrompt, type Provenance } from '../agent/provenance.js';
 import {
-  composeMainPrompt, loadEffectiveMainAgent, loadPart, loadCustomMainPrompt,
+  composeMainPrompt, loadEffectiveMainAgent, loadPart, loadBotPersona, loadCustomMainPrompt,
   resolveConversationModelConfig,
 } from '../agent-files/index.js';
 import { buildScheduleTools } from '../agent/schedule-tools.js';
@@ -96,6 +96,7 @@ export interface TestChatRegistryOptions {
   runtimeUrls?: RuntimeUrls;
   ownerUpn: string;
   ownerAadId: string;
+  botPersonaPath?: string;
   /** Path to the per-bot custom main-prompt overlay (ConfigPaths.customMainPromptPath).
    *  Test chats inherit the same overlay as production so previews match. */
   customMainPromptPath?: string;
@@ -623,6 +624,7 @@ export class TestChatRegistry {
       suggestedActionsPart: (this.opts.getSuggestedActionsMode?.() ?? 'ai') === 'ai' && (baseConv.kind === 'personal' || baseConv.kind === 'groupChat' || baseConv.kind === 'channel')
         ? loadPart('suggested-actions') : undefined,
       scheduleToolsPart,
+      botPersona: { text: includeSoftCustomPrompt ? loadBotPersona(this.opts.botPersonaPath) : '' },
       customPrompt: { text: includeSoftCustomPrompt ? loadCustomMainPrompt(this.opts.customMainPromptPath) : '' },
       conversationContext: { conversationId: baseConv.id, text: baseConv.contextPrompt },
       currentConversation: currentConversationContext(this.opts.conversations.getEffective(baseConv.id) ?? baseConv, {

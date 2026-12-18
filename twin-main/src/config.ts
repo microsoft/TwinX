@@ -163,8 +163,13 @@ export interface ConfigPaths {
   dbPath: string;
   /** `<dataDir>/logs` — JSONL log dir. */
   logsDir: string;
-  /** `<dataDir>/custom-main-prompt.md` — owner-editable overlay appended to
-   *  the (read-only) default Twin persona at compose time. Per-bot (per data
+  /** `<dataDir>/bot-persona.md` — owner-editable per-bot persona replacing the
+   *  default digital-twin opening paragraph at compose time. Stored per-bot in
+   *  the data dir, preserved across upgrades and `/api/reset`. Empty/missing →
+   *  default Twin digital-twin framing applies. */
+  botPersonaPath: string;
+  /** `<dataDir>/custom-main-prompt.md` — owner-editable overlay appended after
+   *  the bot identity and persona at compose time. Per-bot (per data
    *  dir), survives bundle re-import. Empty/missing → no overlay section. */
   customMainPromptPath: string;
   /** Directory itself (created if missing). */
@@ -180,6 +185,7 @@ export function resolveConfigPaths(dataDir: string): ConfigPaths {
     tokenCachePath: resolve(dataDir, 'token-cache.json'),
     dbPath: resolve(dataDir, 'twin.db'),
     logsDir: resolve(dataDir, 'logs'),
+    botPersonaPath: resolve(dataDir, 'bot-persona.md'),
     customMainPromptPath: resolve(dataDir, 'custom-main-prompt.md'),
   };
 }

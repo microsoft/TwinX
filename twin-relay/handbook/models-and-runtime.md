@@ -15,6 +15,8 @@ These settings choose the model Twin's main sessions use, how much Twin does on 
 2. Choose a Main model. Where the model and your account support them, also choose Context tier and Thinking effort. Some models manage context and thinking themselves.
 3. New or reloaded main sessions use the saved choice. A running session keeps its loaded values until it's reloaded, so select Restart Copilot when it's safe (see [Updates and maintenance](/portal/guides/updates-and-maintenance)).
 
+When you change Thinking effort back to the model default, sessions that inherit it drop the previous effort on reload. You keep the conversation history.
+
 The card doesn't check the running session, so a saved choice doesn't prove what's running. Try a change in a [test chat](/portal/guides/test-chats) first.
 
 The saved main model (or a chat/channel model override) takes precedence over a selected Copilot agent's model.

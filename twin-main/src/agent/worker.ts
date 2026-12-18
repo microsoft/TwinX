@@ -4679,19 +4679,26 @@ export class ConversationWorker {
     }
     const { reasoningEffort, contextTier } = inference;
     const autoTier = this.opts.model === 'fusion' ? 'hydrafusion' : undefined;
-    await session.setModel(autoTier ? 'auto' : this.opts.model, autoTier ? {
-      autoTier,
-    } : {
-      ...(this.opts.model === 'auto' ? { autoTier: null } : {}),
-      ...(reasoningEffort ? { reasoningEffort } : {}),
-      ...(contextTier ? { contextTier } : {}),
-    });
     if (autoTier) {
+      await session.setModel('auto', { autoTier });
       const current = await session.rpc.model.getCurrent();
       const selectedTier = current.pendingAutoTier !== undefined ? current.pendingAutoTier : current.autoTier;
       this.flog.info('resumed Fusion routing readback', { current });
       if (current.modelId !== 'auto' || selectedTier !== autoTier) {
         throw new Error(`Copilot did not apply the requested Fusion routing preference: ${autoTier}`);
+      }
+    } else if (this.opts.model === 'auto') {
+      await session.setModel('auto', { autoTier: null, reasoningEffort, contextTier });
+    } else {
+      // Unlike setModel's type, switchTo supports null to clear a persisted effort.
+      const result = await session.rpc.model.switchTo({
+        modelId: this.opts.model,
+        reasoningEffort: reasoningEffort ?? null,
+        ...(contextTier ? { contextTier } : {}),
+      });
+      // CLI 1.0.115 treats an effort change alone as a patch, retaining an omitted tier.
+      if (!contextTier && result.status === 'applied' && result.modelState?.contextTier) {
+        await session.setModel(this.opts.model);
       }
     }
     this.geminiToolTurnReplay?.setModel(autoTier ? 'auto' : this.opts.model);

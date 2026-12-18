@@ -159,9 +159,9 @@ test('Admin Bots shows delivery Status and admin overrides cleanly', () => {
   assert.match(html, /<table class="fleet dense-admin">/);
   assert.match(html, /<th class="col-actions" scope="col">Manage<\/th>/);
   assert.match(html, /table\.fleet\.dense-admin \{ overflow: visible; border-collapse: separate; border-spacing: 0; \}/);
-  assert.match(html, /table\.fleet\.dense-admin \.col-actions \{ position: sticky; right: 0; z-index: 1; background: #fff;/);
-  assert.match(html, /table\.fleet\.dense-admin th\.col-actions \{ z-index: 2; background: #f6f8fa;/);
-  assert.match(html, /table\.fleet\.dense-admin tbody tr:hover td\.col-actions \{ background: #fafbfc;/);
+  assert.match(html, /table\.fleet\.dense-admin \.col-actions \{ position: sticky; right: 0; z-index: 1; background: var\(--bg-elev\);/);
+  assert.match(html, /table\.fleet\.dense-admin th\.col-actions \{ z-index: 2; background: var\(--bg-elev2\);/);
+  assert.match(html, /table\.fleet\.dense-admin tbody tr:hover td\.col-actions \{ background: var\(--bg-hover\);/);
 
   const adminDisabled = renderAdminBots({
     session,

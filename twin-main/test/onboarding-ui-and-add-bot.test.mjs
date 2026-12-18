@@ -8,6 +8,7 @@ import { buildOnboardLaunch, triggerOnboardNewBot } from '../dist/self-update.js
 import { startServer } from '../dist/server.js';
 import { resolveConfigPaths } from '../dist/config.js';
 import { SETTINGS_ENTRIES, matchesSetting } from '../src/web/static/settings-navigation.js';
+import { computeOnboardingSteps } from '../src/web/static/onboarding-view.js';
 
 test('buildOnboardLaunch builds start --onboard against dataRoot and strips single-bot overrides', () => {
   const launch = buildOnboardLaunch({
@@ -139,4 +140,62 @@ test('Unconfigured onboarding hides console chrome, embeds bot list inline, and 
   assert.match(appSrc, /settings-header-onboard-new-bot/);
   assert.match(appSrc, /settings-bot-onboard-new-bot/);
   assert.match(appSrc, /\/api\/onboard-new-bot/);
+  assert.match(appSrc, /\/api\/auth\/login/, 'Entra MSAL interactive sign-in action must be wired');
+  assert.match(appSrc, /conversations-empty-state/);
+  assert.match(appSrc, /users-empty-state/);
+
+  const schedSrc = readFileSync(new URL('../src/web/static/schedules-view.js', import.meta.url), 'utf8');
+  assert.match(schedSrc, /schedules-empty-state/);
+  assert.match(schedSrc, /schedules-empty-filter/);
+  assert.match(schedSrc, /#\/schedules\/new/);
+
+  const onboardingSrc = readFileSync(new URL('../src/web/static/onboarding-view.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(onboardingSrc, /\.(?:innerHTML|outerHTML)\b|insertAdjacentHTML/, 'onboarding-view.js must use pure-DOM rendering without HTML sinks');
+});
+
+test('computeOnboardingSteps tracks all 4 self-hosted readiness transitions accurately', () => {
+  // Pre-onboard: bundle is current, Copilot CLI reports immediately even before bundle import
+  const pre = computeOnboardingSteps(
+    { cfgLoaded: false },
+    { copilot: { ok: false, detail: 'missing', recover: 'npm install' }, azure: { ok: true, detail: 'ready after bundle' } },
+  );
+  assert.equal(pre.totalCount, 4);
+  assert.equal(pre.completedCount, 0);
+  assert.equal(pre.allReady, false);
+  assert.deepEqual(pre.steps.map(s => [s.id, s.state]), [
+    ['bundle', 'current'],
+    ['auth', 'pending'],
+    ['copilot', 'action'],
+    ['teams', 'pending'],
+  ]);
+  assert.equal(pre.steps[2].recover, 'npm install');
+
+  // Post-bundle before Entra sign-in: step 2 exposes interactive MSAL sign-in
+  const needAuth = computeOnboardingSteps(
+    { cfgLoaded: true, displayName: 'Atlas', signedIn: false, interactiveAuthAvailable: true, relayConnected: false },
+    { copilot: { ok: true, detail: 'installed' }, azure: { ok: false, detail: 'sign-in required', recover: 'twin auth login' } },
+  );
+  assert.equal(needAuth.completedCount, 2);
+  assert.equal(needAuth.steps[1].state, 'action');
+  assert.equal(needAuth.steps[1].canSignIn, true);
+  assert.equal(needAuth.steps[2].state, 'ready');
+  assert.equal(needAuth.steps[3].state, 'pending');
+
+  // Connected but zero chats yet: step 4 is current
+  const awaitingChat = computeOnboardingSteps(
+    { cfgLoaded: true, displayName: 'Atlas', signedIn: true, signedInAs: 'owner@example.test', relayConnected: true, replyCount: 0 },
+    { copilot: { ok: true, detail: 'installed' }, azure: { ok: true, detail: 'signed in' } },
+  );
+  assert.equal(awaitingChat.completedCount, 3);
+  assert.equal(awaitingChat.allReady, false);
+  assert.equal(awaitingChat.steps[3].state, 'current');
+
+  // All 4 ready once first conversation/reply observed
+  const done = computeOnboardingSteps(
+    { cfgLoaded: true, displayName: 'Atlas', signedIn: true, signedInAs: 'owner@example.test', relayConnected: true, replyCount: 1 },
+    { copilot: { ok: true, detail: 'installed' }, azure: { ok: true, detail: 'signed in' } },
+  );
+  assert.equal(done.completedCount, 4);
+  assert.equal(done.allReady, true);
+  assert.equal(done.steps[3].state, 'ready');
 });

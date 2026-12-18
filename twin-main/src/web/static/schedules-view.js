@@ -1,6 +1,7 @@
 // Twin Local Console — Schedules list (table + timeline/calendar), detail, form, and cron helpers.
 import { h, fmtTs } from './presentation.js';
 import { confirmDialog as defaultConfirmDialog } from './dialogs.js';
+import { renderGuidedEmptyState } from './onboarding-view.js';
 
 // ----- cron → human-readable & lightweight occurrence expander ---------
 //
@@ -427,10 +428,43 @@ export function createSchedulesView({
       });
     }
 
+    function buildEmptySchedulesState(isTimeline = false) {
+      return renderGuidedEmptyState({
+        id: isTimeline ? 'schedules-timeline-empty-state' : 'schedules-empty-state',
+        kicker: 'Recurring automation',
+        title: 'No schedules yet',
+        description: isTimeline
+          ? 'Create a recurring 5-field cron schedule to see upcoming runs on the weekly and daily timeline.'
+          : 'Run recurring prompts or script-gated checks on a 5-field cron schedule and deliver results into any Teams conversation.',
+        actions: [
+          h('a', { href: '#/schedules/new', class: 'primary-link' }, '+ Create schedule'),
+          h('a', { href: '#/conversations', class: 'btn' }, 'Open Conversations'),
+        ],
+      });
+    }
+
     function buildTableView(list) {
       if (list.length === 0) {
-        return h('div', { class: 'empty-state' },
-          rows.length === 0 ? 'No schedules yet.' : 'No schedules match the current filter.');
+        if (rows.length === 0) return buildEmptySchedulesState(false);
+        return renderGuidedEmptyState({
+          id: 'schedules-empty-filter',
+          compact: true,
+          title: 'No schedules match the current filter',
+          description: 'Try clearing the status filter or search term to see all configured schedules.',
+          actions: [
+            h('button', {
+              type: 'button',
+              class: 'secondary',
+              onclick: () => {
+                statusFilter = 'all';
+                searchQuery = '';
+                searchInput.value = '';
+                syncToolbar();
+                paintContent();
+              },
+            }, 'Clear filters'),
+          ],
+        });
       }
       return h('table', { class: 'console-table schedules-table' },
         h('thead', {}, h('tr', {},
@@ -568,7 +602,7 @@ export function createSchedulesView({
 
     function buildTimelineView(list) {
       if (rows.length === 0) {
-        return h('div', { class: 'empty-state' }, 'No schedules yet. Create one to see it on the timeline.');
+        return buildEmptySchedulesState(true);
       }
       const visible = list.filter((s) => timelineShowPaused || s.enabled);
       const frequent = visible.filter((s) => isFrequentCron(s.cron));

@@ -10,6 +10,7 @@ import { mountMessageChecks } from './message-checks.js';
 import { mountBotIdentityEditor } from './bot-identity.js';
 import { createMainOverridesUpdater } from './main-overrides.js';
 import { createSchedulesView } from './schedules-view.js';
+import { buildOnboardingChecklist, computeOnboardingSteps, renderGuidedEmptyState, renderOnboardingScreen } from './onboarding-view.js';
 import { waitForForgetRestart, waitForTwinRestart } from './forget-restart.js';
 import { workingHoursPanel, workingHoursSummary } from './working-hours-people.js';
 import {
@@ -2091,9 +2092,33 @@ async function renderConversationsList() {
       h('div', { class: 'conversation-filters', role: 'group', 'aria-label': 'Filter conversations by kind' },
         ...filterButtons)),
     topRows.length === 0
-      ? h('div', { class: 'empty-state' },
-          'No conversations yet.',
-          h('div', { class: 'small' }, 'Send a message to the Twin bot in Teams to register a chat.'))
+      ? (() => {
+          const zipUrl = portalBotUrlFromStatus(lastBotStatus, 'teams-zip');
+          const actions = [];
+          if (zipUrl) {
+            const dl = h('a', { href: zipUrl, target: '_blank', rel: 'noopener', class: 'primary-link' }, 'Download Teams zip ↗');
+            wireExternalLink(dl);
+            actions.push(dl);
+          }
+          actions.push(h('button', {
+            type: 'button',
+            class: zipUrl ? 'secondary' : 'primary',
+            onclick: () => openTeamsAppUploadGuide(lastBotStatus),
+          }, 'Upload Teams zip steps'));
+          actions.push(h('a', { href: '#/settings', class: 'btn' }, 'Open Settings'));
+          return renderGuidedEmptyState({
+            id: 'conversations-empty-state',
+            kicker: 'First chat',
+            title: 'No conversations yet',
+            description: 'Upload your bot\u2019s Teams package and send it a direct message in Microsoft Teams (or @mention it in a chat) to register your first conversation.',
+            hints: [
+              '1. Confirm Relay shows Connected in Settings.',
+              '2. Upload your Teams .zip via Apps → Manage your apps → Upload a custom app.',
+              '3. Send “hello” to your bot in Teams — it will appear here automatically.',
+            ],
+            actions,
+          });
+        })()
       : h('table', { class: 'console-table conversations-table' },
           h('thead', {}, headerRow),
           tableBody,
@@ -2933,8 +2958,55 @@ async function loadGlobalUsers(host, usersRequest) {
         }
         rows.appendChild(section);
       }
-      if (!groups.length) rows.append(h('div', { class: 'empty-state' },
-        users.length ? 'No matching identities.' : 'No identities observed yet.'));
+      if (!groups.length) {
+        if (users.length) {
+          rows.append(renderGuidedEmptyState({
+            id: 'users-empty-filter',
+            headingTag: 'h3',
+            compact: true,
+            title: 'No matching identities',
+            description: 'No people or bots match your current search filter.',
+            actions: [
+              h('button', {
+                type: 'button',
+                class: 'secondary',
+                onclick: () => {
+                  view.query = '';
+                  search.value = '';
+                  view.page = 0;
+                  view.expandedOwners.clear();
+                  renderPage();
+                },
+              }, 'Clear search'),
+            ],
+          }));
+        } else {
+          rows.append(renderGuidedEmptyState({
+            id: 'users-empty-state',
+            headingTag: 'h3',
+            compact: true,
+            kicker: result.accessMode === 'allowlist' ? 'Allow list by default' : 'Caller access',
+            title: 'No identities observed yet',
+            description: result.accessMode === 'allowlist'
+              ? 'People and bots appear here automatically after they message TwinX in Teams, or you can pre-approve trusted Microsoft Entra IDs now.'
+              : 'People and bots appear here automatically once they message TwinX in Teams.',
+            actions: [
+              h('button', {
+                type: 'button',
+                class: 'primary',
+                onclick: () => {
+                  const manual = host.querySelector('.users-manual');
+                  if (manual) {
+                    manual.open = true;
+                    manual.querySelector('input')?.focus();
+                  }
+                },
+              }, 'Add an identity by ID'),
+              h('a', { href: '#/conversations', class: 'btn' }, 'Open Conversations'),
+            ],
+          }));
+        }
+      }
       const previous = h('button', { class: 'secondary', type: 'button', disabled: view.page === 0 }, 'Previous');
       const next = h('button', { class: 'secondary', type: 'button', disabled: view.page === pages - 1 }, 'Next');
       previous.addEventListener('click', () => { view.page--; renderPage(); rows.scrollIntoView({ block: 'start' }); });
@@ -11676,211 +11748,53 @@ function createOnboardNewBotButton({ id, className = 'btn' } = {}) {
   return btn;
 }
 
-// Minimalist onboarding screen when no bot is configured yet:
-// inline cloud bot picker (no modal) plus secondary zip/folder options.
+// Self-hosted 4-step onboarding screen when no bot is configured yet:
+// delegates to onboarding-view.js (4-step readiness checklist + bundle zip
+// import + inline cloud bot picker without modal + data-folder migration).
 function renderOnboardingView(status) {
-  const page = h('div', { class: 'page console-page onboarding-page' });
-  const card = h('section', { class: 'onboarding-card', 'aria-labelledby': 'onboarding-title' });
-  const list = h('div', { class: 'cloud-onboard-list', id: 'onboarding-bot-list' });
-  const refreshBtn = h('button', { type: 'button', class: 'small ghost', id: 'onboarding-refresh-btn' }, 'Refresh');
-  const portalUrl = portalUrlFromStatus(status);
-  let connecting = false;
-
-  card.appendChild(h('div', { class: 'onboarding-head' },
-    h('div', {},
-      h('h1', { id: 'onboarding-title' }, 'Connect a bot'),
-      h('p', { class: 'muted onboarding-sub' }, 'Bots registered to your account, newest first.')),
-    refreshBtn));
-  card.appendChild(list);
-
-  const setConnectButtonsDisabled = (disabled) => {
-    list.querySelectorAll('button').forEach((button) => { button.disabled = disabled; });
-    refreshBtn.disabled = disabled;
-  };
-
-  const connect = async (bot, btn) => {
-    if (connecting) return;
-    connecting = true;
-    setConnectButtonsDisabled(true);
-    btn.textContent = 'Connecting…';
-    try {
-      const res = await fetch(withBase('/api/cloud-onboard'), {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', 'accept': 'application/json' },
-        body: JSON.stringify({ botAppId: bot.botAppId, relayBaseUrl: bot.relayBaseUrl }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-      setUnconfiguredChrome(false);
-      updatePortalLink(document.getElementById('portal-external-link'), data.status);
-      await applyInstanceLabel(data.status);
-      showToast(`connected to ${bot.displayName}`);
-      if (data.shortcuts?.length) showToast('desktop shortcut created');
+  renderOnboardingScreen({
+    main,
+    status,
+    get,
+    withBase,
+    portalUrlFromStatus,
+    portalBotUrlFromStatus,
+    wireExternalLink,
+    setUnconfiguredChrome,
+    updatePortalLink,
+    applyInstanceLabel,
+    showToast,
+    onConfigured: async () => {
       await renderSettings();
       void refreshStatus();
-    } catch (err) {
-      connecting = false;
-      setConnectButtonsDisabled(false);
-      btn.textContent = 'Connect';
-      showToast(`connect failed: ${err.message}`, { error: true });
-    }
-  };
-
-  // Secondary onboarding options: collapsed by default when cloud bots load,
-  // auto-expanded when cloud bootstrap is not configured (standard self-hosted OSS flow).
-  const alternatives = h('div', { class: 'onboarding-alternatives' });
-
-  const zipDetails = h('details', { class: 'onboarding-alt', id: 'onboarding-zip-section' },
-    h('summary', {}, 'Or import a bundle zip'));
-  const zipBody = h('div', { class: 'onboarding-alt-body' });
-  const portalLabel = portalUrl
-    ? h('a', { href: portalUrl, target: '_blank', rel: 'noopener' }, 'relay portal')
-    : 'relay portal';
-  if (portalUrl && portalLabel instanceof HTMLElement) wireExternalLink(portalLabel);
-  zipBody.appendChild(h('p', {},
-    'Select the ', h('code', {}, 'twin-bundle.zip'),
-    ' you downloaded from the ', portalLabel,
-    ' to connect this agent to your bot.'));
-  const fileInput = h('input', { type: 'file', accept: '.zip,application/zip', id: 'settings-bundle-input' });
-  const submitBtn = h('button', { type: 'button', class: 'primary', disabled: true }, 'Import bundle');
-  fileInput.addEventListener('change', () => {
-    submitBtn.disabled = !fileInput.files?.length;
+    },
+    onOpenUploadSteps: (s) => openTeamsAppUploadGuide(s ?? status),
   });
-  submitBtn.addEventListener('click', async () => {
-    if (!fileInput.files?.[0]) return;
-    submitBtn.disabled = true;
-    submitBtn.textContent = 'Importing…';
-    try {
-      const fd = new FormData();
-      fd.append('bundle', fileInput.files[0]);
-      const res = await fetch(withBase('/api/onboard'), {
-        method: 'POST',
-        headers: { 'accept': 'application/json' },
-        body: fd,
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-      setUnconfiguredChrome(false);
-      updatePortalLink(document.getElementById('portal-external-link'), data.status);
-      await applyInstanceLabel(data.status);
-      showToast('bundle imported');
-      await renderSettings();
-      void refreshStatus();
-    } catch (err) {
-      submitBtn.disabled = false;
-      submitBtn.textContent = 'Import bundle';
-      showToast(`onboard failed: ${err.message}`, { error: true });
-    }
-  });
-  zipBody.appendChild(h('div', { class: 'form-row' }, fileInput, submitBtn));
-  zipDetails.appendChild(zipBody);
-  alternatives.appendChild(zipDetails);
+}
 
-  const migrateDetails = h('details', { class: 'onboarding-alt', id: 'onboarding-migrate-section' },
-    h('summary', {}, 'Or migrate from an existing data folder'));
-  const migrateBody = h('div', { class: 'onboarding-alt-body' });
-  migrateBody.appendChild(h('p', {},
-    'Moving from another checkout? Enter the path to your old data folder (e.g. ',
-    h('code', {}, 'C:\\path\\to\\data'),
-    ') and Twin will copy every bot\u2019s config and database into this install.'));
-  const pathInput = h('input', {
-    type: 'text',
-    placeholder: 'C:\\path\\to\\data',
-    id: 'settings-import-path',
-    style: 'flex:1;min-width:16rem',
-  });
-  const importBtn = h('button', { type: 'button', class: 'primary', disabled: true }, 'Import from folder');
-  pathInput.addEventListener('input', () => {
-    importBtn.disabled = !pathInput.value.trim();
-  });
-  importBtn.addEventListener('click', async () => {
-    const sourcePath = pathInput.value.trim();
-    if (!sourcePath) return;
-    importBtn.disabled = true;
-    importBtn.textContent = 'Importing…';
-    try {
-      const res = await fetch(withBase('/api/import-data-dir'), {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', 'accept': 'application/json' },
-        body: JSON.stringify({ sourcePath }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-      updatePortalLink(document.getElementById('portal-external-link'), data.status);
-      const lines = (data.imported || []).map((b) => `${b.displayName || b.botAppId.slice(0, 8)}: ${b.status}`);
-      showToast(`import: ${lines.join('; ') || 'nothing'}`);
-      if (data.note) showToast(data.note);
-      if (data.status?.cfgLoaded) {
-        setUnconfiguredChrome(false);
-        await applyInstanceLabel(data.status);
-      }
-      await renderSettings();
-      void refreshStatus();
-    } catch (err) {
-      importBtn.disabled = false;
-      importBtn.textContent = 'Import from folder';
-      showToast(`import failed: ${err.message}`, { error: true });
+async function triggerEntraSignIn(btn, onSuccess) {
+  const original = btn?.textContent || 'Sign in with Microsoft';
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Signing in…';
+  }
+  try {
+    const res = await fetch(withBase('/api/auth/login'), {
+      method: 'POST',
+      headers: { accept: 'application/json' },
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    showToast('Signed in with Microsoft Entra');
+    void refreshStatus();
+    if (onSuccess) await onSuccess(data.status);
+  } catch (err) {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = original;
     }
-  });
-  migrateBody.appendChild(h('div', { class: 'form-row' }, pathInput, importBtn));
-  migrateDetails.appendChild(migrateBody);
-  alternatives.appendChild(migrateDetails);
-
-  const loadBots = async () => {
-    refreshBtn.disabled = true;
-    list.replaceChildren(h('p', { class: 'muted' }, 'Looking up your bots…'));
-    let data;
-    try {
-      data = await get('/api/cloud-bots');
-    } catch (err) {
-      if (!list.isConnected) return;
-      list.replaceChildren(
-        h('p', { class: 'bad' }, `Could not reach the relay: ${err.message}`),
-        h('p', { class: 'muted small' },
-          'Set ', h('code', {}, 'TWIN_RELAY_BOOTSTRAP_URL'), ' and ', h('code', {}, 'TWIN_PORTAL_SCOPE'), ' and click Refresh, or import a bundle zip below.'),
-      );
-      zipDetails.open = true;
-      refreshBtn.disabled = false;
-      return;
-    }
-    if (!list.isConnected) return;
-    list.replaceChildren();
-    for (const relayError of data.relayErrors || []) {
-      list.appendChild(h('p', { class: 'bad small' },
-        `${relayError.baseUrl} unavailable — ${relayError.error}`));
-    }
-    if (!data.bots?.length) {
-      const portalLink = portalUrl
-        ? h('a', { href: portalUrl, target: '_blank', rel: 'noopener' }, 'relay portal')
-        : 'relay portal';
-      if (portalUrl && portalLink instanceof HTMLElement) wireExternalLink(portalLink);
-      list.appendChild(h('p', { class: 'muted' },
-        'No bots are registered to your account yet. Create one in the ', portalLink, ' first.'));
-      refreshBtn.disabled = false;
-      return;
-    }
-    for (const bot of data.bots) {
-      const created = bot.createdAt ? new Date(bot.createdAt).toLocaleDateString() : null;
-      const btn = h('button', { type: 'button', class: 'primary' }, 'Connect');
-      btn.addEventListener('click', () => connect(bot, btn));
-      list.appendChild(h('div', { class: 'cloud-onboard-row' },
-        h('div', {},
-          h('div', { class: 'cloud-onboard-name' }, bot.displayName,
-            bot.online ? h('span', { class: 'cloud-onboard-inuse' }, 'in use') : null),
-          h('div', { class: 'muted small' },
-            h('code', {}, bot.botAppId.slice(0, 8)),
-            created ? ` · created ${created}` : '',
-            ` · ${new URL(bot.relayBaseUrl).hostname}`)),
-        btn));
-    }
-    refreshBtn.disabled = false;
-  };
-  refreshBtn.addEventListener('click', () => void loadBots());
-
-  card.appendChild(alternatives);
-  page.appendChild(card);
-  main.appendChild(page);
-  void loadBots();
+    showToast(`Sign-in failed: ${err.message}`, { error: true });
+  }
 }
 
 function buildSettingsModeShortcut() {
@@ -12065,6 +11979,61 @@ async function renderSettings() {
   page.appendChild(h('h1', {}, 'Settings'));
   page.appendChild(h('p', { class: 'muted settings-lede' },
     `TwinX local console — port ${status.port} · configured`));
+
+  // First-run 4-step self-hosted checklist in Settings: auto-expanded while any
+  // onboarding step is incomplete (sign-in, Copilot CLI, or first Teams chat),
+  // collapsed once all 4 steps are ready.
+  const setupChecklistDetails = h('details', {
+    class: 'onboarding-settings-checklist',
+    id: 'settings-onboarding-checklist',
+    open: !status.signedIn || !status.relayConnected || Number(status.replyCount ?? 0) === 0,
+  });
+  const setupChecklistSummary = h('summary', {}, 'First-run setup checklist');
+  const setupChecklistBody = h('div', { class: 'onboarding-settings-checklist-body' });
+  setupChecklistDetails.append(setupChecklistSummary, setupChecklistBody);
+  let setupReadiness = null;
+  let setupHasConversations = Number(status.replyCount ?? 0) > 0;
+  const paintSettingsChecklist = () => {
+    const model = computeOnboardingSteps(status, setupReadiness, { hasConversations: setupHasConversations });
+    setupChecklistSummary.replaceChildren(
+      h('span', { class: 'onboarding-summary-title' }, 'First-run setup checklist'),
+      h('span', { class: `status-pill ${model.allReady ? 'ok' : ''}` }, `${model.completedCount} / ${model.totalCount} ready`),
+    );
+    setupChecklistBody.replaceChildren(buildOnboardingChecklist({
+      status,
+      readiness: setupReadiness,
+      hasConversations: setupHasConversations,
+      headingTag: 'h2',
+      title: 'Self-hosted setup steps',
+      portalZipUrl: portalBotUrlFromStatus(status, 'teams-zip'),
+      wireExternalLink,
+      showToast,
+      onRefresh: () => void refreshSettingsChecklist(),
+      onSignIn: (btn) => void triggerEntraSignIn(btn, () => renderSettings()),
+      onOpenUploadSteps: (s) => openTeamsAppUploadGuide(s ?? status),
+    }));
+  };
+  const refreshSettingsChecklist = async () => {
+    setupReadiness = null;
+    paintSettingsChecklist();
+    const [r, convs] = await Promise.all([
+      get('/api/env-readiness').catch((err) => ({
+        copilot: { ok: false, detail: `check failed: ${err.message}` },
+        azure: { ok: false, detail: `check failed: ${err.message}` },
+      })),
+      get('/api/twin/conversations').catch(() => null),
+    ]);
+    if (!setupChecklistBody.isConnected) return;
+    setupReadiness = r;
+    if (Array.isArray(convs) && convs.length > 0) setupHasConversations = true;
+    const model = computeOnboardingSteps(status, setupReadiness, { hasConversations: setupHasConversations });
+    if (model.allReady) setupChecklistDetails.open = false;
+    paintSettingsChecklist();
+  };
+  paintSettingsChecklist();
+  void refreshSettingsChecklist();
+  page.appendChild(setupChecklistDetails);
+
   page.appendChild(buildThemeCard());
 
   page.appendChild(buildSettingsModeShortcut());
@@ -12264,9 +12233,17 @@ async function renderSettings() {
     const sdl = h('dl', { class: 'kv' });
     const signedIn = status.signedInAs;
     sdl.appendChild(h('dt', {}, 'Sign-in'));
-    const signinValue = h('dd', {}, signedIn
+    const signInBtn = !signedIn && status.interactiveAuthAvailable
+      ? h('button', {
+          type: 'button',
+          class: 'small primary',
+          id: 'settings-entra-signin-btn',
+          onclick: (e) => void triggerEntraSignIn(e.currentTarget, () => renderSettings()),
+        }, 'Sign in with Microsoft')
+      : null;
+    const signinValue = h('dd', { class: 'relay-connection-actions' }, signedIn
       ? h('span', { class: 'status-pill ok' }, '● ', signedIn)
-      : h('span', { class: 'status-pill bad' }, 'not signed in'));
+      : h('span', { class: 'status-pill bad' }, 'not signed in'), signInBtn);
     sdl.appendChild(signinValue);
     sdl.appendChild(h('dt', {}, 'Relay connection'));
     const relayPill = h('span', {

@@ -11063,8 +11063,8 @@ export class Orchestrator {
   /**
    * DIAGNOSTIC — probe raw Teams delivery shapes, bypassing the LLM. Same
    * localhost-only / real-Teams risk profile as `/api/twin/trigger` (posts to
-   * the conversation's actual chat). Used by the twin-devloop
-   * `probe-teams-delivery.ps1` script to empirically answer "does Teams return
+   * the conversation's actual chat). Used by diagnostic delivery-probe
+   * scripts to empirically answer "does Teams return
    * a messageId for text + image in ONE activity?" and to exercise the
    * markdown-image split (incl. the channel-root multi-part path).
    *

@@ -2645,8 +2645,8 @@ export function buildPortalRouter(deps: PortalDeps): Router {
 
   // Append one or more creators to the allowlist WITHOUT replacing it. The
   // textarea POST above overwrites the whole list; this one merges + dedupes,
-  // which makes it safe for scripted/programmatic callers (e.g. the twin-devloop
-  // `add-creators.ps1` script hitting it with an AAD Bearer token). Accepts
+  // which makes it safe for scripted/programmatic callers (e.g. automation
+  // scripts hitting it with an AAD Bearer token). Accepts
   // either a urlencoded form field (the quick-add box) or a JSON body; in both
   // cases `creators` may be a single delimited string or an array of strings.
   // Content-negotiates: JSON callers get a JSON summary, form callers get the

@@ -1,6 +1,6 @@
 // Server-side HTML rendering for portal pages.
-// Plain string templates — no framework, no client-side JS beyond a tiny
-// helper for the icon upload. Tailored for a small internal admin tool.
+// Plain string templates — no framework, no client-side JS beyond small
+// progressive helpers.
 
 import { randomUUID } from 'node:crypto';
 import { csrfBootstrap, csrfInput } from './csrf.js';

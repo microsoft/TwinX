@@ -1,6 +1,64 @@
 # twin-relay RUNBOOK
 
-Ops manual for the shared Twin Web App.
+Ops manual for the self-hosted TwinX Relay & Portal Web App.
+
+## Common Admin Tasks & Troubleshooting Quick Index
+
+| Need | Jump to |
+|---|---|
+| Provision a new Relay / logical instance | [First-time provisioning](#first-time-provisioning) · [Logical relay instances and route preparation](#logical-relay-instances-and-route-preparation) |
+| Build and deploy Relay | [Deploy](#deploy) |
+| Verify Relay health & stream live logs | [Health checks](#health-checks) · [Tail logs](#tail-logs) |
+| Grant Portal admin access or inspect Bot registry | [Make someone an admin](#make-someone-an-admin) · [Inspect the registry](#inspect-the-registry) · [Admin Users and Bots views](#admin-users-and-bots-views) |
+| Rotate Portal cookie key or add redirect URI | [Rotate the cookie signing key](#rotate-the-cookie-signing-key) · [Add an extra redirect URI (e.g. local dev)](#add-an-extra-redirect-uri-eg-local-dev) |
+| Portal login `AADSTS50011` reply URL mismatch | [Portal login fails with `AADSTS50011: reply URL does not match`](#portal-login-fails-with-aadsts50011-reply-url-does-not-match) |
+| Teams bot "is unable to respond" or `/api/messages` 401 | [After register, Teams says the bot "is unable to respond"](#after-register-teams-says-the-bot-is-unable-to-respond) · [`/api/messages` returns 401 for a known bot](#apimessages-returns-401-for-a-known-bot) |
+| Local `twin-main` WebSocket `INVALID_TOKEN` | [Laptop WS connect fails with `INVALID_TOKEN`](#laptop-ws-connect-fails-with-invalid_token) |
+| Teams inbound dead after endpoint migration | [Teams inbound dead after an endpoint migration (outbound still works)](#teams-inbound-dead-after-an-endpoint-migration-outbound-still-works) |
+
+## Table of Contents
+
+- **Security, Auth & Browser Protection**
+  - [Portal browser response protection](#portal-browser-response-protection)
+  - [Cloud Portal request protection](#cloud-portal-request-protection)
+  - [Portal link rendering](#portal-link-rendering)
+  - [Relay browser-origin policy](#relay-browser-origin-policy)
+  - [Native WAM OIDC credentials](#native-wam-oidc-credentials)
+  - [Experimental Connector 401 fallback](#experimental-connector-401-fallback)
+- **Peer Messaging, Delivery & Stats**
+  - [Admin-only Peer traffic controls](#admin-only-peer-traffic-controls)
+  - [Ordinary Peer Message delivery expiry](#ordinary-peer-message-delivery-expiry)
+  - [Tracked Task result display retries](#tracked-task-result-display-retries)
+  - [Per-bot message statistics (hourly operational logs)](#per-bot-message-statistics-hourly-operational-logs)
+  - [Delivery adapter contracts](#delivery-adapter-contracts)
+- **Provisioning, Deployment & Health**
+  - [Resources](#resources)
+  - [First-time provisioning](#first-time-provisioning)
+    - [Logical relay instances and route preparation](#logical-relay-instances-and-route-preparation)
+    - [Bounded creator-only backfill to instance 0](#bounded-creator-only-backfill-to-instance-0)
+  - [Deploy](#deploy)
+  - [Health checks](#health-checks)
+  - [Tail logs](#tail-logs)
+- **Common Operations**
+  - [Common operations](#common-operations)
+    - [Admin Users and Bots views](#admin-users-and-bots-views)
+    - [Durable connection history and overlapping workers](#durable-connection-history-and-overlapping-workers)
+    - [Make someone an admin](#make-someone-an-admin)
+    - [Inspect the registry](#inspect-the-registry)
+    - [Registry setting size and format](#registry-setting-size-and-format)
+    - [Admin Settings storage](#admin-settings-storage)
+    - [Opt-in online/offline notifications](#opt-in-onlineoffline-notifications)
+    - [Force a TeamsLayer rebuild](#force-a-teamslayer-rebuild)
+    - [Rotate the cookie signing key](#rotate-the-cookie-signing-key)
+    - [Add an extra redirect URI (e.g. local dev)](#add-an-extra-redirect-uri-eg-local-dev)
+- **Troubleshooting**
+  - [Troubleshooting](#troubleshooting)
+    - [Portal login fails with `AADSTS50011: reply URL does not match`](#portal-login-fails-with-aadsts50011-reply-url-does-not-match)
+    - [After register, Teams says the bot "is unable to respond"](#after-register-teams-says-the-bot-is-unable-to-respond)
+    - [`/api/messages` returns 401 for a known bot](#apimessages-returns-401-for-a-known-bot)
+    - [Laptop WS connect fails with `INVALID_TOKEN`](#laptop-ws-connect-fails-with-invalid_token)
+    - [Historical personal-chat IDs after reinstallation](#historical-personal-chat-ids-after-reinstallation)
+    - [Teams inbound dead after an endpoint migration (outbound still works)](#teams-inbound-dead-after-an-endpoint-migration-outbound-still-works)
 
 ## Portal browser response protection
 

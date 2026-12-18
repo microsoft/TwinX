@@ -1,6 +1,7 @@
 {
   "name": "twin-identity-provider",
   "version": "0.1.0",
+  "description": "Optional self-hosted Managed Identity token broker for TwinX Relay deployments.",
   "license": "MIT",
   "repository": {
     "type": "git",

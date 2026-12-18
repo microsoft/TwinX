@@ -6,11 +6,13 @@
 //   /model                                      → summary only
 //   /model <id>                                 → Copilot model (session scope)
 //   /model effort=high tier=long_context        → live session inference options
-// All `/model` changes apply only to this conversation's live Copilot session
+// All `/model` changes apply only to this conversation's current or next session
 // and are preserved across worker restarts without mutating bot-wide or
 // per-chat/channel defaults.
 
-import type { ContextTierLevel, ReasoningEffortLevel } from '../agent-files/index.js';
+import type { ContextTierLevel, EffectiveModelConfig, ReasoningEffortLevel } from '../agent-files/index.js';
+import type { PendingModelSelection } from '../repo/sessions.js';
+import type { CopilotModelCatalogEntry } from './copilot-client.js';
 
 export const MODEL_COMMAND_USAGE = '/model <id> [effort=...] [tier=default|long_context]';
 
@@ -108,6 +110,9 @@ export function modelReasoningEfforts(model: unknown): string[] {
 export interface ModelState {
   currentModelId: string | null;
   routingPending?: boolean;
+  sessionStatus?: 'running' | 'pending';
+  pendingOverrides?: boolean;
+  scopeLabel?: string;
   /** Selectable model ids, in catalog order. */
   models: string[];
   /** Reasoning efforts / context tiers the CURRENT model supports. */
@@ -120,6 +125,55 @@ export interface ModelState {
   /** Twin's active SessionConfig values for this conversation. */
   effort: string | null;
   tier: string | null;
+}
+
+export function resolvePendingModelConfig(base: EffectiveModelConfig, pending?: PendingModelSelection | null): EffectiveModelConfig {
+  if (!pending) return base;
+  const model = pending.model ?? base.model;
+  const inherited = model === base.model ? base : undefined;
+  return {
+    model,
+    reasoningEffort: model === 'auto' || model === 'fusion' ? undefined
+      : pending.reasoningEffort ?? inherited?.reasoningEffort,
+    contextTier: model === 'fusion' ? undefined
+      : pending.contextTier ?? (model === 'auto' ? undefined : inherited?.contextTier),
+  };
+}
+
+/** Validate the entire request before replacing any part of a pending choice. */
+export function planPendingModelSelection(
+  args: ModelCommandArgs, base: EffectiveModelConfig, pending: PendingModelSelection | null,
+  catalog: readonly CopilotModelCatalogEntry[],
+): { ok: false; error: string } | { ok: true; selection: PendingModelSelection; notes: string[] } {
+  const id = args.modelId ?? pending?.model ?? base.model;
+  const model = catalog.find(entry => entry.id === id && isSelectableModel(entry));
+  if (!model) return { ok: false, error: !catalog.length ? 'No selectable Copilot models are available right now.'
+    : id ? `Unsupported or unavailable model: ${id}.` : 'Specify a model ID first.' };
+  const efforts = id === 'fusion' || id === 'auto' ? [] : model.reasoningEfforts;
+  const tiers = id === 'fusion' ? [] : model.contextTiers.map(tier => tier.id);
+  if (args.effort && !efforts.includes(args.effort)) return {
+    ok: false, error: efforts.length ? `Unsupported effort for ${id}. Supported: ${efforts.join(', ')}.`
+      : `${id} does not support reasoning effort.`,
+  };
+  if (args.tier && !tiers.includes(args.tier)) return {
+    ok: false, error: tiers.length ? `Unsupported context tier for ${id}. Supported: ${tiers.join(', ')}.`
+      : `Context tier is router-managed for ${id}.`,
+  };
+  const notes: string[] = [];
+  const selection = {
+    model: args.modelId ?? pending?.model ?? null,
+    reasoningEffort: args.effort ?? pending?.reasoningEffort ?? null,
+    contextTier: args.tier ?? pending?.contextTier ?? null,
+  };
+  if (selection.reasoningEffort && !efforts.includes(selection.reasoningEffort)) {
+    notes.push(`Previous effort ${selection.reasoningEffort} is not supported by ${id} and was cleared.`);
+    selection.reasoningEffort = null;
+  }
+  if (selection.contextTier && !tiers.includes(selection.contextTier)) {
+    notes.push(`Previous tier ${selection.contextTier} is not offered by ${id} and was cleared.`);
+    selection.contextTier = null;
+  }
+  return { ok: true, selection, notes };
 }
 
 export interface ModelSettingsPlan {
@@ -187,14 +241,18 @@ export function renderModelSummary(state: ModelState): string {
     `Model: ${state.currentModelId ?? 'unknown'}`
       + ` (effort: ${state.effort ?? 'model default'}, tier: ${state.tier ?? 'sdk default'})`
       + (state.routingPending ? ' — routing preference pending' : ''),
+    ...(state.sessionStatus === 'pending'
+      ? ['', state.pendingOverrides ? 'Status: pending (saved for the first task)' : 'Status: pending (inherited defaults)']
+      : state.sessionStatus === 'running' ? ['', 'Status: running (active Copilot session)'] : []),
+    ...(state.scopeLabel ? ['', `Scope: ${state.scopeLabel}`] : []),
     // Teams folds single newlines into one paragraph, so each field needs a
     // blank line to render on its own line.
     '',
     `Models: ${list(state.models.map(id => (id === state.currentModelId ? `${id}*` : id)), 'none reported')}`,
     '',
-    `Efforts: ${list(state.supportedEfforts, 'model default only')}`,
+    `Efforts: ${list(state.supportedEfforts, state.currentModelId === 'fusion' ? 'router-managed' : 'model default only')}`,
     '',
-    `Tiers: ${list(state.supportedTiers, 'default')}`,
+    `Tiers: ${list(state.supportedTiers, state.currentModelId === 'fusion' ? 'router-managed' : 'default')}`,
     '',
     MODEL_COMMAND_USAGE,
   ].join('\n');

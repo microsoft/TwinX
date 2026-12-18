@@ -8,10 +8,22 @@
 
 import type { Database } from 'better-sqlite3';
 import { randomUUID } from 'node:crypto';
+import type { ContextTierLevel, ReasoningEffortLevel } from '../agent-files/index.js';
 import type { EventRow } from './events.js';
 
 export const CONVERSATION_NEW_SESSION_BOUNDARY_TEXT =
   'New Copilot session started — the model will not remember earlier context. Conversation history remains unchanged.';
+
+export interface PendingModelSelection {
+  model: string | null;
+  reasoningEffort: ReasoningEffortLevel | null;
+  contextTier: ContextTierLevel | null;
+}
+
+export interface PendingSessionModel extends PendingModelSelection {
+  conversationId: string;
+  updatedAt: number;
+}
 
 export interface ResetConversationSessionResult {
   previousSdkSessionId: string | null;
@@ -122,8 +134,46 @@ export class SessionsRepo {
       .get();
   }
 
+  getPendingModel(conversationId: string): PendingSessionModel | null {
+    const row = this.db
+      .prepare(
+        `SELECT conversation_id as conversationId, model,
+                reasoning_effort as reasoningEffort,
+                context_tier as contextTier,
+                updated_at as updatedAt
+           FROM pending_session_models
+          WHERE conversation_id = ?`,
+      )
+      .get(conversationId) as PendingSessionModel | undefined;
+    return row ?? null;
+  }
+
+  setPendingModel(conversationId: string, selection: PendingModelSelection): void {
+    this.db
+      .prepare(
+        `INSERT INTO pending_session_models (conversation_id, model, reasoning_effort, context_tier, updated_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(conversation_id) DO UPDATE SET
+           model = excluded.model,
+           reasoning_effort = excluded.reasoning_effort,
+           context_tier = excluded.context_tier,
+           updated_at = excluded.updated_at`,
+      )
+      .run(
+        conversationId,
+        selection.model,
+        selection.reasoningEffort,
+        selection.contextTier,
+        Date.now(),
+      );
+  }
+
+  private clearPendingModel(conversationId: string): void {
+    this.db.prepare('DELETE FROM pending_session_models WHERE conversation_id = ?').run(conversationId);
+  }
+
   /** Insert on first turn; update mainSessionId if the SDK ever rekeys. */
-  upsert(conversationId: string, mainSessionId: string): void {
+  upsert(conversationId: string, mainSessionId: string, appliedPendingModel = false): void {
     const now = Date.now();
     this.db.transaction(() => {
       this.db
@@ -135,6 +185,10 @@ export class SessionsRepo {
              main_session_id = excluded.main_session_id`,
         )
         .run(conversationId, mainSessionId, now);
+      if (appliedPendingModel) {
+        this.selectNativeModel(conversationId);
+        this.clearPendingModel(conversationId);
+      }
       if (this.hasActiveDiagnosticTasksTable()) {
         this.db
           .prepare('DELETE FROM active_diagnostic_tasks WHERE conversation_id = ? AND session_id != ?')
@@ -237,6 +291,7 @@ export class SessionsRepo {
       this.db
         .prepare(`DELETE FROM conversation_sessions WHERE conversation_id = ?`)
         .run(conversationId);
+      this.clearPendingModel(conversationId);
       if (this.hasActiveDiagnosticTasksTable()) {
         this.db
           .prepare(`DELETE FROM active_diagnostic_tasks WHERE conversation_id = ?`)

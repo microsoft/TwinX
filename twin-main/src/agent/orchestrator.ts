@@ -45,6 +45,8 @@ import { homedir } from 'node:os';
 import {
   ConversationsRepo,
   channelScopeId,
+  chatThreadParentId,
+  personalMessageThreadParentId,
   isPersonalChatScopeId,
   isPersonalTaskConversationId,
   type PersonalChatIdentity,
@@ -169,7 +171,10 @@ import {
   scheduledAuthorizationSnapshot, type ScheduleAuthorizationSource,
 } from '../schedule/authorization.js';
 import { loadEffectiveMainAgent, loadPart, composeMainPrompt, loadCustomMainPrompt, resolveConversationModelConfig, type PromptPartOverride } from '../agent-files/index.js';
-import { parseModelCommand, planModelSettings } from './model-command.js';
+import {
+  isSelectableModel, parseModelCommand, planModelSettings, planPendingModelSelection,
+  renderModelSummary, resolvePendingModelConfig,
+} from './model-command.js';
 import { buildDiagnosePrompt } from './diagnose.js';
 import { buildDiagnoseTools } from './diagnose-tools.js';
 import { applyWorkiqMcpPolicy, countConfiguredGlobalStdioMcpServers, loadGlobalMcpConfig, resolveMcpServers, WORKIQ_MCP_ID } from './builtin-mcp.js';
@@ -203,7 +208,10 @@ import { buildProviderTools, readProviderDeliveryGrant, type LoadedToolProvider 
 import { assertProviderDeliverySource, createProviderDelivery } from './provider-delivery.js';
 import { canonicalDeliveryJson } from './provider-delivery-content.js';
 import { ToolCallerSchema, toolExecutionSource, isPeerCoordinationTool, type ExternalToolPolicy, type ExternalToolMode, type ExternalToolConfig } from './external-tool-gate.js';
-import { getOrCreateCopilotClient, invalidateCopilotAuthCache, isClosedConnectionError } from './copilot-client.js';
+import {
+  getCopilotModelCatalog, getOrCreateCopilotClient, invalidateCopilotAuthCache,
+  isClosedConnectionError, type CopilotModelCatalogEntry,
+} from './copilot-client.js';
 import { asLoginClient, CopilotLoginCoordinator, type LoginClientLike } from './copilot-login.js';
 import type { MainAgentOverridesRepo } from '../repo/main-agent-overrides.js';
 import {
@@ -421,6 +429,7 @@ export interface OrchestratorOptions {
   peerInvitations?: PeerInvitationsRepo;
   /** Optional override for bounded early-reply wait (default 3s; tests may shorten). */
   peerInvitationEarlyReplyWaitMs?: number;
+  listCopilotModels?: () => Promise<CopilotModelCatalogEntry[]>;
   externalToolPolicy?: ExternalToolPolicy;
   riskProtection?: RiskProtectionConfig;
   /** Working hours with 24/7 exceptions for named people and bots (#552). */
@@ -536,6 +545,7 @@ const HIGH_STDIO_MCP_SERVER_THRESHOLD = 8;
 interface WorkerEntry {
   worker: ConversationWorker;
   lastTurnAt: number;
+  configuredModel?: string;
   isPeerV2Managed?: boolean;
   /** True when assembled in opt-in debug-only main-session Attended TUI mode (#1874). */
   isAttendedMain?: boolean;
@@ -5603,7 +5613,7 @@ export class Orchestrator {
         currentConv,
       ).model;
       const preserveSdkModel = !this.opts.sessions.hasConfiguredModelChange(key)
-        && (!entry || entry.worker.configuredModel() === configuredModel);
+        && (!entry || entry.configuredModel === configuredModel);
       const snapshot = this.readActiveTurnSnapshot(entry);
       const affectedIds = this.cancelMessageQueue(conversationId, key, entry, 'worker-restart');
       interrupted = this.captureInterruptedTurn(conversationId, key, snapshot, {
@@ -5942,6 +5952,35 @@ export class Orchestrator {
       if (wasEnabled !== wantEnabled) this.opts.conversations.setEnabled(scope.id, wantEnabled);
       return formatConversationToggleReply(scope, wantEnabled, wasEnabled);
     }
+    if (name === 'model') {
+      if (!actor || actor.actorOid.toLowerCase() !== this.opts.ownerAadId.toLowerCase())
+        return { ok: false, text: 'Commands are available only to this bot owner.' };
+      if (isChannelScopeId(key, conv?.kind) || isPersonalChatScopeId(key)
+        || isPendingChannelThread(key) || isTestChatConversationId(key))
+        return { ok: false, text: 'Select a Teams conversation or a confirmed thread.' };
+      return this.lifecycle.runExclusive(key, () => this.busyError(), async () => {
+        if (resolveThreadRoute({ conversationId }, this.threadRouteStores).logicalThreadId !== key)
+          return { ok: false, text: 'Conversation thread changed. Send the command again in the current thread.' };
+        const target = this.modelCommandTarget(key, actor);
+        if (!target) return { ok: false, text: 'No enabled, known conversation matches this command.' };
+        const entry = this.workers.get(key);
+        if (this.opts.pendingEvents.depth(key) > 0)
+          return { ok: false, text: 'Conversation has pending messages. Wait for delivery to become idle.' };
+        if (entry?.worker.isBusy())
+          return { ok: false, text: 'Conversation is busy. Wait for the current work to finish.' };
+        const sessionId = this.opts.sessions.get(key)?.mainSessionId;
+        if (sessionId) {
+          if (target.config?.id !== key) return { ok: false, text: 'This conversation is no longer enabled.' };
+          const worker = this.getOrCreateWorker(target.config, { lifecycleLockHeld: true });
+          await worker.warmUp(sessionId);
+          if (!this.opts.conversations.getEffective(key)?.enabled)
+            return { ok: false, text: 'This conversation is no longer enabled.' };
+          return this.runModelCommand(worker, input, target.scopeLabel);
+        }
+        if (entry?.worker.hasLiveSession()) return this.runModelCommand(entry.worker, input, target.scopeLabel);
+        return this.runPendingModelCommand(key, input, actor, entry);
+      });
+    }
     if (!conv?.enabled || isChannelScopeId(key, conv.kind) || isPersonalChatScopeId(key))
       return { ok: false, text: 'Commands require an enabled conversation or channel thread, not channel settings.' };
     if (name === 'status') {
@@ -6025,13 +6064,12 @@ export class Orchestrator {
       if (!currentSessionId) return name === 'help'
         ? teamsCommandHelp()
         : { ok: false, text: 'No Copilot session for this conversation. Send a normal message first.' };
-      if (['compact', 'model', 'autopilot', 'plan'].includes(name) && this.opts.pendingEvents.depth(key) > 0)
+      if (['compact', 'autopilot', 'plan'].includes(name) && this.opts.pendingEvents.depth(key) > 0)
         return { ok: false, text: 'Conversation has pending messages. Wait for delivery to become idle.' };
       const worker = this.getOrCreateWorker(current, { lifecycleLockHeld: true });
       await worker.warmUp(currentSessionId);
       if (!this.opts.conversations.getEffective(key)?.enabled)
         return { ok: false, text: 'This conversation is no longer enabled.' };
-      if (name === 'model') return this.runModelCommand(worker, input);
       if (name === 'btw' || name === 'ask')
         return { sideQuestion: worker.runCommand(name, input), worker, sessionId: currentSessionId };
       return worker.runCommand(name, input);
@@ -6381,16 +6419,106 @@ export class Orchestrator {
     return { status: 'started', conversationId: child.id, teamsThreadUrl: link };
   }
 
+  private modelScopeLabel(conv: ConversationRow): string {
+    if (conv.kind === 'channel') return 'this channel thread';
+    if (conv.kind === 'groupChat') return conv.chatParentId ? 'this group chat thread' : 'this group chat';
+    return conv.chatParentId ? 'this personal chat thread' : 'this personal 1:1 chat';
+  }
+
+  private modelCommandTarget(key: string, actor: OwnerCommandContext): {
+    config: ConversationRow | null; scopeLabel: string;
+  } | null {
+    const { conversations, tenantId, botAppId, ownerAadId } = this.opts;
+    const enabled = (row: ConversationRow) => row.enabled
+      && (!tenantId || row.tenantId?.toLowerCase() === tenantId.toLowerCase());
+    const current = conversations.getEffective(key);
+    if (current) {
+      if (!enabled(current) || (current.chatParentId && !current.chatRootMessageId)) return null;
+      return { config: current, scopeLabel: this.modelScopeLabel(current) };
+    }
+    if (actor.source !== 'teams') return null;
+    const channel = channelScopeId(key);
+    if (channel) {
+      const parent = conversations.getEffective(channel);
+      return parent?.kind === 'channel' && enabled(parent) && /;messageid=\d+$/.test(key)
+        ? { config: parent, scopeLabel: 'this channel thread' } : null;
+    }
+    const personal = personalMessageThreadParentId(key);
+    const parentId = personal ?? chatThreadParentId(key);
+    if (parentId) {
+      const parent = conversations.getEffective(parentId);
+      if (parent) {
+        if (!enabled(parent) || parent.chatParentId) return null;
+        if (parent.kind !== 'personal' && (personal !== null || parent.kind !== 'groupChat')) return null;
+        return { config: parent, scopeLabel: parent.kind === 'personal' ? 'this personal chat thread' : 'this group chat thread' };
+      }
+      if (!personal) return null;
+    }
+    if (!key.startsWith('a:') || (!personal && key.includes(';messageid='))) return null;
+    const previous = tenantId && botAppId
+      ? conversations.latestPersonalSession({ tenantId, botAppId, userId: ownerAadId }) : null;
+    const config = previous ? conversations.getEffective(previous.id) : null;
+    if (config && !enabled(config)) return null;
+    return { config, scopeLabel: personal ? 'this personal chat thread' : 'this personal 1:1 chat' };
+  }
+
+  private async runPendingModelCommand(
+    key: string, input: string, actor: OwnerCommandContext, entry?: WorkerEntry,
+  ): Promise<CommandReply> {
+    const args = parseModelCommand(input);
+    if ('error' in args) return { ok: false, markdown: true, text: args.error };
+    const unavailable = { ok: false, text: 'No enabled, known conversation matches this command.' };
+    const query = !args.modelId && !args.effort && !args.tier;
+    let catalog: CopilotModelCatalogEntry[] = [];
+    try {
+      catalog = (await (this.opts.listCopilotModels ?? getCopilotModelCatalog)()).filter(isSelectableModel);
+    } catch (error) {
+      olog.warn('Copilot model catalog unavailable for pending selection', { conversationId: key, error: String(error) });
+      if (!query) return { ok: false, text: 'Could not read the Copilot model catalog. Prior selection was left unchanged.' };
+    }
+    const target = this.modelCommandTarget(key, actor);
+    if (!target || this.opts.sessions.get(key)?.mainSessionId || this.opts.pendingEvents.depth(key)) return unavailable;
+    const fm = loadEffectiveMainAgent('default', this.opts.mainOverrides?.getEffective('default')).frontmatter;
+    const base = resolveConversationModelConfig(fm, target.config);
+    const pending = this.opts.sessions.getPendingModel(key);
+    if (query) {
+      const effective = resolvePendingModelConfig(base, pending);
+      const described = catalog.find(model => model.id === effective.model);
+      return { ok: true, markdown: true, text: renderModelSummary({
+        currentModelId: effective.model ?? null, effort: effective.reasoningEffort ?? null,
+        tier: effective.contextTier ?? null, sessionStatus: 'pending', pendingOverrides: !!pending,
+        scopeLabel: target.scopeLabel, models: catalog.map(model => model.id),
+        supportedEfforts: effective.model === 'fusion' || effective.model === 'auto' ? [] : described?.reasoningEfforts ?? [],
+        supportedTiers: effective.model === 'fusion' ? [] : described?.contextTiers.map(t => t.id) ?? [],
+        capabilitiesKnown: !!described,
+      }) };
+    }
+    const plan = planPendingModelSelection(args, base, pending, catalog);
+    if (!plan.ok) return { ok: false, text: `${plan.error} Prior selection was left unchanged.` };
+    if (entry) {
+      await this.drainAndDetachWorker(key, entry);
+      if (!this.modelCommandTarget(key, actor) || this.opts.pendingEvents.depth(key)) return unavailable;
+    }
+    this.opts.sessions.setPendingModel(key, plan.selection);
+    const effective = resolvePendingModelConfig(base, plan.selection);
+    return { ok: true, markdown: true, text: [
+      `Pending model selection saved for ${target.scopeLabel}. No session was started.`,
+      `Model: ${effective.model} (effort: ${effective.reasoningEffort ?? 'model default'}, tier: ${effective.contextTier ?? 'sdk default'})`,
+      ...plan.notes,
+      'Status: pending (persists across restarts until first use). Bot and chat/channel defaults are unchanged.',
+    ].join('\n\n') };
+  }
+
   /** `/model [id] [effort=...] [tier=...]`. Model, reasoning effort, and
    *  context tier are applied only to this conversation's live Copilot session;
    *  bot-wide `main_agent_overrides` and per-chat/channel defaults are never
    *  mutated so conversation-specific choices cannot leak across scopes. */
   private async runModelCommand(
-    worker: ConversationWorker, input: string,
+    worker: ConversationWorker, input: string, scopeLabel: string,
   ): Promise<CommandReply> {
     const args = parseModelCommand(input);
     if ('error' in args) return { ok: false, markdown: true, text: args.error };
-    if (!args.modelId && !args.effort && !args.tier) return worker.modelSummary();
+    if (!args.modelId && !args.effort && !args.tier) return worker.modelSummary(scopeLabel);
 
     const lines: string[] = [];
     if (args.modelId) {
@@ -7873,7 +8001,10 @@ export class Orchestrator {
     }
 
     const fm = mainDef.frontmatter;
-    const modelConfig = resolveConversationModelConfig(fm, conv);
+    const baseModelConfig = resolveConversationModelConfig(fm, conv);
+    const pendingModel = prior?.mainSessionId ? null : this.opts.sessions.getPendingModel(conv.id);
+    const modelConfig = resolvePendingModelConfig(baseModelConfig, pendingModel);
+    let applyingPendingModel = !!pendingModel;
     const generation = this.lifecycle.nextGeneration(conv.id);
     const isCurrent = () => this.lifecycle.isCurrent(conv.id, generation);
     const isPeerV2Managed = !!peerV2Options.onSessionReady;
@@ -8333,6 +8464,7 @@ export class Orchestrator {
       disabledSkills: fm.disabledSkills,
       reasoningEffort: modelConfig.reasoningEffort,
       contextTier: modelConfig.contextTier,
+      ...(this.opts.listCopilotModels ? { listCopilotModels: this.opts.listCopilotModels } : {}),
       infiniteSessions: fm.infiniteSessions,
       includeSubAgentStreamingEvents: fm.includeSubAgentStreamingEvents,
       enableSessionTelemetry: fm.enableSessionTelemetry,
@@ -8364,7 +8496,8 @@ export class Orchestrator {
         if (directory && !isSameConfigDirectory(directory, fm.configDir)) {
           this.opts.conversations.setSessionConfigDirectory(conv.id, directory);
         }
-        this.opts.sessions.upsert(conv.id, sid);
+        this.opts.sessions.upsert(conv.id, sid, applyingPendingModel);
+        applyingPendingModel = false;
         if (this.opts.sessions.hasConfiguredModelChange(conv.id)) this.opts.sessions.selectConfiguredModel(conv.id);
         if (workerRoute.state !== 'direct') {
           olog.info('channel_thread.session_bound', {
@@ -8724,7 +8857,7 @@ export class Orchestrator {
     worker = this.opts.createWorker?.(workerOptions)
       ?? new ConversationWorker(workerOptions);
 
-    this.workers.set(conv.id, { worker, lastTurnAt: Date.now(), isPeerV2Managed });
+    this.workers.set(conv.id, { worker, lastTurnAt: Date.now(), configuredModel: baseModelConfig.model, isPeerV2Managed });
     if (workerRoute.state !== 'direct') {
       olog.info('channel_thread.worker_created', {
         conversationId: conv.id,

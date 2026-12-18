@@ -2257,6 +2257,7 @@ export class ConversationWorker {
     return {
       currentModelId,
       routingPending: current.modelId === 'auto' && current.pendingAutoTier !== undefined,
+      sessionStatus: 'running',
       models: [...new Set(entries.filter(isSelectableModel).flatMap(model =>
         model.id === 'auto' ? ['auto', 'fusion'] : [model.id]))],
       supportedEfforts: described?.reasoningEfforts.length
@@ -2488,10 +2489,10 @@ export class ConversationWorker {
   }
 
   /** Teams-sized `/model` summary (current settings + what is selectable). */
-  async modelSummary(): Promise<CommandReply> {
+  async modelSummary(scopeLabel?: string): Promise<CommandReply> {
     const state = await this.modelState();
     if (!state) return { ok: false, text: 'No active Copilot session. Send a normal message first.' };
-    return { ok: true, markdown: true, text: renderModelSummary(state) };
+    return { ok: true, markdown: true, text: renderModelSummary({ ...state, scopeLabel }) };
   }
 
   async forkSession(name: string): Promise<string> {

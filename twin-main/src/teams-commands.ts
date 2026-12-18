@@ -3,7 +3,17 @@ import type { Database } from 'better-sqlite3';
 import { z } from 'zod';
 import type { TeamsCommandReply } from '../../protocol/relay.js';
 import type { AgentConfig } from './config.js';
-import { channelScopeId, isChannelScopeId, isPersonalChatScopeId, isPendingChannelThread, type ConversationRow, type ConversationsRepo } from './repo/conversations.js';
+import {
+  channelScopeId,
+  chatThreadConversationId,
+  isChannelScopeId,
+  isPersonalChatScopeId,
+  isPendingChannelThread,
+  personalMessageThreadConversationId,
+  type ConversationRow,
+  type ConversationsRepo,
+} from './repo/conversations.js';
+import { isTeamsChatId } from './teams-links.js';
 import type { GlobalUsersRepo } from './repo/global-users.js';
 import { getLogger } from './log.js';
 import { credentialWarning, inboundCredential } from './diagnostic-redaction.js';
@@ -112,7 +122,7 @@ export function teamsCommandHelp(nativeCommands?: readonly string[]): CommandRep
     '- `/enable` / `/disable [target]` - Toggle chat',
     '- `/setting list` - Settings',
     '- `/diagnose [instruction]` - Diagnose thread',
-    ...(nativeCommands ? [] : ['', 'Copilot commands need an active session.']),
+    ...(nativeCommands ? [] : ['', 'Most Copilot commands need an active session. `/model` also works before the first task.']),
   ].join('\n') };
 }
 
@@ -461,29 +471,54 @@ export class TeamsCommands {
       || !same(request.botAppId, config.botAppId) || !same(request.tenantId, config.aadTenantId)
       || !same(request.actorOid, config.ownerOid))
       throw new CommandRequestError(403, 'Commands are available only to this bot owner in its configured tenant.');
-    if (source === 'teams' && request.chatId && request.chatRootMessageId) {
-      const thread = this.deps.conversations.chatThreadByAddress?.(request.chatId, request.chatRootMessageId);
-      if (thread && thread.tenantId?.toLowerCase() === request.tenantId.toLowerCase()) {
+    const command = parseTeamsCommand(request.command, config.botAppId);
+    let unseenChatThreadModel = false;
+    if (source === 'teams' && request.chatRootMessageId && (request.chatId || command?.name === 'model')) {
+      const { chatId, chatRootMessageId: root, conversationId } = request;
+      const thread = chatId ? this.deps.conversations.chatThreadByAddress?.(chatId, root) : null;
+      if (thread) {
+        if (!thread.tenantId || !same(thread.tenantId, request.tenantId)
+          || (command?.name === 'model' && thread.chatParentId !== conversationId && thread.id !== conversationId))
+          throw new CommandRequestError(409, 'This thread does not match the command conversation.');
         request.conversationId = thread.id;
-      } else if (request.chatRootMessageId !== request.activityId) {
-        const main = this.deps.conversations.getEffective(request.conversationId);
-        if (main?.kind !== 'personal' || main.teamsChatId !== request.chatId
-          || main.chatRootMessageId !== request.chatRootMessageId) {
+      } else if (root !== request.activityId) {
+        const main = this.deps.conversations.getEffective(conversationId);
+        // A recorded root on the personal main is not the child used for an inbound reply.
+        if (command?.name === 'model') {
+          if (!chatId || !isTeamsChatId(chatId))
+            throw new CommandRequestError(409, 'Twin cannot resolve this thread without its chat address.');
+          let child: string | undefined;
+          if (!main) {
+            child = personalMessageThreadConversationId(conversationId, root);
+          } else if (main.enabled && !main.chatParentId && main.tenantId && same(main.tenantId, request.tenantId)
+            && ((main.kind === 'groupChat' && (main.teamsChatId ?? main.id) === chatId)
+              || (main.kind === 'personal' && (!main.teamsChatId || main.teamsChatId === chatId)))) {
+            child = chatThreadConversationId(main.id, main.kind, root);
+          }
+          if (!child) throw new CommandRequestError(409, 'No enabled chat matches this thread.');
+          request.conversationId = child;
+          unseenChatThreadModel = true;
+        } else if (main?.kind !== 'personal' || main.teamsChatId !== chatId || main.chatRootMessageId !== root) {
           throw new CommandRequestError(409, 'Twin has no session for this thread. Address the bot in the thread first.');
         }
       }
     }
-    const command = parseTeamsCommand(request.command, config.botAppId);
     const conversation = this.deps.conversations.getEffective(request.conversationId);
-    const firstPersonalContact = source === 'teams' && request.conversationId.startsWith('a:') && !conversation;
-    const parentChannelId = source === 'teams' && !conversation && command?.name === 'enable' && !command.input
+    const firstPersonalContact = source === 'teams' && request.conversationId.startsWith('a:')
+      && !request.conversationId.includes(';messageid=') && !conversation;
+    const parentChannelId = source === 'teams' && !conversation
+      && ((command?.name === 'enable' && !command.input) || command?.name === 'model')
       && !isPendingChannelThread(request.conversationId)
       ? channelScopeId(request.conversationId) : null;
     const parentChannel = parentChannelId ? this.deps.conversations.getEffective(parentChannelId) : null;
-    const unseenChannelEnable = !!(parentChannel && parentChannel.kind === 'channel'
+    const unseenChannelEnable = !!(command?.name === 'enable' && !command.input && parentChannel
+      && parentChannel.kind === 'channel' && parentChannel.tenantId && same(parentChannel.tenantId, request.tenantId));
+    const unseenChannelModel = !!(command?.name === 'model' && parentChannel
+      && parentChannel.kind === 'channel' && parentChannel.enabled
       && parentChannel.tenantId && same(parentChannel.tenantId, request.tenantId));
-    if (firstPersonalContact || unseenChannelEnable) this.assertAccountAvailable();
-    else {
+    if (firstPersonalContact || unseenChannelEnable || unseenChannelModel || unseenChatThreadModel) {
+      this.assertAccountAvailable();
+    } else {
       this.assertConversation(request.conversationId);
       const allowDisabledEnable = command?.name === 'enable' && !command.input;
       if ((!conversation?.enabled && !allowDisabledEnable)
@@ -548,8 +583,8 @@ export class TeamsCommands {
         if (!command) result = unsupportedCommandReply(request.command, config.botAppId);
         else if (firstPersonalContact) result = command.name === 'help'
           ? teamsCommandHelp()
-          : command.name === 'login'
-            ? await this.deps.run(request.conversationId, 'login', command.input, {
+          : (command.name === 'login' || command.name === 'model')
+            ? await this.deps.run(request.conversationId, command.name, command.input, {
               actorOid: request.actorOid, commandId: id, source,
             })
             : { ok: false, text: 'No Copilot session for this chat yet. Send a normal message first.' };
@@ -560,7 +595,7 @@ export class TeamsCommands {
           if (images && images.length !== imageCount) result = {
             ok: false, text: `Could only download ${images.length} of ${imageCount} diagnosis images. No diagnosis was started. Resend the command with the images.`,
           };
-          else result = ['memory', 'dream', 'diagnose', 'login', 'enable', 'disable'].includes(command.name) || authorizeSetting
+          else result = ['memory', 'dream', 'diagnose', 'login', 'enable', 'disable', 'model'].includes(command.name) || authorizeSetting
             ? await this.deps.run(request.conversationId, command.name, command.input, {
               actorOid: request.actorOid, commandId: id, source, authorizeSetting,
               ...(['memory', 'dream'].includes(command.name) && memoryCardId ? { memoryCardId } : {}),

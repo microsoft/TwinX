@@ -15,7 +15,7 @@ Commands let you, the owner, check and steer Twin without starting a new request
 
 Console commands are live operations on your bot, not a test. Their output stays private in the command view and is saved in command history; a `/btw` answer isn't added to the main model history. `/fork` and `/diagnose` can still create visible Teams posts or threads.
 
-Commands are owner-only; typing one gives other participants no control. Commands marked (Copilot) need an active Copilot session and depend on what it supports. Send `/help` to see what's available now.
+Commands are owner-only; typing one gives other participants no control. Most commands marked (Copilot) need an active Copilot session, but `/model` also works before the first message. Send `/help` to see what's available now.
 
 ## Ask alongside work
 
@@ -38,7 +38,7 @@ These show the session and what Twin recorded locally. They don't fetch new busi
 
 These can interrupt, reset or reload work.
 
-- `/model [id] [effort=…] [tier=default|long_context]` (Copilot): shows or changes this conversation's model choices. See [Models and runtime](/portal/guides/models-and-runtime).
+- `/model [id] [effort=…] [tier=default|long_context]` (Copilot): shows or changes the idle session's model. In a new Owner 1:1, enabled conversation or identified thread, it saves a pending choice for the first task without starting a session or changing defaults. See [Models and runtime](/portal/guides/models-and-runtime).
 - `/autopilot` (Copilot): switches this idle conversation between Interactive and Autopilot.
 - `/plan` (Copilot): switches this idle conversation to Plan mode so you can discuss an approach before making changes.
 - `/compact [focus]` (Copilot): compacts the context, optionally around a focus.

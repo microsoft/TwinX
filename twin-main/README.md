@@ -31,8 +31,8 @@ Run with `node dist/index.js <command>` after `npm run build`:
 | Command | Description |
 |---|---|
 | `start` | Connect to `twin-relay`, run the Copilot SDK orchestrator, and serve the loopback Console (`--port`, `--data-root`, `--data`, `--bot`, `--onboard`) |
-| `stop` | Stop running `twin-main` agent(s) under the configured data root |
-| `restart` | Stop and restart the running `twin-main` agent |
+| `stop [--if-idle]` | Stop running `twin-main` agent(s) under the configured data root (`--if-idle` skips if a main turn is active) |
+| `restart [--if-idle]` | Stop and restart the running `twin-main` agent (`--if-idle` skips if a main turn is active) |
 | `auth login` | Complete native MSAL sign-in for your organization's Relay |
 | `login [--check]` | Sign in to (or check status of) the GitHub Copilot CLI |
 | `install-cli` | Idempotently install the optional `@github/copilot` CLI |

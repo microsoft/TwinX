@@ -71,7 +71,7 @@ To restart one conversation's worker, see [Commands and controls](/portal/guides
 Twin replies only while its computer is on and running Twin.
 
 - Console > Settings > Connection & identity > Connection and sign-in shows relay, sign-in, quota and readiness.
-- On Twin `0.8.40` or later, use `/login` in your Owner 1:1 chat to inspect, sign in (`github.com` or `*.ghe.com` via device code), switch, or sign out Copilot CLI accounts, or run `twin login` on your computer (on earlier versions, use `copilot login` or `gh auth login --web`; Azure Relay sign-in is separate via `az login` or `twin auth login`). For more sign-in troubleshooting, see [Troubleshooting](/portal/guides/troubleshooting).
+- Use `/login` in your Owner 1:1 chat to inspect, sign in (`github.com` or `*.ghe.com` via device code), switch, or sign out GitHub Copilot CLI accounts, or run `node dist/index.js login` from `twin-main/` on your computer. Relay sign-in is separate and uses native Microsoft Entra MSAL via Console **Sign in** or `node dist/index.js auth login` (no Azure CLI is required for end users; Azure CLI is only needed by admins deploying the Relay). For more sign-in troubleshooting, see [Troubleshooting](/portal/guides/troubleshooting).
 
 ## Manage your bot's identity and Portal settings
 

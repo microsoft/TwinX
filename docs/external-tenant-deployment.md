@@ -126,6 +126,8 @@ Verify health at `https://contoso-twinx-relay.azurewebsites.net/api/health` and 
 
 # Part B — End-User Setup (Per User)
 
+Prerequisites on the end-user workstation: **Node.js 24+** (matching `.node-version`) and **GitHub Copilot CLI** (`@github/copilot`). No Azure CLI (`az`) or Azure subscription is required.
+
 1. Open `https://<your-relay>/portal` in your browser and sign in with your Entra account.
 2. Register your personal TwinX bot, then download **`twin-bundle.zip`** (local config) and the **Teams app `.zip`**.
 3. Build and start `twin-main` locally from source:
@@ -137,8 +139,11 @@ npm run build
 node dist/index.js start
 ```
 
-4. Open the local Console at `http://127.0.0.1:7321`, drop `twin-bundle.zip`, and click **Sign in** (or run `node dist/index.js auth login`) to complete native MSAL sign-in.
-5. In Microsoft Teams, go to **Apps → Manage your apps → Upload a custom app** and upload your Teams app `.zip`, then send a message to your bot.
+4. Open the local Console at `http://127.0.0.1:7321`, drop `twin-bundle.zip`, and click **Sign in** (or run `node dist/index.js auth login` from `twin-main/`) to complete native MSAL sign-in.
+5. Verify GitHub Copilot CLI sign-in from `twin-main/` with `node dist/index.js login --check` (or run `node dist/index.js login` to authenticate).
+6. In Microsoft Teams, go to **Apps → Manage your apps → Upload a custom app** and upload your Teams app `.zip`, then send a message to your bot.
+
+For day-to-day lifecycle management from `twin-main/`, use `node dist/index.js status`, `node dist/index.js stop [--if-idle]`, and `node dist/index.js restart [--if-idle]`.
 
 ---
 

@@ -22,7 +22,7 @@
     "@azure/identity": "^4.14.1",
     "express": "^5.3.0",
     "express-rate-limit": "^8.7.6",
-    "jose": "^5.9.6"
+    "jose": "^6.3.1"
   },
   "overrides": {
     "@azure/msal-node": "^7.2.3",

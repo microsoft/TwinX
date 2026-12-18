@@ -4,14 +4,14 @@
 import { h } from './presentation.js';
 
 /**
- * Return true only when real Teams message activity has been observed
- * (a bot reply or at least one recorded message event in a conversation),
- * not merely an empty conversation row created when adding the bot.
+ * Return true only when real inbound Teams user message activity has been
+ * observed (a confirmed Teams user message or bot reply), never for empty
+ * bot-added conversation rows or system/schedule/local synthetic events.
  */
 export function hasRealTeamsActivity(status = {}, conversations = null) {
   if (Number(status?.replyCount ?? 0) > 0) return true;
   if (!Array.isArray(conversations)) return false;
-  return conversations.some((conv) => Number(conv?.eventCount ?? 0) > 0);
+  return conversations.some((conv) => Number(conv?.inboundUserMessageCount ?? 0) > 0);
 }
 
 /**

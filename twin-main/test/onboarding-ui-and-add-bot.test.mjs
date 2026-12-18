@@ -7,6 +7,9 @@ import { join } from 'node:path';
 import { buildOnboardLaunch, triggerOnboardNewBot } from '../dist/self-update.js';
 import { startServer } from '../dist/server.js';
 import { resolveConfigPaths } from '../dist/config.js';
+import { openDb, migrate } from '../dist/db.js';
+import { ConversationsRepo } from '../dist/repo/conversations.js';
+import { EventsRepo } from '../dist/repo/events.js';
 import { SETTINGS_ENTRIES, SETTINGS_GROUPS, matchesSetting } from '../src/web/static/settings-navigation.js';
 import { computeOnboardingSteps, hasRealTeamsActivity } from '../src/web/static/onboarding-view.js';
 
@@ -219,8 +222,44 @@ test('computeOnboardingSteps tracks all 4 self-hosted readiness transitions accu
   assert.equal(done.allReady, true);
   assert.equal(done.steps[3].state, 'ready');
 
-  // Empty conversation row (e.g. bot added to chat with 0 messages) must not mark Step 4 complete
-  assert.equal(hasRealTeamsActivity({ replyCount: 0 }, [{ id: 'c1', eventCount: 0 }]), false);
-  assert.equal(hasRealTeamsActivity({ replyCount: 0 }, [{ id: 'c1', eventCount: 0 }, { id: 'c2', eventCount: 2 }]), true);
+  // Empty conversation rows and system/schedule-only events (eventCount > 0 but
+  // inboundUserMessageCount === 0) must not mark Step 4 complete
+  assert.equal(hasRealTeamsActivity({ replyCount: 0 }, [{ id: 'c1', eventCount: 0, inboundUserMessageCount: 0 }]), false);
+  assert.equal(hasRealTeamsActivity({ replyCount: 0 }, [{ id: 'c1', eventCount: 5, inboundUserMessageCount: 0 }]), false);
+  assert.equal(hasRealTeamsActivity({ replyCount: 0 }, [
+    { id: 'c1', eventCount: 3, inboundUserMessageCount: 0 },
+    { id: 'c2', eventCount: 1, inboundUserMessageCount: 1 },
+  ]), true);
   assert.equal(hasRealTeamsActivity({ replyCount: 1 }, []), true);
+});
+
+test('EventsRepo.countInboundTeamsUserMessages counts only real inbound Teams user messages', () => {
+  const db = openDb(':memory:');
+  migrate(db);
+  try {
+    const convs = new ConversationsRepo(db);
+    const events = new EventsRepo(db);
+    const convId = '19:user-chat@thread.v2';
+    convs.upsertOnActivity({ id: convId, kind: 'personal', displayNameHint: 'Owner 1:1', serviceUrl: 'https://smba.trafficmanager.net/amer/', tenantId: 't1' });
+
+    // Non-Teams / non-user events must NOT be counted
+    events.append({ conversationId: convId, source: 'system', actorKind: 'system', kind: 'message', text: 'system notice', raw: {} });
+    events.append({ conversationId: convId, source: 'schedule', actorKind: 'system', kind: 'message', text: 'scheduled run', raw: {} });
+    events.append({ conversationId: convId, source: 'bot', actorKind: 'bot', kind: 'botPosted', text: 'bot reply', raw: {} });
+    events.append({
+      conversationId: convId, source: 'user', actorKind: 'user', kind: 'message', text: 'console trigger',
+      raw: { event: { provenanceSource: 'web-ui' } },
+    });
+    assert.equal(events.countByConversation(convId), 4);
+    assert.equal(events.countInboundTeamsUserMessages(convId), 0);
+
+    // Real inbound Teams user message IS counted
+    events.append({
+      conversationId: convId, source: 'user', actorKind: 'user', kind: 'message', text: 'hello from Teams',
+      raw: { event: { provenanceSource: 'teams' } },
+    });
+    assert.equal(events.countInboundTeamsUserMessages(convId), 1);
+  } finally {
+    db.close();
+  }
 });

@@ -6,7 +6,7 @@
     "type": "git",
     "url": "https://github.com/microsoft/TwinX.git"
   },
-  "description": "Twin laptop service: per-user agent that connects to the shared multi-bot relay over AAD-authenticated WebSocket.",
+  "description": "TwinX local agent service: per-user Microsoft Teams assistant that connects to a self-hosted TwinX Relay over Entra ID-authenticated WebSocket.",
   "private": true,
   "type": "module",
   "engines": {
@@ -16,6 +16,7 @@
     "twin-main": "./dist/index.js"
   },
   "scripts": {
+    "setup": "node scripts/setup-local.mjs",
     "build": "node scripts/migration-hashes.cjs && tsc -p tsconfig.json && node scripts/copy-static.mjs --no-finalize && npm run build:frontend",
     "build:frontend": "tsc -p frontend/tsconfig.json --noEmit && vite build --config frontend/vite.config.ts && node scripts/hash-static.mjs",
     "build:fixture": "vite build --config frontend/vite.config.ts --mode fixture",

@@ -15,4 +15,4 @@ Twin connects Teams to the Copilot agent on your computer. The Twin service mana
 - Global settings and the selected working folder's settings are discovered by default; Twin overrides and chat-level controls still apply.
 - Local tools run on your computer. Copilot's model and connected services may run remotely.
 
-Keep the host online. See [Context and control](/portal/guides/context-and-control) for session setup and [Security & privacy](/portal/guides/security-and-privacy) before sharing your bot.
+Keep the host online. See [Context and control](./context-and-control.md) for session setup and [Security & privacy](./security-and-privacy.md) before sharing your bot.

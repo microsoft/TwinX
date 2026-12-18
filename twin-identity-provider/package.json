@@ -1,6 +1,7 @@
 {
   "name": "twin-identity-provider",
   "version": "0.1.0",
+  "description": "Optional self-hosted Managed Identity token broker for TwinX Relay deployments.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -19,8 +20,8 @@
   },
   "dependencies": {
     "@azure/identity": "^4.14.1",
-    "express": "^5.0.1",
-    "express-rate-limit": "^8.7.5",
+    "express": "^5.3.0",
+    "express-rate-limit": "^8.7.6",
     "jose": "^5.9.6"
   },
   "overrides": {

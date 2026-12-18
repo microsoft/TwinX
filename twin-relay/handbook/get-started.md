@@ -4,8 +4,6 @@
 - Choose **Display name** and an icon. Read the consent notice, then select **Create bot**.
 - Select **Download zip** and save the bot package.
 
-{{ui}}
-
 ## 2. On your own computer
 
 Clone and build the source-only TwinX client (requires Node.js 24+):
@@ -17,15 +15,14 @@ npm ci && npm run build
 node dist/index.js start
 ```
 
-- On Linux (including WSL), install **Node.js 26 LTS** (or 24+) — default Ubuntu/Debian `apt` packages ship an older Node version; use NodeSource `setup_26.x`, `nvm`, or `fnm`.
+- On Linux (including WSL), install **Node.js 24+** (matching `.node-version`) — default Ubuntu/Debian `apt` packages ship an older Node version; use NodeSource `setup_24.x`, `nvm`, or `fnm`.
 - Open the local URL printed by the command (`http://127.0.0.1:7321`). On WSL, Twin opens the local URL in your Windows browser automatically when Windows interop is enabled; on headless Linux, open the printed URL manually (or set `TWIN_NO_OPEN=1`).
 - On the onboarding screen, import the zip downloaded from the portal (or pick a bot from your account when cloud bootstrap is configured).
-- Complete native Microsoft Entra sign-in (Windows WAM or browser loopback PKCE) and keep Twin running.
+- Complete native Microsoft Entra sign-in in Console (or run `node dist/index.js auth login`; no Azure CLI required), confirm GitHub Copilot CLI sign-in (`node dist/index.js login --check` or `node dist/index.js login`), and keep Twin running.
 
 ### Stop or restart only when idle
 
-Run `twin stop --if-idle` or `twin restart --if-idle` on the computer running
-Twin to avoid interrupting an active main conversation turn. The check runs
+From `twin-main/` on the computer running Twin, run `node dist/index.js stop --if-idle` or `node dist/index.js restart --if-idle` to avoid interrupting an active main conversation turn. The check runs
 once: exit `0` means the action proceeded, and exit `3` means a busy target
 was skipped. Queued work, sub-agents and upcoming schedules do not block it.
 
@@ -39,11 +36,11 @@ Without `--if-idle`, stop/restart does not perform this check.
 
 ## 3. In Microsoft Teams
 
-- [Add the same zip to Teams](/portal/guides/add-to-teams).
+- [Add the same zip to Teams](./add-to-teams.md).
 - Mention your bot and try a small task.
 
 No **Register bot** option? Ask a portal admin for creator access.
 
 ## 4. Optional: work with other owners' Twins
 
-See [Twin-to-Twin collaboration](/portal/guides/peer-collaboration).
+See [Twin-to-Twin collaboration](./peer-collaboration.md).

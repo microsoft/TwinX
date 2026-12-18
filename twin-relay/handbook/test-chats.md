@@ -8,7 +8,7 @@ A test chat lets you try a prompt or a new setting without sending replies to Te
 
 > Show how you would summarize this week's status. Don't post, send or change anything.
 
-4. Review the reply and its [Execution record](/portal/guides/execution-record).
+4. Review the reply and its [Execution record](./execution-record.md).
 5. Adjust your custom prompt or the original conversation's Conversation instructions, then try again.
 
 ## What stays out of Teams

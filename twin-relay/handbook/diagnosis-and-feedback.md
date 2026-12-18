@@ -29,4 +29,4 @@ In a channel or shared chat, mention your bot, then type `/diagnose` and a short
 
 If an investigation is already running, follow it rather than sending the command again. This investigation isn't the read-only background diagnosis, and it doesn't deploy anything.
 
-For connection and sign-in problems, see [Troubleshooting](/portal/guides/troubleshooting). To see what Twin did, open the [Execution record](/portal/guides/execution-record).
+For connection and sign-in problems, see [Troubleshooting](./troubleshooting.md). To see what Twin did, open the [Execution record](./execution-record.md).

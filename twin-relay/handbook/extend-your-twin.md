@@ -2,7 +2,7 @@ Connected tools let Twin work with Teams messages, documents and other services.
 
 ## Where tools come from
 
-Twin inherits the Copilot setup on its computer and in its starting folder. The starting folder is set in Console > System Prompt > main agent(Default Twin) > Session config > workspaceDir. With enableConfigDiscovery on, Copilot reads both the folder and the machine-global setup. See [Context and control](/portal/guides/context-and-control).
+Twin inherits the Copilot setup on its computer and in its starting folder. The starting folder is set in Console > System Prompt > main agent(Default Twin) > Session config > workspaceDir. With enableConfigDiscovery on, Copilot reads both the folder and the machine-global setup. See [Context and control](./context-and-control.md).
 
 After a new global install, you might need to select Restart Copilot when Twin is idle. An installed tool isn't always loaded in the current session.
 
@@ -60,5 +60,5 @@ Cards don't enter Copilot's context or trigger a reply. Copy URL gives a secret,
 
 ## Related topics
 
-- Reusable workflows: [Skills](/portal/guides/skills)
-- Sign-in and connection problems: [Troubleshooting](/portal/guides/troubleshooting)
+- Reusable workflows: [Skills](./skills.md)
+- Sign-in and connection problems: [Troubleshooting](./troubleshooting.md)

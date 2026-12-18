@@ -21,7 +21,7 @@ In the Settings card, choose a mode and save it:
 
 In Users and bots, use a row's Block, Allow, Add to allow list or Remove control and confirm. Switching modes doesn't erase the other mode's choices.
 
-For risk protection, see [Security & privacy](/portal/guides/security-and-privacy).
+For risk protection, see [Security & privacy](./security-and-privacy.md).
 
 ## Assign a role
 

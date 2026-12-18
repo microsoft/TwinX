@@ -824,7 +824,7 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
         tenantId: state.cfg?.aadTenantId,
         configPaths: opts.paths,
       });
-      if ([readiness.copilot, readiness.github, readiness.azure].every(check => check.ok)) {
+      if (state.cfg && state.pkce && [readiness.copilot, readiness.github, readiness.azure].every(check => check.ok)) {
         res.set('Cache-Control', 'private, max-age=60');
       }
       res.json(readiness);

@@ -1267,6 +1267,22 @@ export class EventsRepo {
     return row.n;
   }
 
+  /** Count real inbound Teams user messages (excludes system, schedule, bot, and local web-ui events). */
+  countInboundTeamsUserMessages(conversationId: string): number {
+    const row = this.db
+      .prepare(`
+        SELECT COUNT(*) as n FROM events
+         WHERE conversation_id = ?
+           AND source = 'user'
+           AND actor_kind = 'user'
+           AND kind = 'message'
+           AND (raw_json IS NULL OR NOT json_valid(raw_json)
+                OR COALESCE(json_extract(raw_json, '$.event.provenanceSource'), 'teams') = 'teams')
+      `)
+      .get(conversationId) as { n: number };
+    return row.n;
+  }
+
   /** Keep the address and text from the same recorded Teams message, never a local model event. */
   latestTeamsMessage(conversationId: string): { messageId: string; occurredAt: number; text: string | null } | null {
     const row = this.db.prepare(`

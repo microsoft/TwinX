@@ -21,6 +21,23 @@ flowchart LR
 - **Secretless by default:** Azure provisioning uses Managed Identities, Workload Identity Federation, and OAuth-only Azure Storage (`allowSharedKeyAccess=false`, `defaultToOAuthAuthentication=true`) — zero long-lived client secrets and zero storage account keys.
 - **Secure defaults:** Fresh installs enable Copilot OS Command Sandboxing (MXC / Seatbelt / `bwrap`) on supported hosts, default non-owner access to `allowlist`, enable `ExternalToolPolicy` to block high-risk local tools for non-owners, keep WorkIQ MCP off by default, and keep the local Console strictly on loopback (`http://127.0.0.1:7321`).
 
+## Product Preview
+
+<table>
+  <tr>
+    <td><strong>Microsoft Teams Collaboration</strong></td>
+    <td><strong>Self-Hosted TwinX Portal</strong></td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/teams-chat-preview.png" alt="TwinX participating in a Microsoft Teams group chat clearly identified as a bot" width="520" /></td>
+    <td><img src="docs/images/portal-bot-register.png" alt="TwinX self-hosted Portal bot registration form with Managed Identity provisioning and icon picker" width="520" /></td>
+  </tr>
+</table>
+
+**Local Console (`http://127.0.0.1:7321`)** — loopback-only management UI for conversations, access controls, schedules, and Copilot settings:
+
+![TwinX Local Console Conversations view showing active Teams chats and channels connected to the self-hosted Relay](docs/images/local-console.png)
+
 ## Repository Structure
 
 | Path | Description |
@@ -36,16 +53,15 @@ flowchart LR
 ## Quickstart
 
 - **Organization Admin (Azure Relay & Portal):** Follow the [Self-Hosted Single-Tenant Deployment Guide](docs/external-tenant-deployment.md) (includes prerequisites, cost estimate, and resource clean-up) using `twin-relay/scripts/provision-external.mjs` and `twin-relay/scripts/deploy-external.mjs`.
-- **End User (Local Agent):** Sign in to your organization's Portal to download `twin-bundle.zip` and your Teams app `.zip`, then build and run `twin-main` locally (Node.js 24+):
+- **End User (Local Agent):** Prerequisites are **Node.js 24+** (matching `.node-version`) and **GitHub Copilot CLI** (`@github/copilot`); no Azure CLI or Azure subscription is required. Sign in to your organization's Portal to download `twin-bundle.zip` and your Teams app `.zip`, then build and run `twin-main` locally from source:
 
 ```bash
+npm run setup
 cd twin-main
-npm ci
-npm run build
 node dist/index.js start
 ```
 
-Open `http://127.0.0.1:7321`, import `twin-bundle.zip`, sign in via native MSAL (no Azure CLI or Azure subscription needed), and upload your Teams app `.zip` in Microsoft Teams.
+Open `http://127.0.0.1:7321`, import `twin-bundle.zip`, complete native Microsoft Entra MSAL sign-in in Console (or run `node dist/index.js auth login`), verify GitHub Copilot CLI sign-in (`node dist/index.js login --check` or `node dist/index.js login`), and upload your Teams app `.zip` in Microsoft Teams. See [`twin-main/README.md`](twin-main/README.md) for all `node dist/index.js <command>` subcommands (including `stop --if-idle` and `restart --if-idle`).
 
 ## Documentation
 
@@ -56,6 +72,7 @@ Open `http://127.0.0.1:7321`, import `twin-bundle.zip`, sign in via native MSAL 
 | [Core vs. Optional Components](docs/optional-integrations.md) | Admins & architects — Peer Service, Identity Provider, WorkIQ MCP, icons |
 | [Local Development Guide](docs/local-development.md) | Contributors — cloud-free builds, unit tests, Node.js version matrix |
 | [Troubleshooting Guide](docs/troubleshooting.md) | Admins & end users — Entra/RBAC, Teams sideload, MSAL, MXC sandbox |
+| [Relay Operations Runbook](twin-relay/RUNBOOK.md) | Organization admins — Quick Index, provisioning, deployment, registry ops, and troubleshooting |
 | [Responsible AI Transparency FAQs](TRANSPARENCY_FAQ.md) | Reviewers & adopters — intended uses, limitations, safety defaults |
 
 ## Security, Responsible AI & Support

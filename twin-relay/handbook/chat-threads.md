@@ -6,7 +6,7 @@ Ask Twin to open a thread under a chat main message, or start a new post in the 
 
 > Start a new post for the rollout checklist. Use <source link> and return the owner, due date and next action.
 
-It runs in its own Copilot session and doesn't copy the current conversation, so include the full brief and sources. Use [Twin-to-Twin collaboration](/portal/guides/peer-collaboration) for peer bots in this channel.
+It runs in its own Copilot session and doesn't copy the current conversation, so include the full brief and sources. Use [Twin-to-Twin collaboration](./peer-collaboration.md) for peer bots in this channel.
 
 ## Fork a topic
 
@@ -25,4 +25,4 @@ This option is Off by default. When it's on, each new top-level message you send
 
 The Console groups each chat's threads under that chat. Renaming a tab in the Console doesn't rename the conversation in Teams.
 
-For scheduled reports in threads, see [Schedules](/portal/guides/recurring-work).
+For scheduled reports in threads, see [Schedules](./recurring-work.md).

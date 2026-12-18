@@ -45,7 +45,7 @@ test('Admin entry is one accessible instance chooser and Routing is an existing 
   assert.match(html, /id="admin-instance-title" tabindex="-1">Select an instance<\/h2>/);
   assert.match(html, /class="ai-guidance"><b>Adding a new user\?<\/b> Open the default instance and add them to Creators\./);
   assert.match(html, /width: min\(640px, calc\(100% - 32px\)\)/);
-  assert.match(html, /header \.instance-meta \{ color: #57606a/);
+  assert.match(html, /header \.instance-meta \{ color: var\(--text-muted\)/);
   assert.doesNotMatch(html, /without forcing user routing|Your existing home is unchanged/);
   assert.match(html, /dialog\.showModal/);
   assert.match(html, /opener\.focus/);

@@ -6,7 +6,7 @@
     "type": "git",
     "url": "https://github.com/microsoft/TwinX.git"
   },
-  "description": "Twin shared relay + management portal. Multi-bot Azure App Service.",
+  "description": "TwinX shared relay and self-service management portal for Microsoft Teams (multi-bot Azure App Service).",
   "private": true,
   "type": "module",
   "engines": {

@@ -1,11 +1,17 @@
 # twin-relay
 
-Shared Twin bot service: one Azure App Service hosting a **multi-bot
-relay** + **management portal** for an entire team.
+Shared TwinX bot service: one Azure App Service hosting a **multi-bot
+relay** + **management portal** for an entire organization or team.
 
-Each teammate has their own Azure Bot identity (so Teams routes
-correctly and manifests are unique), but the App Service, App Service
-Plan, AAD app reg, and Web App are all shared.
+Each user has their own Azure Bot identity (so Teams routes
+correctly and manifests are unique), while the App Service, App Service
+Plan, Entra ID app registration, and Web App are shared.
+
+## Prerequisites & Operations
+
+- **Runtime:** Node.js `>=22` (matching `.node-version` `24` for local dev / `22 LTS` on Azure App Service) and Azure CLI (`az`) for provisioning/deployment.
+- **Self-hosted deployment:** Follow [Self-Hosted Single-Tenant Deployment Guide](../docs/external-tenant-deployment.md) (`scripts/provision-external.mjs` + `scripts/deploy-external.mjs`).
+- **Day-2 operations & troubleshooting:** See [RUNBOOK.md](RUNBOOK.md) (starts with a Common Admin Tasks & Troubleshooting Quick Index and full Table of Contents).
 
 ## Shared local/cloud composition
 

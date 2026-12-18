@@ -3,6 +3,7 @@ import { rateLimit } from 'express-rate-limit';
 import multer from 'multer';
 import type { AgentConfig } from './config.js';
 import type { BotProfileEvent } from './relay-client.js';
+import { BOT_PERSONA_MAX_LENGTH, loadBotPersona, writeBotPersona } from './agent-files/index.js';
 import { getLogger } from './log.js';
 
 const blog = getLogger('bot-identity');
@@ -18,6 +19,9 @@ export interface BotIdentityRouteState {
 export interface BotIdentityRouteDeps {
   snapshot: () => unknown;
   applyProfileSync: (profile: BotProfileEvent) => Promise<unknown>;
+  /** Resolve the active bot's local persona file (`<dataDir>/bot-persona.md`)
+   *  at request time so onboarding/import re-homing never writes to `.onboarding`. */
+  getBotPersonaPath?: () => string | null | undefined;
 }
 
 function relayHttpOrigin(cfg: AgentConfig): string {
@@ -90,6 +94,49 @@ export function registerBotIdentityRoutes(app: Express, state: BotIdentityRouteS
       });
     });
   };
+
+  // Onboarding can re-home the active bot after route registration. No Relay sign-in is needed.
+  const resolveActivePersonaPath = (res: Response): string | null => {
+    res.set('Cache-Control', 'no-store');
+    if (!state.cfg) { res.status(409).json({ ok: false, error: 'No bot configured.' }); return null; }
+    const filePath = deps.getBotPersonaPath?.();
+    if (!filePath) { res.status(404).json({ ok: false, error: 'Bot persona path is not configured.' }); return null; }
+    return filePath;
+  };
+
+  app.get('/api/bot-identity/persona', identityReadLimit, (_req: Request, res: Response) => {
+    const filePath = resolveActivePersonaPath(res);
+    if (!filePath) return;
+    try {
+      res.json({ ok: true, persona: loadBotPersona(filePath).trim(), maxLength: BOT_PERSONA_MAX_LENGTH });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      blog.warn('bot-persona read failed', { err: msg });
+      res.status(500).json({ ok: false, error: 'Could not read bot-persona.md. Check local file permissions.' });
+    }
+  });
+
+  app.put('/api/bot-identity/persona', identityWriteLimit, (req: Request, res: Response) => {
+    const filePath = resolveActivePersonaPath(res);
+    if (!filePath) return;
+    const body = req.body as { persona?: unknown } | null | undefined;
+    if (!body || typeof body !== 'object' || typeof body.persona !== 'string') {
+      res.status(400).json({ ok: false, error: 'Persona must be a string.' });
+      return;
+    }
+    try {
+      const saved = writeBotPersona(filePath, body.persona).trim();
+      res.json({ ok: true, persona: saved, maxLength: BOT_PERSONA_MAX_LENGTH });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (err instanceof RangeError) {
+        res.status(400).json({ ok: false, error: msg });
+        return;
+      }
+      blog.warn('bot-persona write failed', { err: msg });
+      res.status(500).json({ ok: false, error: 'Could not save bot-persona.md. Check local file permissions.' });
+    }
+  });
 
   app.get('/api/bot-identity', identityReadLimit, async (_req: Request, res: Response) => {
     const auth = await relayAuth(state, res);

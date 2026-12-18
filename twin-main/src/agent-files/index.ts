@@ -15,7 +15,7 @@
 // main agent's frontmatter. Edit it via the chat detail page's Context
 // tab.
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -688,12 +688,33 @@ export function writePart(name: string, raw: string): PartDef {
   return loadPart(name);
 }
 
-// ---- custom main-prompt overlay (per-bot, data-dir backed) ------------
-//
-// Unlike everything else in this module, the custom overlay does NOT live in
-// the versioned `agents/` tree. It's a personal, per-bot customization stored
-// in the data dir (path supplied by the caller from ConfigPaths). Missing file
-// → empty string (no overlay). No frontmatter, plain markdown.
+// ---- Owner-authored Markdown in the bot data directory, outside the shared agents tree ----
+
+export const BOT_PERSONA_MAX_LENGTH = 4000;
+
+export function loadBotPersona(filePath: string | undefined): string {
+  if (!filePath) return '';
+  try {
+    return readFileSync(filePath, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return '';
+    throw error;
+  }
+}
+
+export function writeBotPersona(filePath: string, raw: string): string {
+  const text = normalizeLF(raw).trim();
+  if (text.length > BOT_PERSONA_MAX_LENGTH) {
+    throw new RangeError(`Bot persona must be ${BOT_PERSONA_MAX_LENGTH} characters or fewer.`);
+  }
+  if (!text) {
+    rmSync(filePath, { force: true });
+    return '';
+  }
+  mkdirSync(dirname(filePath), { recursive: true });
+  writeFileSync(filePath, `${text}\n`, { encoding: 'utf8', mode: 0o600 });
+  return `${text}\n`;
+}
 
 export function loadCustomMainPrompt(filePath: string | undefined): string {
   if (!filePath) return '';
@@ -719,8 +740,9 @@ export function writeCustomMainPrompt(filePath: string, raw: string): string {
 
 export type PromptSectionId =
   | 'persona'
-  | 'custom-overlay'
   | 'bot-identity'
+  | 'bot-persona'
+  | 'custom-overlay'
   | 'owner-identity'
   | 'current-conversation'
   | 'bot-tools'
@@ -818,7 +840,9 @@ export interface ComposeMainInput {
   /** Guild-webhook instruction part, injected only when the owner has enabled
    *  the Guild webhook for this chat (conversations.guild_webhook_token set). */
   guildWebhookPart?: PartDef;
-  /** Owner-editable overlay appended right after the (read-only) persona.
+  /** Replaces only the marked default introduction, never the platform rules. */
+  botPersona?: { text?: string | null; placeholderForPreview?: boolean };
+  /** Owner-editable overlay appended after the bot identity and persona.
    *  `text` is the saved custom prompt (from <dataDir>/custom-main-prompt.md);
    *  empty/falsy → no overlay at runtime. `placeholderForPreview` makes the
    *  agents preview page render an explanatory empty-slot card. */
@@ -848,57 +872,51 @@ export function composeMainPrompt(input: ComposeMainInput): ComposedPrompt {
     return replacement.raw;
   };
 
+  const persona = input.botPersona?.text?.trim();
+  const displayName = input.botDisplayName?.trim();
+  const custom = input.customPrompt?.text?.trim();
+  const baseline = persona
+    ? input.mainDef.body.replace(/<!--\s*default-persona:start\s*-->[\s\S]*?<!--\s*default-persona:end\s*-->/, '')
+    : input.mainDef.body;
   sections.push({
     id: 'persona',
     title: 'Persona',
-    description: 'Who Twin is and how it talks. Body of the main agent file.',
+    description: persona ? 'Platform rules and style. Bot persona replaces the default introduction.'
+      : 'Default introduction, platform rules and style.',
     origin: {
       kind: 'file',
       path: input.mainDef.filePath,
       editRoute: `#/agents/main/${encodeURIComponent(input.mainDef.slug)}`,
     },
-    body: input.mainDef.body.trim(),
+    body: baseline.replace(/<!--\s*default-persona:(?:start|end)\s*-->\r?\n?/g, '').trim(),
   });
 
-  // Owner-editable custom overlay. Lives in the per-bot data dir (NOT the
-  // versioned agents/ tree), so it's a personal customization layer on top of
-  // the read-only default persona. Only emitted when non-empty at runtime;
-  // the preview page renders a placeholder so the slot is discoverable.
-  {
-    const customText = (input.customPrompt?.text ?? '').trim();
-    if (customText.length > 0) {
-      sections.push({
-        id: 'custom-overlay',
-        title: 'Custom prompt (overlay)',
-        description: 'Owner-set overlay appended after the default persona. Edited in the portal; stored per-bot in the data dir, not the versioned agents tree.',
-        origin: {
-          kind: 'data',
-          editRoute: '#/agents/custom-main-prompt',
-          hint: 'Edit on the agents page → Custom prompt (overlay).',
-        },
-        body: customText,
-      });
-    } else if (input.customPrompt?.placeholderForPreview) {
-      sections.push({
-        id: 'custom-overlay',
-        title: 'Custom prompt (overlay)',
-        description: 'Optional owner-set overlay appended after the default persona. Empty by default — stored per-bot in the data dir (custom-main-prompt.md), not the versioned agents tree.',
-        origin: {
-          kind: 'data',
-          editRoute: '#/agents/custom-main-prompt',
-          hint: 'Edit on the agents page → Custom prompt (overlay).',
-        },
-        body: '(no custom overlay — optional; fill it in on the agents page to extend the persona)',
-      });
-    }
-  }
-
-  if (input.botDisplayName) sections.push({
+  if (displayName) sections.push({
     id: 'bot-identity',
     title: 'Bot identity',
-    description: 'This Twin bot name from configuration.',
+    description: 'Default name for self-introductions.',
     origin: { kind: 'computed', explanation: 'config.displayName' },
-    body: `Twin bot name: ${JSON.stringify(input.botDisplayName)}`,
+    body: `Twin bot name: ${JSON.stringify(displayName)}\nUse this name instead of "Twin" unless the owner specifies another name or introduction in Bot persona or Custom prompt.`,
+  });
+
+  if (persona || input.botPersona?.placeholderForPreview) sections.push({
+    id: 'bot-persona',
+    title: 'Bot persona',
+    description: 'Optional role, self-introduction and tone saved locally in bot-persona.md.',
+    origin: { kind: 'data', editRoute: '#/settings?setting=bot', hint: 'Edit Bot persona in Settings.' },
+    body: persona ? `## Owner bot persona\n\n${persona}` : '(using the default digital-twin introduction)',
+  });
+
+  if (custom || input.customPrompt?.placeholderForPreview) sections.push({
+    id: 'custom-overlay',
+    title: 'Custom prompt (overlay)',
+    description: 'Working rules and approved sources saved locally for this bot.',
+    origin: {
+      kind: 'data',
+      editRoute: '#/agents/custom-main-prompt',
+      hint: 'Edit Bot data/custom-main-prompt.md in System Prompt.',
+    },
+    body: custom ? `## Owner custom instructions\n\n${custom}` : '(no custom instructions)',
   });
 
   if (input.includeOwnerIdentity !== false) sections.push({

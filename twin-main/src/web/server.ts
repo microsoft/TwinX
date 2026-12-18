@@ -156,6 +156,7 @@ import {
   loadPart,
   writeMainAgent,
   writePart,
+  loadBotPersona,
   loadCustomMainPrompt,
   writeCustomMainPrompt,
   composeMainPrompt,
@@ -233,6 +234,7 @@ export interface LocalServerOptions {
   botAppId: string;
   botDisplayName?: string;
   getBotDisplayName?: () => string | undefined;
+  botPersonaPath?: string;
   /** Per-bot custom main-prompt overlay path (ConfigPaths.customMainPromptPath).
    *  Used by the GET/PUT overlay endpoints and the main-prompt preview. */
   customMainPromptPath?: string;
@@ -2799,7 +2801,7 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
         scheduleToolsPart,
         chatThreadsPart: conversationId && opts.orchestrator.canCreateChatThread?.(conversationId)
           ? loadPart('chat-threads') : undefined,
-        // Show the saved overlay if set; otherwise a discoverable placeholder.
+        botPersona: { text: loadBotPersona(opts.botPersonaPath), placeholderForPreview: true },
         customPrompt: { text: loadCustomMainPrompt(opts.customMainPromptPath), placeholderForPreview: true },
         // Generic preview: show a placeholder section so users see the slot
         // exists, even though it's empty without a specific conversation.

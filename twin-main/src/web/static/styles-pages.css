@@ -3229,6 +3229,7 @@ html.wiki-review-standalone .tz-banner { display: none; }
   border-top: 1px dashed var(--border);
   font-size: var(--fs-xs);
 }
+.bundled-prompt-warning,
 .restart-reminder {
   display: flex;
   align-items: center;
@@ -3242,7 +3243,10 @@ html.wiki-review-standalone .tz-banner { display: none; }
   font-size: var(--fs-sm);
   line-height: 1.4;
 }
+.bundled-prompt-warning > span,
 .restart-reminder > span { flex: 1 1 auto; }
+.bundled-prompt-warning a { color: var(--accent); font-weight: 600; }
+.bundled-prompt-warning.hidden,
 .restart-reminder.hidden { display: none; }
 .session-config.hidden { display: none; }
 .agents-left-row {
@@ -5378,6 +5382,9 @@ button.primary.wh-save-btn { display: inline-flex; align-items: center; justify-
 .bi-req { color: var(--danger); }
 .bi-name-input { width: 100%; padding: 7px 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-1); background: var(--bg-elev); color: var(--text); font-size: var(--fs-base); }
 .bi-name-input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-ring); }
+.bi-persona-input { width: 100%; min-height: 92px; resize: vertical; padding: 8px 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-1); background: var(--bg-elev); color: var(--text); font-family: inherit; font-size: var(--fs-sm); line-height: 1.45; }
+.bi-persona-input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-ring); }
+.bi-persona-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .bi-field-meta { display: flex; justify-content: space-between; align-items: center; gap: var(--sp-2); width: 100%; }
 .bi-counter { font-size: var(--fs-xs); color: var(--text-muted); font-variant-numeric: tabular-nums; flex: none; }
 .bi-counter.is-bad, .bi-field-error { color: var(--danger); font-size: var(--fs-xs); }

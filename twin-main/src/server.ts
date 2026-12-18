@@ -734,6 +734,7 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
   registerBotIconRoute(app, state);
   registerBotIdentityRoutes(app, state, {
     snapshot: () => snapshot(state, opts.port),
+    getBotPersonaPath: () => opts.paths.botPersonaPath,
     applyProfileSync: (profile) => applyBotProfileSync(state, opts.paths, profile),
   });
 
@@ -2108,6 +2109,7 @@ const BOT_STATE_FILES = [
   'token-cache.json',
   'local-overrides.json',
   'super-session.json',
+  'bot-persona.md',
   'custom-main-prompt.md',
 ] as const;
 
@@ -2334,6 +2336,7 @@ async function buildOrchestratorBundle(state: RuntimeState, opts: ServerOptions)
     suggestedActionsMode,
     ownerUpn: cfg.ownerUpn,
     ownerAadId: cfg.ownerOid,
+    botPersonaPath: opts.paths.botPersonaPath,
     customMainPromptPath: opts.paths.customMainPromptPath,
     copilotSubagentTrackerMode,
     globalMessageProcessingMode,
@@ -2398,6 +2401,7 @@ async function buildOrchestratorBundle(state: RuntimeState, opts: ServerOptions)
     runtimeUrls,
     ownerUpn: cfg.ownerUpn,
     ownerAadId: cfg.ownerOid,
+    botPersonaPath: opts.paths.botPersonaPath,
     customMainPromptPath: opts.paths.customMainPromptPath,
     conversations,
     members,
@@ -2568,6 +2572,7 @@ async function mountTwinUi(app: Express, opts: ServerOptions, state: RuntimeStat
     botAppId: state.cfg!.botAppId,
     botDisplayName: state.cfg!.displayName,
     getBotDisplayName: () => state.cfg?.displayName,
+    botPersonaPath: opts.paths.botPersonaPath,
     customMainPromptPath: opts.paths.customMainPromptPath,
     orchestrator: bundle.orchestrator,
     conversations: bundle.conversations,

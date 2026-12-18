@@ -57,3 +57,6 @@ jobs:
 
       - name: Run root repository tests
         run: node --test tests/*.test.mjs
+
+      - name: Run Tier 1 process smoke E2E
+        run: npm run test:e2e:smoke

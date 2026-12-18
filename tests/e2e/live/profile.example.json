@@ -1,0 +1,16 @@
+{
+  "relayUrl": "https://<your-relay-app>.azurewebsites.net",
+  "tenantId": "<your-entra-tenant-guid>",
+  "subscriptionId": "<your-azure-subscription-guid>",
+  "resourceGroup": "<your-resource-group-name>",
+  "ownerUpn": "<owner@contoso.com>",
+  "ownerOid": "<owner-entra-oid-guid>",
+  "botAppId": "<registered-bot-app-id-guid>",
+  "botDisplayName": "<Your Bot Display Name>",
+  "teams": {
+    "kind": "channel",
+    "teamId": "<approved-test-team-guid>",
+    "channelId": "<approved-test-channel-id>",
+    "rootMessageId": ""
+  }
+}

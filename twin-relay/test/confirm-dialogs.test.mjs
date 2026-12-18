@@ -92,3 +92,8 @@ test('bots list: zip link opens the risk dialog + risk template present', () => 
   assert.ok(html.includes('/portal/bots/app-1/teams-zip?confirmed=1'), 'confirmed=1 nav target');
   assert.ok(html.includes('id="cf-tpl-zip"'), 'zip risk template present on the page');
 });
+
+test('shared shell CSS underlines links inside #cf-dialog .cf-copy consistently with renderZipConfirmPage', () => {
+  const html = renderZipConfirmPage({ session, botAppId: 'app-1', displayName: 'My Bot', isAdmin: false, role: 'creator' });
+  assert.match(html, /\.cf-copy a:not\(\.btn\)[^{]*\{[^}]*text-decoration:\s*underline/);
+});

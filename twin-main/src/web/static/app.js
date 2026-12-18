@@ -2093,9 +2093,15 @@ async function renderConversationsList() {
       h('div', { class: 'conversation-filters', role: 'group', 'aria-label': 'Filter conversations by kind' },
         ...filterButtons)),
     topRows.length === 0
-      ? h('div', { class: 'empty-state' },
-          'No conversations yet.',
-          h('div', { class: 'small' }, 'Send a message to the Twin bot in Teams to register a chat.'))
+      ? h('section', { class: 'empty-state empty-state-card', 'aria-labelledby': 'conversations-empty-title' },
+          h('h2', { id: 'conversations-empty-title', class: 'empty-state-title' }, 'No conversations yet'),
+          h('p', { class: 'empty-state-body' },
+            'Send a message to your Twin bot in Teams, or add it to a group chat or channel to register a conversation here.'),
+          h('div', { class: 'empty-state-actions' },
+            h('a', { href: '#/settings', class: 'primary-link' }, 'Check bot connection'),
+            h('a', { href: '#/agents', class: 'empty-state-secondary-link' }, 'Review System Prompt'),
+          ),
+        )
       : h('table', { class: 'console-table conversations-table' },
           h('thead', {}, headerRow),
           tableBody,
@@ -2889,8 +2895,8 @@ async function loadGlobalUsers(host, usersRequest) {
     const search = h('input', { type: 'search', placeholder: 'Search name, user ID or bot ID', 'aria-label': 'Search users and bots' });
     search.value = view.query;
     const count = h('span', { class: 'small muted', role: 'status' });
-    host.append(h('div', { class: 'users-toolbar' }, search, count),
-      renderManualBlockForm(host, result));
+    const manualForm = renderManualBlockForm(host, result);
+    host.append(h('div', { class: 'users-toolbar' }, search, count), manualForm);
     const rows = h('div', { class: 'users-groups' });
     const footer = h('nav', { class: 'users-pagination', 'aria-label': 'Users pagination' });
     host.append(h('div', { class: 'users-table-scroll', tabindex: '0', role: 'region',
@@ -2935,8 +2941,40 @@ async function loadGlobalUsers(host, usersRequest) {
         }
         rows.appendChild(section);
       }
-      if (!groups.length) rows.append(h('div', { class: 'empty-state' },
-        users.length ? 'No matching identities.' : 'No identities observed yet.'));
+      if (!groups.length) {
+        if (users.length) {
+          const clearSearchBtn = h('button', { type: 'button', class: 'secondary' }, 'Clear search');
+          clearSearchBtn.addEventListener('click', () => {
+            search.value = '';
+            view.query = '';
+            view.page = 0;
+            view.expandedOwners.clear();
+            renderPage();
+            search.focus();
+          });
+          rows.append(h('section', { class: 'empty-state empty-state-card', 'aria-labelledby': 'users-empty-title' },
+            h('h3', { id: 'users-empty-title', class: 'empty-state-title' }, 'No matching identities'),
+            h('p', { class: 'empty-state-body' }, 'Try a different display name, Microsoft Entra user ID, or bot app ID.'),
+            h('div', { class: 'empty-state-actions' }, clearSearchBtn),
+          ));
+        } else {
+          const addIdentityBtn = h('button', { type: 'button', class: 'primary' }, 'Add an identity by ID');
+          addIdentityBtn.addEventListener('click', () => {
+            manualForm.open = true;
+            manualForm.scrollIntoView({ block: 'nearest' });
+            manualForm.querySelector('input[type="text"]')?.focus();
+          });
+          rows.append(h('section', { class: 'empty-state empty-state-card', 'aria-labelledby': 'users-empty-title' },
+            h('h3', { id: 'users-empty-title', class: 'empty-state-title' }, 'No identities observed yet.'),
+            h('p', { class: 'empty-state-body' },
+              'People and peer bots appear here automatically once they message your Twin bot, or you can pre-configure access by Microsoft Entra ID.'),
+            h('div', { class: 'empty-state-actions' },
+              addIdentityBtn,
+              h('a', { href: '#/conversations', class: 'empty-state-secondary-link' }, 'View conversations'),
+            ),
+          ));
+        }
+      }
       const previous = h('button', { class: 'secondary', type: 'button', disabled: view.page === 0 }, 'Previous');
       const next = h('button', { class: 'secondary', type: 'button', disabled: view.page === pages - 1 }, 'Next');
       previous.addEventListener('click', () => { view.page--; renderPage(); rows.scrollIntoView({ block: 'start' }); });

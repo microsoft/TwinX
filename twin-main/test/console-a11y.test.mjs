@@ -102,3 +102,153 @@ test('danger text and Preview badges meet AA contrast on both themes without dim
   assert.doesNotMatch(asset('styles-pages.css'),
     /(?:\.chat-header \.copy-id-btn|\.sched-row-paused td:not\(\.col-actions\)|\.msg-group-head \.when)\s*\{[^}]*opacity:/);
 });
+
+test('Conversations, Schedules, and Access & credits empty states provide Fluent 2 hierarchy, next steps, and AA contrast', () => {
+  const baseCss = asset('styles-base.css');
+  const pagesCss = asset('styles-pages.css');
+  const appJs = asset('app.js');
+  const schedulesJs = asset('schedules-view.js');
+
+  assert.match(pagesCss, /\.empty-state\.empty-state-card\s*\{[^}]*background:\s*var\(--bg-elev\)/);
+  assert.match(pagesCss, /\.empty-state-title\s*\{[^}]*color:\s*var\(--text\)/);
+  assert.match(pagesCss, /\.empty-state-body\s*\{[^}]*color:\s*var\(--text-secondary\)/);
+  assert.match(pagesCss, /\.empty-state-secondary-link\s*\{[^}]*background:\s*var\(--bg-elev2\)/);
+
+  const relativeLuminance = (hex) => {
+    const [r, g, b] = hex.replace('#', '').match(/../g).map(pair => {
+      const v = parseInt(pair, 16) / 255;
+      return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const contrastRatio = (fg, bg) => {
+    const l1 = relativeLuminance(fg);
+    const l2 = relativeLuminance(bg);
+    return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+  };
+
+  const darkBlock = baseCss.match(/:root\s*\{([^}]+)\}/)?.[1];
+  const lightBlock = baseCss.match(/:root\[data-theme="light"\]\s*\{([^}]+)\}/)?.[1];
+  assert.ok(darkBlock && lightBlock);
+  const token = (block, name) => block.match(new RegExp(`${name}:\\s*(#[0-9a-fA-F]{6})`))?.[1];
+  for (const [label, block] of [['dark', darkBlock], ['light', lightBlock]]) {
+    assert.ok(contrastRatio(token(block, '--text'), token(block, '--bg-elev')) >= 4.5, `${label} empty-state title contrast < 4.5`);
+    assert.ok(contrastRatio(token(block, '--text-secondary'), token(block, '--bg-elev')) >= 4.5, `${label} empty-state body contrast < 4.5`);
+    assert.ok(contrastRatio(token(block, '--text'), token(block, '--bg-elev2')) >= 4.5, `${label} empty-state secondary link contrast < 4.5`);
+    assert.ok(contrastRatio(token(block, '--accent-on'), token(block, '--brand-bg')) >= 4.5, `${label} empty-state primary link contrast < 4.5`);
+  }
+
+  // Conversations empty state (h1 -> h2)
+  assert.ok(appJs.includes("class: 'empty-state empty-state-card', 'aria-labelledby': 'conversations-empty-title'"));
+  assert.ok(appJs.includes("h('h2', { id: 'conversations-empty-title', class: 'empty-state-title' }, 'No conversations yet')"));
+  assert.ok(appJs.includes("h('a', { href: '#/settings', class: 'primary-link' }, 'Check bot connection')"));
+
+  // Schedules empty state (Table + Timeline + filtered reset)
+  assert.ok(schedulesJs.includes("class: 'empty-state empty-state-card', 'aria-labelledby': 'schedules-empty-title'"));
+  assert.ok(schedulesJs.includes("buildEmptySchedules('table')"));
+  assert.ok(schedulesJs.includes("buildEmptySchedules('timeline')"));
+  assert.ok(schedulesJs.includes("'Reset filters'"));
+
+  // Access & credits empty state (h1 -> h2 -> h3, preserves expected empty heading + actions)
+  assert.ok(appJs.includes("class: 'empty-state empty-state-card', 'aria-labelledby': 'users-empty-title'"));
+  assert.ok(appJs.includes("h('h3', { id: 'users-empty-title', class: 'empty-state-title' }, 'No identities observed yet.')"));
+  assert.ok(appJs.includes("'Add an identity by ID'"));
+  assert.ok(appJs.includes("'Clear search'"));
+});
+
+test('Schedules Reset filters clears search, selects All, and restores results in both Table and Timeline views', async () => {
+  const prevDocument = globalThis.document;
+  const prevNode = globalThis.Node;
+  class FakeNode {}
+  function makeNode(tag) {
+    const listeners = new Map();
+    const attrs = new Map();
+    const node = Object.assign(new FakeNode(), {
+      tagName: String(tag).toUpperCase(),
+      children: [],
+      attrs,
+      value: '',
+      className: '',
+      style: {},
+      setAttribute(k, v) { attrs.set(k, String(v)); if (k === 'class') this.className = String(v); },
+      getAttribute(k) { return attrs.get(k) ?? null; },
+      appendChild(child) { this.children.push(child); return child; },
+      append(...items) { for (const item of items) this.children.push(item); },
+      replaceChildren(...items) { this.children = [...items]; },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      dispatch(type) {
+        if (type === 'click' && typeof this.onclick === 'function') this.onclick({ target: this });
+        for (const fn of listeners.get(type) ?? []) fn({ target: this });
+      },
+      set innerHTML(v) { if (v === '') this.children = []; },
+    });
+    return node;
+  }
+  const textOf = (n) => typeof n === 'string' ? n : (n?.nodeValue ?? (n?.children ?? []).map(textOf).join(''));
+  const findAll = (root, pred, out = []) => {
+    if (!root || typeof root === 'string') return out;
+    if (pred(root)) out.push(root);
+    for (const c of root.children ?? []) findAll(c, pred, out);
+    return out;
+  };
+  globalThis.Node = FakeNode;
+  globalThis.document = {
+    createElement: (tag) => makeNode(tag),
+    createTextNode: (v) => Object.assign(new FakeNode(), { nodeValue: String(v) }),
+  };
+  try {
+    const { createSchedulesView } = await import('../dist/web/static/schedules-view.js');
+    const main = makeNode('main');
+    const view = createSchedulesView({
+      get: async (url) => url === '/api/twin/schedules'
+        ? [{ id: 's1', displayName: 'Morning Digest', cron: '0 9 * * 1-5', agentId: 'agent.main', conversationId: 'c1', enabled: true }]
+        : [{ id: 'c1', displayName: 'General', kind: 'channel' }],
+      post: async () => ({}),
+      patch: async () => ({}),
+      del: async () => ({}),
+      field: () => makeNode('div'),
+      navigate: () => {},
+      registerUnsavedForm: () => {},
+      showToast: () => {},
+      main,
+    });
+    await view.renderSchedulesList();
+
+    const searchInput = findAll(main, (n) => n.tagName === 'INPUT' && n.getAttribute('type') === 'search')[0];
+    const pausedBtn = findAll(main, (n) => n.tagName === 'BUTTON' && textOf(n).startsWith('Paused'))[0];
+    const allBtn = findAll(main, (n) => n.tagName === 'BUTTON' && textOf(n).startsWith('All'))[0];
+    const timelineBtn = findAll(main, (n) => n.tagName === 'BUTTON' && textOf(n).includes('Timeline'))[0];
+    assert.ok(searchInput && pausedBtn && allBtn && timelineBtn);
+
+    // Table view: filter to empty -> Reset filters restores table
+    pausedBtn.dispatch('click');
+    searchInput.value = 'no-such-schedule';
+    searchInput.dispatch('input');
+    assert.ok(textOf(main).includes('No matching schedules'));
+    const resetTableBtn = findAll(main, (n) => n.tagName === 'BUTTON' && textOf(n) === 'Reset filters')[0];
+    assert.ok(resetTableBtn, 'Table empty state must expose Reset filters');
+    resetTableBtn.dispatch('click');
+    assert.equal(searchInput.value, '');
+    assert.equal(allBtn.getAttribute('aria-pressed'), 'true');
+    assert.ok(textOf(main).includes('Morning Digest'), 'Table view must restore schedule after Reset filters');
+
+    // Timeline view: filter to empty -> Reset filters restores timeline
+    timelineBtn.dispatch('click');
+    pausedBtn.dispatch('click');
+    searchInput.value = 'no-such-schedule';
+    searchInput.dispatch('input');
+    assert.ok(textOf(main).includes('No matching schedules'), 'Timeline filtered-empty state must show No matching schedules');
+    const resetTimelineBtn = findAll(main, (n) => n.tagName === 'BUTTON' && textOf(n) === 'Reset filters')[0];
+    assert.ok(resetTimelineBtn, 'Timeline empty state must expose Reset filters');
+    resetTimelineBtn.dispatch('click');
+    assert.equal(searchInput.value, '');
+    assert.equal(allBtn.getAttribute('aria-pressed'), 'true');
+    assert.ok(textOf(main).includes('Morning Digest'), 'Timeline view must restore schedule after Reset filters');
+  } finally {
+    globalThis.document = prevDocument;
+    globalThis.Node = prevNode;
+  }
+});

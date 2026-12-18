@@ -2406,6 +2406,57 @@ twin-native-transcript { display: contents; }
 /* -------- Misc */
 .empty-state { text-align: center; padding: 56px 16px; color: var(--text-dim); line-height: 1.6; }
 .empty-state .small { margin-top: 8px; color: var(--text-muted); }
+.empty-state.empty-state-card {
+  width: 100%;
+  max-width: 520px;
+  margin: var(--sp-5) auto;
+  padding: var(--sp-5);
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-2);
+  box-shadow: var(--shadow-1);
+}
+.users-groups .empty-state.empty-state-card { margin: var(--sp-4) auto; }
+.empty-state-title {
+  margin: 0;
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.35;
+}
+.empty-state-body {
+  margin: var(--sp-2) auto 0;
+  max-width: 44ch;
+  font-size: var(--fs-base);
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+.empty-state-actions {
+  margin-top: var(--sp-4);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.empty-state-secondary-link {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 14px;
+  border-radius: var(--radius-1);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elev2);
+  color: var(--text);
+  font-size: var(--fs-base);
+  text-decoration: none;
+  transition: background var(--ease), border-color var(--ease);
+}
+.empty-state-secondary-link:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-accessible);
+  color: var(--text);
+  text-decoration: none;
+}
 .code-block { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-1); padding: 8px; font-family: var(--mono); font-size: var(--fs-xs); white-space: pre-wrap; word-break: break-all; max-height: 200px; overflow-y: auto; }
 
 /* -------- Personal task threads */

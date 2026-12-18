@@ -3036,14 +3036,6 @@ export class ConversationWorker {
       return identityId && (AAD_OBJECT_ID_PATTERN.test(identityId) || BOT_USER_ID_PATTERN.test(identityId))
         ? identityId : null;
     }
-    if (meta?.source === 'personal-fork') {
-      if (meta.actorBotId) {
-        const identityId = `bot:${meta.actorBotId.toLowerCase()}`;
-        return BOT_USER_ID_PATTERN.test(identityId) ? identityId : null;
-      }
-      return meta.actorAadId && AAD_OBJECT_ID_PATTERN.test(meta.actorAadId)
-        ? meta.actorAadId.toLowerCase() : null;
-    }
     if (meta?.source === 'teams' && meta?.actorAadId
       && AAD_OBJECT_ID_PATTERN.test(meta.actorAadId)) {
       return meta.actorAadId.toLowerCase();
@@ -3058,7 +3050,7 @@ export class ConversationWorker {
     // Caller-initiated turns must fail closed if identity is missing once limits exist;
     // host-internal deliveries (twin-subagent, diagnosis-result, unattributed system/tui)
     // only gate when they carry a resolved billing identity.
-    if (identityId !== null || ['teams', 'bot', 'web-ui', 'personal-fork'].includes(meta?.source ?? '')) {
+    if (identityId !== null || ['teams', 'bot', 'web-ui'].includes(meta?.source ?? '')) {
       this.opts.checkCreditAdmission?.(identityId);
     }
   }

@@ -63,31 +63,14 @@ import { resolveHostingMachineName } from '../hosting-machine.js';
 import { InteractiveSignInRequired, type TokenSource } from '../auth/az-cli-source.js';
 
 const MAX_RETRY_WINDOW_MS = 3 * 24 * 60 * 60 * 1000;
-const DEFAULT_NOTES_CACHE_TTL_MS = 5 * 60 * 1000;
-
-function isCacheableNotesPayload(data: unknown): boolean {
-  if (!data || typeof data !== 'object') return false;
-  const { ok, notes } = data as { ok?: unknown; notes?: unknown };
-  if (ok !== true || !Array.isArray(notes)) return false;
-  return notes.every(n => !!n && typeof n === 'object'
-    && typeof (n as Record<string, unknown>).slug === 'string'
-    && typeof (n as Record<string, unknown>).category === 'string'
-    && typeof (n as Record<string, unknown>).title === 'string'
-    && typeof (n as Record<string, unknown>).body === 'string'
-    && typeof (n as Record<string, unknown>).status === 'string'
-    && typeof (n as Record<string, unknown>).createdAt === 'number'
-    && typeof (n as Record<string, unknown>).updatedAt === 'number');
-}
 
 export interface RelayClientOptions {
   activityStoreId?: string;
   relayUrl: string; // e.g. wss://my-twin-relay.azurewebsites.net
   botAppId: string; // required by the relay's per-bot handshake
   pkce: TokenSource;
-  /** If set, attached to each new socket to register extra event handlers (e.g. teamsCommand, feedbackView). */
+  /** If set, attached to each new socket to register extra event handlers (e.g. teamsCommand). */
   onSocketReady?: (socket: Socket) => void;
-  /** In-memory TTL for readNotes() before revalidating via If-None-Match (default 5 min). */
-  notesCacheTtlMs?: number;
   /** Clock override for deterministic tests. */
   now?: () => number;
 }
@@ -213,8 +196,6 @@ export class RelayClient extends EventEmitter {
   private pendingMemberReads = new Map<string, (r: MembersResult) => void>();
   private relayCapabilities = new Set<string>();
   private machineName: Promise<string | undefined> | null = null;
-  private notesCache: { data: unknown; sourceUrl: string; etag?: string; fetchedAt: number } | null = null;
-  private notesReadInFlight: Promise<{ data: unknown; sourceUrl: string }> | null = null;
 
   constructor(private readonly opts: RelayClientOptions) {
     super();
@@ -233,55 +214,6 @@ export class RelayClient extends EventEmitter {
       && this.socket !== null
       && this.retryDeadline !== null
       && Date.now() < this.retryDeadline;
-  }
-
-  readNotes(): Promise<{ data: unknown; sourceUrl: string }> {
-    const now = this.opts.now ?? Date.now;
-    const ttlMs = Math.max(0, this.opts.notesCacheTtlMs ?? DEFAULT_NOTES_CACHE_TTL_MS);
-    if (ttlMs > 0 && this.notesCache && now() - this.notesCache.fetchedAt < ttlMs) {
-      return Promise.resolve({ data: this.notesCache.data, sourceUrl: this.notesCache.sourceUrl });
-    }
-    if (this.notesReadInFlight) return this.notesReadInFlight;
-    const req = this.fetchNotes(now).finally(() => {
-      if (this.notesReadInFlight === req) this.notesReadInFlight = null;
-    });
-    this.notesReadInFlight = req;
-    return req;
-  }
-
-  private async fetchNotes(now: () => number): Promise<{ data: unknown; sourceUrl: string }> {
-    const url = new URL('/portal/notes',
-      this.opts.relayUrl.replace(/^wss:/i, 'https:').replace(/^ws:/i, 'http:'));
-    url.searchParams.set('format', 'json');
-    const cached = this.notesCache;
-    const { accessToken } = await this.opts.pkce.ensureToken();
-    const response = await fetch(url, {
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        Accept: 'application/json',
-        ...(cached?.etag ? { 'If-None-Match': cached.etag } : {}),
-      },
-      signal: AbortSignal.timeout(20_000),
-      redirect: 'error',
-    });
-    if (response.status === 304 && cached) {
-      const etag = response.headers.get('etag')?.trim() || cached.etag;
-      this.notesCache = { ...cached, etag, fetchedAt: now() };
-      return { data: cached.data, sourceUrl: cached.sourceUrl };
-    }
-    if (!response.ok) {
-      if (response.status === 401 || response.status === 403) this.notesCache = null;
-      throw new Error(`Notes API returned HTTP ${response.status}.`);
-    }
-    const data: unknown = await response.json();
-    url.search = '';
-    if (isCacheableNotesPayload(data)) {
-      const etag = response.headers.get('etag')?.trim() || undefined;
-      this.notesCache = { data, sourceUrl: url.href, etag, fetchedAt: now() };
-    } else {
-      this.notesCache = null;
-    }
-    return { data, sourceUrl: url.href };
   }
 
   readHandbook(slug?: string): Promise<{ data: unknown; sourceUrl: string }> {

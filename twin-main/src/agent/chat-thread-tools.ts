@@ -45,7 +45,7 @@ export function buildChatThreadTools(input: CommonInput & (
         const actor = input.actor();
         if (!input.enabled() || invocation.agentId !== undefined || !invocation.sessionId
           || invocation.sessionId !== input.sessionId() || !actor?.turnId || !(actor.aadId || actor.botId)
-          || !['teams', 'web-ui', 'bot', 'personal-fork'].includes(actor.source ?? '')) {
+          || !['teams', 'web-ui', 'bot'].includes(actor.source ?? '')) {
           throw new Error(isChannel
             ? 'Channel post creation requires the current identified actor in an enabled channel post session.'
             : 'Thread creation requires the current identified actor in an enabled chat main session.');

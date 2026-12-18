@@ -8,7 +8,6 @@ import { getLogger } from './log.js';
 
 const blog = getLogger('bot-identity');
 const PRESET_SLUG_RE = /^[a-z0-9-]{1,40}$/;
-const AVATAR_JOB_ID_RE = /^job-\d{13}-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const ICON_UPLOAD_MAX_BYTES = 8 * 1024 * 1024;
 
 export interface BotIdentityRouteState {
@@ -178,48 +177,6 @@ export function registerBotIdentityRoutes(app: Express, state: BotIdentityRouteS
     if (bytes && presetIconCache.size < 2000) presetIconCache.set(cacheKey, bytes);
   });
 
-  app.get('/api/bot-identity/avatars', identityReadLimit, async (req: Request, res: Response) => {
-    const auth = await relayAuth(state, res);
-    if (!auth) return;
-    const before = typeof req.query.before === 'string' && req.query.before.trim() ? req.query.before.trim() : null;
-    if (before && !AVATAR_JOB_ID_RE.test(before)) { res.status(400).json({ ok: false, error: 'Invalid avatar page cursor.' }); return; }
-    try {
-      const qs = before ? `?before=${encodeURIComponent(before)}` : '';
-      const upstream = await fetch(`${auth.origin}/portal/avatar-library${qs}`, {
-        headers: { authorization: `Bearer ${auth.token}`, accept: 'application/json' },
-        signal: AbortSignal.timeout(15_000),
-      });
-      const data = await readRelayJson(upstream);
-      if (!upstream.ok) {
-        res.status(upstream.status).json({ ok: false, error: typeof data.error === 'string' && data.error ? data.error : `Relay returned HTTP ${upstream.status}.` });
-        return;
-      }
-      const items = Array.isArray(data.items)
-        ? data.items.map((item) => {
-          const rec = item && typeof item === 'object' ? item as Record<string, unknown> : {};
-          const id = typeof rec.id === 'string' ? rec.id : '';
-          return { ...rec, thumbnailUrl: id ? `/api/bot-identity/avatars/${encodeURIComponent(id)}/image?thumb=1` : '' };
-        })
-        : [];
-      res.json({ ok: true, items, next: typeof data.next === 'string' ? data.next : null, studioUrl: typeof data.studioUrl === 'string' ? data.studioUrl : null });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      blog.warn('avatar library proxy failed', { err: msg });
-      res.status(502).json({ ok: false, error: `Could not reach Twin Avatar library: ${msg}` });
-    }
-  });
-
-  app.get('/api/bot-identity/avatars/:id/image', identityImageLimit, async (req: Request, res: Response) => {
-    const id = String(req.params.id ?? '').trim();
-    if (!AVATAR_JOB_ID_RE.test(id)) { res.status(400).json({ ok: false, error: 'Invalid avatar ID.' }); return; }
-    const auth = await relayAuth(state, res);
-    if (!auth) return;
-    const qs = req.query.thumb === '1' ? '?thumb=1' : '';
-    await proxyBinaryImage(res, `${auth.origin}/portal/avatar-library/${encodeURIComponent(id)}/image${qs}`, auth.token, {
-      cacheControl: 'private, max-age=300', defaultType: 'image/jpeg', timeoutMs: 15_000, label: 'avatar image',
-    });
-  });
-
   app.post('/api/bot-identity', identityWriteLimit, parseIconUpload, async (req: Request, res: Response) => {
     const auth = await relayAuth(state, res);
     if (!auth) return;
@@ -228,16 +185,14 @@ export function registerBotIdentityRoutes(app: Express, state: BotIdentityRouteS
     const revision = typeof body.revision === 'string' ? body.revision.trim() : '';
     const iconMode = typeof body.iconMode === 'string' ? body.iconMode.trim() : 'keep';
     const presetSlug = typeof body.presetSlug === 'string' ? body.presetSlug.trim() : '';
-    const avatarJobId = typeof body.avatarJobId === 'string' ? body.avatarJobId.trim() : '';
     const files = (req.files && typeof req.files === 'object' ? req.files : {}) as Record<string, Express.Multer.File[]>;
     const colorFile = files.iconColor?.[0];
     const outlineFile = files.iconOutline?.[0];
 
     if (!displayName) { res.status(400).json({ ok: false, error: 'Display name is required.' }); return; }
     if (!revision) { res.status(400).json({ ok: false, error: 'Missing revision. Reload Bot identity and try again.' }); return; }
-    if (!['keep', 'preset', 'upload', 'avatar'].includes(iconMode)) { res.status(400).json({ ok: false, error: 'Choose a valid avatar option.' }); return; }
+    if (!['keep', 'preset', 'upload'].includes(iconMode)) { res.status(400).json({ ok: false, error: 'Choose a valid avatar option.' }); return; }
     if (iconMode === 'preset' && !PRESET_SLUG_RE.test(presetSlug)) { res.status(400).json({ ok: false, error: 'Choose a valid emoji preset.' }); return; }
-    if (iconMode === 'avatar' && !AVATAR_JOB_ID_RE.test(avatarJobId)) { res.status(400).json({ ok: false, error: 'Select an image from your Twin Avatar library.' }); return; }
     if (iconMode === 'upload' && !colorFile && !outlineFile) { res.status(400).json({ ok: false, error: 'Choose an image file to upload.' }); return; }
 
     const form = new FormData();
@@ -245,7 +200,6 @@ export function registerBotIdentityRoutes(app: Express, state: BotIdentityRouteS
     form.set('revision', revision);
     form.set('iconMode-edit', iconMode);
     if (iconMode === 'preset') form.set('presetSlug', presetSlug);
-    if (iconMode === 'avatar') form.set('avatarJobId', avatarJobId);
     if (colorFile) form.set('iconColor', new Blob([new Uint8Array(colorFile.buffer)], { type: colorFile.mimetype || 'application/octet-stream' }), colorFile.originalname || 'color.png');
     if (outlineFile) form.set('iconOutline', new Blob([new Uint8Array(outlineFile.buffer)], { type: outlineFile.mimetype || 'application/octet-stream' }), outlineFile.originalname || 'outline.png');
 

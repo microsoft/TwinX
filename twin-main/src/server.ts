@@ -137,7 +137,7 @@ import { SDK_EVENT_LOG_LIMITS, SdkEventLog } from './web/sdk-event-log.js';
 import type { TeamsCommandReply } from '../../protocol/relay.js';
 import type { ReactionOutput } from './message-output.js';
 import { createRelayClient, type ActivityPayload, type BotProfileEvent, type RelayClient as TwinRelayClient } from './relay-client.js';
-import { triggerSelfRestart, triggerSelfUpdate, triggerOnboardNewBot, installAutomaticUpdate, triggerAutomaticRestart } from './self-update.js';
+import { triggerSelfRestart, triggerOnboardNewBot } from './self-update.js';
 import { AutoUpdater, fetchUpdateCandidate, fetchUpdateVersions, newerVersion, type AutoUpdateDependencies, type UpdateMetadata, type UpdatePhase } from './auto-update.js';
 import { UpdateActivity, trackUpdateActivity } from './update-activity.js';
 import { appendUpdateEvent, readUpdateEvents } from './update-journal.js';
@@ -499,8 +499,10 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
     idle: updateIdle,
     idleReason: () => { updateIdle(); return idleReason; },
     allowed: candidateInScope,
-    install: (candidate, progress) => opts.automaticUpdate?.install(candidate, progress)
-      ?? installAutomaticUpdate(candidate, state.cfg!.relayUrl, opts.paths.dataDir, { onPhase: progress }),
+    install: (candidate, progress) => {
+      if (opts.automaticUpdate) return opts.automaticUpdate.install(candidate, progress);
+      return Promise.reject(new Error(SELF_UPDATE_DISABLED_REASON));
+    },
     onEvent: event => {
       try { appendUpdateEvent(opts.paths.dataDir, event); journalError = null; }
       catch (error) {
@@ -532,9 +534,8 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
       };
       try {
         autoRestarting = true;
-        const started = opts.automaticUpdate ? await opts.automaticUpdate.restart(candidate) : triggerAutomaticRestart({
-          botAppId: state.cfg.botAppId, dataDir: opts.paths.dataDir, port: opts.port,
-        }, candidate.version, recover);
+        if (!opts.automaticUpdate) throw new Error(SELF_UPDATE_DISABLED_REASON);
+        const started = await opts.automaticUpdate.restart(candidate);
         bundle.scheduleScanner.stop();
         bundle.workingHoursScanner?.stop();
         bundle.raiDailyDigest.stop();
@@ -1473,16 +1474,9 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
       try {
         const progress = (phase: UpdatePhase, reason: string): void =>
           autoUpdater.record(phase, reason, candidate.version);
-        await (opts.automaticUpdate?.install(candidate, progress)
-          ?? installAutomaticUpdate(candidate, relayUrl, opts.paths.dataDir, { onPhase: progress }));
-        const recover = (error: Error): void => {
-          if (keepStoppedOnRestartFailure(error, candidate.version)) return;
-          blog.error('manual update restart failed', { error: error.message });
-          autoUpdater.record('error', error.message, candidate.version);
-          autoUpdater.start();
-        };
-        const started = opts.automaticUpdate ? await opts.automaticUpdate.restart(candidate)
-          : triggerAutomaticRestart(target, candidate.version, recover);
+        if (!opts.automaticUpdate) throw new Error(SELF_UPDATE_DISABLED_REASON);
+        await opts.automaticUpdate.install(candidate, progress);
+        const started = await opts.automaticUpdate.restart(candidate);
         if (!started) throw new Error('Update restart did not start');
       } catch (error) {
         if (keepStoppedOnRestartFailure(error, candidate.version)) return;
@@ -1965,24 +1959,10 @@ async function connectIfReady(state: RuntimeState, opts: ServerOptions, app: Exp
         blog.warn('relay command ignored (unknown)', { command: String(payload.command) });
         return;
       }
-      if (isSelfUpdateDisabled()) {
-        blog.warn('relay command: update ignored because TWIN_DISABLE_SELF_UPDATE is set', {
-          requestId: payload.requestId,
-          bot: state.cfg?.botAppId?.slice(0, 8),
-        });
-        return;
-      }
-      blog.info('relay command: update — launching self-update chain', {
+      blog.warn('relay command: update ignored in source-only TwinX', {
         requestId: payload.requestId,
         bot: state.cfg?.botAppId?.slice(0, 8),
       });
-      state.autoUpdater?.stop();
-      triggerSelfUpdate({
-        botAppId: state.cfg?.botAppId,
-        dataDir: opts.paths.dataDir,
-        port: opts.port,
-        relayUrl: state.cfg?.relayUrl,
-      }, undefined, () => state.autoUpdater?.start());
     },
     onBotProfile: async (profile) => {
       await applyBotProfileSync(state, opts.paths, profile);
@@ -2313,7 +2293,7 @@ async function buildOrchestratorBundle(state: RuntimeState, opts: ServerOptions)
     relayPortalUrl: new URL('/portal', new URL(cfg.relayPublicBaseUrl).origin).href,
   };
   const orchestrator = new Orchestrator({
-    ownerPortalUrl: `${cfg.relayPublicBaseUrl.replace(/\/$/, '')}/portal/agent/${cfg.botAppId}/`,
+    ownerPortalUrl: `${cfg.relayPublicBaseUrl.replace(/\/$/, '')}/portal/bots/${cfg.botAppId}`,
     idleWorkerEviction: progressOverrides?.idleWorkerEviction,
     localHistory,
     localHistoryEnabled: historyOverride?.enabled,
@@ -2670,25 +2650,6 @@ export function personalThreadAddressFromActivity(activity: {
   return teamsThreadConversationId(chatId, rootMessageId);
 }
 
-export function personalHandoffStatusCommandFromValue(value: unknown): string | undefined {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
-  const direct = value as Record<string, unknown>;
-  const msteams = direct.msteams && typeof direct.msteams === 'object' && !Array.isArray(direct.msteams)
-    ? direct.msteams as Record<string, unknown>
-    : undefined;
-  const nested = msteams?.value && typeof msteams.value === 'object' && !Array.isArray(msteams.value)
-    ? msteams.value as Record<string, unknown>
-    : undefined;
-  const action = direct.action ?? nested?.action;
-  const handoffId = direct.handoffId ?? nested?.handoffId;
-  if (action !== 'setPersonalHandoffStatus' || typeof handoffId !== 'string'
-    || !/^[a-f0-9]{6}$/i.test(handoffId)) return undefined;
-  const key = `taskStatus_${handoffId.toUpperCase()}`;
-  const status = direct[key] ?? nested?.[key] ?? direct.status ?? nested?.status;
-  if (status !== 'open' && status !== 'archived') return undefined;
-  return `#${handoffId.toUpperCase()} status ${status}`;
-}
-
 type ActivityHandlerBundle = Pick<OrchestratorBundle,
   'orchestrator' | 'conversations' | 'members' | 'users' | 'botMessages' | 'events'
 > & { roster?: Pick<ConversationRoster, 'refresh'>; commands?: Pick<TeamsCommands, 'handle'> };
@@ -2832,11 +2793,7 @@ export async function handleActivity(
   }
 
   const personalIdentity = personalChatIdentity(activity);
-  const personalHandoffStatusCommand = personalHandoffStatusCommandFromValue(activity.value);
   const personalThreadAddress = personalThreadAddressFromActivity(activity);
-  const personalThreadHandoff = personalThreadAddress
-    ? bundle.events.findPersonalHandoffByTeamsThread(personalThreadAddress, conversationId)
-    : undefined;
   const inboundMetadata = inboundMessageMetadata({
     from: activity.from,
     receivedAt: payload.receivedAt,
@@ -2908,8 +2865,6 @@ export async function handleActivity(
     && !!ownerOid
     && inboundMetadata.actorAadId?.toLowerCase() === ownerOid.toLowerCase()
     && personalIdentity
-    && !personalThreadHandoff
-    && !personalHandoffStatusCommand
     && physicalPersonalThread;
   let routedConversationId = ownerPersonalThread
     ? personalMessageThreadConversationId(conversationId, ownerPersonalThread.rootMessageId) ?? conversationId
@@ -2932,7 +2887,7 @@ export async function handleActivity(
     ? data.replyChain.id : undefined;
   let chatRootContext: string | undefined;
   let chatChild = false;
-  if (chatId && (chatKind === 'personal' || chatKind === 'groupChat') && !personalThreadHandoff) {
+  if (chatId && (chatKind === 'personal' || chatKind === 'groupChat')) {
     const known = rootId ? bundle.conversations.chatThreadByAddress(chatId, rootId) : null;
     if (known && known.tenantId === activity.conversation?.tenantId) {
       routedConversationId = known.id;

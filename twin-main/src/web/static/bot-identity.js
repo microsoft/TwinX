@@ -38,28 +38,24 @@ async function renderImagePreviewDataUrl(file) {
 const fmtBytes = (n) => !Number.isFinite(n) || n <= 0 ? '0 B' : n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(2)} MB`;
 
 export function mountBotIdentityEditor(container, opts) {
-  const { status: initialStatus, withBase, apiFetch, onSaved, onOpenUploadSteps, onDirtyChange, wireExternalLink, showToast } = opts;
+  const { status: initialStatus, withBase, apiFetch, onSaved, onOpenUploadSteps, onDirtyChange, showToast } = opts;
   const root = h('div', { class: 'bi-root', 'data-testid': 'bot-identity-editor' });
   container.appendChild(root);
 
   let currentStatus = initialStatus || {}, serverData = null, serverLoadError = '', maxNameLen = DEFAULT_MAX_NAME;
   let draftName = currentStatus.displayName || '', activeTab = 'preset', selectedPreset = null;
   let uploadColorFile = null, uploadColorUrl = '', uploadOutlineFile = null;
-  let selectedAvatarId = null, selectedAvatarUrl = '', saving = false, saveNotice = null;
+  let saving = false, saveNotice = null;
   let savedPersona = '', draftPersona = '', maxPersonaLen = DEFAULT_MAX_PERSONA;
   let personaLoaded = false, personaSaving = false, personaNotice = null;
   let searchQuery = '', activeGroup = '';
-  let avatarsLoaded = false, avatarsLoading = false, avatarsError = '', avatarItems = [], avatarNext = null, avatarStudioUrl = null;
   const revokeUploadUrl = () => { uploadColorUrl = ''; };
 
-  const isPortalTunneled = /^\/portal\/agent\/[^/]+\/$/.test(withBase('/'));
-  const presetIconUrl = (slug, size192 = false) => isPortalTunneled
-    ? `/portal/preset-icons/${encodeURIComponent(slug)}/${size192 ? 'color-192.png' : 'color-thumb.png'}`
-    : withBase(`/api/bot-identity/preset-icon/${encodeURIComponent(slug)}${size192 ? '?size=192' : ''}`);
+  const presetIconUrl = (slug, size192 = false) =>
+    withBase(`/api/bot-identity/preset-icon/${encodeURIComponent(slug)}${size192 ? '?size=192' : ''}`);
 
   const currentIconSrc = () => {
     if (activeTab === 'upload' && uploadColorUrl) return uploadColorUrl;
-    if (activeTab === 'avatar' && selectedAvatarUrl) return selectedAvatarUrl;
     if (activeTab === 'preset' && selectedPreset && selectedPreset !== serverData?.presetSlug) return presetIconUrl(selectedPreset, true);
     if (currentStatus.iconUrl) return withBase(String(currentStatus.iconUrl));
     if (serverData?.presetSlug) return presetIconUrl(serverData.presetSlug, true);
@@ -68,7 +64,6 @@ export function mountBotIdentityEditor(container, opts) {
 
   const resolvedIconMode = () => {
     if (activeTab === 'upload' && (uploadColorFile || uploadOutlineFile)) return 'upload';
-    if (activeTab === 'avatar' && selectedAvatarId) return 'avatar';
     if (activeTab === 'preset' && selectedPreset && selectedPreset !== (serverData?.presetSlug ?? null)) return 'preset';
     return 'keep';
   };
@@ -410,65 +405,10 @@ export function mountBotIdentityEditor(container, opts) {
     return pane;
   };
 
-  const loadAvatars = async (append = false) => {
-    if (avatarsLoading) return;
-    avatarsLoading = true;
-    avatarsError = '';
-    if (!append) renderActiveTab();
-    try {
-      const qs = append && avatarNext ? `?before=${encodeURIComponent(avatarNext)}` : '';
-      const res = await apiFetch(`/api/bot-identity/avatars${qs}`);
-      avatarsLoaded = true;
-      avatarStudioUrl = res.studioUrl || serverData?.avatarStudioUrl || null;
-      const incoming = Array.isArray(res.items) ? res.items : [];
-      avatarItems = append ? [...avatarItems, ...incoming] : incoming;
-      avatarNext = res.next || null;
-    } catch (err) {
-      avatarsError = err.message || 'Could not load Twin Avatar library.';
-    } finally {
-      avatarsLoading = false;
-      renderActiveTab();
-    }
-  };
-
-  const renderAvatarTab = () => {
-    const pane = h('div', { class: 'bi-pane', role: 'tabpanel' });
-    const studioUrl = avatarStudioUrl || serverData?.avatarStudioUrl || null;
-    const bar = h('div', { class: 'bi-avatar-bar' },
-      h('button', { type: 'button', class: 'btn small', disabled: avatarsLoading, onclick: () => { void loadAvatars(false); } }, avatarsLoading ? 'Loading…' : 'Refresh my avatars'),
-    );
-    if (studioUrl) {
-      const link = h('a', { href: studioUrl, target: '_blank', rel: 'noopener', class: 'small' }, 'Open Twin Avatar Studio ↗');
-      wireExternalLink?.(link);
-      bar.appendChild(link);
-    }
-    pane.appendChild(bar);
-    if (avatarsError) { pane.appendChild(makeTextEl('p', 'small bi-field-error', avatarsError)); return pane; }
-    if (!avatarsLoaded && !avatarsLoading) { void loadAvatars(false); pane.appendChild(h('p', { class: 'small muted' }, 'Loading your Twin Avatar images…')); return pane; }
-    if (avatarsLoading && !avatarItems.length) { pane.appendChild(h('p', { class: 'small muted' }, 'Loading your Twin Avatar images…')); return pane; }
-    if (!avatarItems.length) { pane.appendChild(h('p', { class: 'small muted' }, 'No Twin Avatar images found yet. Create one in Twin Avatar Studio or choose an emoji preset / upload an image.')); return pane; }
-
-    pane.appendChild(h('div', { class: 'bi-avatar-grid' }, ...avatarItems.map((item) => {
-      const selected = selectedAvatarId === item.id;
-      const thumbSrc = isPortalTunneled && item.id
-        ? `/portal/avatar-library/${encodeURIComponent(item.id)}/image?thumb=1`
-        : withBase(item.thumbnailUrl);
-      return h('button', {
-        type: 'button', class: `bi-avatar-choice${selected ? ' is-selected' : ''}`, 'aria-pressed': selected ? 'true' : 'false',
-        onclick: () => { selectedAvatarId = item.id; selectedAvatarUrl = thumbSrc; saveNotice = null; renderNotice(); renderActiveTab(); syncPreviewAndActions(); },
-      }, h('img', { src: thumbSrc, alt: item.label || 'Avatar', loading: 'lazy' }), h('span', {}, item.label || 'Avatar'));
-    })));
-    if (avatarNext) {
-      pane.appendChild(h('div', { class: 'bi-preset-foot' }, h('button', { type: 'button', class: 'btn small', disabled: avatarsLoading, onclick: () => { void loadAvatars(true); } }, avatarsLoading ? 'Loading…' : 'Load more')));
-    }
-    return pane;
-  };
-
   const renderActiveTab = () => {
     updateTabButtons();
     if (!serverData?.supported) return;
     if (activeTab === 'upload') tabPanelsHost.replaceChildren(renderUploadTab());
-    else if (activeTab === 'avatar') tabPanelsHost.replaceChildren(renderAvatarTab());
     else tabPanelsHost.replaceChildren(renderPresetTab());
   };
 
@@ -477,8 +417,7 @@ export function mountBotIdentityEditor(container, opts) {
     draftName = serverData?.displayName ?? currentStatus.displayName ?? '';
     nameInput.value = draftName;
     selectedPreset = serverData?.presetSlug ?? null;
-    uploadColorFile = uploadOutlineFile = selectedAvatarId = saveNotice = null;
-    selectedAvatarUrl = '';
+    uploadColorFile = uploadOutlineFile = saveNotice = null;
     activeTab = 'preset';
     renderNotice(); renderActiveTab(); syncPreviewAndActions();
   };
@@ -492,7 +431,6 @@ export function mountBotIdentityEditor(container, opts) {
       form.set('revision', serverData.revision);
       form.set('iconMode', mode);
       if (mode === 'preset' && selectedPreset) form.set('presetSlug', selectedPreset);
-      if (mode === 'avatar' && selectedAvatarId) form.set('avatarJobId', selectedAvatarId);
       if (mode === 'upload') {
         if (uploadColorFile) form.set('iconColor', uploadColorFile, uploadColorFile.name);
         if (uploadOutlineFile) form.set('iconOutline', uploadOutlineFile, uploadOutlineFile.name);
@@ -505,8 +443,7 @@ export function mountBotIdentityEditor(container, opts) {
         return;
       }
       revokeUploadUrl();
-      uploadColorFile = uploadOutlineFile = selectedAvatarId = null;
-      selectedAvatarUrl = '';
+      uploadColorFile = uploadOutlineFile = null;
       serverData.displayName = data.bot?.displayName ?? draftName.trim();
       if (data.bot) { serverData.revision = data.bot.revision ?? serverData.revision; serverData.presetSlug = data.bot.presetSlug ?? null; }
       draftName = nameInput.value = serverData.displayName;
@@ -612,7 +549,7 @@ export function mountBotIdentityEditor(container, opts) {
     );
 
     tabButtons.clear();
-    const tabDefs = [['preset', 'Emoji presets'], ['upload', 'Upload image'], ...(serverData.avatarEnabled ? [['avatar', 'Twin Avatar']] : [])];
+    const tabDefs = [['preset', 'Emoji presets'], ['upload', 'Upload image']];
     const tabList = h('div', { class: 'bi-tabs', role: 'tablist', 'aria-label': 'Avatar source' });
     const selectTab = (id) => { activeTab = id; renderActiveTab(); syncPreviewAndActions(); };
     tabDefs.forEach(([id, label], idx) => {

@@ -10,19 +10,16 @@
 //   /portal/*                -- portal (AAD sign-in required except /portal/auth/*)
 //   /twin                    -- socket.io namespace, AAD JWT, per-owner routing
 
-import express, { type Request as ExpressReq, type Response as ExpressRes } from 'express';
+import express from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { configureRelayHttp, mountRelayNotFound } from './http.js';
-import { mountAgentVersions, renderInstallScript } from './agent-versions.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { join } from 'node:path';
 import http from 'node:http';
 import { Server as SocketIOServer } from 'socket.io';
 
 import { loadConfig } from './config.js';
 import { log } from './shared/log.js';
-import { overlayPublicDir, resolvePublicAsset, resolvePublicDir } from './shared/public-dir.js';
 import { getInstanceId } from './shared/instance-config.js';
 import { initTelemetry, flushTelemetry } from './shared/telemetry.js';
 import {
@@ -442,21 +439,8 @@ async function main(): Promise<void> {
     }),
   );
 
-  // Twin local-agent distribution artifacts. Hotpushed by hotpush.ps1 into the
-  // WRITABLE overlay (/home/data/public), so they update live without a redeploy
-  // — required under WEBSITE_RUN_FROM_PACKAGE where wwwroot is read-only. Each
-  // asset resolves overlay-first, then the copy baked into the deploy package.
-  // Mounted AFTER /portal so nothing under /portal is shadowed; before the root
-  // product page. The code bundle carries no identity/secrets. Distribution
-  // routes keep their current access independently of browser-page sign-in.
-  //   GET /install.ps1            -> bootstrap (irm .../install.ps1 | iex)
-  //   GET /install.sh             -> bootstrap (curl -fsSL .../install.sh | bash)
-  //   GET /uninstall.ps1          -> teardown  (irm .../uninstall.ps1 | iex)
-  //   GET /install-voice-devagent.ps1 -> DevAgent installer (Windows; needs a local twin-main checkout)
-  //   GET /agent/version.json     -> { version, bundle, sha256, size }
-  //   GET /agent/<zip>            -> the versioned bundle zip
+  // Public favicon asset (mounted after /portal and before product pages).
   {
-    mountAgentVersions(app, name => resolvePublicAsset(import.meta.url, `agent/${name}`), cfg.agentDistributionUrl);
     const publicAssetRateLimit = rateLimit({
       windowMs: 60_000,
       limit: 600,
@@ -464,40 +448,6 @@ async function main(): Promise<void> {
       legacyHeaders: false,
       validate: false,
     });
-    const serveInstallScript = (name: string) => (_req: ExpressReq, res: ExpressRes) => {
-      const f = resolvePublicAsset(import.meta.url, name);
-      if (!f) {
-        res.status(404).type('text/plain').send(`${name} not published yet`);
-        return;
-      }
-      if (name === 'install.ps1' || name === 'install.sh') {
-        const rendered = renderInstallScript(readFileSync(f, 'utf8'), cfg.publicBaseUrl);
-        res.set('Cache-Control', 'no-store').type('text/plain; charset=utf-8').send(rendered);
-        return;
-      }
-      res.type('text/plain').sendFile(f);
-    };
-    app.get('/install.ps1', publicAssetRateLimit, serveInstallScript('install.ps1'));
-    app.get('/install.sh', publicAssetRateLimit, serveInstallScript('install.sh'));
-    app.get('/uninstall.ps1', publicAssetRateLimit, serveInstallScript('uninstall.ps1'));
-    // DevAgent installer (Windows-only; assumes a local twin-main checkout).
-    app.get('/install-voice-devagent.ps1', publicAssetRateLimit, serveInstallScript('install-voice-devagent.ps1'));
-    // /agent/*: writable overlay (hotpush target) first, then the bundled copy
-    // baked into the deploy package. fallthrough:true on the overlay so a miss
-    // falls back to the bundled static; the bundled mount is fallthrough:false
-    // (404s if neither has it).
-    app.use(
-      '/agent',
-      express.static(join(overlayPublicDir(), 'agent'), { maxAge: '5m', fallthrough: true, index: false }),
-    );
-    app.use(
-      '/agent',
-      express.static(join(resolvePublicDir(import.meta.url), 'agent'), {
-        maxAge: '5m',
-        fallthrough: false,
-        index: false,
-      }),
-    );
     app.get('/favicon.svg', publicAssetRateLimit, serveHandbookFavicon);
   }
 

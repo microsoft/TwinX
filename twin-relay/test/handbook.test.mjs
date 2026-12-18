@@ -119,7 +119,7 @@ test('feature overview links to focused chapters instead of owning their setup i
   for (const slug of ['context-and-control', 'recurring-work', 'extend-your-twin', 'skills',
     'peer-collaboration', 'message-processing', 'editing-replies', 'suggested-replies', 'process-messages',
     'receipt-reactions', 'working-hours', 'reply-review', 'test-chats', 'execution-record', 'chat-threads',
-    'diagnosis-and-feedback', 'commands-and-controls', 'models-and-runtime', 'access-and-credits', 'updates-and-maintenance']) {
+    'diagnosis', 'commands-and-controls', 'models-and-runtime', 'access-and-credits', 'updates-and-maintenance']) {
     assert.ok(prose.includes(`](./${slug}.md)`), `${slug}: linked from the overview`);
   }
   for (const slug of ['recurring-work', 'extend-your-twin', 'skills', 'message-processing',
@@ -286,9 +286,10 @@ test('architecture explains the real message path and guide layouts fit their pu
 test('handbook retains key TSG recovery and privacy information without links to the retired page', () => {
   const tsg = book.chapters.find(c => c.slug === 'troubleshooting').html;
   for (const text of ['SHA256', 'twin start --onboard', 'gh auth login --web', 'az login',
-    'NOT_OWNER', 'BOT_DISABLED', 'twin update', 'twin stop', '/logs/']) {
+    'NOT_OWNER', 'BOT_DISABLED', 'git pull', 'npm ci', 'npm run build', '/logs/']) {
     assert.ok(tsg.includes(text), `${text} migrated from TSG`);
   }
+  assert.doesNotMatch(tsg, /\btwin update\b/);
   const security = book.chapters.find(c => c.slug === 'security-and-privacy').html;
   assert.match(security, /AI can make mistakes/);
   assert.match(security, /checks who sent each message/);

@@ -35,14 +35,15 @@
 
 ## Update on your computer
 
-Check active work first. If prompted, choose the intended bot.
+Check active work first, then update from source in your checkout directory:
 
 ```text
-twin status
-twin update
-twin stop
-twin start
+git pull
+npm ci
+npm run build
 ```
+
+Then restart your local client (`node dist/index.js start`).
 
 ## Get help
 

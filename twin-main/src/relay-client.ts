@@ -336,10 +336,6 @@ export class RelayClient implements MessageOutput, ReactionOutput, PeerTransport
     return this.inner.readChannelMetadata(conversationId);
   }
 
-  readNotes() {
-    return this.inner.readNotes();
-  }
-
   readHandbook(slug?: string) {
     return this.inner.readHandbook(slug);
   }

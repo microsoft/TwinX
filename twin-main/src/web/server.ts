@@ -1395,22 +1395,6 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
       res.status(400).json({ error: 'INVALID_CONTEXT_PROMPT' });
       return;
     }
-    if (body.allowedSubAgents !== undefined) {
-      // null = clear the per-chat override (revert to "all currently
-      // enabled subs"); an array (even empty) is an explicit list.
-      if (body.allowedSubAgents !== null && !Array.isArray(body.allowedSubAgents)) {
-        res.status(400).json({ error: 'INVALID_ALLOWED_SUB_AGENTS' });
-        return;
-      }
-      if (Array.isArray(body.allowedSubAgents)) {
-        for (const s of body.allowedSubAgents) {
-          if (typeof s !== 'string' || s.length === 0) {
-            res.status(400).json({ error: 'INVALID_ALLOWED_SUB_AGENTS' });
-            return;
-          }
-        }
-      }
-    }
     if (body.enabledBuiltinMcp !== undefined) {
       // null = none enabled; an array (even
       // empty) is an explicit list of built-in MCP registry ids.
@@ -1430,10 +1414,6 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
     }
     if (body.enabledBuiltinMcpTools != null && !builtinMcpToolsSchema.safeParse(body.enabledBuiltinMcpTools).success) {
       res.status(400).json({ error: 'INVALID_ENABLED_BUILTIN_MCP_TOOLS' });
-      return;
-    }
-    if (body.subagentTracker !== undefined && typeof body.subagentTracker !== 'boolean') {
-      res.status(400).json({ error: 'INVALID_SUBAGENT_TRACKER' });
       return;
     }
     if (body.guildWebhook !== undefined && typeof body.guildWebhook !== 'boolean') {
@@ -1475,14 +1455,8 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
     if (body.agentName !== undefined) {
       opts.conversations.setAgentName(conv.id, body.agentName as string | null);
     }
-    if (body.allowedSubAgents !== undefined) {
-      opts.conversations.setAllowedSubAgents(conv.id, body.allowedSubAgents);
-    }
     if (body.enabledBuiltinMcp !== undefined || body.enabledBuiltinMcpTools !== undefined) {
       opts.conversations.setEnabledBuiltinMcp(conv.id, body.enabledBuiltinMcp, body.enabledBuiltinMcpTools);
-    }
-    if (body.subagentTracker !== undefined) {
-      opts.conversations.setSubagentTrackerEnabled(conv.id, body.subagentTracker);
     }
     if (body.enabled !== undefined) {
       // Per-chat on/off switch (v18). Read fresh by the orchestrator each turn,

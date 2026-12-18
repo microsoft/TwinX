@@ -5,7 +5,6 @@ export function diagnosticPath(value, baseUrl) {
   const url = new URL(value, baseUrl);
   if (!['http:', 'https:'].includes(url.protocol)) return null;
   const path = url.pathname
-    .replace(/\/portal\/agent\/[^/]+/g, '/portal/agent/<bot>')
     .replace(/\/(conversations|test-chats|users|subagent-calls)\/[^/]+/g, '/$1/<id>');
   const keys = [...url.searchParams.keys()].filter(key => ['after', 'limit', 'offset', 'day'].includes(key)).sort();
   return path + (keys.length ? `?${keys.join('&')}` : '');

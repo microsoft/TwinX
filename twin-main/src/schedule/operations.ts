@@ -132,7 +132,7 @@ export function scheduleMutationCaller(
   const identity = (origin: ToolCaller | undefined | null) => {
     const source = toolExecutionSource(origin ?? undefined);
     if (!source || !origin) return undefined;
-    const bot = source === 'bot' || source === 'personal-fork' && origin.actorBotId !== undefined;
+    const bot = source === 'bot';
     const actor = bot ? origin.actorBotId : origin.actorAadId;
     if (!actor) return undefined;
     return JSON.stringify([

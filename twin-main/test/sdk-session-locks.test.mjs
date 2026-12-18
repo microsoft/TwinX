@@ -8,7 +8,6 @@ import { spawn } from 'node:child_process';
 import { listInuseLocks, reclaimDeadSdkLocks, summarizeLocks } from '../dist/agent/sdk-session-locks.js';
 import { migrateConversationLegacySession } from '../dist/agent/session-store-migration.js';
 import { getCopilotClientPid } from '../dist/agent/copilot-client.js';
-import { buildSelfUpdateChain } from '../dist/self-update.js';
 
 test('listInuseLocks classifies owned Copilot CLI child PIDs as isMine instead of foreignLive', async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'twin-sdk-locks-'));
@@ -177,28 +176,4 @@ test('getCopilotClientPid returns only live unexited child PIDs', () => {
   assert.equal(getCopilotClientPid({ cliProcess: { pid: 0 } }), null);
   assert.equal(getCopilotClientPid({}), null);
   assert.equal(getCopilotClientPid(null), null);
-});
-
-test('buildSelfUpdateChain omits --force on win32 and posix so restart drains SDK occupancy locks', () => {
-  const win = buildSelfUpdateChain({
-    dataDir: 'C:/data/my bot',
-    port: 7321,
-    relayUrl: 'https://relay.example.test',
-    platform: 'win32',
-  });
-  assert.equal(win.command, 'cmd');
-  assert.equal(win.args[0], '/c');
-  assert.ok(win.args[1].includes(' && twin restart '));
-  assert.ok(win.args[1].includes('--data "C:/data/my bot"'));
-  assert.ok(win.args[1].includes('--port 7321'));
-  assert.ok(!win.args[1].includes('--force'), 'win32 restart must omit --force');
-
-  const posix = buildSelfUpdateChain({
-    dataDir: '/home/user/my bot',
-    platform: 'linux',
-  });
-  assert.equal(posix.command, 'sh');
-  assert.equal(posix.args[0], '-c');
-  assert.ok(posix.args[1].includes("--data '/home/user/my bot'"));
-  assert.ok(!posix.args[1].includes('--force'), 'posix restart must omit --force');
 });

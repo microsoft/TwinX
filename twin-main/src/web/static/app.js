@@ -7708,75 +7708,16 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
       onclick: () => void refreshSubAgentsTab({ toast: true }),
     }, '↻ refresh'),
   );
-  // ── Per-chat Twin sub-agent allowlist and tracking ──
-  // Choose which Twin sub-agents THIS chat may dispatch. Default is none (opt-in):
-  // tick the ones to enable, or flip "Use all currently enabled Twin sub-agents"
-  // to track the global enabled set automatically.
-  let trackerEnabledLocal = !!conv.subagentTrackerEnabled;
-  const trackerToggle = h('input', {
-    type: 'checkbox', id: 'subagent-tracker-toggle',
-    ...(trackerEnabledLocal ? { checked: '' } : {}),
-    ...(settingsLocked ? { disabled: '' } : {}),
-  });
-  const trackerText = (enabled) => enabled
-    ? 'Posts a Teams card for each local Twin sub-agent task. Remote sub-agents are not tracked.' : '';
-  const trackerStatusLine = h('div', { class: 'small muted', style: 'margin-top:4px' },
-    trackerText(trackerEnabledLocal));
-  const trackerOverrideNote = h('div', { class: 'small', style: 'margin-top:4px;color:var(--bot);display:none' }, '');
-  (async () => {
-    try {
-      const g = await get('/api/twin/subagent-tracker/status');
-      if (!settingsLocked && g && g.mode && g.mode !== 'per-conv') {
-        trackerToggle.disabled = true;
-        trackerOverrideNote.style.display = '';
-        trackerStatusLine.textContent = g.mode === 'on' ? trackerText(true) : '';
-        trackerOverrideNote.replaceChildren(`Tracking is ${g.mode === 'on' ? 'On' : 'Off'} in bot settings. `,
-          h('a', { href: settingsHash({ setting: 'trackers' }) }, 'Change bot settings'));
-      }
-    } catch { /* non-fatal */ }
-  })();
-  trackerToggle.addEventListener('change', async () => {
-    const want = trackerToggle.checked;
-    try {
-      const r = await patch(`/api/twin/conversations/${encodeURIComponent(conv.id)}`, { subagentTracker: want });
-      conv.subagentTrackerEnabled = !!r.subagentTrackerEnabled;
-      trackerEnabledLocal = conv.subagentTrackerEnabled;
-      trackerStatusLine.textContent = trackerText(trackerEnabledLocal);
-      showToast(`${SETTING_LABELS.twinTracking} ${trackerEnabledLocal ? 'enabled' : 'disabled'}`);
-    } catch (err) {
-      trackerToggle.checked = !want;
-      showToast(`failed: ${err.message}`, { error: true });
-    }
-  });
-  const allowlistBlock = makeConfigSection({
-    key: 'subagent',
-    title: SETTING_LABELS.subagents,
-    dirtyDot: allowlistDirtyDot,
-    children: [
-      h('p', { class: 'small muted' }, 'Choose which Twin sub-agents can be used here. Copilot sub-agents are set separately.'),
-      h('label', { class: 'allowlist-use-all', for: useAllToggle.id },
-        useAllToggle,
-        h('span', {}, ' Use all currently enabled Twin sub-agents'),
-      ),
-      allowlistBody,
-      // The allowlist Save / Save & Restart buttons live inline here (not in the
-      // section footer) so they sit right under the controls they apply — the
-      // dispatch-history list below is just a read-only log.
-      settingsLocked ? null : h('div', { class: 'config-section-footer' }, allowlistSaveBtn, allowlistSaveRestartBtn),
-      h('label', { class: 'allowlist-use-all', for: trackerToggle.id },
-        trackerToggle,
-        h('span', {}, ` ${SETTING_LABELS.twinTracking}`)),
-      trackerStatusLine,
-      trackerOverrideNote,
-      // Sub-agent dispatch history for this conversation (filled lazily by
-      // refreshSubAgentsTab). Moved in here so everything sub-agent-related
-      // lives in this one section.
-      subagentsToolbar,
-      subagentsList,
-    ],
-    footer: null,
-  });
-  registerUnsavedForm(allowlistBlock, isAllowlistDirty);
+  const trackerStatusLine = null;
+  void subagentsToolbar;
+  void subagentsList;
+  void allowlistDirtyDot;
+  void useAllToggle;
+  void allowlistBody;
+  void allowlistSaveBtn;
+  void allowlistSaveRestartBtn;
+  void isAllowlistDirty;
+  void trackerStatusLine;
 
   const isThreadScope = isChannelThread || !!conv.personalScopeId || !!chatParentId;
   const mainCardBase = isTest ? (tc.base ?? {}) : conv;
@@ -7897,7 +7838,6 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
     mcpBlock,
     channelWorkspaceBlock,
     channelMemoryBlock,
-    allowlistBlock,
   );
   if (!isTest) {
     const crossBody = h('div');
@@ -8229,8 +8169,7 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
       footer: h('div', { class: 'config-section-footer' }, guildSaveBtn, guildSaveRestartBtn),
     });
     registerUnsavedForm(skillBlock, () => !settingsLocked && isGuildDirty());
-    // Order in the Config tab: MCP, Skills, Twin Sub-Agent.
-    configSections.insertBefore(skillBlock, allowlistBlock);
+    configSections.append(skillBlock);
     renderGuildWebhook();
   }
 

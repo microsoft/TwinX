@@ -1046,33 +1046,16 @@ async function patchLocalOverridesTracker<K extends 'subagentTracker' | 'copilot
   return saved[key] as NonNullable<LocalOverrides[K]>;
 }
 
-export function patchLocalOverridesSubagentTracker(
-  paths: ConfigPaths, patch: SubagentTrackerOverride, beforeWrite?: () => void,
-): Promise<SubagentTrackerOverride> {
-  return patchLocalOverridesTracker(paths, 'subagentTracker', patch, beforeWrite);
-}
-
 export function patchLocalOverridesCopilotSubagentTracker(
   paths: ConfigPaths, patch: CopilotSubagentTrackerOverride, beforeWrite?: () => void,
 ): Promise<CopilotSubagentTrackerOverride> {
   return patchLocalOverridesTracker(paths, 'copilotSubagentTracker', patch, beforeWrite);
 }
 
-/** Resolve the global sub-agent tracker mode (defaults to `per-conv`). */
-export function resolveSubagentTrackerMode(mode: SubagentTrackerMode | undefined): SubagentTrackerMode {
-  return mode === 'on' || mode === 'off' || mode === 'per-conv' ? mode : DEFAULT_SUBAGENT_TRACKER_MODE;
-}
-
 export function resolveCopilotSubagentTrackerMode(
   mode: CopilotSubagentTrackerMode | undefined,
 ): CopilotSubagentTrackerMode {
   return mode === 'on' ? mode : DEFAULT_COPILOT_SUBAGENT_TRACKER_MODE;
-}
-
-/** Read just the persisted global sub-agent tracker mode (defaults to `per-conv`). */
-export async function readSubagentTrackerMode(paths: ConfigPaths): Promise<SubagentTrackerMode> {
-  const existing = await readLocalOverrides(paths);
-  return resolveSubagentTrackerMode(existing?.subagentTracker?.mode);
 }
 
 export function resolveGlobalMessageProcessingMode(
@@ -1324,28 +1307,8 @@ export async function readMessageEditingEnabled(paths: ConfigPaths): Promise<boo
   return resolveMessageEditingEnabled(existing?.messageEditing?.enabled);
 }
 
-export function resolvePersonalForkEnabled(enabled: boolean | undefined): boolean {
-  return enabled === true;
-}
-
-export function resolvePersonalForkCreateCopilotSession(enabled: boolean | undefined): boolean {
-  return enabled ?? DEFAULT_PERSONAL_FORK_CREATE_COPILOT_SESSION;
-}
-
 export function resolvePersonalThreadsEnabled(enabled: boolean | undefined): boolean {
   return enabled === true;
-}
-
-export async function patchLocalOverridesPersonalFork(
-  paths: ConfigPaths,
-  patch: PersonalForkOverride,
-  beforeWrite?: () => void,
-): Promise<PersonalForkOverride> {
-  const clean = Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined)) as PersonalForkOverride;
-  const saved = await updateConsoleOverrides(paths,
-    existing => ({ personalFork: { ...(existing.personalFork ?? {}), ...clean } }), beforeWrite);
-  log.info('[config] local-overrides personalFork patched', { path: paths.overridesPath, patch: clean });
-  return saved.personalFork;
 }
 
 export async function patchLocalOverridesPersonalThreads(

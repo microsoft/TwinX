@@ -141,13 +141,7 @@ test('Unconfigured onboarding hides console chrome, embeds bot list inline, and 
   assert.match(appSrc, /settings-bot-onboard-new-bot/);
   assert.match(appSrc, /\/api\/onboard-new-bot/);
   assert.match(appSrc, /\/api\/auth\/login/, 'Entra MSAL interactive sign-in action must be wired');
-  assert.match(appSrc, /conversations-empty-state/);
-  assert.match(appSrc, /users-empty-state/);
-
-  const schedSrc = readFileSync(new URL('../src/web/static/schedules-view.js', import.meta.url), 'utf8');
-  assert.match(schedSrc, /schedules-empty-state/);
-  assert.match(schedSrc, /schedules-empty-filter/);
-  assert.match(schedSrc, /#\/schedules\/new/);
+  assert.match(appSrc, /settings-onboarding-checklist/);
 
   const onboardingSrc = readFileSync(new URL('../src/web/static/onboarding-view.js', import.meta.url), 'utf8');
   assert.doesNotMatch(onboardingSrc, /\.(?:innerHTML|outerHTML)\b|insertAdjacentHTML/, 'onboarding-view.js must use pure-DOM rendering without HTML sinks');

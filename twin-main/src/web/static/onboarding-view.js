@@ -1,4 +1,4 @@
-// TwinX Local Console — Self-hosted 4-step onboarding checklist & guided empty states.
+// TwinX Local Console — Self-hosted 4-step onboarding checklist.
 // Pure-DOM rendering via presentation.js aligned with Fluent 2 tokens in styles-base.css.
 
 import { h } from './presentation.js';
@@ -286,39 +286,6 @@ export function buildOnboardingChecklist({
       headerRight),
     list,
   );
-}
-
-/**
- * Reusable Fluent 2 guided empty-state surface for Console list pages
- * (Conversations, Schedules, Access & credits).
- */
-export function renderGuidedEmptyState({
-  id,
-  kicker,
-  title,
-  description,
-  hints = [],
-  actions = [],
-  headingTag = 'h2',
-  compact = false,
-} = {}) {
-  const attrs = {
-    class: `empty-state empty-state--guided${compact ? ' empty-state--compact' : ''}`,
-  };
-  if (id) attrs.id = id;
-
-  const children = [];
-  if (kicker) children.push(h('p', { class: 'empty-state-kicker' }, kicker));
-  if (title) children.push(h(headingTag, { class: 'empty-state-title' }, title));
-  if (description) children.push(h('p', { class: 'empty-state-desc' }, description));
-  if (hints.length) {
-    children.push(h('ul', { class: 'empty-state-hints' },
-      ...hints.map((hint) => h('li', {}, hint))));
-  }
-  if (actions.length) {
-    children.push(h('div', { class: 'empty-state-actions' }, ...actions));
-  }
-  return h('div', attrs, ...children);
 }
 
 /**

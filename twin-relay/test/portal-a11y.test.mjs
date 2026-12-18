@@ -181,9 +181,9 @@ test('Portal CSS Fluent 2 Light and Dark tokens satisfy WCAG 2.1 AA 4.5:1 contra
   assert.match(html, /\.list-pager \.disabled\s*\{[^}]*color:\s*var\(--text-muted\)/);
 });
 
-test('inline links inside body/help/flash/confirm-dialog/handbook blocks are underlined (WCAG 1.4.1)', () => {
+test('inline links inside body/help/flash/handbook blocks are underlined (WCAG 1.4.1)', () => {
   const html = shell('Links', session, '', { isAdmin: true, role: 'admin' });
-  assert.match(html, /\.help a:not\(\.btn\),[\s\S]*?\.flash a:not\(\.btn\),[\s\S]*?\.cf-copy a:not\(\.btn\),[\s\S]*?\.hb-edition a\s*\{[^}]*text-decoration:\s*underline/);
+  assert.match(html, /\.help a:not\(\.btn\),[\s\S]*?\.flash a:not\(\.btn\),[\s\S]*?\.hb-edition a\s*\{[^}]*text-decoration:\s*underline/);
   const { book, revision } = loadHandbook();
   const hb = handbookBody(book, revision);
   assert.match(hb, /\.hb-edition a\{[^}]*text-decoration:underline/);

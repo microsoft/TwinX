@@ -10,7 +10,7 @@ import { mountMessageChecks } from './message-checks.js';
 import { mountBotIdentityEditor } from './bot-identity.js';
 import { createMainOverridesUpdater } from './main-overrides.js';
 import { createSchedulesView } from './schedules-view.js';
-import { buildOnboardingChecklist, computeOnboardingSteps, renderGuidedEmptyState, renderOnboardingScreen } from './onboarding-view.js';
+import { buildOnboardingChecklist, computeOnboardingSteps, renderOnboardingScreen } from './onboarding-view.js';
 import { waitForForgetRestart, waitForTwinRestart } from './forget-restart.js';
 import { workingHoursPanel, workingHoursSummary } from './working-hours-people.js';
 import {
@@ -2092,33 +2092,9 @@ async function renderConversationsList() {
       h('div', { class: 'conversation-filters', role: 'group', 'aria-label': 'Filter conversations by kind' },
         ...filterButtons)),
     topRows.length === 0
-      ? (() => {
-          const zipUrl = portalBotUrlFromStatus(lastBotStatus, 'teams-zip');
-          const actions = [];
-          if (zipUrl) {
-            const dl = h('a', { href: zipUrl, target: '_blank', rel: 'noopener', class: 'primary-link' }, 'Download Teams zip ↗');
-            wireExternalLink(dl);
-            actions.push(dl);
-          }
-          actions.push(h('button', {
-            type: 'button',
-            class: zipUrl ? 'secondary' : 'primary',
-            onclick: () => openTeamsAppUploadGuide(lastBotStatus),
-          }, 'Upload Teams zip steps'));
-          actions.push(h('a', { href: '#/settings', class: 'btn' }, 'Open Settings'));
-          return renderGuidedEmptyState({
-            id: 'conversations-empty-state',
-            kicker: 'First chat',
-            title: 'No conversations yet',
-            description: 'Upload your bot\u2019s Teams package and send it a direct message in Microsoft Teams (or @mention it in a chat) to register your first conversation.',
-            hints: [
-              '1. Confirm Relay shows Connected in Settings.',
-              '2. Upload your Teams .zip via Apps → Manage your apps → Upload a custom app.',
-              '3. Send “hello” to your bot in Teams — it will appear here automatically.',
-            ],
-            actions,
-          });
-        })()
+      ? h('div', { class: 'empty-state' },
+          'No conversations yet.',
+          h('div', { class: 'small' }, 'Send a message to the Twin bot in Teams to register a chat.'))
       : h('table', { class: 'console-table conversations-table' },
           h('thead', {}, headerRow),
           tableBody,
@@ -2958,55 +2934,8 @@ async function loadGlobalUsers(host, usersRequest) {
         }
         rows.appendChild(section);
       }
-      if (!groups.length) {
-        if (users.length) {
-          rows.append(renderGuidedEmptyState({
-            id: 'users-empty-filter',
-            headingTag: 'h3',
-            compact: true,
-            title: 'No matching identities',
-            description: 'No people or bots match your current search filter.',
-            actions: [
-              h('button', {
-                type: 'button',
-                class: 'secondary',
-                onclick: () => {
-                  view.query = '';
-                  search.value = '';
-                  view.page = 0;
-                  view.expandedOwners.clear();
-                  renderPage();
-                },
-              }, 'Clear search'),
-            ],
-          }));
-        } else {
-          rows.append(renderGuidedEmptyState({
-            id: 'users-empty-state',
-            headingTag: 'h3',
-            compact: true,
-            kicker: result.accessMode === 'allowlist' ? 'Allow list by default' : 'Caller access',
-            title: 'No identities observed yet',
-            description: result.accessMode === 'allowlist'
-              ? 'People and bots appear here automatically after they message TwinX in Teams, or you can pre-approve trusted Microsoft Entra IDs now.'
-              : 'People and bots appear here automatically once they message TwinX in Teams.',
-            actions: [
-              h('button', {
-                type: 'button',
-                class: 'primary',
-                onclick: () => {
-                  const manual = host.querySelector('.users-manual');
-                  if (manual) {
-                    manual.open = true;
-                    manual.querySelector('input')?.focus();
-                  }
-                },
-              }, 'Add an identity by ID'),
-              h('a', { href: '#/conversations', class: 'btn' }, 'Open Conversations'),
-            ],
-          }));
-        }
-      }
+      if (!groups.length) rows.append(h('div', { class: 'empty-state' },
+        users.length ? 'No matching identities.' : 'No identities observed yet.'));
       const previous = h('button', { class: 'secondary', type: 'button', disabled: view.page === 0 }, 'Previous');
       const next = h('button', { class: 'secondary', type: 'button', disabled: view.page === pages - 1 }, 'Next');
       previous.addEventListener('click', () => { view.page--; renderPage(); rows.scrollIntoView({ block: 'start' }); });

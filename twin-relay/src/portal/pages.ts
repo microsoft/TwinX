@@ -379,7 +379,7 @@ const CSS = `
   a { color: var(--accent); text-decoration: none; transition: color var(--ease); }
   a:hover { color: var(--accent-hover); text-decoration: underline; }
   .muted { color: var(--text-muted); }
-  .help a:not(.btn), .muted a:not(.btn), .flash a:not(.btn), .cf-copy a:not(.btn), .card p a:not(.btn), .card li a:not(.btn), .hb-edition a { text-decoration: underline; text-underline-offset: 2px; }
+  .help a:not(.btn), .muted a:not(.btn), .flash a:not(.btn), .card p a:not(.btn), .card li a:not(.btn), .hb-edition a { text-decoration: underline; text-underline-offset: 2px; }
   .row { display: flex; gap: 12px; align-items: flex-start; }
   .row > * { flex: 1; }
   .actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }

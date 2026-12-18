@@ -164,9 +164,7 @@ export class ExternalToolPolicy {
     }
     if (['teams', 'web-ui', 'test-chat', 'peer-collaboration'].includes(caller.source ?? '')
       && caller.actorAadId?.toLowerCase() === ownerAadId.toLowerCase()) return { mode: 'all' };
-    const identitySource = caller.source === 'personal-fork'
-      ? caller.actorBotId !== undefined ? 'bot' : 'teams'
-      : caller.source;
+    const identitySource = caller.source;
     const id = identitySource === 'bot'
       ? caller.actorBotId && AAD_OBJECT_ID_PATTERN.test(caller.actorBotId) ? botUserId(caller.actorBotId) : undefined
       : ['teams', 'web-ui', 'test-chat'].includes(identitySource ?? '') && caller.actorAadId

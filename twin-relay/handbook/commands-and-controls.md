@@ -60,7 +60,7 @@ The switch applies to this conversation while its worker is running. Reloading t
 ## Start separate work
 
 - `/fork [title | body]`: starts a separate topic in a visible post or thread. See [Chat threads](./chat-threads.md).
-- `/diagnose [instruction]`: starts a separate, visible investigation that can use tools. See [Diagnosis](./diagnosis-and-feedback.md).
+- `/diagnose [instruction]`: starts a separate, visible investigation that can use tools. See [Diagnosis](./diagnosis.md).
 
 ## Settings and sign-in
 

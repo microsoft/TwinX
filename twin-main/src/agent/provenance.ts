@@ -16,7 +16,7 @@
 
 import { AAD_OBJECT_ID_PATTERN, botUserId, type GlobalUsersRepo, type UserRole } from '../repo/global-users.js';
 
-export type ProvenanceSource = 'teams' | 'web-ui' | 'schedule' | 'personal-fork' | 'twin-subagent' | 'subagent' | 'test-chat' | 'bot' | 'system';
+export type ProvenanceSource = 'teams' | 'web-ui' | 'schedule' | 'twin-subagent' | 'subagent' | 'test-chat' | 'bot' | 'system';
 
 export interface ConversationContext {
   kind: 'personal' | 'groupChat' | 'channel' | 'unknown';
@@ -48,8 +48,7 @@ export function buildActorContext(input: {
 }): ActorContext {
   if (input.source === 'schedule' || input.source === 'system') return { kind: 'system', name: input.name };
   if (input.source === 'twin-subagent' || input.source === 'subagent') return { kind: 'subagent', name: input.name };
-  const actor: ActorContext = input.source === 'bot'
-    || input.source === 'personal-fork' && input.botId !== undefined ? {
+  const actor: ActorContext = input.source === 'bot' ? {
     kind: 'bot', name: input.name, ...(input.botId ? { botId: input.botId } : {}),
   } : {
     kind: 'user',

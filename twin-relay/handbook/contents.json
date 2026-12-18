@@ -23,7 +23,7 @@
   {"slug":"access-and-credits","title":"Access and credits","summary":"Admission, roles, caller tool permissions, recorded AI credits and monthly limits.","section":"Safety and help"},
   {"slug":"test-chats","title":"Test chats and sandboxes","summary":"Try prompts without posting replies to Teams.","section":"Safety and help"},
   {"slug":"execution-record","title":"Execution record","summary":"Inspect recorded work separately from receipts and progress.","section":"Safety and help"},
-  {"slug":"diagnosis-and-feedback","title":"Diagnosis","summary":"Investigate a Twin problem locally with read-only diagnostics or /diagnose.","section":"Safety and help"},
+  {"slug":"diagnosis","title":"Diagnosis","summary":"Investigate a Twin problem locally with read-only diagnostics or /diagnose.","section":"Safety and help"},
   {"slug":"updates-and-maintenance","title":"Updates and maintenance","summary":"Updates, cleanup, restarts, staying online and Portal bot controls.","section":"Safety and help"},
   {"slug":"troubleshooting","title":"Troubleshooting","summary":"Check the connection, sign-in and task status.","section":"Safety and help"}
 ]

@@ -1227,51 +1227,6 @@ export function composeMainPrompt(input: ComposeMainInput): ComposedPrompt {
   return { composed: sections.map((s) => s.body).join('\n\n'), sections };
 }
 
-export function buildSubAgentRegistryBlock(subs: SubAgentDef[]): string {
-  if (subs.length === 0) {
-    return [
-      '## Twin sub-agents available for this chat',
-      '',
-      '**No Twin sub-agents enabled in this roster.** This says nothing about Copilot native sub-agents or tools.',
-      '',
-      'Ignore earlier mentions of Twin sub-agents not shown here. If `list_sub_agents` is available, use it for the current Twin allowlist; this roster may predate a settings change. `dispatch_sub_agent` rejects a slug not currently allowed. For a general sub-agent question, also inspect the current `task` tool for Copilot native agent types.',
-    ].join('\n');
-  }
-  const lines: string[] = [
-    '## Twin sub-agents available for this chat',
-    '',
-    'Twin sub-agents enabled when this roster was composed. **Ignore earlier Twin sub-agents not listed below.** For the current Twin allowlist, use `list_sub_agents` if available; settings may have changed. Only currently allowed entries can be dispatched with `dispatch_sub_agent`. Copilot native sub-agents are separate: inspect the current `task` tool for those. Pass `id` as `subAgentId` to Twin dispatch tools; refer to Twin sub-agents by `displayName` in user-facing text.',
-    '',
-  ];
-  for (const sa of subs) {
-    const fm = sa.frontmatter;
-    const tagline = summarizeSubAgentDescription(fm.description);
-    const oneshotMark = fm.oneshot ? ' _(oneshot)_' : '';
-    if (tagline) {
-      lines.push(`- **${fm.displayName}** (\`${fm.slug}\`)${oneshotMark} — ${tagline}`);
-    } else {
-      lines.push(`- **${fm.displayName}** (\`${fm.slug}\`)${oneshotMark}`);
-    }
-  }
-  lines.push('');
-  lines.push('Need more than the tagline above (skills, when-to-use, machine, cwd) before dispatching? Call `list_sub_agents` — it returns full per-sub detail, already scoped to this chat\'s allowlist.');
-  return lines.join('\n').trimEnd();
-}
-
-/** Take the first sentence of a sub-agent's `description` frontmatter, capped
- *  at ~220 chars, for the always-visible prompt roster. Full description stays
- *  reachable via the `list_sub_agents` tool. */
-function summarizeSubAgentDescription(description: string | undefined): string {
-  if (!description) return '';
-  const flat = description.trim().replace(/\s+/g, ' ');
-  if (!flat) return '';
-  const sentenceMatch = flat.match(/^(.+?[.!?])\s+(?=[A-Z`*"'\[(])/);
-  let s = sentenceMatch ? sentenceMatch[1] : flat;
-  const MAX = 220;
-  if (s.length > MAX) s = s.slice(0, MAX - 1).trimEnd() + '…';
-  return s;
-}
-
 export function composeSubPrompt(input: {
   contract: SubContractDef;
   subDef: SubAgentDef;

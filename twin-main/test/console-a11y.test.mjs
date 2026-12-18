@@ -271,3 +271,17 @@ test('Schedules Reset filters clears search, selects All, and restores results i
     globalThis.Node = prevNode;
   }
 });
+
+test('every botSetting key mapped in app.js makeConfigSection exists in SETTINGS_ENTRIES', () => {
+  const app = asset('app.js');
+  const match = app.match(/const botSetting = \{([\s\S]*?)\}\[key\];/);
+  assert.ok(match, 'expected botSetting map in makeConfigSection');
+  const values = [...match[1].matchAll(/:\s*'([^']+)'/g)].map(m => m[1]);
+  assert.ok(values.length > 0, 'botSetting map should contain at least one entry');
+  for (const settingKey of values) {
+    assert.ok(
+      Object.hasOwn(SETTINGS_ENTRIES, settingKey),
+      `app.js botSetting maps to missing SETTINGS_ENTRIES key '${settingKey}'`,
+    );
+  }
+});

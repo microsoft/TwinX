@@ -24,8 +24,8 @@ import { openUrlInBrowser } from './env/open-browser.js';
 import { openDb, migrate as migrateDb, SCHEMA_VERSION } from './db.js';
 import { ConversationsRepo } from './repo/conversations.js';
 import { findPackageRoot } from './agent/sdk-manager.js';
-import { isSelfUpdateDisabled, SELF_UPDATE_DISABLED_REASON } from './capabilities.js';
-import { buildRestartLaunch, resolveUpdateRelayUrl, updateEnvironment } from './self-update.js';
+import { SELF_UPDATE_DISABLED_REASON } from './capabilities.js';
+import { buildRestartLaunch } from './self-update.js';
 import {
   decideGate,
   fetchWorkload,
@@ -641,29 +641,6 @@ program
     }
   });
 
-/**
- * Pick the shell that runs the Windows updater one-liner. Prefer PowerShell 7+
- * (`pwsh`) and fall back to Windows PowerShell 5.1 (`powershell`) only when pwsh
- * isn't installed. 5.1's native-argument quoting mangles the embedded
- * double-quotes in `install.ps1`'s better-sqlite3 probe, which spuriously fails
- * and triggers an `npm rebuild better-sqlite3` against the RUNNING agent's
- * locked binary. pwsh 7+ quotes correctly and matches the shell the rest of the
- * codebase already standardizes on (`schedule/runner.ts`, `db.ts`
- * `script_shell DEFAULT 'pwsh'`). Synchronous PATH scan — no subprocess.
- */
-function resolveWindowsPowerShell(): string {
-  const exe = process.platform === 'win32' ? 'pwsh.exe' : 'pwsh';
-  for (const dir of (process.env.PATH ?? '').split(pathDelimiter)) {
-    if (!dir) continue;
-    try {
-      if (existsSync(pathJoin(dir, exe))) return 'pwsh';
-    } catch {
-      /* unreadable PATH entry — keep scanning */
-    }
-  }
-  return 'powershell';
-}
-
 program
   .command('update [version]')
   .description('Install an exact bundle version (including staged versions), or the latest published bundle; does not restart')
@@ -673,86 +650,8 @@ program
   .option('-r, --data-root <dir>', 'root dir holding per-bot data dirs (used to read the configured relay)')
   .option('-b, --bot <id>', 'botAppId (prefix ok) whose config supplies the relay URL')
   .option('--force', 'reinstall even if already on the published version (exact versions always reinstall)')
-  .action(async (version: string | undefined, opts: { version?: string; relay?: string; data?: string; dataRoot?: string; bot?: string; force?: boolean }) => {
-    if (isSelfUpdateDisabled()) program.error(SELF_UPDATE_DISABLED_REASON);
-    if (version && opts.version && version !== opts.version)
-      program.error('Specify one version, not conflicting positional and --version values.');
-    const targetVersion = version ?? opts.version;
-    try { updateEnvironment({ version: targetVersion, relay: '' }); }
-    catch (error) { program.error((error as Error).message); }
-    // 1) Resolve the HTTPS base the installer is served from. Precedence:
-    //    --relay > $TWIN_RELAY > configured bot relayUrl (exact target, or a
-    //    single shared relay across configured bots). Never fall back to an
-    //    internal relay when none is configured.
-    const botRelayUrls: string[] = [];
-    if (!opts.relay?.trim() && !process.env.TWIN_RELAY?.trim()) {
-      try {
-        if (opts.data || opts.bot) {
-          const target = opts.data ? { paths: resolveConfigPaths(resolve(opts.data)) }
-            : await resolveExistingBotDir({ dataRoot: opts.dataRoot, bot: opts.bot });
-          if (target) {
-            const cfg = await readConfig(target.paths);
-            if (cfg?.relayUrl) botRelayUrls.push(cfg.relayUrl);
-          }
-        } else {
-          const bots = await scanBots(resolveDataRoot(opts.dataRoot));
-          for (const bot of bots) {
-            try {
-              const cfg = await readConfig(resolveConfigPaths(bot.dataDir));
-              if (cfg?.relayUrl) botRelayUrls.push(cfg.relayUrl);
-            } catch {
-              // Skip unreadable bot config so other healthy bots can still supply the shared relay.
-            }
-          }
-        }
-      } catch {
-        // Unreadable or unmatched config — let resolveUpdateRelayUrl fail cleanly.
-      }
-    }
-    let relay = '';
-    try {
-      relay = resolveUpdateRelayUrl({
-        flagRelay: opts.relay,
-        envRelay: process.env.TWIN_RELAY,
-        botRelayUrls,
-      });
-    } catch (error) {
-      return program.error((error as Error).message);
-    }
-
-    console.log(`Installing Twin ${targetVersion ? `v${targetVersion}` : '(published version)'} from ${relay} ...`);
-    console.log('(re-runs the installer and re-points the `twin` shim; running services are not restarted)\n');
-
-    // 2) Run the platform installer with stdio inherited so any prompts (az
-    //    login / gh auth) work. TWIN_RELAY pins the same relay; TWIN_FORCE
-    //    reinstalls even if the version is unchanged.
-    const childEnv = updateEnvironment({ version: targetVersion, force: opts.force, relay });
-    const [cmd, args]: [string, string[]] =
-      process.platform === 'win32'
-        ? [
-            resolveWindowsPowerShell(),
-            ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', 'irm "$env:TWIN_RELAY/install.ps1" | iex'],
-          ]
-        : ['bash', ['-o', 'pipefail', '-c', 'curl -fsSL "$TWIN_RELAY/install.sh" | bash']];
-    const manual =
-      process.platform === 'win32'
-        ? `${targetVersion ? `$env:TWIN_FORCE='${targetVersion}'; ` : ''}irm '${relay.replace(/'/g, "''")}/install.ps1' | iex`
-        : `${targetVersion ? `export TWIN_FORCE='${targetVersion}'; ` : ''}curl -fsSL '${relay.replace(/'/g, "'\\''")}/install.sh' | bash`;
-    const child = spawn(cmd, args, { stdio: 'inherit', env: childEnv });
-    child.on('error', (err) => {
-      console.error(`Could not run the installer: ${err.message}`);
-      console.error(`Run it manually: ${manual}`);
-      process.exit(1);
-    });
-    child.on('exit', async (code) => {
-      if (code === 0) {
-        console.log('\nUpdate complete. Restart the agent to load the new bundle:');
-        console.log('  twin restart --bot <bot-id>');
-        process.exit(0);
-      }
-      console.error(`\nUpdate failed (installer exit code ${code ?? 'null'}). Run it manually: ${manual}`);
-      process.exit(code ?? 1);
-    });
+  .action(async () => {
+    program.error(SELF_UPDATE_DISABLED_REASON);
   });
 
 /** A live Twin instance discovered under the data root. */

@@ -17,10 +17,9 @@ async function fixture(t) {
   const server = createServer((req, res) => {
     requests.push({ path: req.url, authorization: req.headers.authorization });
     const slug = new URL(req.url, 'http://localhost').pathname.split('/')[3];
-    const body = req.url.startsWith('/portal/notes')
-      ? { ok: true, notes: [] }
-      : slug ? { ok: true, revision, chapter: { ...chapter(slug), html: '<p>Complete <strong>guide</strong>.</p>' } }
-        : { ok: true, revision, chapters };
+    const body = slug
+      ? { ok: true, revision, chapter: { ...chapter(slug), html: '<p>Complete <strong>guide</strong>.</p>' } }
+      : { ok: true, revision, chapters };
     res.writeHead(state.status, { 'Content-Type': 'application/json', ...(state.location ? { Location: state.location } : {}) });
     res.end(typeof state.body === 'string' ? state.body : JSON.stringify(state.body ?? body));
   });
@@ -101,7 +100,7 @@ test('Handbook errors, old-server 404s, malformed payloads and redirects never f
   f.state.body = { ok: true, revision, chapter: { ...chapter('other'), html: '<p>Other chapter</p>' } };
   assert.equal((await f.invoke({ slug: 'c0' })).error, 'CHAPTER_MISMATCH');
   f.state.status = 302;
-  f.state.location = '/portal/notes?format=json';
+  f.state.location = '/portal/other?format=json';
   assert.equal((await f.invoke({})).error, 'HANDBOOK_READ_FAILED');
   assert.ok(f.requests.every(req => req.path.startsWith('/portal/guides')));
   const before = f.requests.length;

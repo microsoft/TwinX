@@ -20,7 +20,7 @@ import {
   resolveMessageEditingEnabled,
   patchLocalOverridesMessageEditing,
   readMessageEditingEnabled,
-  patchLocalOverridesSubagentTracker,
+  patchLocalOverridesCopilotSubagentTracker,
 } from '../dist/config.js';
 import { composeMainPrompt } from '../dist/agent-files/index.js';
 import { openDb, migrate } from '../dist/db.js';
@@ -68,7 +68,7 @@ test('message-editing patch coexists with another whitelisted override', async (
   const dir = mkdtempSync(join(tmpdir(), 'twin-me-'));
   try {
     const paths = pathsIn(dir);
-    await patchLocalOverridesSubagentTracker(paths, { mode: 'off' });
+    await patchLocalOverridesCopilotSubagentTracker(paths, { mode: 'off' });
     await patchLocalOverridesMessageEditing(paths, { enabled: true });
     // Both survive the shallow merge.
     assert.equal(await readMessageEditingEnabled(paths), true);

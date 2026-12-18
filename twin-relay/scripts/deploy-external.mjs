@@ -5,9 +5,8 @@
 // self-hosted Twin Relay Web Apps. Uses AAD identity-based Run-From-Package
 // by default (zero SAS tokens, zero storage keys, zero publishing credentials).
 
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import {
-  copyFileSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -20,7 +19,6 @@ import { fileURLToPath } from 'node:url';
 import {
   assertContainerName,
   assertGuid,
-  assertHttpsOrigin,
   assertResourceName,
   assertStorageAccount,
   assertTableName,
@@ -41,8 +39,6 @@ import {
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const RELAY_ROOT = join(__dirname, '..');
-const SEMVER_RE = /^[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.-]+)?$/;
-const SHA256_RE = /^[a-fA-F0-9]{64}$/;
 const INSTANCE_ID_RE = /^(0|[1-9][0-9]*)$/;
 const FRESH_UPTIME_SEC = 240;
 
@@ -66,9 +62,6 @@ Optional options:
   --skip-npm-install               Skip automatic 'npm ci' when node_modules/ is absent
   --skip-rbac-check                Skip RBAC checks/grants (requires pre-granted roles)
   --use-one-deploy                 Fallback to 'az webapp deploy --type zip --clean true'
-  --agent-artifact-source-url <u>  Pinned HTTPS origin to carry forward agent bundle from
-  --expected-agent-version <ver>   Required with --agent-artifact-source-url
-  --expected-agent-sha256 <hex>    Required with --agent-artifact-source-url
   --plan-only                      Print deterministic plan and exit without calling az
   -h, --help                       Show this help`;
 
@@ -88,9 +81,6 @@ const CLI_OPTIONS = {
   'skip-npm-install': { type: 'boolean', default: false },
   'skip-rbac-check': { type: 'boolean', default: false },
   'use-one-deploy': { type: 'boolean', default: false },
-  'agent-artifact-source-url': { type: 'string', default: '' },
-  'expected-agent-version': { type: 'string', default: '' },
-  'expected-agent-sha256': { type: 'string', default: '' },
   'plan-only': { type: 'boolean', default: false },
 };
 
@@ -162,21 +152,6 @@ export function parseDeployExternalArgs(argv) {
     throw new Error(`Invalid instance-id: ${instanceId} (expected canonical non-negative integer)`);
   }
 
-  let agentArtifactSourceUrl = String(raw['agent-artifact-source-url'] ?? '').trim();
-  const expectedAgentVersion = String(raw['expected-agent-version'] ?? '').trim();
-  const expectedAgentSha256 = String(raw['expected-agent-sha256'] ?? '').trim();
-  if (agentArtifactSourceUrl || expectedAgentVersion || expectedAgentSha256) {
-    agentArtifactSourceUrl = assertHttpsOrigin(
-      agentArtifactSourceUrl,
-      'agent-artifact-source-url',
-    );
-    if (!SEMVER_RE.test(expectedAgentVersion) || !SHA256_RE.test(expectedAgentSha256)) {
-      throw new Error(
-        'Explicit agent-artifact-source-url requires valid --expected-agent-version and --expected-agent-sha256',
-      );
-    }
-  }
-
   return {
     help: false,
     tenantId,
@@ -193,9 +168,6 @@ export function parseDeployExternalArgs(argv) {
     skipNpmInstall: Boolean(raw['skip-npm-install']),
     skipRbacCheck: Boolean(raw['skip-rbac-check']),
     useOneDeploy: Boolean(raw['use-one-deploy']),
-    agentArtifactSourceUrl,
-    expectedAgentVersion,
-    expectedAgentSha256,
     planOnly: Boolean(raw['plan-only']),
     publicUrl: `https://${webAppName}.azurewebsites.net`,
   };
@@ -208,61 +180,6 @@ function getSetting(settings, name) {
 function resolveInstanceTableName(base, instanceId) {
   const name = instanceId === '0' ? base : `${base}I${instanceId}`;
   return assertTableName(name, 'table-name');
-}
-
-async function copyRelayAgentArtifact({
-  baseUrl,
-  destinationDir,
-  expectedVersion,
-  expectedSha256,
-  fetchImpl,
-  log,
-}) {
-  const metaRes = await fetchImpl(`${baseUrl}/agent/version.json`, {
-    signal: AbortSignal.timeout(20_000),
-  });
-  if (!metaRes.ok) {
-    throw new Error(`GET ${baseUrl}/agent/version.json returned HTTP ${metaRes.status}`);
-  }
-  const meta = await metaRes.json();
-  if (
-    typeof meta?.version !== 'string' ||
-    typeof meta?.bundle !== 'string' ||
-    !SEMVER_RE.test(meta.version) ||
-    meta.bundle !== `twin-main-${meta.version}.zip`
-  ) {
-    throw new Error(`Invalid client artifact version/bundle metadata from ${baseUrl}`);
-  }
-  if (expectedVersion && meta.version !== expectedVersion) {
-    throw new Error(
-      `Client artifact version mismatch: expected ${expectedVersion}, source reports ${meta.version}`,
-    );
-  }
-  if (expectedSha256 && String(meta.sha256 ?? '').toLowerCase() !== expectedSha256.toLowerCase()) {
-    throw new Error('Client artifact metadata SHA256 mismatch');
-  }
-  if (meta.sha256 && (typeof meta.sha256 !== 'string' || !SHA256_RE.test(meta.sha256))) {
-    throw new Error('Invalid client artifact SHA256');
-  }
-
-  const zipRes = await fetchImpl(`${baseUrl}/agent/${meta.bundle}`, {
-    signal: AbortSignal.timeout(180_000),
-  });
-  if (!zipRes.ok) {
-    throw new Error(`GET ${baseUrl}/agent/${meta.bundle} returned HTTP ${zipRes.status}`);
-  }
-  const bytes = Buffer.from(await zipRes.arrayBuffer());
-  if (meta.sha256) {
-    const actualSha = createHash('sha256').update(bytes).digest('hex');
-    if (actualSha.toLowerCase() !== meta.sha256.toLowerCase()) {
-      throw new Error('Downloaded client artifact SHA256 mismatch');
-    }
-  }
-  writeFileSync(join(destinationDir, meta.bundle), bytes);
-  writeFileSync(join(destinationDir, 'version.json'), JSON.stringify(meta, null, 2), 'utf8');
-  log(
-    `    + dist/public/agent/${meta.bundle} + version.json (v${meta.version}, read-only source ${baseUrl})`,
-  );
 }
 
 async function ensureRelayTables({ az, opts, appSettings, sleep, log, retryDelayMs }) {
@@ -487,11 +404,6 @@ export async function runDeployExternal(argv, deps = {}) {
   log(
     `Package storage: ${opts.storageResourceGroup}/${opts.storageAccount}/${opts.packageContainer} (AAD token-only, zero SAS/keys)`,
   );
-  if (opts.agentArtifactSourceUrl) {
-    log(
-      `Client artifact: GET ${opts.agentArtifactSourceUrl}/agent/version.json (version=${opts.expectedAgentVersion}, sha256=${opts.expectedAgentSha256})`,
-    );
-  }
 
   if (opts.planOnly) {
     return { planOnly: true, config: opts };
@@ -617,38 +529,6 @@ export async function runDeployExternal(argv, deps = {}) {
     'utf8',
   );
   log(`==> Build marker: BUILD_SHA=${buildSha} BUILT_AT=${builtAt} DEPLOYMENT_ID=${deploymentId}`);
-
-  const publicDir = join(distDeployDir, 'public');
-  const publicAgentDir = join(publicDir, 'agent');
-  mkdirSync(publicAgentDir, { recursive: true });
-  const twinMainScripts = join(rootDir, '..', 'twin-main', 'scripts');
-  for (const scriptName of ['install.ps1', 'install.sh', 'uninstall.ps1']) {
-    const src = join(twinMainScripts, scriptName);
-    if (existsSync(src)) {
-      copyFileSync(src, join(publicDir, scriptName));
-    }
-  }
-
-  const artifactSource = opts.agentArtifactSourceUrl || opts.publicUrl;
-  try {
-    await copyRelayAgentArtifact({
-      baseUrl: artifactSource,
-      destinationDir: publicAgentDir,
-      expectedVersion: opts.expectedAgentVersion,
-      expectedSha256: opts.expectedAgentSha256,
-      fetchImpl,
-      log,
-    });
-  } catch (err) {
-    if (opts.agentArtifactSourceUrl) {
-      throw new Error(
-        `Client artifact staging failed from pinned source ${opts.agentArtifactSourceUrl}: ${err instanceof Error ? err.message : String(err)}`,
-      );
-    }
-    warn(
-      `    could not carry forward live agent bundle (${err instanceof Error ? err.message : String(err)}); continuing`,
-    );
-  }
 
   const zipPath = join(tmpdir(), `twin-relay-deploy-${deploymentId}.zip`);
   rmSync(zipPath, { force: true });

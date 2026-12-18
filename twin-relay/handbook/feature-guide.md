@@ -41,7 +41,7 @@ Most settings are in the Twin Console on the computer that runs your Twin's Clie
 | Review new-chat guardrails, command sandboxing and pending tool permission prompts | [Security and privacy](./security-and-privacy.md) |
 | Try a prompt without posting in Teams | [Test chats and sandboxes](./test-chats.md) |
 | See what Twin did during a task | [Execution record](./execution-record.md) |
-| Find out why Twin misbehaved | [Diagnosis](./diagnosis-and-feedback.md) |
+| Find out why Twin misbehaved | [Diagnosis](./diagnosis.md) |
 | Keep Twin updated and online | [Updates and maintenance](./updates-and-maintenance.md) |
 
 Twin may suggest a fitting feature. A suggestion doesn't turn anything on, install anything or create a schedule. If you decline, Twin won't push it.

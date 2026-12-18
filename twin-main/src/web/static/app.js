@@ -6361,64 +6361,12 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
     refreshAllowlistButtons();
   });
 
-  // Load the master sub-agent list once. Failure is non-fatal — the
-  // checkbox panel just shows an error line explaining the likely cause
-  // (twin-main not reachable).
-  (async () => {
-    try {
-      const [subs, bindings, tstatus] = await Promise.all([
-        get('/api/twin/agents/sub'),
-        get('/api/twin/agents/bindings').catch(() => []),
-        get('/api/twin/terminus/status').catch(() => null),
-      ]);
-      allowlistTerminusEnabled = tstatus ? !!tstatus.enabled : null;
-      // Bound sub-agents (schema v9+) are selectable by their binding id —
-      // that's the slug the orchestrator assigns them when merging into the
-      // roster. Show the friendly displayName as the label (ad-hoc bindings
-      // carry an uninformative `adhoc-XXXX` name slug; their displayName is
-      // the owner-set friendly name).
-      const boundItems = bindings.map((b) => ({
-        slug: b.id,
-        displayName: b.displayName || b.resolvedName || b.name,
-        name: b.name,
-        adhoc: !!b.adhoc,
-        description: b.scanError || b.description || '',
-        machineId: b.machineId,
-        enabled: b.enabled,
-        defaultOn: !!b.defaultOn,
-        bound: true,
-      }));
-      allowlistAllSubs = [...subs, ...boundItems];
-      // Prune any previously-selected slugs that no longer resolve to a known
-      // sub-agent (e.g. legacy `sub.*` slugs left over from deleted disk
-      // agents). Otherwise the UI would show "nothing selected" while silently
-      // re-saving the stale entries on the next save.
-      const knownSlugs = new Set(allowlistAllSubs.map((s) => s.slug));
-      for (const slug of [...allowlistSelected]) {
-        if (!knownSlugs.has(slug)) allowlistSelected.delete(slug);
-      }
-      allowlistInitialKey = allowlistKey(allowlistAsCurrentValue());
-      renderAllowlistCheckboxes();
-      refreshAllowlistButtons();
-    } catch (err) {
-      allowlistBody.innerHTML = '';
-      const msg = err && err.message ? err.message : String(err);
-      const friendly = /failed to fetch|network|networkerror/i.test(msg)
-        ? 'Could not reach twin-main. Is the service running on 7321?'
-        : `Failed to load sub-agent list: ${msg}`;
-      allowlistBody.appendChild(h('div', { class: 'small', style: 'color:var(--danger)' }, friendly));
-    }
-  })();
-
-  async function saveAllowlist() {
-    if (!isAllowlistDirty()) return;
-    const value = allowlistAsCurrentValue();
-    await patch(`/api/twin/conversations/${encodeURIComponent(conv.id)}`, { allowedSubAgents: value });
-    conv.allowedSubAgents = value;
-    allowlistInitialKey = allowlistKey(value);
-    refreshAllowlistDirty();
-    refreshAllowlistButtons();
-  }
+  void useAllToggle;
+  void renderAllowlistCheckboxes;
+  void refreshAllowlistDirty;
+  void refreshAllowlistButtons;
+  void allowlistBody;
+  void isAllowlistDirty;
   // Context Save buttons persist prompt notes and the working directory.
   async function saveContextOnly() {
     if (!isContextDirty()) return;
@@ -6559,21 +6507,21 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
       : scope === 'channel' ? [scopeConv.channelMetadata?.teamName, scopeConv.channelMetadata?.channelName].filter(Boolean).join(' / ') || scopeConv.displayName || scopeConv.id
         : scopeConv.displayName || scopeConv.id;
     const applies = key === 'message-processing' ? { when: ['next-message'], detail: 'Global admission policies take priority; see the effective-mode controls below.' }
-      : key === 'model' || key === 'mcp' || key === 'channel-memory' || key === 'channel-workspace' || key === 'agent'
+      : key === 'model' || key === 'mcp' || key === 'agent'
         ? { when: ['new-worker', 'reload-worker'], detail: 'Shared settings are inherited by their threads/sessions. Use only the scoped reload described below; this form does not inspect loaded worker tools.' }
         : { when: ['next-turn'], detail: 'Follow the control’s rules below. Loaded session tools are not checked here.' };
     const botSetting = { model: 'model', 'message-processing': 'processing', 'reply-review': 'message-checks',
-      'main-task-card': 'trackers', 'channel-memory': 'auto-memory',
-      'channel-workspace': 'workspace', 'cross-twin': 'fleet' }[key];
+      'main-task-card': 'trackers' }[key];
+    const botEntry = botSetting ? SETTINGS_ENTRIES[botSetting] : null;
     const sharedSettingsHref = '#/conversations/' + encodeURIComponent(channelRootId || chatParentId || scopeConv.id);
     const note = key === 'teams-metadata' ? null : configurationNote({ scope, scopeName, compact: true,
       controllers: {
         channel: { label: 'Channel settings', href: sharedSettingsHref },
         conversation: { label: 'Chat settings', href: sharedSettingsHref },
-        ...(botSetting ? { bot: { label: `Settings › ${SETTINGS_ENTRIES[botSetting].title}`,
+        ...(botEntry ? { bot: { label: `Settings › ${botEntry.title}`,
           href: settingsHash({ setting: botSetting }) } } : {}),
       },
-      live: ['message-processing', 'reply-review', 'main-task-card', 'channel-memory', 'channel-workspace', 'skill', 'cross-twin'].includes(key),
+      live: ['message-processing', 'reply-review', 'main-task-card', 'skill'].includes(key),
       applies: { ...applies, sharedChat: !!personalRootId || !!chatParentId },
       source: { kind: scope === 'session' ? tc.base?.kind === 'channel' ? 'channel' : 'conversation' : scope,
         detail: settingsLocked ? inheritedNote : undefined },
@@ -7224,24 +7172,7 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
     refreshConfigNotes();
   })();
 
-  // Dispatch permissions are read live; the worker's prompt roster is a snapshot.
-  const allowlistSaveBtn = !settingsLocked ? h('button', { class: 'ghost small', disabled: 'disabled', onclick: async () => {
-    allowlistSaving = true; refreshAllowlistButtons();
-    try { await saveAllowlist(); showToast('Twin sub-agents saved. Restart existing sessions to update the list Copilot sees.'); }
-    catch (err) { showToast(err.message, { error: true }); }
-    finally { allowlistSaving = false; refreshAllowlistButtons(); }
-  }, title: 'Save without interrupting existing sessions.' }, 'Save') : null;
-  const allowlistSaveRestartBtn = !settingsLocked ? h('button', { class: 'primary small', disabled: 'disabled', onclick: async () => {
-    allowlistSaving = true; refreshAllowlistButtons();
-    try { await saveAllowlist(); showToast(`Twin sub-agents saved; ${restartOutcome(await restartActiveBranch(true))}`); }
-    catch (err) { showToast(err.message, { error: true }); }
-    finally { allowlistSaving = false; refreshAllowlistButtons(); }
-  }, title: 'Save, then restart existing sessions to update their sub-agent list.' }, saveRestartLabel()) : null;
-  function refreshAllowlistButtons() {
-    const dirty = isAllowlistDirty();
-    if (allowlistSaveBtn) allowlistSaveBtn.disabled = !dirty || allowlistSaving;
-    if (allowlistSaveRestartBtn) allowlistSaveRestartBtn.disabled = allowlistInitialKey === null || allowlistSaving;
-  }
+  function refreshAllowlistButtons() {}
 
   // ----- Built-in MCP servers (per-chat toggle; since schema v16) -----------
   // Curated MCP servers shipped in the bundle (config/builtin-mcp-servers.json).
@@ -7393,162 +7324,6 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
     footer: settingsLocked ? null : h('div', { class: 'config-section-footer' }, mcpSaveBtn, mcpSaveRestartBtn),
   });
   registerUnsavedForm(mcpBlock, isMcpDirty);
-
-  const channelWorkspaceBlock = (conv.kind === 'channel' || isChannelThread || isChannelRoot) ? (() => {
-    const base = isTest ? tc.base : conv;
-    const selection = value => value == null ? 'default' : value ? 'on' : 'off';
-    let initial = selection(base?.channelWorkspaceOverride);
-    let restartPending = false;
-    let saving = false;
-    const toggle = h('select', {
-      id: 'channel-workspace-mode',
-      ...(settingsLocked ? { disabled: '' } : {}),
-    }, h('option', { value: 'default' }, 'Follow bot setting'),
-    h('option', { value: 'on' }, 'On'), h('option', { value: 'off' }, 'Off'));
-    toggle.value = initial;
-    const dirtyDot = h('span', { class: 'small muted', style: 'margin-left:6px' }, '');
-    const isDirty = () => !settingsLocked && toggle.value !== initial;
-    registerUnsavedForm(toggle, isDirty);
-    async function saveWorkspace() {
-      if (!isDirty()) return;
-      const updated = await patch(`/api/twin/conversations/${encodeURIComponent(conv.id)}`, {
-        channelWorkspaceEnabled: toggle.value === 'default' ? null : toggle.value === 'on',
-      });
-      initial = selection(updated.channelWorkspaceOverride);
-      conv.channelWorkspaceEnabled = updated.channelWorkspaceEnabled;
-      conv.channelWorkspaceOverride = updated.channelWorkspaceOverride;
-      conv.workspaceMasterEnabled = updated.workspaceMasterEnabled;
-      toggle.value = initial;
-      restartPending = true;
-      refreshButtons();
-      refreshConfigNotes();
-    }
-    const saveBtn = settingsLocked ? null : h('button', {
-      class: 'ghost small', disabled: '',
-      onclick: async () => {
-        saving = true; refreshButtons();
-        try {
-          await saveWorkspace();
-          showToast(`${SETTING_LABELS.files} saved. Restart existing sessions to update their tools.`);
-        } catch (err) { showToast(err.message, { error: true }); }
-        finally { saving = false; refreshButtons(); }
-      },
-    }, 'Save');
-    const restartBtn = settingsLocked ? null : h('button', {
-      class: 'primary small',
-      onclick: async () => {
-        saving = true; refreshButtons();
-        try {
-          await saveWorkspace();
-          const result = await restartActiveBranch(true);
-          if (result) restartPending = false;
-          refreshButtons();
-          showToast(`${SETTING_LABELS.files} saved; ${restartOutcome(result)}`);
-        } catch (err) { showToast(err.message, { error: true }); }
-        finally { saving = false; refreshButtons(); }
-      },
-    }, saveRestartLabel());
-    function refreshButtons() {
-      dirtyDot.textContent = isDirty() ? '● unsaved' : restartPending ? 'Saved; restart pending' : '';
-      workspaceNotice.textContent = base?.workspaceMasterEnabled === false
-        ? 'Workspace is off in bot settings. This channel choice is kept.'
-        : toggle.value === 'off' && initial !== 'off' ? 'Off blocks file access when saved; shared files are kept.' : '';
-      toggle.disabled = settingsLocked || saving;
-      if (saveBtn) saveBtn.disabled = !isDirty() || saving;
-      if (restartBtn) restartBtn.disabled = saving;
-    }
-    const workspaceNotice = h('p', { class: 'small muted', role: 'status' });
-    toggle.addEventListener('change', refreshButtons);
-    refreshButtons();
-    return makeConfigSection({
-      key: 'channel-workspace', title: SETTING_LABELS.files, dirtyDot,
-      children: [
-        h('label', { class: 'small', for: 'channel-workspace-mode' }, 'This channel ', toggle),
-        h('p', { class: 'small muted' }, 'Lets Copilot work with files in this channel’s shared SharePoint folder.'),
-        workspaceNotice,
-      ],
-      footer: settingsLocked ? null : h('div', { class: 'config-section-footer' }, saveBtn, restartBtn),
-    });
-  })() : null;
-
-  const channelMemoryBlock = (conv.kind === 'channel' || isChannelThread || isChannelRoot) ? (() => {
-    const base = isTest ? tc.base : conv;
-    const selection = value => value == null ? 'default' : value ? 'on' : 'off';
-    let initial = selection(base?.channelMemoryOverride);
-    let restartPending = false;
-    let saving = false;
-    const mode = h('select', {
-      id: 'channel-memory-mode',
-      ...(settingsLocked ? { disabled: '' } : {}),
-    }, h('option', { value: 'default' }, 'Follow bot setting'),
-    h('option', { value: 'on' }, 'On'), h('option', { value: 'off' }, 'Off'));
-    mode.value = initial;
-    registerUnsavedForm(mode, () => !settingsLocked && mode.value !== initial);
-    const memoryDirtyDot = h('span', { class: 'small muted' });
-    const effective = h('div', { class: 'small muted', role: 'status' });
-    const renderMemoryNotice = () => {
-      effective.textContent = mode.value === 'off' && initial !== 'off'
-        ? 'Turning off preserves memory files and chat history.'
-        : initial !== 'off' && base?.channelMemoryEnabled === false
-        ? 'Auto memory is off in bot settings, so this channel can’t use it.'
-        : restartPending ? 'Saved. Memory tools and guidance refresh at the next turn. No restart is necessary.' : '';
-    };
-    renderMemoryNotice();
-    async function applyMemory(restart) {
-      if (saving) return;
-      saving = true;
-      refreshMemoryButtons();
-      try {
-        if (mode.value !== initial) {
-          const updated = await patch(`/api/twin/conversations/${encodeURIComponent(conv.id)}`, {
-            channelMemoryEnabled: mode.value === 'default' ? null : mode.value === 'on',
-          });
-          initial = selection(updated.channelMemoryOverride);
-          conv.channelMemoryEnabled = updated.channelMemoryEnabled;
-          conv.channelMemoryOverride = updated.channelMemoryOverride;
-          mode.value = initial;
-          restartPending = true;
-          refreshConfigNotes();
-        }
-        if (restart) {
-          const result = await restartActiveBranch(true);
-          if (result) restartPending = false;
-          showToast(`${SETTING_LABELS.memory} saved; ${restartOutcome(result)}`);
-        } else showToast(`${SETTING_LABELS.memory} saved without restarting sessions.`);
-      } catch (err) { showToast(err.message, { error: true }); }
-      finally {
-        saving = false;
-        refreshMemoryButtons();
-        renderMemoryNotice();
-      }
-    }
-    const saveBtn = settingsLocked ? null : h('button', {
-      class: 'ghost small', disabled: '',
-      onclick: () => applyMemory(false),
-    }, 'Save');
-    const restartBtn = settingsLocked ? null : h('button', {
-      class: 'primary small', onclick: () => applyMemory(true),
-    }, saveRestartLabel());
-    function refreshMemoryButtons() {
-      memoryDirtyDot.textContent = !settingsLocked && mode.value !== initial ? '● unsaved' : '';
-      mode.disabled = settingsLocked || saving;
-      if (saveBtn) saveBtn.disabled = mode.value === initial || saving;
-      if (restartBtn) restartBtn.disabled = saving;
-    }
-    mode.addEventListener('change', () => {
-      renderMemoryNotice();
-      refreshMemoryButtons();
-    });
-    return makeConfigSection({
-      key: 'channel-memory', title: SETTING_LABELS.memory, dirtyDot: memoryDirtyDot,
-      children: [
-        h('label', { class: 'small', for: 'channel-memory-mode' }, 'This channel ', mode),
-        effective,
-        h('p', { class: 'small muted' }, 'Uses bot-wide and channel memory. Additions from participants or other bots need owner approval.'),
-      ],
-      footer: settingsLocked ? null : h('div', { class: 'config-section-footer' }, saveBtn, restartBtn),
-    });
-  })() : null;
 
   // Shared: Restart current branch
   const restartScopeLabel = isTest ? 'this sandbox'
@@ -7708,75 +7483,12 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
       onclick: () => void refreshSubAgentsTab({ toast: true }),
     }, '↻ refresh'),
   );
-  // ── Per-chat Twin sub-agent allowlist and tracking ──
-  // Choose which Twin sub-agents THIS chat may dispatch. Default is none (opt-in):
-  // tick the ones to enable, or flip "Use all currently enabled Twin sub-agents"
-  // to track the global enabled set automatically.
-  let trackerEnabledLocal = !!conv.subagentTrackerEnabled;
-  const trackerToggle = h('input', {
-    type: 'checkbox', id: 'subagent-tracker-toggle',
-    ...(trackerEnabledLocal ? { checked: '' } : {}),
-    ...(settingsLocked ? { disabled: '' } : {}),
-  });
-  const trackerText = (enabled) => enabled
-    ? 'Posts a Teams card for each local Twin sub-agent task. Remote sub-agents are not tracked.' : '';
-  const trackerStatusLine = h('div', { class: 'small muted', style: 'margin-top:4px' },
-    trackerText(trackerEnabledLocal));
-  const trackerOverrideNote = h('div', { class: 'small', style: 'margin-top:4px;color:var(--bot);display:none' }, '');
-  (async () => {
-    try {
-      const g = await get('/api/twin/subagent-tracker/status');
-      if (!settingsLocked && g && g.mode && g.mode !== 'per-conv') {
-        trackerToggle.disabled = true;
-        trackerOverrideNote.style.display = '';
-        trackerStatusLine.textContent = g.mode === 'on' ? trackerText(true) : '';
-        trackerOverrideNote.replaceChildren(`Tracking is ${g.mode === 'on' ? 'On' : 'Off'} in bot settings. `,
-          h('a', { href: settingsHash({ setting: 'trackers' }) }, 'Change bot settings'));
-      }
-    } catch { /* non-fatal */ }
-  })();
-  trackerToggle.addEventListener('change', async () => {
-    const want = trackerToggle.checked;
-    try {
-      const r = await patch(`/api/twin/conversations/${encodeURIComponent(conv.id)}`, { subagentTracker: want });
-      conv.subagentTrackerEnabled = !!r.subagentTrackerEnabled;
-      trackerEnabledLocal = conv.subagentTrackerEnabled;
-      trackerStatusLine.textContent = trackerText(trackerEnabledLocal);
-      showToast(`${SETTING_LABELS.twinTracking} ${trackerEnabledLocal ? 'enabled' : 'disabled'}`);
-    } catch (err) {
-      trackerToggle.checked = !want;
-      showToast(`failed: ${err.message}`, { error: true });
-    }
-  });
-  const allowlistBlock = makeConfigSection({
-    key: 'subagent',
-    title: SETTING_LABELS.subagents,
-    dirtyDot: allowlistDirtyDot,
-    children: [
-      h('p', { class: 'small muted' }, 'Choose which Twin sub-agents can be used here. Copilot sub-agents are set separately.'),
-      h('label', { class: 'allowlist-use-all', for: useAllToggle.id },
-        useAllToggle,
-        h('span', {}, ' Use all currently enabled Twin sub-agents'),
-      ),
-      allowlistBody,
-      // The allowlist Save / Save & Restart buttons live inline here (not in the
-      // section footer) so they sit right under the controls they apply — the
-      // dispatch-history list below is just a read-only log.
-      settingsLocked ? null : h('div', { class: 'config-section-footer' }, allowlistSaveBtn, allowlistSaveRestartBtn),
-      h('label', { class: 'allowlist-use-all', for: trackerToggle.id },
-        trackerToggle,
-        h('span', {}, ` ${SETTING_LABELS.twinTracking}`)),
-      trackerStatusLine,
-      trackerOverrideNote,
-      // Sub-agent dispatch history for this conversation (filled lazily by
-      // refreshSubAgentsTab). Moved in here so everything sub-agent-related
-      // lives in this one section.
-      subagentsToolbar,
-      subagentsList,
-    ],
-    footer: null,
-  });
-  registerUnsavedForm(allowlistBlock, isAllowlistDirty);
+  void subagentsToolbar;
+  void subagentsList;
+  void allowlistDirtyDot;
+  void useAllToggle;
+  void allowlistBody;
+  void isAllowlistDirty;
 
   const isThreadScope = isChannelThread || !!conv.personalScopeId || !!chatParentId;
   const mainCardBase = isTest ? (tc.base ?? {}) : conv;
@@ -7895,24 +7607,7 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
     replyReviewBlock,
     mainTaskCardBlock,
     mcpBlock,
-    channelWorkspaceBlock,
-    channelMemoryBlock,
-    allowlistBlock,
   );
-  if (!isTest) {
-    const crossBody = h('div');
-    const crossValue = h('span', { class: 'small muted' }, 'Loading...');
-    configSections.appendChild(makeConfigSection({
-      key: 'cross-twin', title: SETTING_LABELS.fleet,
-      dirtyDot: h('span', {}, h('span', { class: 'status-pill' }, 'Experimental')),
-      children: [crossBody],
-    }));
-    void renderCrossTwinSettings(crossBody, convId, (value, state) => {
-      crossValue.textContent = value;
-      if (state) configExtraStates.set('cross-twin', state);
-      refreshConfigNotes();
-    });
-  }
   const subagentsBody = h('div', { class: 'tab-pane subagents-pane' },
     configSections,
   );
@@ -8229,8 +7924,7 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
       footer: h('div', { class: 'config-section-footer' }, guildSaveBtn, guildSaveRestartBtn),
     });
     registerUnsavedForm(skillBlock, () => !settingsLocked && isGuildDirty());
-    // Order in the Config tab: MCP, Skills, Twin Sub-Agent.
-    configSections.insertBefore(skillBlock, allowlistBlock);
+    configSections.append(skillBlock);
     renderGuildWebhook();
   }
 

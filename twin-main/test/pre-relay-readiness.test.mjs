@@ -18,7 +18,6 @@ import { conversationSessionConfigDirectory } from '../dist/agent/peer-v2.js';
 import { sessionDirFor } from '../dist/agent/sdk-transcript-repair.js';
 import { ConversationWorker } from '../dist/agent/worker.js';
 import { disposeCopilotClient } from '../dist/agent/copilot-client.js';
-import { waitForActivation } from '../scripts/auto-update-restart.mjs';
 
 const pkgVersion = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
@@ -264,53 +263,6 @@ test('startServer exposes pre-Relay auth failures on healthz/status/readiness an
   const statusAfterFailure = await (await fetch(`${base}/api/status`)).json();
   assert.equal(statusAfterFailure.relayReconnecting, false, 'terminal sign-in error clears relayReconnecting');
   assert.equal(statusAfterFailure.relayStarting, false, 'terminal sign-in error clears relayStarting');
-});
-
-test('waitForActivation preserves lastConnectError on timeout and requires uiMounted and clean errors for success', async () => {
-  const failed = await waitForActivation({
-    port: 7321,
-    version: '0.7.98',
-    botAppId: 'bot-1',
-    attempts: 2,
-    intervalMs: 1000,
-    sleepFn: async () => {},
-    fetchFn: async () => ({
-      ok: true,
-      json: async () => ({
-        ok: true,
-        ready: false,
-        pid: 4242,
-        version: '0.7.98',
-        botAppId: 'bot-1',
-        relayConnected: false,
-        uiMounted: false,
-        lastConnectError: 'Pre-Relay authentication failed: PermissionError: [WinError 5] Access is denied',
-        restartError: null,
-      }),
-    }),
-  });
-  assert.equal(failed.ok, false);
-  assert.equal(failed.pid, 4242);
-  assert.match(failed.error, /Version 0\.7\.98 started \(PID 4242\) but did not reconnect within 2 seconds:/);
-  assert.match(failed.error, /WinError 5/);
-  assert.match(failed.lastConnectError, /WinError 5/);
-
-  const sequence = [
-    { ok: true, pid: 4242, version: '0.7.98', botAppId: 'bot-1', relayConnected: true, uiMounted: false, lastConnectError: null, restartError: null },
-    { ok: true, pid: 4242, version: '0.7.98', botAppId: 'bot-1', relayConnected: true, uiMounted: true, lastConnectError: null, restartError: null },
-  ];
-  const succeeded = await waitForActivation({
-    port: 7321,
-    version: '0.7.98',
-    botAppId: 'bot-1',
-    attempts: 3,
-    intervalMs: 1000,
-    sleepFn: async () => {},
-    fetchFn: async () => ({ ok: true, json: async () => sequence.shift() }),
-  });
-  assert.equal(succeeded.ok, true);
-  assert.equal(succeeded.pid, 4242);
-  assert.equal(sequence.length, 0, 'waited for uiMounted before declaring activation succeeded');
 });
 
 test('onboarding mode returns structured 503 NOT_CONFIGURED on /api/twin/conversations instead of bare HTTP 404', async (t) => {

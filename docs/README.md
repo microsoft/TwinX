@@ -61,6 +61,6 @@ The Portal also bundles these end-user chapters at `/portal/guides`. You can rea
 - [Access and credits](../twin-relay/handbook/access-and-credits.md) — Admission, roles, caller tool permissions, and AI credit limits.
 - [Test chats and sandboxes](../twin-relay/handbook/test-chats.md) — Try prompts locally without posting to Teams.
 - [Execution record](../twin-relay/handbook/execution-record.md) — Inspect recorded tool and session activity.
-- [Diagnosis](../twin-relay/handbook/diagnosis-and-feedback.md) — Run local read-only diagnostics or `/diagnose`.
+- [Diagnosis](../twin-relay/handbook/diagnosis.md) — Run local read-only diagnostics or `/diagnose`.
 - [Updates and maintenance](../twin-relay/handbook/updates-and-maintenance.md) — Source-based updates, restarts, and Portal bot controls.
 - [Troubleshooting](../twin-relay/handbook/troubleshooting.md) — Check connection, sign-in, and task status.

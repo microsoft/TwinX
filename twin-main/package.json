@@ -6,7 +6,7 @@
     "type": "git",
     "url": "https://github.com/microsoft/TwinX.git"
   },
-  "description": "Twin laptop service: per-user agent that connects to the shared multi-bot relay over AAD-authenticated WebSocket.",
+  "description": "TwinX local agent service: per-user Microsoft Teams assistant that connects to a self-hosted TwinX Relay over Entra ID-authenticated WebSocket.",
   "private": true,
   "type": "module",
   "engines": {

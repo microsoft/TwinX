@@ -22,7 +22,7 @@ import { randomBytes, createHmac, createHash, timingSafeEqual } from 'node:crypt
 import type { Request, Response, NextFunction } from 'express';
 import { urlencoded } from 'express';
 import { rateLimit } from 'express-rate-limit';
-import { createRemoteJWKSet, jwtVerify, type JWTPayload } from 'jose';
+import { createRemoteJWKSet, decodeProtectedHeader, jwtVerify, type JWTPayload } from 'jose';
 import { ManagedIdentityCredential } from '@azure/identity';
 
 import type { AppConfig } from '../config.js';
@@ -68,6 +68,8 @@ export interface AuthHooks {
   sessionStore?: PortalSessionStore;
   /** Fired after a successful AAD callback validation. Used to track sign-ins. */
   onSignIn?: (session: PortalSession) => void;
+  /** Optional verifier for Relay-issued WAM session bearer tokens on narrow bot routes. */
+  verifyWamSession?: (token: string, req: Request) => Promise<PortalSession | null>;
 }
 
 interface OidcState {
@@ -203,6 +205,20 @@ export function buildAuth(cfg: AppConfig, hooks: AuthHooks = {}): AuthMiddleware
     if (typeof authz !== 'string' || !/^Bearer\s+/i.test(authz)) return null;
     const token = authz.replace(/^Bearer\s+/i, '').trim();
     if (!token) return null;
+    let isWamToken = false;
+    try {
+      isWamToken = decodeProtectedHeader(token).typ === 'twin-wam-session';
+    } catch {
+      return null;
+    }
+    if (isWamToken) {
+      if (!hooks.verifyWamSession) return null;
+      try {
+        return await hooks.verifyWamSession(token, req);
+      } catch {
+        return null;
+      }
+    }
     let payload: JWTPayload;
     try {
       payload = await verifyAccessToken(token);

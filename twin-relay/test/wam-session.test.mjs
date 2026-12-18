@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import express from 'express';
 import { WamSessions } from '../dist/relay/wam-session.js';
 import { AuthError } from '../dist/relay/auth.js';
+import { buildPortalRouter } from '../dist/portal/routes.js';
 
 function setup(overrides = {}) {
   let owner = 'owner', subject = 'subject', fail = false;
@@ -91,4 +93,69 @@ test('initial login rejects expired/unscoped identities, mismatched UserInfo and
   await assert.rejects(redirected.sessions.login('id-token', 'access-token', 'bot'));
   const disabled = setup({ enabled: false });
   await assert.rejects(disabled.sessions.login('id-token', 'access-token', 'bot'), err => err.code === 'OIDC_DISABLED');
+});
+
+test('authorizeBearer validates WAM session tokens with bot scoping, expiry and ownership', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const h = setup();
+  const session = await h.sessions.login('id-token', 'access-token', 'bot');
+  const anyRoute = await h.sessions.authorizeBearer(session.token);
+  assert.equal(anyRoute.oid, 'owner');
+  assert.equal(anyRoute.botAppId, 'bot');
+  const scoped = await h.sessions.authorizeBearer(session.token, 'bot');
+  assert.equal(scoped.oid, 'owner');
+  await assert.rejects(h.sessions.authorizeBearer(session.token, 'other-bot'), err => err.code === 'INVALID_TOKEN');
+  h.changeOwner('someone-else');
+  await assert.rejects(h.sessions.authorizeBearer(session.token, 'bot'), err => err.code === 'INVALID_TOKEN');
+  h.changeOwner('owner');
+  t.mock.timers.tick(16 * 60_000);
+  await assert.rejects(h.sessions.authorizeBearer(session.token, 'bot'), err => err.code === 'INVALID_TOKEN');
+});
+
+test('buildPortalRouter allows WAM bearer only on scoped bot/guides/preset routes and rejects others', async t => {
+  const h = setup();
+  const session = await h.sessions.login('id-token', 'access-token', 'bot');
+  const botRow = {
+    botAppId: 'bot', ownerOid: 'owner', ownerUpn: 'owner@example.test', ownerDisplayName: 'Owner',
+    displayName: 'Test Bot', status: 'active', presetSlug: 'robot', iconColor: null, iconOutline: null,
+    createdAt: 1, updatedAt: 1,
+  };
+  const app = express();
+  app.use('/portal', buildPortalRouter({
+    cfg: {
+      tenantId: 'tenant', appRegClientId: 'client', twinScope: 'twin.connect',
+      publicBaseUrl: 'https://relay.example', uamiClientId: '', cookieSecret: 'isolated-test-key',
+      admins: ['owner@example.test'], runningOnAzure: false, wamOidcEnabled: true,
+    },
+    repo: { getByBotAppId: id => (id === 'bot' ? botRow : null), listAll: () => [botRow], reload: async () => {}, refreshOwnerOnSignIn: async () => {} },
+    settings: { get: () => ({ allowedCreators: [], dbAdmins: [], networkUsers: [] }) },
+    adminSettings: { get: () => ({}) },
+    users: { upsertSignIn: async () => {} },
+    onRegistryChange: () => {},
+    getConnectionInfo: () => null,
+    kickBot: () => false,
+    sendCommand: () => false,
+    azureOperations: {},
+    wamSessions: h.sessions,
+  }));
+  const listener = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+  t.after(() => new Promise(resolve => { listener.closeAllConnections?.(); listener.close(resolve); }));
+  const base = `http://127.0.0.1:${listener.address().port}`;
+  const headers = { authorization: `Bearer ${session.token}`, accept: 'application/json' };
+
+  const appearance = await fetch(`${base}/portal/bots/bot/appearance`, { headers });
+  await appearance.text();
+  assert.equal(appearance.status, 200);
+  const guides = await fetch(`${base}/portal/guides`, { headers });
+  await guides.text();
+  assert.equal(guides.status, 200);
+  const crossBot = await fetch(`${base}/portal/bots/other-bot/appearance`, { headers });
+  await crossBot.text();
+  assert.equal(crossBot.status, 401);
+  const adminRoute = await fetch(`${base}/portal/admin`, { headers });
+  await adminRoute.text();
+  assert.equal(adminRoute.status, 401);
+  const registerRoute = await fetch(`${base}/portal/register`, { headers });
+  await registerRoute.text();
+  assert.equal(registerRoute.status, 401);
 });

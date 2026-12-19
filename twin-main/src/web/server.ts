@@ -1884,6 +1884,36 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
       res.status(record.status === 'running' ? 202 : 200).json(record);
     } catch (error) { commandError(res, error); }
   });
+  app.post('/api/twin/conversations/:id/commands/:commandId/share', async (req, res) => {
+    if (!requireCommandConsole(req, res)) return;
+    if (!req.is('application/json')) { res.status(415).json({ error: 'JSON_REQUIRED' }); return; }
+    try {
+      opts.commands!.assertConversation(req.params.id);
+      const record = opts.commands!.getRecord(req.params.commandId);
+      if (!record || record.conversationId !== req.params.id) {
+        res.status(404).json({ error: 'NOT_FOUND', message: 'Command record not found for this conversation.' });
+        return;
+      }
+      const mode = req.body && typeof req.body === 'object' && (req.body.mode === 'answer' || req.body.mode === 'qa')
+        ? req.body.mode as 'answer' | 'qa'
+        : undefined;
+      const result = await opts.commands!.shareOnce(record.id, fresh =>
+        opts.orchestrator.shareCommandResultToConversation(req.params.id, fresh, mode),
+      );
+      if (!result.ok) {
+        res.status(result.code === 'INVALID_SCOPE' || result.code === 'NOT_SHAREABLE' ? 400 : 502).json({
+          error: result.code, message: result.message,
+        });
+        return;
+      }
+      res.json({
+        ok: true,
+        alreadyShared: !!result.alreadyShared,
+        messageId: result.messageId ?? null,
+        record: result.record ?? record,
+      });
+    } catch (error) { commandError(res, error); }
+  });
   app.get('/api/twin/conversations/:id/commands', (req, res) => {
     if (!requireCommandConsole(req, res)) return;
     try { res.json(opts.commands!.history(req.params.id, req.query)); }

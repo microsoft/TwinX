@@ -1,6 +1,8 @@
 import type { CopilotClient, CopilotSession } from '@microsoft/copilot-sdk';
+import type { CommandQuickAction } from '../../../protocol/relay.js';
 import type { CommandReply } from '../teams-commands.js';
 import { getLogger } from '../log.js';
+import { buildConfirmationQuickActions } from './command-cards.js';
 
 const llog = getLogger('copilot-login');
 
@@ -228,20 +230,49 @@ export class CopilotLoginCoordinator {
         lines.push('', ...accounts.map((a, i) => formatAccountLine(a, i + 1)));
       }
       const flow = this.activeFlow;
-      if (flow) {
-        if (flow.pendingAccounts?.length) {
-          lines.push('', '**Pending sign-in:** Select an account using `/login switch <number>` or run `/login cancel`.');
-          lines.push(...flow.pendingAccounts.map((a, i) => `${i + 1}. **${a.login}** (${a.host})`));
-        } else {
+      const quickActions: CommandQuickAction[] = [];
+      if (flow?.pendingAccounts?.length) {
+        // While a sign-in requires account selection, expose ONLY flow-bound pending choices
+        // so saved accounts and pending accounts never collide on ambiguous switch targets.
+        lines.push('', '**Pending sign-in:** Select an account using `/login switch <number>` or run `/login cancel`.');
+        lines.push(...flow.pendingAccounts.map((a, i) => `${i + 1}. **${a.login}** (${a.host})`));
+        flow.pendingAccounts.forEach((a) => {
+          quickActions.push({
+            label: `Select: ${a.login}`,
+            command: `/login switch pending:${flow.flowId}:${a.selectionId}`,
+            group: 'Pending sign-in',
+            style: 'positive',
+          });
+        });
+        quickActions.push({ label: 'Cancel sign-in', command: '/login cancel', group: 'Pending sign-in' });
+      } else {
+        accounts.forEach((a) => {
+          if (a.active) {
+            quickActions.push({ label: `✓ ${a.login}`, group: 'Accounts', disabled: true, style: 'positive' });
+          } else if (a.switchable) {
+            const host = a.host.replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+            quickActions.push({ label: `Switch: ${a.login}`, command: `/login switch ${a.login}@${host}`, group: 'Accounts' });
+          }
+        });
+        if (flow) {
           const remainingMin = Math.max(1, Math.ceil((flow.expiresAt - this.now()) / 60_000));
           lines.push(
             '',
             `**Sign-in in progress (${flow.host}):** Open ${flow.verificationUri} and enter \`${flow.userCode}\` (~${remainingMin}m left). Send \`/login cancel\` to stop.`,
           );
+          quickActions.push(
+            { label: 'Open verification page', url: flow.verificationUri, style: 'positive', group: 'Pending sign-in' },
+            { label: 'Cancel sign-in', command: '/login cancel', group: 'Pending sign-in' },
+          );
+        } else {
+          quickActions.push({ label: 'Sign in GitHub', command: '/login github', group: 'Actions' });
+          if (active) {
+            quickActions.push({ label: 'Sign out', command: '/login logout', style: 'destructive', group: 'Actions' });
+          }
         }
       }
       lines.push('', formatUsageFooter());
-      return { ok: true, markdown: true, text: lines.join('\n') };
+      return { ok: true, markdown: true, text: lines.join('\n'), ...(quickActions.length ? { quickActions } : {}) };
     } finally {
       await this.closeSessionQuietly(session);
     }
@@ -270,6 +301,7 @@ export class CopilotLoginCoordinator {
           markdown: true,
           confirmationRequired: true,
           text: `**Send \`/login logout confirm\`**\n\nSigns out the active Copilot CLI account on this machine: **${desc}**.`,
+          quickActions: buildConfirmationQuickActions('/login logout confirm', 'Confirm sign out'),
         };
       }
       const res = await session.rpc.accounts.logout({}) as { hasMoreUsers?: boolean } | undefined;
@@ -288,37 +320,71 @@ export class CopilotLoginCoordinator {
     }
   }
 
+  private async completePendingSelection(
+    flow: ActiveLoginFlow,
+    chosen: { selectionId: string; host: string; login: string; kind: string },
+  ): Promise<CommandReply> {
+    try {
+      const step = await flow.session.rpc.accounts.login.advance({ flowId: flow.flowId, input: chosen.selectionId });
+      await this.releaseActiveFlow(flow, false);
+      if (step.kind === 'completed' && step.result?.status === 'completed') {
+        this.listedCache = null;
+        this.opts.onAuthChanged?.();
+        return {
+          ok: true,
+          markdown: true,
+          text: `Signed in as **${step.result.login ?? chosen.login}** (${step.result.host ?? chosen.host}).\n\nNew sessions use this account immediately. Existing open chats can run \`/restart\` or \`/restart-copilot confirm\` if needed.`,
+        };
+      }
+      return {
+        ok: false,
+        markdown: true,
+        text: `Could not complete account selection (${step.message ?? step.result?.status ?? step.kind}).`,
+      };
+    } catch (err) {
+      await this.releaseActiveFlow(flow, true);
+      return { ok: false, markdown: true, text: `Account selection failed: ${(err as Error).message}` };
+    }
+  }
+
   private async switchAccount(target: string): Promise<CommandReply> {
     const flow = this.activeFlow;
-    if (flow?.pendingAccounts?.length) {
-      const idx = /^\d+$/.test(target) ? Number.parseInt(target, 10) : -1;
-      const chosen = idx >= 1 && idx <= flow.pendingAccounts.length
-        ? flow.pendingAccounts[idx - 1]
-        : flow.pendingAccounts.find(a => a.login.toLowerCase() === target.toLowerCase());
-      if (!chosen) {
-        return { ok: false, markdown: true, text: `Choose a pending account number between 1 and ${flow.pendingAccounts.length}, or send \`/login cancel\`.` };
-      }
-      try {
-        const step = await flow.session.rpc.accounts.login.advance({ flowId: flow.flowId, input: chosen.selectionId });
-        await this.releaseActiveFlow(flow, false);
-        if (step.kind === 'completed' && step.result?.status === 'completed') {
-          this.listedCache = null;
-          this.opts.onAuthChanged?.();
-          return {
-            ok: true,
-            markdown: true,
-            text: `Signed in as **${step.result.login ?? chosen.login}** (${step.result.host ?? chosen.host}).\n\nNew sessions use this account immediately. Existing open chats can run \`/restart\` or \`/restart-copilot confirm\` if needed.`,
-          };
-        }
+    if (target.toLowerCase().startsWith('pending:')) {
+      const rest = target.slice('pending:'.length);
+      const sep = rest.indexOf(':');
+      const flowId = sep > 0 ? rest.slice(0, sep) : '';
+      const selectionId = sep > 0 ? rest.slice(sep + 1) : '';
+      if (!flow || !flow.pendingAccounts?.length || flow.flowId !== flowId) {
         return {
           ok: false,
           markdown: true,
-          text: `Could not complete account selection (${step.message ?? step.result?.status ?? step.kind}).`,
+          text: 'That pending sign-in selection has expired or is no longer active. Run `/login` to see current accounts.',
         };
-      } catch (err) {
-        await this.releaseActiveFlow(flow, true);
-        return { ok: false, markdown: true, text: `Account selection failed: ${(err as Error).message}` };
       }
+      const chosen = flow.pendingAccounts.find(a => a.selectionId === selectionId);
+      if (!chosen) {
+        return {
+          ok: false,
+          markdown: true,
+          text: 'That pending account option is no longer valid for this sign-in. Run `/login` to refresh.',
+        };
+      }
+      return this.completePendingSelection(flow, chosen);
+    }
+
+    if (flow?.pendingAccounts?.length) {
+      const idx = /^\d+$/.test(target) ? Number.parseInt(target, 10) : -1;
+      const needle = target.toLowerCase();
+      const chosen = idx >= 1 && idx <= flow.pendingAccounts.length
+        ? flow.pendingAccounts[idx - 1]
+        : flow.pendingAccounts.find(a =>
+          a.login.toLowerCase() === needle
+          || `${a.login}@${a.host.replace(/^https?:\/\//i, '').replace(/\/+$/, '')}`.toLowerCase() === needle,
+        );
+      if (!chosen) {
+        return { ok: false, markdown: true, text: `A sign-in account selection is pending. Choose a pending account number between 1 and ${flow.pendingAccounts.length}, or send \`/login cancel\` first.` };
+      }
+      return this.completePendingSelection(flow, chosen);
     }
 
     const session = await this.openTempSession();
@@ -471,6 +537,10 @@ export class CopilotLoginCoordinator {
           '',
           `Expires in ~${minutes} min. ${notifyNote} Send \`/login cancel\` to stop.`,
         ].join('\n'),
+        quickActions: [
+          { label: 'Open verification page', url: step.verificationUri, style: 'positive', group: 'Sign-in' },
+          { label: 'Cancel sign-in', command: '/login cancel', group: 'Sign-in' },
+        ],
       };
     } catch (err) {
       if (flowId) {

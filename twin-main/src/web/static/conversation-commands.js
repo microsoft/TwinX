@@ -44,7 +44,7 @@ export function mergeCommandRecords(records, items) {
   }
 }
 
-export function renderCommandRecord(record, copy, { expanded, onExpanded } = {}) {
+export function renderCommandRecord(record, copy, { expanded, onExpanded, onRunCommand, onShareCommand, isSharedConversation } = {}) {
   const labels = {
     running: 'Running', completed: 'Completed', failed: 'Failed',
     'confirmation-required': 'Confirmation required', unknown: 'Outcome unknown',
@@ -55,6 +55,38 @@ export function renderCommandRecord(record, copy, { expanded, onExpanded } = {})
     : h('pre', { class: `command-output-text${result?.preformatted ? ' preformatted' : ''}` },
         h('code', {}, result?.text ?? (record.status === 'running'
           ? 'Running...' : 'Outcome unavailable after a restart. Check /status before retrying.')));
+  const quickActions = Array.isArray(result?.quickActions) ? result.quickActions.filter(a => a && !a.cancel) : [];
+  const quickActionRow = quickActions.length
+    ? h('div', { class: 'command-quick-actions', style: 'display:flex;flex-wrap:wrap;gap:6px;margin-top:8px' },
+        ...quickActions.map(action => {
+          if (action.url) {
+            return h('a', {
+              class: 'ghost small',
+              href: action.url,
+              target: '_blank',
+              rel: 'noopener noreferrer',
+            }, action.label);
+          }
+          return h('button', {
+            type: 'button',
+            class: `ghost small${action.style === 'destructive' ? ' danger' : ''}`,
+            disabled: !!action.disabled || !onRunCommand || !action.command,
+            onclick: () => { if (action.command && onRunCommand) onRunCommand(action.command); },
+          }, action.label);
+        }),
+      )
+    : null;
+  const isBtw = /^\/(?:btw|ask)(?:\s|$)/i.test(record.command || '');
+  const shareControl = result && isSharedConversation && result.shareable && onShareCommand
+    ? (result.shared
+        ? h('span', { class: 'small muted', style: 'margin-left:8px' }, '✓ Shared to conversation')
+        : isBtw
+          ? h('span', { style: 'display:inline-flex;gap:6px;margin-left:8px' },
+              h('button', { type: 'button', class: 'ghost small', onclick: () => onShareCommand(record.id, 'answer') }, 'Share answer'),
+              h('button', { type: 'button', class: 'ghost small', onclick: () => onShareCommand(record.id, 'qa') }, 'Share Q&A'),
+            )
+          : h('button', { type: 'button', class: 'ghost small', style: 'margin-left:8px', onclick: () => onShareCommand(record.id) }, 'Send to conversation'))
+    : null;
   let lastOpen = expanded ?? record.status !== 'completed';
   const details = h('details', { class: 'command-record', open: lastOpen },
     h('summary', {},
@@ -68,9 +100,10 @@ export function renderCommandRecord(record, copy, { expanded, onExpanded } = {})
         record.status === 'completed' ? '✓' : labels[record.status] || record.status),
       h('span', { class: 'when', title: fmtTs(record.createdAt) }, formatRelative(record.createdAt)),
     ),
-    h('div', { class: 'msg-row command-result command-output-block' }, body,
+    h('div', { class: 'msg-row command-result command-output-block' }, body, quickActionRow,
       result ? h('div', { class: 'command-output-footer' },
         h('button', { type: 'button', class: 'ghost small', 'aria-label': 'Copy command output', onclick: () => copy(result.text) }, 'Copy'),
+        shareControl,
       ) : null,
     ),
   );

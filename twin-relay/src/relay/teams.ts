@@ -274,13 +274,15 @@ export async function handleInboundTurn(
     }
     return;
   }
-  if (value?.action === 'mainAgentStop' || value?.action === 'nativePermissionDecision' || value?.action === 'guardrailSetup') {
+  if (value?.action === 'mainAgentStop' || value?.action === 'nativePermissionDecision' || value?.action === 'guardrailSetup' || value?.action === 'commandCard') {
     // Consume even stale/invalid/offline clicks before generic command, disabled and offline replies.
     const actionTag = value.action === 'nativePermissionDecision'
       ? '[native-permission-card]'
       : value.action === 'guardrailSetup'
         ? '[guardrail-setup-card]'
-        : '[main-agent-stop]';
+        : value.action === 'commandCard'
+          ? '[command-card]'
+          : '[main-agent-stop]';
     const current = getBotState(aud), tenant = layer.authConfig.tenantId?.toLowerCase();
     const dataTenant = (activity.channelData as { tenant?: { id?: string } } | undefined)?.tenant?.id;
     const convType = activity.conversation?.conversationType;
@@ -308,6 +310,9 @@ export async function handleInboundTurn(
       outcome: failedChecks.length ? 'rejected' : 'forwarded', failedChecks,
     });
     if (!failedChecks.length) {
+      if (value.action === 'commandCard') {
+        await rememberCommandCardRef(activity, aud, repo, layer.authConfig.tenantId ?? '');
+      }
       current.socket!.emit('ownerTargetedCardAction', {
         id: activity.id, receivedAt: new Date().toISOString(),
         activity: { id: activity.id, type: activity.type, channelId: activity.channelId, serviceUrl: activity.serviceUrl,
@@ -333,6 +338,11 @@ export async function handleInboundTurn(
     bot, tenantId: layer.authConfig.tenantId ?? '',
     connector: ctx.turnState.get(adapter.ConnectorClientKey) as ConnectorClient | undefined,
     sendPersonal: (text, markdown) => ctx.sendActivity(Activity.fromObject({ type: 'message', text, textFormat: markdown ? 'markdown' : 'plain' })),
+    sendPersonalCard: (card) => ctx.sendActivity(Activity.fromObject({
+      type: 'message',
+      attachments: [{ contentType: 'application/vnd.microsoft.card.adaptive', content: card }],
+    })),
+    onOwnerCommand: () => rememberCommandCardRef(activity, aud, repo, layer.authConfig.tenantId ?? ''),
     currentBot: async () => { await repo.reload('delay'); return repo.getByBotAppId(aud); },
     enrich,
   })) return;
@@ -441,6 +451,10 @@ function pickAudienceFromAuthHeader(header: string | undefined): string | null {
   } catch {
     return null;
   }
+}
+
+async function rememberCommandCardRef(activity: Activity, botAppId: string, repo: BotsRepo, tenantId: string): Promise<void> {
+  await captureRefAndOwner(activity, botAppId, repo, tenantId);
 }
 
 async function captureRefAndOwner(activity: Activity, botAppId: string, repo: BotsRepo, tenantId: string): Promise<void> {

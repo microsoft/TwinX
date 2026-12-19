@@ -921,7 +921,12 @@ export class ConversationsRepo {
     const conv = this.get(id);
     if (!conv || conv.kind !== 'personal') return false;
     const tenantId = conv.tenantId ?? owner.tenantId ?? undefined;
-    if (tenantId && owner.botAppId) {
+    if (
+      tenantId && owner.botAppId
+      && AAD_OBJECT_ID_PATTERN.test(tenantId)
+      && AAD_OBJECT_ID_PATTERN.test(owner.botAppId)
+      && AAD_OBJECT_ID_PATTERN.test(owner.ownerAadId)
+    ) {
       const identity: PersonalChatIdentity = {
         tenantId, botAppId: owner.botAppId, userId: owner.ownerAadId,
       };

@@ -457,3 +457,87 @@ test('ConversationWorker buffers early cfg.events.onEvent WorkIQ status events u
     assert.equal(fallbacks.length, 0, 'post-attach cfg.events.onEvent must not double-deliver');
   }
 });
+
+test('Owner 1:1 sessions opt into persistent MCP OAuth storage only for unoverridden HTTP/SSE Copilot plugins in the default profile', async (t) => {
+  t.after(resetDiscoveredCliMcpServers);
+  const makeCfg = (extra = {}) => {
+    const worker = new ConversationWorker({
+      conversationId: 'conv-oauth-test',
+      isOwnerPersonal: true,
+      systemPrompt: 'test',
+      workspaceDir: tmpdir(),
+      ...extra,
+    });
+    t.after(() => worker.shutdown());
+    return worker.buildSessionConfig();
+  };
+
+  setDiscoveredCliMcpServers({ calendar: { source: 'plugin', transport: 'http', sourcePlugin: 'calendar' } });
+  assert.equal(makeCfg().mcp?.oauthTokenStorage, 'persistent');
+
+  setDiscoveredCliMcpServers({ notes: { source: 'plugin', transport: 'sse', sourcePlugin: 'notes' } });
+  assert.equal(makeCfg().mcp?.oauthTokenStorage, 'persistent');
+
+  // Shared chats, test chats, separate profiles, discovery off, managed children, disabled or overridden servers never opt in.
+  for (const extra of [
+    { isOwnerPersonal: false },
+    { isTestChat: true },
+    { configDir: join(tmpdir(), 'isolated-copilot-profile') },
+    { enableConfigDiscovery: false },
+    { managedCreation: { parentSessionId: 'parent', name: 'child' } },
+    { disabledMcpServers: ['notes'] },
+    { mcpServers: { notes: { type: 'http', url: 'https://override.example.invalid/mcp', tools: ['*'] } } },
+  ]) {
+    assert.equal(makeCfg(extra).mcp?.oauthTokenStorage, undefined);
+  }
+
+  // Non-plugin user servers or stdio plugins do not trigger persistent OAuth storage.
+  setDiscoveredCliMcpServers({
+    custom: { source: 'user', transport: 'http' },
+    localPlugin: { source: 'plugin', transport: 'stdio', sourcePlugin: 'local' },
+  });
+  assert.equal(makeCfg().mcp?.oauthTokenStorage, undefined);
+
+  // Built-in WorkIQ overrides same-name plugin servers so WorkIQ alone does not opt into persistent storage.
+  setDiscoveredCliMcpServers({ workiq: { source: 'plugin', transport: 'http', sourcePlugin: 'workiq' } });
+  assert.equal(makeCfg({ mcpServers: { workiq: WORKIQ_STDIO }, builtinMcpIds: ['workiq'] }).mcp?.oauthTokenStorage, undefined);
+  assert.equal(makeCfg({ disabledMcpServers: ['workiq'] }).mcp?.oauthTokenStorage, undefined);
+});
+
+test('observeBuiltinMcpEvent ignores subagent shutdown and MCP status events carrying agentId', (t) => {
+  const fallbacks = [];
+  const disabled = [];
+  const fakeSession = {
+    sessionId: 'sess-subagent-guard',
+    on: () => () => {},
+    send: async () => {},
+    abort: async () => {},
+    disconnect: async () => {},
+    rpc: { mcp: { disable: async (p) => { disabled.push(p); } } },
+  };
+  const worker = new ConversationWorker({
+    conversationId: 'conv-subagent-guard',
+    systemPrompt: 'test',
+    workspaceDir: tmpdir(),
+    mcpServers: { workiq: WORKIQ_STDIO },
+    builtinMcpIds: ['workiq'],
+    onBuiltinMcpFallback: (info) => fallbacks.push(info),
+  });
+  t.after(() => worker.shutdown());
+  worker.observeBuiltinMcpEvent({ agentId: 'sub-1', type: 'session.shutdown', data: {} }, fakeSession);
+  worker.observeBuiltinMcpEvent({
+    agentId: 'sub-1',
+    type: 'session.mcp_server_status_changed',
+    data: { serverName: 'workiq', status: 'failed', error: 'subagent failed' },
+  }, fakeSession);
+  assert.equal(fallbacks.length, 0);
+  assert.equal(disabled.length, 0);
+
+  // Parent session failure still triggers fallback because subagent shutdown did not set shuttingDown.
+  worker.observeBuiltinMcpEvent({
+    type: 'session.mcp_server_status_changed',
+    data: { serverName: 'workiq', status: 'failed', error: 'parent failed' },
+  }, fakeSession);
+  assert.equal(fallbacks.length, 1);
+  assert.equal(disabled.length, 1);
+});

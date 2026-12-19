@@ -4,7 +4,18 @@ Connected tools let Twin work with Teams messages, documents and other services.
 
 Twin inherits the Copilot setup on its computer and in its starting folder. The starting folder is set in Console > System Prompt > main agent(Default Twin) > Session config > workspaceDir. With enableConfigDiscovery on, Copilot reads both the folder and the machine-global setup. See [Context and control](./context-and-control.md).
 
-After a new global install, you might need to select Restart Copilot when Twin is idle. An installed tool isn't always loaded in the current session.
+Plugins installed from the GitHub Copilot App marketplace can also work in Twin
+when they're enabled in the same Copilot CLI profile on this computer. Check
+`copilot plugin list` and `copilot mcp list` in that profile. After installing
+or enabling a plugin, select **Restart Copilot** in the Console when Twin is idle.
+Plugins available only inside the App aren't imported.
+
+When Twin discovers an enabled HTTP or SSE plugin server in the default
+profile (not overridden by a built-in server), your **Owner 1:1** session can
+reuse Copilot's OS keychain for MCP sign-in. This setting applies to the
+session's MCP servers, not just the plugin. Shared conversations, test chats,
+managed child sessions and separate profiles don't opt into this shared store.
+The service may still require sign-in.
 
 ## Choose tools for a conversation
 

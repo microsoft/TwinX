@@ -54,7 +54,7 @@ export class PersonalChatIdentityConflict extends Error {}
 const SHARED_CONFIG_COLUMNS = [
   'enabled', 'enable_initialized', 'agent_id', 'context_prompt', 'model', 'reasoning_effort', 'context_tier',
   'allowed_sub_agents_json',
-  'enabled_builtin_mcp_json', 'enabled_builtin_mcp_tools_json', 'enabled_plugins_json', 'subagent_tracker_enabled',
+  'enabled_builtin_mcp_json', 'enabled_builtin_mcp_tools_json', 'enabled_plugins_json', 'copilot_connectors_enabled', 'subagent_tracker_enabled',
   'main_agent_tracker_enabled', 'main_agent_tracker_visibility',
   'message_processing_mode', 'steering_profile', 'channel_workspace_enabled', 'channel_workspace_override', 'channel_memory_enabled', 'channel_memory_override',
 ] as const;
@@ -281,6 +281,9 @@ export interface ConversationRow {
   enabledBuiltinMcp: string[] | null;
   enabledBuiltinMcpTools: Record<string, string[]> | null;
   enabledPlugins: string[] | null;
+  /** Per-conversation override for GitHub Copilot Connectors (since v117).
+   *  NULL = default (Owner 1:1 on, shared/non-owner off); true = on; false = off. */
+  copilotConnectorsEnabled: boolean | null;
   /** Real AAD object id of whoever added the bot to this chat (since v18),
    *  captured from `conversationUpdate.from`. Compared to cfg.ownerOid to pick
    *  the initial `enabled` default. NULL until the relay resolves it (pre
@@ -369,6 +372,7 @@ interface RawConversationRow {
   enabledBuiltinMcpJson: string | null;
   enabledBuiltinMcpToolsJson: string | null;
   enabledPluginsJson: string | null;
+  copilotConnectorsEnabled: number | null;
   addedByOid: string | null;
   addedByName: string | null;
   messageProcessingMode: MessageProcessingMode;
@@ -454,6 +458,7 @@ function hydrateConversation(row: RawConversationRow): ConversationRow {
     enabledBuiltinMcp,
     enabledBuiltinMcpTools,
     enabledPlugins: z.array(z.string()).nullable().parse(JSON.parse(row.enabledPluginsJson ?? 'null')),
+    copilotConnectorsEnabled: row.copilotConnectorsEnabled === null ? null : Number(row.copilotConnectorsEnabled) !== 0,
     addedByOid: row.addedByOid,
     addedByName: row.addedByName,
     messageProcessingMode: row.messageProcessingMode,
@@ -495,6 +500,7 @@ const SELECT_COLUMNS = `id, chat_parent_id as chatParentId, teams_chat_id as tea
        enabled_builtin_mcp_json as enabledBuiltinMcpJson,
        enabled_builtin_mcp_tools_json as enabledBuiltinMcpToolsJson,
        enabled_plugins_json as enabledPluginsJson,
+       copilot_connectors_enabled as copilotConnectorsEnabled,
        added_by_oid as addedByOid,
        added_by_name as addedByName,
        message_processing_mode as messageProcessingMode,
@@ -1384,6 +1390,7 @@ export class ConversationsRepo {
       enabledBuiltinMcp: scope.enabledBuiltinMcp,
       enabledBuiltinMcpTools: scope.enabledBuiltinMcpTools,
       enabledPlugins: scope.enabledPlugins,
+      copilotConnectorsEnabled: scope.copilotConnectorsEnabled,
       tenantId: conv.tenantId ?? scope.tenantId,
       teamsTeamId: scope.teamsTeamId ?? conv.teamsTeamId,
       channelMetadata: scope.channelMetadata,
@@ -1576,6 +1583,11 @@ export class ConversationsRepo {
   setEnabledPlugins(conversationId: string, ids: string[] | null): void {
     this.db.prepare('UPDATE conversations SET enabled_plugins_json = ? WHERE id = ?')
       .run(ids === null ? null : JSON.stringify(ids), this.chatConfigOwnerId(conversationId));
+  }
+
+  setCopilotConnectorsEnabled(conversationId: string, enabled: boolean | null): void {
+    this.db.prepare('UPDATE conversations SET copilot_connectors_enabled = ? WHERE id = ?')
+      .run(enabled === null ? null : (enabled ? 1 : 0), this.configScopeId(conversationId));
   }
 
   /** Enable/disable (or rotate) the per-chat Guild webhook. Pass a fresh

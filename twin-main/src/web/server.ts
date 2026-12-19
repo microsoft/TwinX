@@ -1135,6 +1135,7 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
       allowedSubAgents?: string[] | null;
       enabledBuiltinMcp?: string[] | null;
       enabledBuiltinMcpTools?: Record<string, string[]> | null;
+      copilotConnectorsEnabled?: boolean | null;
       guildWebhook?: boolean;
       subagentTracker?: boolean;
       mainAgentTrackerEnabled?: boolean | null;
@@ -1416,6 +1417,12 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
       res.status(400).json({ error: 'INVALID_ENABLED_BUILTIN_MCP_TOOLS' });
       return;
     }
+    if (body.copilotConnectorsEnabled !== undefined
+      && body.copilotConnectorsEnabled !== null
+      && typeof body.copilotConnectorsEnabled !== 'boolean') {
+      res.status(400).json({ error: 'INVALID_COPILOT_CONNECTORS_ENABLED' });
+      return;
+    }
     if (body.guildWebhook !== undefined && typeof body.guildWebhook !== 'boolean') {
       res.status(400).json({ error: 'INVALID_GUILD_WEBHOOK' });
       return;
@@ -1457,6 +1464,9 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
     }
     if (body.enabledBuiltinMcp !== undefined || body.enabledBuiltinMcpTools !== undefined) {
       opts.conversations.setEnabledBuiltinMcp(conv.id, body.enabledBuiltinMcp, body.enabledBuiltinMcpTools);
+    }
+    if (body.copilotConnectorsEnabled !== undefined) {
+      opts.conversations.setCopilotConnectorsEnabled(conv.id, body.copilotConnectorsEnabled);
     }
     if (body.enabled !== undefined) {
       // Per-chat on/off switch (v18). Read fresh by the orchestrator each turn,
@@ -3180,6 +3190,7 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
         allowedSubAgents: base.allowedSubAgents,
         enabledBuiltinMcp: base.enabledBuiltinMcp,
         enabledBuiltinMcpTools: base.enabledBuiltinMcpTools,
+        copilotConnectorsEnabled: base.copilotConnectorsEnabled,
         channelWorkspaceEnabled: base.channelWorkspaceEnabled,
         channelWorkspaceOverride: base.channelWorkspaceOverride,
         workspaceMasterEnabled: base.workspaceMasterEnabled,

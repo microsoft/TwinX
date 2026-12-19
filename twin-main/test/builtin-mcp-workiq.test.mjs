@@ -541,3 +541,193 @@ test('observeBuiltinMcpEvent ignores subagent shutdown and MCP status events car
   assert.equal(fallbacks.length, 1);
   assert.equal(disabled.length, 1);
 });
+
+test('GitHub Copilot Connectors opt-in/default eligibility, WorkIQ policy suppression, fail-closed retirement, and PATCH persistence', async (t) => {
+  // 1. Flag eligibility defaults and overrides
+  const makeCfg = (extra = {}) => {
+    const worker = new ConversationWorker({
+      conversationId: 'conv-connectors-cfg',
+      isOwnerPersonal: true,
+      systemPrompt: 'test',
+      workspaceDir: tmpdir(),
+      ...extra,
+    });
+    t.after(() => worker.shutdown());
+    return worker.buildSessionConfig();
+  };
+  assert.equal(makeCfg().experiments?.flags?.MANAGED_MCP_SERVERS, true);
+  assert.equal(makeCfg({ copilotConnectorsEnabled: false }).experiments?.flags?.MANAGED_MCP_SERVERS, undefined);
+  assert.equal(makeCfg({ isOwnerPersonal: false }).experiments?.flags?.MANAGED_MCP_SERVERS, undefined);
+  assert.equal(makeCfg({ isOwnerPersonal: false, copilotConnectorsEnabled: true }).experiments?.flags?.MANAGED_MCP_SERVERS, true);
+  for (const blocked of [
+    { isTestChat: true, copilotConnectorsEnabled: true },
+    { managedCreation: { parentSessionId: 'p', name: 'c' }, copilotConnectorsEnabled: true },
+    { configDir: join(tmpdir(), 'isolated-connectors'), copilotConnectorsEnabled: true },
+    { enableConfigDiscovery: false, copilotConnectorsEnabled: true },
+  ]) {
+    assert.equal(makeCfg(blocked).experiments?.flags?.MANAGED_MCP_SERVERS, undefined);
+  }
+
+  // 2. Reconcile non-WorkIQ Connectors while suppressing workiqmcp fail-closed under WorkIQ-off and local tool policy
+  const runConnectorTurn = async ({
+    disabledMcpServers,
+    mcpServers,
+    catalog,
+    runtimeServers,
+    failGetAccount = false,
+    failList = false,
+    hangList = false,
+    failDisable = false,
+    hangReconcile = false,
+    timeoutMs = 5000,
+  }) => {
+    const calls = [];
+    let disconnected = false;
+    let failedErr = null;
+    const sent = Promise.withResolvers();
+    const session = {
+      sessionId: 'sess-connectors',
+      on: () => () => {},
+      send: async () => { calls.push('send'); sent.resolve(); return 'msg-1'; },
+      abort: async () => {},
+      disconnect: async () => { disconnected = true; },
+      rpc: {
+        connectors: {
+          getCapabilities: async () => ({ availability: 'enabled' }),
+          getAccount: async () => {
+            if (failGetAccount) throw new Error('account API 503');
+            return { accountId: 'acct-1' };
+          },
+          list: async () => {
+            if (failList) throw new Error('connectors list 429');
+            if (hangList) await new Promise(() => {});
+            return { connectors: catalog };
+          },
+          reconcile: async () => {
+            calls.push('reconcile');
+            if (hangReconcile) await new Promise(() => {});
+            return { runtimeServers };
+          },
+        },
+        mcp: {
+          disable: async ({ serverName }) => {
+            calls.push(`disable:${serverName}`);
+            if (failDisable) throw new Error('disable denied');
+          },
+          stopServer: async ({ serverName }) => { calls.push(`stop:${serverName}`); },
+        },
+      },
+    };
+    const worker = new ConversationWorker({
+      conversationId: 'conv-connectors-run',
+      isOwnerPersonal: true,
+      systemPrompt: 'test',
+      workspaceDir: tmpdir(),
+      disabledMcpServers,
+      mcpServers,
+      workiqPreparationTimeoutMs: timeoutMs,
+      clientFactory: async () => ({ createSession: async () => session }),
+      onReply: async () => {},
+      onSessionId: () => {},
+      onMessageFailed: (_id, err) => { failedErr = err; sent.resolve(); },
+    });
+    t.after(() => worker.shutdownAndWait());
+    await worker.warmUp();
+    worker.pushUserTurn('hello', { originEventId: 'ev-1' });
+    await sent.promise;
+    return { calls, disconnected, failedErr };
+  };
+
+  // Pre-reconcile read-only RPC failure or timeout skips reconciliation and sends cleanly without retiring session
+  for (const preflightFailure of [
+    { failGetAccount: true },
+    { failList: true },
+    { hangList: true, timeoutMs: 30 },
+  ]) {
+    const degraded = await runConnectorTurn({
+      disabledMcpServers: ['workiq'],
+      catalog: [{ name: 'figma', status: 'connected' }],
+      runtimeServers: [{ connectorName: 'workiqmcp', runtimeServerId: 'conn:workiq' }],
+      ...preflightFailure,
+    });
+    assert.deepEqual(degraded.calls, ['send']);
+    assert.equal(degraded.disconnected, false);
+    assert.equal(degraded.failedErr, null);
+  }
+
+  // Only workiqmcp connected + WorkIQ disabled -> skip reconcile completely
+  const onlyWorkiq = await runConnectorTurn({
+    disabledMcpServers: ['workiq'],
+    catalog: [{ name: 'workiqmcp', status: 'connected' }],
+    runtimeServers: [{ connectorName: 'workiqmcp', runtimeServerId: 'conn:workiq' }],
+  });
+  assert.deepEqual(onlyWorkiq.calls, ['send']);
+  assert.equal(onlyWorkiq.failedErr, null);
+
+  // Mixed Connectors + local tool-allowlisted WorkIQ -> reconciles figma, suppresses workiqmcp
+  const mixed = await runConnectorTurn({
+    mcpServers: { workiq: WORKIQ_STDIO },
+    catalog: [
+      { name: 'figma', status: 'connected' },
+      { name: 'workiqmcp', status: 'connected' },
+    ],
+    runtimeServers: [
+      { connectorName: 'figma', runtimeServerId: 'conn:figma' },
+      { connectorName: 'workiqmcp', runtimeServerId: 'conn:workiq' },
+    ],
+  });
+  assert.deepEqual(mixed.calls, ['reconcile', 'disable:conn:workiq', 'stop:conn:workiq', 'send']);
+  assert.equal(mixed.failedErr, null);
+
+  // Suppression failure -> blocks prompt fail-closed and retires contaminated session
+  const suppressFail = await runConnectorTurn({
+    disabledMcpServers: ['workiq'],
+    catalog: [{ name: 'figma', status: 'connected' }, { name: 'workiqmcp', status: 'connected' }],
+    runtimeServers: [{ connectorName: 'workiqmcp', runtimeServerId: 'conn:workiq' }],
+    failDisable: true,
+  });
+  assert.equal(suppressFail.calls.includes('send'), false);
+  assert.equal(suppressFail.disconnected, true);
+  assert.match(String(suppressFail.failedErr?.message), /Blocked prompt/);
+
+  // Startup timeout while suppression guard armed -> blocks prompt fail-closed and retires session
+  const timedOut = await runConnectorTurn({
+    disabledMcpServers: ['workiq'],
+    catalog: [{ name: 'figma', status: 'connected' }, { name: 'workiqmcp', status: 'connected' }],
+    runtimeServers: [{ connectorName: 'workiqmcp', runtimeServerId: 'conn:workiq' }],
+    hangReconcile: true,
+    timeoutMs: 30,
+  });
+  assert.equal(timedOut.calls.includes('send'), false);
+  assert.equal(timedOut.disconnected, true);
+  assert.match(String(timedOut.failedErr?.message), /Blocked prompt/);
+
+  // 3. Console PATCH validation, persistence, and channel thread scope inheritance
+  const db = openDb(':memory:');
+  migrate(db);
+  const conversations = new ConversationsRepo(db);
+  const app = express();
+  app.use(express.json());
+  registerWebRoutes(app, { log: () => {}, conversations });
+  const server = await new Promise((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+    db.close();
+  });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const threadId = '19:conn-chan@thread.tacv2;messageid=100';
+  conversations.upsertOnActivity({ id: threadId, kind: 'channel', serviceUrl: 'https://example.test/', tenantId: 'tenant' });
+  const patch = (body) => fetch(`${base}/api/twin/conversations/${encodeURIComponent(threadId)}`, {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  assert.equal((await patch({ copilotConnectorsEnabled: 'yes' })).status, 400);
+  assert.equal((await patch({ copilotConnectorsEnabled: true })).status, 200);
+  assert.equal(conversations.getEffective(threadId).copilotConnectorsEnabled, true);
+  assert.equal((await patch({ copilotConnectorsEnabled: false })).status, 200);
+  assert.equal(conversations.getEffective(threadId).copilotConnectorsEnabled, false);
+  assert.equal((await patch({ copilotConnectorsEnabled: null })).status, 200);
+  assert.equal(conversations.getEffective(threadId).copilotConnectorsEnabled, null);
+});

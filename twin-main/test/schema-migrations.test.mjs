@@ -148,7 +148,7 @@ test('a ledger insert failure rolls back DDL and user_version, then retry succee
   assert.equal(db.pragma('user_version', { simple: true }), 103);
   assert.equal(db.prepare("SELECT 1 FROM pragma_table_info('schedules') WHERE name='coalesce_latest'").get(), undefined);
   db.exec('DROP TRIGGER reject_ledger');
-  assert.deepEqual(migrate(db).applied, [104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116]);
+  assert.deepEqual(migrate(db).applied, [104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117]);
   assert.equal(db.prepare('SELECT backfilled FROM schema_migrations WHERE version=104').get().backfilled, 0);
 });
 

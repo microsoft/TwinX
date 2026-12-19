@@ -86,6 +86,7 @@ function logRoot(): string {
 
 export interface McpServerInfo {
   name: string;
+  displayName?: string;
   status: string;
   source?: string;
   error?: string;

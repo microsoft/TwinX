@@ -8727,6 +8727,7 @@ export class Orchestrator {
       },
       disabledMcpServers: effectiveMcp.disabledMcpServers,
       isOwnerPersonal: this.isOwnerPersonalChat(conv.id),
+      copilotConnectorsEnabled: conv.copilotConnectorsEnabled,
       skillDirectories: mergeSkillDirectories(BUILTIN_SKILLS_DIR, fm.skillDirectories),
       skillProvider: peerInput && this.opts.botAppId
         ? createPeerSkillProvider({ ...peerInput, selfBotId: this.opts.botAppId })

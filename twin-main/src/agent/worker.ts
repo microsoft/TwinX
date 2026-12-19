@@ -577,12 +577,16 @@ export interface WorkerOptions {
   prepareWorkiq?: () => Promise<void>;
   /** Backoff delay (ms) before bounded retry on transient WorkIQ `timeout_initialize` (default 2000). */
   workiqTimeoutRetryDelayMs?: number;
+  /** Maximum wait (ms) for lazy Connector reconciliation before sending (default 60000). */
+  workiqPreparationTimeoutMs?: number;
   /** Grace delay (ms) before treating a post-connect WorkIQ `os_connection_closed` drop as a runtime disconnect (default 10000). */
   workiqDisconnectGraceMs?: number;
   /** Invoked once per server when a built-in MCP server fails to start and falls back to disabled. */
   onBuiltinMcpFallback?: (info: BuiltinMcpFallbackInfo) => void;
   /** Inherited profile disables, enforced by the SDK before servers start. */
   disabledMcpServers?: string[];
+  /** Per-conversation GitHub Copilot Connectors override: null/omitted = default (Owner 1:1 on, shared/non-owner off). */
+  copilotConnectorsEnabled?: boolean | null;
   /** Forwarded to CreateSessionOptions.skillDirectories (in addition to ambient). */
   skillDirectories?: string[];
   skillProvider?: SkillProvider;
@@ -997,6 +1001,10 @@ export class ConversationWorker {
   private readonly pendingQueueProbeCancels = new Set<() => void>();
   private readonly fallbackDisabledBuiltinMcp = new Set<string>();
   private readonly reportedMcpFallbacks = new Set<string>();
+  private connectorsEligible = false;
+  private connectorsPreparationCancelled = false;
+  private workiqSuppressionUnconfirmed = false;
+  private connectorsPreparation?: Promise<void>;
   private workiqTimeoutRetryAttempted = false;
   private workiqTimeoutRetryInFlight = false;
   private workiqTimeoutRetryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -3374,6 +3382,21 @@ export class ConversationWorker {
     }
   }
 
+  private retireContaminatedSession(session: CopilotSession): void {
+    if (this.session !== session) return;
+    this.unsubscribe?.();
+    this.unsubscribe = null;
+    this.turnRecovery = {};
+    this.session = null;
+    this.sessionReady = false;
+    this.superSourceAttached = false;
+    this.pendingSuperTurn = false;
+    this.sessionPromise = null;
+    this.toolOriginSession = undefined;
+    this.resetWorkiqTimeoutRetryState(true);
+    void session.disconnect().catch(() => undefined);
+  }
+
   private invalidateClosedSession(session: CopilotSession, error: unknown): void {
     if (this.session !== session || !isClosedConnectionError(error)) return;
     this.flog.warn('SDK session connection closed; next deliberate turn will reattach without replay', {
@@ -3402,10 +3425,32 @@ export class ConversationWorker {
 
   private async sendWithInputContext(session: CopilotSession, input: MessageOptions): Promise<string> {
     const preparation = this.opts.prepareInput?.();
-    if (preparation) {
+    const prepTimeoutMs = this.opts.workiqPreparationTimeoutMs ?? 60_000;
+    if (!this.connectorsPreparation && this.connectorsEligible) {
+      this.connectorsPreparationCancelled = false;
+      this.connectorsPreparation = this.withControlRpcTimeout(
+        this.prepareCopilotConnectors(session), 'Connectors startup', prepTimeoutMs,
+      ).catch(error => {
+        if (isRpcControlTimeoutError(error)) {
+          this.connectorsPreparationCancelled = true;
+        }
+        this.flog.warn('mcp.connectors.startup_check_incomplete', {
+          timedOut: isRpcControlTimeoutError(error),
+        });
+      });
+    }
+    if (preparation || this.connectorsPreparation) {
       const guard = this.publicationGuard({ boundToCurrentTurn: true });
       try {
-        await preparation;
+        await Promise.all([preparation, this.connectorsPreparation]);
+        if (this.workiqSuppressionUnconfirmed) {
+          const suppressionErr = new Error(
+            'Blocked prompt: local WorkIQ policy is active for this conversation, but the projected Work IQ Connector could not be suppressed before timeout or failure. Retry to open a clean session.',
+          );
+          this.flog.error('mcp.connectors.workiq_suppression_blocked_send', { err: suppressionErr.message });
+          this.retireContaminatedSession(session);
+          throw suppressionErr;
+        }
         if (this.session !== session || !guard.current())
           throw new Error('Input was canceled or its session changed while preparing history.');
       } finally { guard.dispose(); }
@@ -4787,6 +4832,22 @@ export class ConversationWorker {
     }
     // SDK OAuth storage applies to the entire session, not just the plugin. Never opt shared chats in.
     const discoverProfile = cfg.enableConfigDiscovery && isDefaultConfigDirectory(this.currentConfigDirectory());
+    // GitHub Copilot Connectors execute under the Owner's authenticated identity across
+    // connected services: default ON only for verified Owner 1:1 chats, opt-in per shared space.
+    const connectorsWanted = this.opts.copilotConnectorsEnabled === true
+      || (this.opts.copilotConnectorsEnabled == null && this.opts.isOwnerPersonal === true);
+    this.connectorsEligible = Boolean(
+      discoverProfile
+      && connectorsWanted
+      && !this.opts.isTestChat
+      && !this.opts.managedCreation,
+    );
+    if (this.connectorsEligible) {
+      cfg.experiments = {
+        ...cfg.experiments,
+        flags: { ...cfg.experiments?.flags, MANAGED_MCP_SERVERS: true },
+      };
+    }
     if (discoverProfile && this.opts.isOwnerPersonal && !this.opts.isTestChat && !this.opts.managedCreation
       && Object.entries(getDiscoveredCliMcpServers()).some(([id, server]) =>
         server.source === 'plugin' && (server.transport === 'http' || server.transport === 'sse')
@@ -4955,11 +5016,130 @@ export class ConversationWorker {
     this.workiqTimeoutRetryInFlight = false;
     this.clearWorkiqDisconnectTimer();
     if (resetAttempted) {
+      this.connectorsPreparationCancelled = false;
+      this.workiqSuppressionUnconfirmed = false;
+      this.connectorsPreparation = undefined;
       this.workiqTimeoutRetryAttempted = false;
       this.workiqConnectedInSession = false;
       this.workiqSessionShuttingDown = false;
       this.eventBridgeAttached = false;
       this.earlyBuiltinMcpEvents.length = 0;
+    }
+  }
+
+  private async prepareCopilotConnectors(session: CopilotSession): Promise<void> {
+    const connectors = session.rpc?.connectors;
+    const mcp = session.rpc?.mcp;
+    if (typeof connectors?.getCapabilities !== 'function'
+      || typeof connectors.getAccount !== 'function'
+      || typeof connectors.reconcile !== 'function') {
+      return;
+    }
+    const epoch = this.sessionEpoch;
+    const current = () => !this.done && !this.workiqSessionShuttingDown && !this.connectorsPreparationCancelled
+      && this.session === session && this.sessionEpoch === epoch;
+    // In TwinX, WorkIQ is either disabled or strictly bounded by built-in SHA-512
+    // installation + per-conversation tool allowlist (or workspace override). Always
+    // suppress any projected cloud `workiqmcp` Connector fail-closed when WorkIQ is
+    // disabled or locally configured so Connectors cannot bypass TwinX's WorkIQ policy.
+    const workiqDisabled = Boolean(
+      this.opts.disabledMcpServers?.includes('workiq') || this.fallbackDisabledBuiltinMcp.has('workiq'),
+    );
+    const suppressWorkiqConnector = workiqDisabled || Boolean(this.opts.mcpServers?.workiq);
+    if (suppressWorkiqConnector) this.workiqSuppressionUnconfirmed = true;
+    const clearSuppressionGuard = () => {
+      if (suppressWorkiqConnector && current()) this.workiqSuppressionUnconfirmed = false;
+    };
+    try {
+      const caps = await connectors.getCapabilities();
+      if (!current()) return;
+      if (caps?.availability !== 'enabled') {
+        clearSuppressionGuard();
+        return;
+      }
+      const account = await connectors.getAccount();
+      if (!current()) return;
+      if (!account?.accountId) {
+        clearSuppressionGuard();
+        return;
+      }
+
+      if (suppressWorkiqConnector) {
+        if (typeof mcp?.disable !== 'function') {
+          this.flog.warn('mcp.connectors.skipped_cannot_suppress_workiq');
+          clearSuppressionGuard();
+          return;
+        }
+        if (typeof connectors.list === 'function') {
+          const catalog = await connectors.list({ accountId: account.accountId });
+          if (!current()) return;
+          const hasOtherConnected = catalog.connectors?.some(
+            c => c.status === 'connected' && c.name !== 'workiqmcp',
+          );
+          if (!hasOtherConnected) {
+            clearSuppressionGuard();
+            return;
+          }
+        }
+      }
+
+      const reconciled = await connectors.reconcile({ accountId: account.accountId });
+      if (!current()) return;
+      const runtimeServers = Array.isArray(reconciled?.runtimeServers) ? reconciled.runtimeServers : [];
+      if (runtimeServers.length === 0) {
+        clearSuppressionGuard();
+        return;
+      }
+
+      const workiqServers = runtimeServers.filter(r => r.connectorName === 'workiqmcp');
+      if (workiqServers.length === 0) {
+        clearSuppressionGuard();
+        this.flog.info('mcp.connectors.reconciled', {
+          connectors: runtimeServers.map(r => r.connectorName),
+        });
+        return;
+      }
+
+      if (suppressWorkiqConnector) {
+        let suppressionFailed = false;
+        for (const r of workiqServers) {
+          try {
+            if (typeof mcp?.disable !== 'function') throw new Error('session.rpc.mcp.disable unavailable');
+            await mcp.disable({ serverName: r.runtimeServerId });
+          } catch (err) {
+            suppressionFailed = true;
+            this.flog.warn('mcp.connectors.workiq_suppress_failed', {
+              serverName: r.runtimeServerId,
+              err: err instanceof Error ? err.message : String(err),
+            });
+          }
+          await mcp?.stopServer?.({ serverName: r.runtimeServerId }).catch(err => {
+            suppressionFailed = true;
+            this.flog.warn('mcp.connectors.workiq_stop_failed', {
+              serverName: r.runtimeServerId,
+              err: err instanceof Error ? err.message : String(err),
+            });
+          });
+        }
+        if (!current()) return;
+        if (!suppressionFailed) {
+          clearSuppressionGuard();
+          this.flog.info('mcp.connectors.workiq_suppressed', {
+            reason: workiqDisabled ? 'disabled' : 'local-tool-policy',
+            connectors: runtimeServers.map(r => r.connectorName),
+          });
+        }
+        return;
+      }
+
+      this.flog.info('mcp.connectors.reconciled', {
+        connectors: runtimeServers.map(r => r.connectorName),
+      });
+    } catch (error) {
+      if (!current()) return;
+      this.flog.warn('mcp.connectors.reconcile_failed', {
+        err: error instanceof Error ? error.message : String(error),
+      });
     }
   }
 

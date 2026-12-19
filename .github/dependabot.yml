@@ -28,6 +28,8 @@ updates:
           - "patch"
     # Keep @types/node aligned with the Node 24 CI baseline and TypeScript on 5.x
     # until a coordinated repo-wide TypeScript major upgrade.
+    # Keep @microsoft/copilot-sdk and @github/copilot CLI paired and upgraded
+    # intentionally (SDK 2.0.13 changes ResumeSessionFilesystemOptions types).
     ignore:
       - dependency-name: "@types/node"
         versions:
@@ -35,6 +37,16 @@ updates:
       - dependency-name: "typescript"
         versions:
           - ">=6.0.0"
+      - dependency-name: "@microsoft/copilot-sdk"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
+          - "version-update:semver-patch"
+      - dependency-name: "@github/copilot"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
+          - "version-update:semver-patch"
 
   - package-ecosystem: "npm"
     directory: "/twin-main/config/workiq-mcp"
@@ -56,6 +68,8 @@ updates:
           - "minor"
           - "patch"
     # Keep @types/node aligned with the Node 24 CI / >=22 engine baseline and TypeScript on 5.x.
+    # Defer @microsoft/agents-hosting minor/major bumps (1.10+ removes ConnectorClient.axiosInstance)
+    # and applicationinsights v3 (OpenTelemetry rewrite) to dedicated migration PRs.
     ignore:
       - dependency-name: "@types/node"
         versions:
@@ -63,6 +77,13 @@ updates:
       - dependency-name: "typescript"
         versions:
           - ">=6.0.0"
+      - dependency-name: "@microsoft/agents-hosting"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
+      - dependency-name: "applicationinsights"
+        update-types:
+          - "version-update:semver-major"
 
   - package-ecosystem: "npm"
     directory: "/twin-peer-service"

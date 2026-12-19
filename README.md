@@ -1,10 +1,10 @@
 # TwinX
 
-![Another digital you. Alex beside her 3D emoji Twin.](docs/images/summary.png)
+![Another digital you. Your knowledge. Your way of working. Alex beside her AI Twin.](docs/images/summary.png)
 
 **Meet with TwinX** · 1:30 · [English captions](docs/video/meet-with-twinx.en.vtt) · [Download MP4](docs/video/meet-with-twinx.mp4?raw=true)
 
-https://github.com/user-attachments/assets/3523d56d-7065-43ad-bd37-73d8233d9c06
+https://github.com/user-attachments/assets/d022aea3-2cae-41df-84db-5ab658f14a6b
 
 [Scenarios](#everyday-scenarios) · [Quick Start](#quick-start) · [Make it yours](#make-it-yours) · [Deploy](docs/external-tenant-deployment.md) · [Handbook](docs/README.md) · [How to Contribute](#how-to-contribute)
 
@@ -12,7 +12,9 @@ https://github.com/user-attachments/assets/3523d56d-7065-43ad-bd37-73d8233d9c06
 
 **What if your team could ask you a question without interrupting you?**
 
-TwinX gives you **an AI counterpart in Microsoft Teams**. Your Twin Bot works from the notes and rules you share. Use it on your own, with your team or with a colleague's Twin.
+**TwinX lets you create a personal AI counterpart that runs on your computer.** You choose what to share with your Twin, which tools it can use and when it should ask you first.
+
+Connect your Twin to Microsoft Teams so teammates can ask questions or work with it directly, even when you're away.
 
 ## Everyday scenarios
 
@@ -56,7 +58,7 @@ Alex gets a checklist without passing messages back and forth. [Twin Peer](twin-
 
 ## Quick Start
 
-**Already have a Twin in Teams?** Open its chat and try [Alex's agenda prompt](#1-give-your-twin-a-task-in-a-11-chat). You can skip installation.
+**Already connected your Twin to Teams?** Open its chat and try [Alex's agenda prompt](#1-give-your-twin-a-task-in-a-11-chat). You can skip installation.
 
 **No TwinX Portal yet?** Your admin needs to [deploy the service on Azure](docs/external-tenant-deployment.md) and allow custom apps in Teams. A personal Microsoft account alone won't work.
 

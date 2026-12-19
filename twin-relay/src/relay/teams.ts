@@ -337,7 +337,10 @@ export async function handleInboundTurn(
   if (await handleTeamsCommand(activity, options.isTargeted, {
     bot, tenantId: layer.authConfig.tenantId ?? '',
     connector: ctx.turnState.get(adapter.ConnectorClientKey) as ConnectorClient | undefined,
-    sendPersonal: (text, markdown) => ctx.sendActivity(Activity.fromObject({ type: 'message', text, textFormat: markdown ? 'markdown' : 'plain' })),
+    sendPersonal: (text, markdown, suggestedActions) => ctx.sendActivity(Activity.fromObject({
+      type: 'message', text, textFormat: markdown ? 'markdown' : 'plain',
+      ...(suggestedActions ? { suggestedActions } : {}),
+    })),
     sendPersonalCard: (card) => ctx.sendActivity(Activity.fromObject({
       type: 'message',
       attachments: [{ contentType: 'application/vnd.microsoft.card.adaptive', content: card }],

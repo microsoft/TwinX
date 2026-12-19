@@ -6,7 +6,7 @@ import {
 } from '../console-settings.js';
 import { getLogger } from '../log.js';
 import { CommandRequestError, type CommandReply } from '../teams-commands.js';
-import { buildSettingGetQuickActions, buildSettingListQuickActions } from './command-cards.js';
+import { buildSettingGetQuickActions } from './command-cards.js';
 
 const log = getLogger('console-settings-command');
 const ttlMs = 5 * 60_000;
@@ -115,7 +115,6 @@ export class ConsoleSettingsCommands {
         markdown: true,
         text: this.settings.catalog()
           .map(row => `- \`${row.setting}\`: \`${row.valueSyntax}\`${row.scope === 'bot' ? '' : row.scope === 'channel' ? ' (channel scope or `--scope ID` in 1:1)' : ' (local scope or `--scope ID` in 1:1)'}`).join('\n'),
-        quickActions: buildSettingListQuickActions(),
       };
       if (!setting) return invalid();
       if (action === 'get') {
@@ -205,12 +204,9 @@ export class ConsoleSettingsCommands {
       }
       const result = await this.settings.update(request.change, beforeWrite);
       log.info('settings command saved', { action, setting: result.setting, scope: result.scope.kind, changed: result.changed });
-      const syntax = this.settings.catalog().find(row => row.setting === result.setting)?.valueSyntax ?? '';
-      const quickActions = buildSettingGetQuickActions(result.setting, syntax, result.stored, conversationId);
       return {
         ok: true,
         text: `Saved ${formatTarget(result.setting, result.scope)}: ${JSON.stringify(result.stored)}. ${result.activation.detail}`,
-        ...(quickActions.length ? { quickActions } : {}),
       };
     } catch (error) {
       const known = error instanceof ConsoleSettingsError || error instanceof CommandRequestError;

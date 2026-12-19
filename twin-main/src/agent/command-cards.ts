@@ -1,43 +1,112 @@
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { CommandQuickAction, TeamsCommandReply } from '../../../protocol/relay.js';
 import type { ModelState } from './model-command.js';
 
 export const COMMAND_CARD_ACTION = 'commandCard';
 export const COMMAND_CARDS_RELAY_CAP = 'teams-command-cards-v1';
+export const COMMAND_SUGGESTED_ACTIONS_RELAY_CAP = 'teams-command-suggested-actions-v1';
 
 const MAX_CARD_BYTES = 23_000;
 const ACTIONS_PER_ROW = 5;
 const CHIP_ROW_MAX_UNITS = 64;
 const CHIPS_PER_ROW = 5;
+const MAX_COMPOSE_SUGGESTIONS = 3;
 
 /**
- * Commands whose successful output is safe and useful to share into a shared
- * channel thread or group chat. Sensitive commands (`/env`, `/login`,
- * `/setting`) and pure action receipts are intentionally excluded.
+ * Only commands whose outputs are genuinely useful to share with other
+ * conversation participants offer one-click sharing in shared chats/channels.
+ * Owner-only control panels (`/model`, `/help`, `/status`, `/context`, `/usage`,
+ * `/skills`, `/mcp`) and sensitive commands (`/env`, `/login`, `/setting`) are
+ * excluded.
  */
-export const SHAREABLE_COMMANDS = new Set([
-  'btw', 'ask', 'todos', 'session', 'model', 'context', 'usage', 'status',
-  'skills', 'mcp', 'help',
-]);
+export const SHAREABLE_COMMANDS = new Set(['btw', 'ask', 'todos']);
 
 export function isCommandShareable(
   name: string,
-  input: string,
+  _input: string,
   reply: Pick<TeamsCommandReply, 'ok' | 'confirmationRequired'>,
 ): boolean {
   if (!reply.ok || reply.confirmationRequired) return false;
-  if (!SHAREABLE_COMMANDS.has(name)) return false;
-  const trimmed = input.trim().toLowerCase();
-  if (name === 'model') {
-    return trimmed === '';
+  return SHAREABLE_COMMANDS.has(name);
+}
+
+/** True when a command should render a minimal private Adaptive Card (only for
+ *  one-click sharing in shared chats/channels). All quick-command follow-ups
+ *  use plain text + lightweight `Action.Compose` suggested-action pills instead. */
+export function shouldRenderCommandCard(
+  _commandName: string,
+  reply: Pick<TeamsCommandReply, 'quickActions' | 'shareable'>,
+  isSharedConversation: boolean,
+): boolean {
+  return isSharedConversation && !!reply.shareable;
+}
+
+function escapeXml(value: string): string {
+  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+/**
+ * Build Teams `suggestedActions` (`Action.Compose`, at most 3 pills) so clicking
+ * a follow-up button prefills the Teams composer with `@Bot /command ...` (or
+ * `/command ...` in 1:1) and lets the user send through the normal command path.
+ */
+export function buildCommandSuggestedActions(
+  bot: { botAppId: string; displayName: string },
+  actions: readonly CommandQuickAction[],
+  includeMention: boolean,
+): { to: string[]; actions: Record<string, unknown>[] } | undefined {
+  const displayName = bot.displayName.trim();
+  if (!bot.botAppId || !displayName) return undefined;
+  const eligible: CommandQuickAction[] = [];
+  const seen = new Set<string>();
+  for (const item of actions) {
+    if (item.disabled || item.cancel || item.url || !item.command?.trim()) continue;
+    const cmd = item.command.trim();
+    if (seen.has(cmd)) continue;
+    seen.add(cmd);
+    eligible.push({ ...item, command: cmd });
+    if (eligible.length >= MAX_COMPOSE_SUGGESTIONS) break;
   }
-  return true;
+  if (!eligible.length) return undefined;
+  const mentionId = createHash('sha256').update(bot.botAppId.toLowerCase()).digest().readUInt32BE(0) % 2147483647 + 1;
+  return {
+    to: [],
+    actions: eligible.map(item => ({
+      type: 'Action.Compose',
+      title: item.label.slice(0, 80),
+      value: {
+        type: 'Teams.chatMessage',
+        data: {
+          body: {
+            contentType: 'html',
+            content: `${includeMention ? `<at id="${mentionId}">${escapeXml(displayName)}</at> ` : ''}${escapeXml(item.command!)}`,
+          },
+          ...(includeMention ? {
+            mentions: [{
+              id: mentionId,
+              mentionText: displayName,
+              mentioned: { user: { id: `28:${bot.botAppId}`, displayName } },
+            }],
+          } : {}),
+        },
+      },
+    })),
+  };
 }
 
 export interface BuildModelQuickActionsOptions {
   canApplyGlobal?: boolean;
   isGlobalDefault?: boolean;
 }
+
+const PREFERRED_QUICK_MODELS = [
+  'gemini-4-neon',
+  'gpt-6.2-sol',
+  'gpt-6.1-sol',
+  'gpt-6.3-astra',
+  'auto',
+] as const;
 
 export function buildModelQuickActions(
   state: Pick<
@@ -47,221 +116,83 @@ export function buildModelQuickActions(
   options?: BuildModelQuickActionsOptions,
 ): CommandQuickAction[] {
   const actions: CommandQuickAction[] = [];
-  for (const id of state.models) {
-    const current = id === state.currentModelId;
+  // When the active selection differs from the bot global default, offer a
+  // one-tap `/model scope=global` compose pill first.
+  if (options?.canApplyGlobal && state.currentModelId && !options.isGlobalDefault) {
     actions.push({
-      label: current ? `✓ ${id}` : id,
-      ...(current ? { disabled: true, style: 'positive' as const } : { command: `/model ${id}` }),
+      label: '/model scope=global',
+      command: '/model scope=global',
+      group: 'Global',
+    });
+  }
+  const available = state.models.filter(id => id !== state.currentModelId);
+  const picked: string[] = [];
+  for (const preferred of PREFERRED_QUICK_MODELS) {
+    if (available.includes(preferred) && !picked.includes(preferred)) picked.push(preferred);
+  }
+  for (const id of available) {
+    if (!picked.includes(id)) picked.push(id);
+  }
+  for (const id of picked) {
+    if (actions.length >= MAX_COMPOSE_SUGGESTIONS) break;
+    actions.push({
+      label: `/model ${id}`,
+      command: `/model ${id}`,
       group: 'Models',
     });
   }
-  for (const effort of state.supportedEfforts) {
-    const current = effort === state.effort;
-    actions.push({
-      label: current ? `✓ ${effort}` : effort,
-      ...(current ? { disabled: true, style: 'positive' as const } : { command: `/model effort=${effort}` }),
-      group: 'Effort',
-    });
-  }
-  if (state.supportedTiers.length > 1) {
-    for (const tier of state.supportedTiers) {
-      const current = tier === state.tier;
-      actions.push({
-        label: current ? `✓ ${tier}` : tier,
-        ...(current ? { disabled: true, style: 'positive' as const } : { command: `/model tier=${tier}` }),
-        group: 'Context tier',
-      });
-    }
-  }
-  if (options?.canApplyGlobal && state.currentModelId) {
-    if (options.isGlobalDefault) {
-      actions.push({
-        label: '✓ Global default',
-        group: 'Global',
-        disabled: true,
-        style: 'positive',
-      });
-    } else {
-      actions.push({
-        label: 'Apply to global default',
-        command: '/model scope=global',
-        group: 'Global',
-      });
-    }
-  }
   return actions;
 }
 
-export function buildConfirmationQuickActions(confirmCommand: string, confirmLabel: string): CommandQuickAction[] {
-  return [
-    { label: confirmLabel, command: confirmCommand, style: 'destructive', group: 'Confirm' },
-    { label: 'Cancel', cancel: true, group: 'Confirm' },
-  ];
+export function buildConfirmationQuickActions(confirmCommand: string): CommandQuickAction[] {
+  return [{ label: confirmCommand, command: confirmCommand, style: 'destructive', group: 'Confirm' }];
 }
 
-export function buildSessionQuickActions(input: string, outputText: string): CommandQuickAction[] {
+export function buildSessionQuickActions(input: string): CommandQuickAction[] {
   const norm = input.trim().toLowerCase();
-  const views: Array<{ key: string; label: string; command: string }> = [
-    { key: 'info', label: 'Info', command: '/session info' },
-    { key: 'files', label: 'Files', command: '/session files' },
-    { key: 'plan', label: 'Plan', command: '/session plan' },
-    { key: 'checkpoints', label: 'Checkpoints', command: '/session checkpoints' },
+  const views: Array<{ key: string; command: string }> = [
+    { key: 'plan', command: '/session plan' },
+    { key: 'files', command: '/session files' },
+    { key: 'checkpoints', command: '/session checkpoints' },
+    { key: 'info', command: '/session info' },
   ];
-  const actions: CommandQuickAction[] = views.map(view => {
-    const active = norm === view.key;
-    return {
-      label: active ? `✓ ${view.label}` : view.label,
-      ...(active ? { disabled: true, style: 'positive' as const } : { command: view.command }),
-      group: 'Session views',
-    };
-  });
-  if (norm === 'checkpoints') {
-    const seen = new Set<string>();
-    for (const match of outputText.matchAll(/^\s*(?:[-*•]\s*)?(?:checkpoint\s*)?#?([1-9]\d{0,2})(?:[.:)\s—-]|$)/gim)) {
-      const n = match[1]!;
-      if (seen.has(n)) continue;
-      seen.add(n);
-      actions.push({
-        label: `#${n}`,
-        command: `/session checkpoints ${n}`,
-        group: 'Inspect checkpoint',
-      });
-      if (seen.size >= 15) break;
-    }
-  }
-  return actions;
+  return views
+    .filter(view => view.key !== (norm || 'info'))
+    .slice(0, MAX_COMPOSE_SUGGESTIONS)
+    .map(view => ({ label: view.command, command: view.command, group: 'Session' }));
 }
 
-export function buildStatusQuickActions(state: { idle: boolean; hasSession: boolean }): CommandQuickAction[] {
+export function buildStatusQuickActions(state: { idle: boolean }): CommandQuickAction[] {
   if (!state.idle) {
     return [
-      { label: 'Stop (/stop)', command: '/stop', style: 'destructive', group: 'Actions' },
-      { label: 'Refresh', command: '/status', group: 'Actions' },
+      { label: '/stop', command: '/stop', style: 'destructive', group: 'Actions' },
+      { label: '/status', command: '/status', group: 'Actions' },
     ];
   }
-  if (state.hasSession) {
-    return [
-      { label: 'Refresh', command: '/status', group: 'Actions' },
-      { label: '/context', command: '/context', group: 'Inspect' },
-      { label: '/todos', command: '/todos', group: 'Inspect' },
-      { label: '/model', command: '/model', group: 'Inspect' },
-      { label: 'Restart worker', command: '/restart', group: 'Actions' },
-    ];
-  }
-  return [
-    { label: 'Refresh', command: '/status', group: 'Actions' },
-    { label: '/model', command: '/model', group: 'Inspect' },
-  ];
+  return [];
 }
 
 export function buildContextQuickActions(): CommandQuickAction[] {
-  return [
-    { label: 'Compact (/compact)', command: '/compact', group: 'Actions' },
-    { label: 'Model (/model)', command: '/model', group: 'Actions' },
-    { label: 'Reset context (/new-session)', command: '/new-session', style: 'destructive', group: 'Actions' },
-  ];
+  return [{ label: '/compact', command: '/compact', group: 'Actions' }];
 }
 
 export function buildStopQuickActions(replyText: string): CommandQuickAction[] {
-  const actions: CommandQuickAction[] = [
-    { label: 'Check status (/status)', command: '/status', group: 'Actions' },
-    { label: 'Restart worker (/restart)', command: '/restart', group: 'Actions' },
-  ];
-  if (replyText.includes('/restart-copilot')) {
-    actions.push({
-      label: 'Restart Copilot (/restart-copilot)',
-      command: '/restart-copilot',
-      style: 'destructive',
-      group: 'Actions',
-    });
-  }
-  return actions;
-}
-
-const IGNORED_SKILL_TOKENS = new Set([
-  'skills', 'available', 'project', 'user', 'builtin', 'built-in', 'plugin', 'sdk',
-  'custom', 'none', 'no', 'name', 'description', 'location', 'source', 'total', 'loaded',
-]);
-
-export function parseSkillNamesFromOutput(outputText: string): string[] {
-  const names: string[] = [];
-  const seen = new Set<string>();
-  for (const rawLine of outputText.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line || /^#+\s/.test(line) || /^[-=|+]+$/.test(line)) continue;
-    // Match bullets like `- twin-devloop — ...`, `• **ponytail**: ...`, `| `twin-test` | ...`, or `  skill-name  description`
-    const match = /^(?:[-*•]\s+|\|\s*)?(?:\*\*|`)?([a-zA-Z0-9][a-zA-Z0-9._-]{0,63})(?:\*\*|`)?(?:\s*(?:[-—:|(]|\s{2,})|$)/.exec(line);
-    if (!match) continue;
-    const candidate = match[1]!;
-    const lower = candidate.toLowerCase();
-    if (IGNORED_SKILL_TOKENS.has(lower) || seen.has(lower)) continue;
-    // Avoid matching ordinary prose sentences unless line is bullet/code/table formatted
-    const structured = /^(?:[-*•]\s|\|\s|`|\*\*)/.test(line) || /\s{2,}/.test(line) || /\s[-—:]\s/.test(line);
-    if (!structured) continue;
-    seen.add(lower);
-    names.push(candidate);
-  }
-  return names;
-}
-
-export function buildSkillsQuickActions(input: string, outputText: string): CommandQuickAction[] {
-  const trimmed = input.trim().toLowerCase();
-  if (trimmed.startsWith('info ')) {
-    return [{ label: 'All skills (/skills list)', command: '/skills list', group: 'Skills' }];
-  }
-  const names = parseSkillNamesFromOutput(outputText);
-  return names.map(name => ({
-    label: name,
-    command: `/skills info ${name}`,
-    group: 'Skill details',
-  }));
-}
-
-export function buildModeQuickActions(currentMode: 'interactive' | 'autopilot' | 'plan'): CommandQuickAction[] {
-  if (currentMode === 'plan') {
-    return [{ label: 'Exit Plan (/plan)', command: '/plan', style: 'positive', group: 'Mode' }];
-  }
-  if (currentMode === 'autopilot') {
-    return [
-      { label: 'Interactive (/autopilot)', command: '/autopilot', group: 'Mode' },
-      { label: 'Plan (/plan)', command: '/plan', group: 'Mode' },
-    ];
-  }
+  if (!replyText.includes('/restart-copilot')) return [];
   return [
-    { label: 'Autopilot (/autopilot)', command: '/autopilot', style: 'positive', group: 'Mode' },
-    { label: 'Plan (/plan)', command: '/plan', group: 'Mode' },
+    { label: '/status', command: '/status', group: 'Actions' },
+    { label: '/restart-copilot confirm', command: '/restart-copilot confirm', style: 'destructive', group: 'Actions' },
   ];
-}
-
-export function buildToggleQuickActions(wantEnabled: boolean, targetArg: string): CommandQuickAction[] {
-  const suffix = targetArg.trim() ? ` ${targetArg.trim()}` : '';
-  return wantEnabled
-    ? [{ label: 'Disable', command: `/disable${suffix}`, group: 'Actions' }]
-    : [{ label: 'Enable', command: `/enable${suffix}`, style: 'positive', group: 'Actions' }];
 }
 
 export function buildAmbiguousToggleQuickActions(
   commandName: 'enable' | 'disable',
   candidates: Array<{ id: string; label: string }>,
 ): CommandQuickAction[] {
-  return candidates.map(row => ({
-    label: row.label.slice(0, 48),
+  return candidates.slice(0, MAX_COMPOSE_SUGGESTIONS).map(row => ({
+    label: `/${commandName} ${row.label.slice(0, 32)}`,
     command: `/${commandName} ${row.id}`,
-    group: `Select conversation to ${commandName}`,
+    group: `Select conversation`,
   }));
-}
-
-export function buildHelpQuickActions(): CommandQuickAction[] {
-  return [
-    '/status', '/model', '/context', '/usage', '/todos', '/session', '/skills list', '/mcp list', '/setting list',
-  ].map(command => ({ label: command, command, group: 'Quick run' }));
-}
-
-export function buildSettingListQuickActions(): CommandQuickAction[] {
-  return [
-    'suggested-actions', 'message-processing', 'main-agent-tracker', 'copilot-subagent-tracker',
-    'agent-mode', 'local-history', 'working-hours',
-  ].map(setting => ({ label: setting, command: `/setting get ${setting}`, group: 'Inspect setting' }));
 }
 
 function extractCurrentSettingScalar(state: unknown): string | null {
@@ -301,16 +232,13 @@ export function buildSettingGetQuickActions(
   }
   const current = extractCurrentSettingScalar(currentState);
   const scopeSuffix = scopeId ? ` --scope ${scopeId}` : '';
-  return options.map(opt => {
-    const active = current === opt;
-    return {
-      label: active ? `✓ ${opt}` : opt,
-      ...(active
-        ? { disabled: true, style: 'positive' as const }
-        : { command: `/setting set ${setting} ${opt}${scopeSuffix}` }),
-      group: `Set ${setting}`,
-    };
-  });
+  const alternatives = options.filter(opt => opt !== current);
+  if (!alternatives.length || alternatives.length > MAX_COMPOSE_SUGGESTIONS) return [];
+  return alternatives.map(opt => ({
+    label: `/setting set ${setting} ${opt}`,
+    command: `/setting set ${setting} ${opt}${scopeSuffix}`,
+    group: `Set ${setting}`,
+  }));
 }
 
 // ---- Adaptive Card builder ----
@@ -538,9 +466,9 @@ function buildFooterBlocks(
   return blocks;
 }
 
-/** Trim the duplicate plain-text Models/Efforts/Tiers catalog lines from the
- *  `/model` Adaptive Card body when interactive chips already display them.
- *  Full `reply.text` remains untouched for Console and `Send to conversation`. */
+/** Condense the `/model` Adaptive Card header into a single crisp summary line
+ *  instead of multi-paragraph plain-text status/scope/catalog dumps.
+ *  Full `reply.text` remains untouched for Console history. */
 function formatCommandCardBodyText(
   commandName: string,
   text: string,
@@ -548,11 +476,23 @@ function formatCommandCardBodyText(
   actions: readonly CommandQuickAction[],
 ): string {
   if (commandName === 'model' && actions.some(a => a.group === 'Models')) {
-    const kept = text
-      .split(/\r?\n/)
-      .filter(line => !/^(?:Models:|Efforts:|Tiers:|\/model\s+<id>)/i.test(line.trim()));
-    const compact = kept.join('\n').replace(/\n{3,}/g, '\n\n').trim();
-    if (compact) return compact;
+    const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    const modelLine = lines.find(l => /^Model:\s*/i.test(l));
+    const isPending = lines.some(l => /^Status:\s*pending/i.test(l));
+    const hasApplyGlobal = actions.some(a => a.group === 'Global' && !a.disabled);
+    if (modelLine) {
+      const m = /^Model:\s*(\S+)\s*\(effort:\s*([^,]+),\s*tier:\s*([^)]+)\)/i.exec(modelLine);
+      if (m) {
+        const parts = [`**${m[1]}**`, m[2]!.trim(), m[3]!.trim()];
+        if (isPending) parts.push('pending');
+        if (!hasApplyGlobal) parts.push('global default');
+        const extra = lines.filter(l =>
+          !/^(?:Model:|Status:|Scope:|Models:|Efforts:|Tiers:|\/model\s+<id>|Pending model selection|Applied to this session)/i.test(l));
+        return [parts.join(' · '), ...extra].join('\n\n');
+      }
+    }
+    const kept = lines.filter(l => !/^(?:Status:|Scope:|Models:|Efforts:|Tiers:|\/model\s+<id>)/i.test(l));
+    if (kept.length) return kept.join('\n\n');
   }
   return formatCardText(text, preformatted);
 }

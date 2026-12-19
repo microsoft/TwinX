@@ -42,7 +42,6 @@ import {
   buildModelQuickActions,
   buildStatusQuickActions,
   buildStopQuickActions,
-  buildToggleQuickActions,
   formatSharedCommandMessage,
   isCommandShareable,
 } from './command-cards.js';
@@ -5947,7 +5946,7 @@ export class Orchestrator {
         }
         const wasEnabled = Number(parent.enabled) === 1;
         if (!wasEnabled) this.opts.conversations.setEnabled(parent.id, true);
-        return { ...formatConversationToggleReply(parent, true, wasEnabled), quickActions: buildToggleQuickActions(true, '') };
+        return formatConversationToggleReply(parent, true, wasEnabled);
       }
       if (this.opts.tenantId && (!conv.tenantId || conv.tenantId.toLowerCase() !== this.opts.tenantId.toLowerCase())) {
         return { ok: false, text: 'No known conversation matches this command.' };
@@ -5963,7 +5962,7 @@ export class Orchestrator {
         }
         const wasEnabled = Number(scope.enabled) === 1;
         if (wasEnabled !== wantEnabled) this.opts.conversations.setEnabled(scope.id, wantEnabled);
-        return { ...formatConversationToggleReply(scope, wantEnabled, wasEnabled), quickActions: buildToggleQuickActions(wantEnabled, '') };
+        return formatConversationToggleReply(scope, wantEnabled, wasEnabled);
       }
       if (actor.source !== 'console' && conv.kind !== 'personal') {
         return {
@@ -5983,7 +5982,7 @@ export class Orchestrator {
       const scope = resolved.scope;
       const wasEnabled = Number(scope.enabled) === 1;
       if (wasEnabled !== wantEnabled) this.opts.conversations.setEnabled(scope.id, wantEnabled);
-      return { ...formatConversationToggleReply(scope, wantEnabled, wasEnabled), quickActions: buildToggleQuickActions(wantEnabled, scope.id) };
+      return formatConversationToggleReply(scope, wantEnabled, wasEnabled);
     }
     if (name === 'model') {
       if (!actor || actor.actorOid.toLowerCase() !== this.opts.ownerAadId.toLowerCase())
@@ -6018,11 +6017,12 @@ export class Orchestrator {
       return { ok: false, text: 'Commands require an enabled conversation or channel thread, not channel settings.' };
     if (name === 'status') {
       const state = this.sessionLifecycle(key);
+      const quickActions = buildStatusQuickActions({ idle: state.idle });
       return {
         ok: true,
         markdown: true,
         text: `**${state.idle ? 'Idle' : 'Busy'}** - queued: ${this.opts.pendingEvents.depth(key)}\n\nSession: ${state.hasSession ? 'recorded' : 'not started'}; worker: ${state.hasWorker ? 'loaded' : 'not loaded'}.`,
-        quickActions: buildStatusQuickActions({ idle: state.idle, hasSession: state.hasSession }),
+        ...(quickActions.length ? { quickActions } : {}),
       };
     }
     if (name === 'setting') {
@@ -6047,8 +6047,7 @@ export class Orchestrator {
       const wasActive = worker?.isTurnInFlight() ?? false;
       const active = await this.abortWorkerTurn(key);
       if (wasActive && !active) {
-        const text = 'Could not confirm the turn stopped. Queue cleared. Check `/status`.';
-        return { ok: false, markdown: true, text, quickActions: buildStopQuickActions(text) };
+        return { ok: false, markdown: true, text: 'Could not confirm the turn stopped. Queue cleared. Check `/status`.' };
       }
       if (!active && worker?.hasIsolatedSessionInitialization?.()) {
         const text = 'No active turn, but Copilot session initialization timed out and the pending SDK operation has not settled yet. Queue cleared; wait for cleanup or run `/restart-copilot confirm` if it stays stuck.';
@@ -6058,10 +6057,12 @@ export class Orchestrator {
         const text = 'No active turn, but Copilot session initialization is still in progress. Queue cleared; wait for it to finish or run `/restart-copilot confirm` if it stays stuck.';
         return { ok: true, markdown: true, text, quickActions: buildStopQuickActions(text) };
       }
-      const text = active
-        ? 'Stop requested; queue cleared. Started tools/subagents may still finish.'
-        : 'No active turn. Queue cleared; subagents unchanged.';
-      return { ok: true, text, quickActions: buildStopQuickActions(text) };
+      return {
+        ok: true,
+        text: active
+          ? 'Stop requested; queue cleared. Started tools/subagents may still finish.'
+          : 'No active turn. Queue cleared; subagents unchanged.',
+      };
     }
     const sessionId = this.opts.sessions.get(key)?.mainSessionId;
     if (name === 'restart') {
@@ -6079,7 +6080,7 @@ export class Orchestrator {
       if (input !== 'confirm') return {
         ok: !input, markdown: true, confirmationRequired: !input,
         text: '**Send `/restart-copilot confirm`**\n\nStops this bot\'s shared-runtime work; keeps history.',
-        ...(!input ? { quickActions: buildConfirmationQuickActions('/restart-copilot confirm', 'Confirm restart Copilot') } : {}),
+        ...(!input ? { quickActions: buildConfirmationQuickActions('/restart-copilot confirm') } : {}),
       };
       if (!this.restartCopilot) return { ok: false, text: 'Copilot runtime restart is unavailable in this client.' };
       const result = await this.restartCopilot();
@@ -6090,7 +6091,7 @@ export class Orchestrator {
       if (input !== 'confirm') return {
         ok: !input, markdown: true, confirmationRequired: !input,
         text: '**Send `/new-session confirm`**\n\nClears this chat\'s model context; keeps history.',
-        ...(!input ? { quickActions: buildConfirmationQuickActions('/new-session confirm', 'Confirm reset context') } : {}),
+        ...(!input ? { quickActions: buildConfirmationQuickActions('/new-session confirm') } : {}),
       };
       await this.startNewSession(key);
       return { ok: true, text: 'Context reset. History kept. Send your next message.' };

@@ -149,6 +149,7 @@ import { incomingTeamsTeamId } from './conversation-context.js';
 import { TeamsCommands, parseTeamsCommand } from './teams-commands.js';
 import {
   COMMAND_CARDS_RELAY_CAP,
+  COMMAND_SUGGESTED_ACTIONS_RELAY_CAP,
   buildCancelledCommandCard,
   buildCommandTextChunkCards,
   isCommandCardAction,
@@ -2478,6 +2479,8 @@ async function buildOrchestratorBundle(state: RuntimeState, opts: ServerOptions)
     run: (conversationId, name, input, actor) => orchestrator.runTeamsCommand(conversationId, name, input, actor),
     onChange: record => sseBroker.publish({ channel: 'commands', conversationId: record.conversationId, data: record }),
     supportsCommandCards: () => state.relay?.hasRelayCapability(COMMAND_CARDS_RELAY_CAP) ?? false,
+    supportsCommandSuggestedActions: () => state.relay?.hasRelayCapability(COMMAND_SUGGESTED_ACTIONS_RELAY_CAP) ?? false,
+    botDisplayName: () => state.cfg?.displayName ?? 'Twin',
   });
   orchestrator.setDiagnosticSourceResolver(id => commands.diagnosticSource(id));
 

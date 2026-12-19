@@ -269,28 +269,23 @@ export class CopilotLoginCoordinator {
     }
     const flow = this.activeFlow;
     const quickActions: CommandQuickAction[] = [];
-    accounts.forEach((a) => {
-      if (a.active) {
-        quickActions.push({ label: `✓ ${a.login}`, group: 'Accounts', disabled: true, style: 'positive' });
-      } else if (a.switchable) {
-        const host = a.host.replace(/^https?:\/\//i, '').replace(/\/+$/, '');
-        quickActions.push({ label: `Switch: ${a.login}`, command: `/login switch ${a.login}@${host}`, group: 'Accounts' });
-      }
-    });
     if (flow) {
       const remainingMin = Math.max(1, Math.ceil((flow.expiresAt - this.now()) / 60_000));
       lines.push(
         '',
         `**Sign-in in progress (${flow.host}):** Open ${flow.verificationUri} and enter \`${flow.userCode}\` (~${remainingMin}m left). Send \`/login cancel\` to stop.`,
       );
-      quickActions.push(
-        { label: 'Open verification page', url: flow.verificationUri, style: 'positive', group: 'Pending sign-in' },
-        { label: 'Cancel sign-in', command: '/login cancel', group: 'Pending sign-in' },
-      );
+      quickActions.push({ label: '/login cancel', command: '/login cancel', group: 'Pending sign-in' });
     } else {
-      quickActions.push({ label: 'Sign in GitHub', command: '/login github', group: 'Actions' });
-      if (active) {
-        quickActions.push({ label: 'Sign out', command: '/login logout', style: 'destructive', group: 'Actions' });
+      for (const a of accounts) {
+        if (!a.active && a.switchable && quickActions.length < 2) {
+          const host = a.host.replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+          quickActions.push({ label: `/login switch ${a.login}`, command: `/login switch ${a.login}@${host}`, group: 'Accounts' });
+        }
+      }
+      quickActions.push({ label: '/login github', command: '/login github', group: 'Actions' });
+      if (active && quickActions.length < 3) {
+        quickActions.push({ label: '/login logout', command: '/login logout', style: 'destructive', group: 'Actions' });
       }
     }
     lines.push('', formatUsageFooter());
@@ -326,7 +321,7 @@ export class CopilotLoginCoordinator {
           markdown: true,
           confirmationRequired: true,
           text: `**Send \`/login logout confirm\`**\n\nSigns out the active Copilot CLI account on this machine: **${desc}**.`,
-          quickActions: buildConfirmationQuickActions('/login logout confirm', 'Confirm sign out'),
+          quickActions: buildConfirmationQuickActions('/login logout confirm'),
         };
       }
       await session.rpc.account.logout();
@@ -529,8 +524,7 @@ export class CopilotLoginCoordinator {
           `Expires in ~${minutes} min. ${notifyNote} Send \`/login cancel\` to stop.`,
         ].join('\n'),
         quickActions: [
-          { label: 'Open verification page', url: step.verificationUri, style: 'positive', group: 'Sign-in' },
-          { label: 'Cancel sign-in', command: '/login cancel', group: 'Sign-in' },
+          { label: '/login cancel', command: '/login cancel', group: 'Sign-in' },
         ],
       };
     } catch (err) {

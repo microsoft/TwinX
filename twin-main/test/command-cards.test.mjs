@@ -10,17 +10,18 @@ import { handleCommandCardClick } from '../dist/server.js';
 import {
   COMMAND_CARD_ACTION,
   buildCommandCards,
+  buildCommandSuggestedActions,
   buildConfirmationQuickActions,
   buildModelQuickActions,
   buildSessionQuickActions,
   buildSettingGetQuickActions,
-  buildSkillsQuickActions,
   buildStatusQuickActions,
   formatSharedCommandMessage,
   isCommandShareable,
   parseCommandCardAction,
+  shouldRenderCommandCard,
 } from '../dist/agent/command-cards.js';
-import { isModelCommandInput, parseModelCommand } from '../dist/agent/model-command.js';
+import { isModelCommandInput, parseModelCommand, renderModelSummary } from '../dist/agent/model-command.js';
 
 const BOT = '00000000-0000-4000-8000-000000000101';
 const TENANT = '22222222-2222-4222-8222-222222222222';
@@ -28,78 +29,74 @@ const OWNER = '11111111-2222-4333-8444-555555555555';
 const OTHER = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
 const CONV = '19:test@thread.tacv2;messageid=111';
 
-test('isCommandShareable allows safe read/side-question commands and blocks sensitive or unconfirmed outputs', () => {
-  for (const name of ['btw', 'ask', 'todos', 'session', 'model', 'context', 'usage', 'status', 'skills', 'mcp', 'help']) {
+test('isCommandShareable restricts one-click sharing strictly to btw, ask, and todos', () => {
+  for (const name of ['btw', 'ask', 'todos']) {
     assert.equal(isCommandShareable(name, '', { ok: true }), true, name);
     assert.equal(isCommandShareable(name, '', { ok: false }), false, `${name} failed`);
+    assert.equal(isCommandShareable(name, '', { ok: true, confirmationRequired: true }), false, `${name} unconfirmed`);
   }
-  assert.equal(isCommandShareable('model', '', { ok: true }), true);
-  assert.equal(isCommandShareable('model', 'model-1', { ok: true }), false);
-  assert.equal(isCommandShareable('model', 'effort=high', { ok: true }), false);
-  assert.equal(isCommandShareable('model', 'scope=global', { ok: true }), false);
-  for (const sensitive of ['env', 'login', 'setting', 'stop', 'restart', 'new-session', 'diagnose']) {
-    assert.equal(isCommandShareable(sensitive, '', { ok: true }), false, sensitive);
+  for (const excluded of [
+    'model', 'session', 'context', 'usage', 'status', 'skills', 'mcp', 'help',
+    'env', 'login', 'setting', 'stop', 'restart', 'new-session', 'diagnose',
+  ]) {
+    assert.equal(isCommandShareable(excluded, '', { ok: true }), false, excluded);
   }
-  assert.equal(isCommandShareable('model', '', { ok: true, confirmationRequired: true }), false);
 });
 
-test('buildModelQuickActions generates unlimited model, effort, tier chips, and global default action', () => {
-  const models = Array.from({ length: 12 }, (_, i) => `model-${i + 1}`);
-  const actions = buildModelQuickActions({
-    currentModelId: 'model-3',
+test('buildModelQuickActions returns <=3 Action.Compose pills and surfaces /model scope=global only when different from global default', () => {
+  const models = ['auto', 'fusion', 'gpt-6.2-sol', 'gpt-6.1-sol', 'gemini-4-neon', 'grok-4.7'];
+
+  // Different from global default -> `/model scope=global` comes first + 2 preferred models
+  const diffActions = buildModelQuickActions({
+    currentModelId: 'gpt-6.1-sol',
     models,
-    supportedEfforts: ['low', 'medium', 'high', 'xhigh'],
+    supportedEfforts: ['medium', 'high'],
     supportedTiers: ['default', 'long_context'],
     effort: 'high',
     tier: 'default',
   }, { canApplyGlobal: true, isGlobalDefault: false });
-  assert.equal(actions.filter(a => a.group === 'Models').length, 12);
-  assert.equal(actions.filter(a => a.group === 'Effort').length, 4);
-  assert.equal(actions.filter(a => a.group === 'Context tier').length, 2);
-  assert.equal(actions.find(a => a.group === 'Global')?.command, '/model scope=global');
-  const activeModel = actions.find(a => a.label === '✓ model-3');
-  assert.equal(activeModel?.disabled, true);
-  assert.equal(activeModel?.command, undefined);
-  assert.equal(actions.find(a => a.label === 'model-7')?.command, '/model model-7');
-  assert.equal(actions.find(a => a.label === '✓ high')?.disabled, true);
-  assert.equal(actions.find(a => a.label === 'long_context')?.command, '/model tier=long_context');
+  assert.deepEqual(diffActions.map(a => a.command), ['/model scope=global', '/model gemini-4-neon', '/model gpt-6.2-sol']);
 
-  const alreadyGlobal = buildModelQuickActions({
-    currentModelId: 'model-3',
+  // Already matching global default -> NO scope=global pill, 3 preferred alternative models
+  const sameActions = buildModelQuickActions({
+    currentModelId: 'gemini-4-neon',
     models,
     supportedEfforts: ['high'],
     supportedTiers: ['default'],
     effort: 'high',
     tier: 'default',
   }, { canApplyGlobal: true, isGlobalDefault: true });
-  assert.equal(alreadyGlobal.find(a => a.group === 'Global')?.label, '✓ Global default');
-  assert.equal(alreadyGlobal.find(a => a.group === 'Global')?.disabled, true);
+  assert.deepEqual(sameActions.map(a => a.command), ['/model gpt-6.2-sol', '/model gpt-6.1-sol', '/model auto']);
 
-  const cards = buildCommandCards({
-    commandId: 'cmd-1',
-    commandName: 'model',
-    commandDisplay: '/model',
-    reply: {
-      ok: true,
-      text: 'Model: model-3\n\nModels: model-1, model-2, model-3*\n\nEfforts: low, high\n\nTiers: default, long_context\n\n/model <id> [effort=...] [tier=default|long_context]',
-      quickActions: actions,
-      shareable: true,
-    },
-    isSharedConversation: true,
+  // /model renders as plain text + Action.Compose suggestedActions (NO heavy Adaptive Card)
+  assert.equal(shouldRenderCommandCard('model', { quickActions: diffActions, shareable: false }, true), false);
+  const sa = buildCommandSuggestedActions({ botAppId: BOT, displayName: 'Twin Dev' }, diffActions, true);
+  assert.ok(sa);
+  assert.equal(sa.actions.length, 3);
+  assert.equal(sa.actions[0].type, 'Action.Compose');
+  assert.equal(sa.actions[0].title, '/model scope=global');
+  assert.match(sa.actions[0].value.data.body.content, /<at id="\d+">Twin Dev<\/at> \/model scope=global/);
+  assert.equal(sa.actions[0].value.data.mentions[0].mentioned.user.id, `28:${BOT}`);
+
+  // Personal 1:1 chat omits the bot mention
+  const saPersonal = buildCommandSuggestedActions({ botAppId: BOT, displayName: 'Twin Dev' }, diffActions, false);
+  assert.equal(saPersonal.actions[0].value.data.body.content, '/model scope=global');
+  assert.equal(saPersonal.actions[0].value.data.mentions, undefined);
+
+  // renderModelSummary fences usage in backticks and advertises scope=global
+  const summary = renderModelSummary({
+    currentModelId: 'gemini-4-neon',
+    models: ['gemini-4-neon', 'gpt-6.2-sol'],
+    supportedEfforts: ['high'],
+    supportedTiers: ['default'],
+    capabilitiesKnown: true,
+    effort: 'high',
+    tier: 'default',
   });
-  assert.ok(cards.card);
-  assert.equal(cards.actionCard, undefined);
-  // Option C renders model/effort/tier chips as ColumnSet rows and trims redundant plain-text lists on /model card
-  const bodyText = cards.card.body[1].text;
-  assert.equal(bodyText, 'Model: model-3');
-  const chipRows = cards.card.body.filter(b => b.type === 'ColumnSet');
-  assert.ok(chipRows.length >= 4);
-  assert.ok(chipRows.every(row => row.columns.length - 1 <= 5));
-  const footerSet = cards.card.body.find(b => b.type === 'ActionSet');
-  assert.deepEqual(footerSet.actions.map(a => a.title), ['Send to conversation', 'Apply to global default']);
+  assert.match(summary, /`\/model <id> \[effort=\.\.\.\] \[tier=default\|long_context\] \[scope=global\]`/);
 });
 
-test('buildCommandCards falls back to compact actionCard when body exceeds 23 KB', () => {
+test('buildCommandCards falls back to compact actionCard when shareable body exceeds 23 KB', () => {
   const longText = 'A'.repeat(25_000);
   const built = buildCommandCards({
     commandId: 'cmd-big',
@@ -115,26 +112,20 @@ test('buildCommandCards falls back to compact actionCard when body exceeds 23 KB
   assert.deepEqual(shareSet.actions.map(a => a.data.mode), ['answer', 'qa']);
 });
 
-test('quick-action builders cover session, skills, status, confirmation, and scalar settings', () => {
-  const sessionActions = buildSessionQuickActions('checkpoints', '#1 First step\n#2 Second step\n');
-  assert.equal(sessionActions.find(a => a.label === '✓ Checkpoints')?.disabled, true);
-  assert.equal(sessionActions.find(a => a.label === '#2')?.command, '/session checkpoints 2');
+test('subtracted quick-action builders emit minimal Action.Compose commands', () => {
+  assert.deepEqual(buildSessionQuickActions('info').map(a => a.command), ['/session plan', '/session files', '/session checkpoints']);
+  assert.deepEqual(buildSessionQuickActions('plan').map(a => a.command), ['/session files', '/session checkpoints', '/session info']);
 
-  const skillActions = buildSkillsQuickActions('list', '- `sample-workflow` — dev workflow\n- **minimal-code**: concise edits\n');
-  assert.deepEqual(skillActions.map(a => a.command), ['/skills info sample-workflow', '/skills info minimal-code']);
-  assert.deepEqual(buildSkillsQuickActions('info minimal-code', '...').map(a => a.command), ['/skills list']);
-
-  assert.equal(buildStatusQuickActions({ idle: false, hasSession: true })[0].command, '/stop');
-  assert.ok(buildStatusQuickActions({ idle: true, hasSession: true }).some(a => a.command === '/context'));
+  assert.deepEqual(buildStatusQuickActions({ idle: false }).map(a => a.command), ['/stop', '/status']);
+  assert.deepEqual(buildStatusQuickActions({ idle: true }), []);
 
   assert.deepEqual(
-    buildConfirmationQuickActions('/new-session confirm', 'Confirm reset').map(a => a.command ?? 'cancel'),
-    ['/new-session confirm', 'cancel'],
+    buildConfirmationQuickActions('/new-session confirm').map(a => a.command),
+    ['/new-session confirm'],
   );
 
   const settingActions = buildSettingGetQuickActions('suggested-actions', 'off|at|ai', { effective: { mode: 'ai' } });
-  assert.equal(settingActions.find(a => a.label === '✓ ai')?.disabled, true);
-  assert.equal(settingActions.find(a => a.label === 'off')?.command, '/setting set suggested-actions off');
+  assert.deepEqual(settingActions.map(a => a.command), ['/setting set suggested-actions off', '/setting set suggested-actions at']);
   assert.deepEqual(buildSettingGetQuickActions('working-hours', '{"enabled":true}', {}), []);
 });
 
@@ -153,7 +144,7 @@ test('formatSharedCommandMessage formats btw answer-only, btw qa, and regular co
   );
 });
 
-test('handleCommandCardClick executes allowlisted run, share (idempotent), cancel, and rejects forged commands', async (t) => {
+test('TeamsCommands returns Action.Compose pills for /model and minimal share card for /btw while handleCommandCardClick stays fail-closed', async (t) => {
   const db = new Database(':memory:');
   migrate(db);
   t.after(() => db.close());
@@ -169,10 +160,11 @@ test('handleCommandCardClick executes allowlisted run, share (idempotent), cance
   const cardUpdates = [];
   const commands = new TeamsCommands({
     db,
-    config: () => ({ botAppId: BOT, aadTenantId: TENANT, ownerOid: OWNER }),
+    config: () => ({ botAppId: BOT, aadTenantId: TENANT, ownerOid: OWNER, displayName: 'Twin Dev' }),
     conversations,
     users,
     supportsCommandCards: () => true,
+    supportsCommandSuggestedActions: () => true,
     run: async (_convId, name, input) => {
       if (name === 'model') {
         if (input) currentModel = input;
@@ -187,17 +179,11 @@ test('handleCommandCardClick executes allowlisted run, share (idempotent), cance
             supportedTiers: ['default'],
             effort: 'medium',
             tier: 'default',
-          }),
+          }, { canApplyGlobal: true, isGlobalDefault: currentModel === 'gpt-6-sol' }),
         };
       }
-      if (name === 'new-session' && !input) {
-        return {
-          ok: true,
-          markdown: true,
-          confirmationRequired: true,
-          text: 'Confirm reset?',
-          quickActions: buildConfirmationQuickActions('/new-session confirm', 'Confirm reset'),
-        };
+      if (name === 'btw') {
+        return { ok: true, markdown: true, text: '42' };
       }
       return { ok: true, text: `ran ${name} ${input}`.trim() };
     },
@@ -221,66 +207,66 @@ test('handleCommandCardClick executes allowlisted run, share (idempotent), cance
     sendOwnerTargetedCard: async () => ({ messageId: 'fallback-1' }),
   };
 
-  // 1. Run /model initially -> returns Adaptive Card with 3 models + Share
-  const initial = await commands.handleWithRecord({
+  // 1. /model returns plain text + Action.Compose suggestedActions (NO card, NO share)
+  const modelRes = await commands.handleWithRecord({
     botAppId: BOT, tenantId: TENANT, actorOid: OWNER, conversationId: CONV,
     activityId: 'act-1', command: '/model', deadline: Date.now() + 60_000,
   });
-  assert.ok(initial.reply.card);
-  assert.ok(initial.id);
+  assert.equal(modelRes.reply.card, undefined);
+  assert.equal(modelRes.reply.shareable, undefined);
+  assert.deepEqual(
+    modelRes.reply.suggestedActions.actions.map(a => a.title),
+    ['/model gemini-4-neon', '/model claude-opus'],
+  );
 
-  // 2. Forged command NOT offered on the source card is rejected
+  // 2. /model gemini-4-neon surfaces `/model scope=global` first in Action.Compose pills
+  const switchedRes = await commands.handleWithRecord({
+    botAppId: BOT, tenantId: TENANT, actorOid: OWNER, conversationId: CONV,
+    activityId: 'act-2', command: '/model gemini-4-neon', deadline: Date.now() + 60_000,
+  });
+  assert.equal(switchedRes.reply.card, undefined);
+  assert.equal(switchedRes.reply.suggestedActions.actions[0].title, '/model scope=global');
+
+  // 3. /btw in shared channel returns minimal share Adaptive Card; non-owner / forged actions rejected
+  const btwRes = await commands.handleWithRecord({
+    botAppId: BOT, tenantId: TENANT, actorOid: OWNER, conversationId: CONV,
+    activityId: 'act-btw', command: '/btw what is 6*7?', deadline: Date.now() + 60_000,
+  });
+  assert.ok(btwRes.reply.card);
+  assert.equal(btwRes.reply.suggestedActions, undefined);
+
   await handleCommandCardClick({
     activity: {
       id: 'act-forged', type: 'message', channelId: 'msteams', serviceUrl: 'https://smba.trafficmanager.net/amer/',
       conversation: { id: CONV, tenantId: TENANT, conversationType: 'channel' },
       from: { id: '29:owner', aadObjectId: OWNER }, recipient: { id: `28:${BOT}` }, replyToId: 'card-msg-1',
-      value: { action: COMMAND_CARD_ACTION, op: 'run', command: '/restart-copilot confirm', sourceCommandId: initial.id },
+      value: { action: COMMAND_CARD_ACTION, op: 'run', command: '/restart-copilot confirm', sourceCommandId: btwRes.id },
     },
     conversationId: CONV, botId: `28:${BOT}`, ownerOid: OWNER, bundle, relay,
   });
   assert.equal(cardUpdates.length, 0);
 
-  // 3. Non-owner click is rejected
   await handleCommandCardClick({
     activity: {
       id: 'act-other', type: 'message', channelId: 'msteams', serviceUrl: 'https://smba.trafficmanager.net/amer/',
       conversation: { id: CONV, tenantId: TENANT, conversationType: 'channel' },
       from: { id: '29:other', aadObjectId: OTHER }, recipient: { id: `28:${BOT}` }, replyToId: 'card-msg-1',
-      value: { action: COMMAND_CARD_ACTION, op: 'run', command: '/model gemini-4-neon', sourceCommandId: initial.id },
+      value: { action: COMMAND_CARD_ACTION, op: 'share', commandId: btwRes.id, mode: 'qa' },
     },
     conversationId: CONV, botId: `28:${BOT}`, ownerOid: OWNER, bundle, relay,
   });
-  assert.equal(cardUpdates.length, 0);
+  assert.equal(sharedPosts.length, 0);
 
-  // 4. Valid owner quick-action click switches model and updates card in place (even when Teams includes channelData.replyChain on channel threads)
-  await handleCommandCardClick({
-    activity: {
-      id: 'act-switch', type: 'message', channelId: 'msteams', serviceUrl: 'https://smba.trafficmanager.net/amer/',
-      conversation: { id: CONV, tenantId: TENANT, conversationType: 'channel' },
-      channelData: { tenant: { id: TENANT }, replyChain: { id: '111' } },
-      from: { id: '29:owner', aadObjectId: OWNER }, recipient: { id: `28:${BOT}` }, replyToId: 'card-msg-1',
-      value: { action: COMMAND_CARD_ACTION, op: 'run', command: '/model gemini-4-neon', sourceCommandId: initial.id },
-    },
-    conversationId: CONV, botId: `28:${BOT}`, ownerOid: OWNER, bundle, relay,
-  });
-  assert.equal(currentModel, 'gemini-4-neon');
-  assert.equal(cardUpdates.length, 1);
-  assert.match(JSON.stringify(cardUpdates[0].card), /✓ gemini-4-neon/);
-
-  // 5. One-click Share on bare /model query posts once and updates private card; second click is idempotent
-  const shareAction = initial.reply.card.body.flatMap(b => b.type === 'ActionSet' ? b.actions : [])
-    .find(a => a.data?.op === 'share');
+  // 4. Valid owner Share Q&A posts once and updates card in place; second click is idempotent
+  const shareAction = btwRes.reply.card.body.flatMap(b => b.type === 'ActionSet' ? b.actions : [])
+    .find(a => a.data?.op === 'share' && a.data?.mode === 'qa');
   assert.ok(shareAction);
-  // Model mutation receipt (/model gemini-4-neon) must NOT expose a share button
-  const mutationShareAction = cardUpdates[0].card.body.flatMap(b => b.type === 'ActionSet' ? b.actions : [])
-    .find(a => a.data?.op === 'share');
-  assert.equal(mutationShareAction, undefined);
   for (const clickId of ['act-share-1', 'act-share-2']) {
     await handleCommandCardClick({
       activity: {
         id: clickId, type: 'message', channelId: 'msteams', serviceUrl: 'https://smba.trafficmanager.net/amer/',
         conversation: { id: CONV, tenantId: TENANT, conversationType: 'channel' },
+        channelData: { tenant: { id: TENANT }, replyChain: { id: '111' } },
         from: { id: '29:owner', aadObjectId: OWNER }, recipient: { id: `28:${BOT}` }, replyToId: 'card-msg-1',
         value: shareAction.data,
       },
@@ -289,22 +275,6 @@ test('handleCommandCardClick executes allowlisted run, share (idempotent), cance
   }
   assert.equal(sharedPosts.length, 1, 'Share must be idempotent');
   assert.match(JSON.stringify(cardUpdates.at(-1).card), /Shared to this conversation/);
-
-  // 6. Cancel on confirmation card updates card in place
-  const confirmCmd = await commands.handleWithRecord({
-    botAppId: BOT, tenantId: TENANT, actorOid: OWNER, conversationId: CONV,
-    activityId: randomUUID(), command: '/new-session', deadline: Date.now() + 60_000,
-  });
-  await handleCommandCardClick({
-    activity: {
-      id: randomUUID(), type: 'message', channelId: 'msteams', serviceUrl: 'https://smba.trafficmanager.net/amer/',
-      conversation: { id: CONV, tenantId: TENANT, conversationType: 'channel' },
-      from: { id: '29:owner', aadObjectId: OWNER }, recipient: { id: `28:${BOT}` }, replyToId: 'card-msg-2',
-      value: { action: COMMAND_CARD_ACTION, op: 'cancel', sourceCommandId: confirmCmd.id },
-    },
-    conversationId: CONV, botId: `28:${BOT}`, ownerOid: OWNER, bundle, relay,
-  });
-  assert.match(JSON.stringify(cardUpdates.at(-1).card), /Cancelled\. No changes were made\./);
 
   assert.equal(parseCommandCardAction({ action: COMMAND_CARD_ACTION, op: 'unknown' }), null);
 });
@@ -426,15 +396,14 @@ test('quick-action click returning >23 KB delivers all private text chunks befor
           ok: true,
           markdown: true,
           text: 'Idle',
-          quickActions: [{ label: '/context', command: '/context', group: 'Inspect' }],
+          quickActions: [{ label: '/todos', command: '/todos', group: 'Inspect' }],
         };
       }
-      if (name === 'context') {
+      if (name === 'todos') {
         return {
           ok: true,
           preformatted: true,
           text: bigOutput,
-          quickActions: [{ label: 'Compact (/compact)', command: '/compact', group: 'Actions' }],
         };
       }
       return { ok: true, text: 'ok' };
@@ -458,7 +427,7 @@ test('quick-action click returning >23 KB delivers all private text chunks befor
       id: 'act-click-big', type: 'message', channelId: 'msteams', serviceUrl: 'https://smba.trafficmanager.net/amer/',
       conversation: { id: CONV, tenantId: TENANT, conversationType: 'channel' },
       from: { id: '29:owner', aadObjectId: OWNER }, recipient: { id: `28:${BOT}` }, replyToId: 'card-status-1',
-      value: { action: COMMAND_CARD_ACTION, op: 'run', command: '/context', sourceCommandId: statusCmd.id },
+      value: { action: COMMAND_CARD_ACTION, op: 'run', command: '/todos', sourceCommandId: statusCmd.id },
     },
     conversationId: CONV, botId: `28:${BOT}`, ownerOid: OWNER, bundle, relay,
   });
@@ -486,7 +455,7 @@ test('quick-action click returning >23 KB delivers all private text chunks befor
       id: 'act-click-big-fail', type: 'message', channelId: 'msteams', serviceUrl: 'https://smba.trafficmanager.net/amer/',
       conversation: { id: CONV, tenantId: TENANT, conversationType: 'channel' },
       from: { id: '29:owner', aadObjectId: OWNER }, recipient: { id: `28:${BOT}` }, replyToId: 'card-status-1',
-      value: { action: COMMAND_CARD_ACTION, op: 'run', command: '/context', sourceCommandId: statusCmd.id },
+      value: { action: COMMAND_CARD_ACTION, op: 'run', command: '/todos', sourceCommandId: statusCmd.id },
     },
     conversationId: CONV, botId: `28:${BOT}`, ownerOid: OWNER, bundle, relay: failingRelay,
   });

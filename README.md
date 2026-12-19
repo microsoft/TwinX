@@ -1,8 +1,10 @@
 # TwinX
 
-[![Another digital you. Alex beside her 3D emoji Twin. Watch the 90-second demo.](docs/images/summary.png)](docs/video/meet-with-twinx.mp4)
+![Another digital you. Alex beside her 3D emoji Twin.](docs/images/summary.png)
 
-**[▶ Meet with TwinX](docs/video/meet-with-twinx.mp4)** · 1:30 · English captions
+**Meet with TwinX** · 1:30 · [English captions](docs/video/meet-with-twinx.en.vtt) · [Download MP4](docs/video/meet-with-twinx.mp4?raw=true)
+
+https://github.com/user-attachments/assets/3523d56d-7065-43ad-bd37-73d8233d9c06
 
 [Scenarios](#everyday-scenarios) · [Quick Start](#quick-start) · [Make it yours](#make-it-yours) · [Deploy](docs/external-tenant-deployment.md) · [Handbook](docs/README.md) · [How to Contribute](#how-to-contribute)
 

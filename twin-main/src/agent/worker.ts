@@ -145,10 +145,8 @@ import { PEER_CREATION_FAILURE_SCENARIO } from './peer-v2.js';
 import { teamsCommandHelp, type CommandReply } from '../teams-commands.js';
 import {
   buildContextQuickActions,
-  buildModeQuickActions,
   buildModelQuickActions,
   buildSessionQuickActions,
-  buildSkillsQuickActions,
 } from './command-cards.js';
 
 /** Per-turn provenance handed back on `onReply` so the orchestrator can decide
@@ -2578,7 +2576,7 @@ export class ConversationWorker {
         this.opts.agentMode = mode;
         this.modeBeforePlan = current === 'plan' ? undefined : current;
         this.lastActivityAt = this.now();
-        return { ok: true, text: `Current mode: ${mode}.`, quickActions: buildModeQuickActions(mode) };
+        return { ok: true, text: `Current mode: ${mode}.` };
       }
       if ((current !== 'interactive' && current !== 'autopilot') || this.opts.agentMode === 'shell')
         return { ok: false, text: '/autopilot only switches between interactive and autopilot modes.' };
@@ -2587,7 +2585,7 @@ export class ConversationWorker {
       this.initialAgentMode ??= current;
       this.opts.agentMode = mode;
       this.lastActivityAt = this.now();
-      return { ok: true, text: `Current mode: ${mode}.`, quickActions: buildModeQuickActions(mode) };
+      return { ok: true, text: `Current mode: ${mode}.` };
     }
     if (this.isBusy() && !command.allowDuringAgentExecution)
       return { ok: false, text: 'Conversation is busy. Wait for the current work to finish.' };
@@ -2607,8 +2605,7 @@ export class ConversationWorker {
     }
     const attachNativeQuickActions = (reply: CommandReply): CommandReply => {
       if (!reply.ok) return reply;
-      if (name === 'session') return { ...reply, quickActions: buildSessionQuickActions(input, reply.text) };
-      if (name === 'skills') return { ...reply, quickActions: buildSkillsQuickActions(input, reply.text) };
+      if (name === 'session') return { ...reply, quickActions: buildSessionQuickActions(input) };
       if (name === 'context') return { ...reply, quickActions: buildContextQuickActions() };
       return reply;
     };

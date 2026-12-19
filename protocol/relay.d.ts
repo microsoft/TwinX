@@ -347,6 +347,7 @@ export interface TeamsCommandReply {
   shared?: { messageId?: string; at: number };
   card?: Record<string, unknown>;
   actionCard?: Record<string, unknown>;
+  suggestedActions?: { to?: string[]; actions: Record<string, unknown>[] };
 }
 
 /**

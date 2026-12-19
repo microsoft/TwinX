@@ -368,7 +368,7 @@ test('/login quick actions bind saved accounts to login@host and reject stale pe
   });
 
   const listed = await f.coordinator.execute('a:owner-1on1', '');
-  const savedSwitch = listed.quickActions?.find(a => a.label === 'Switch: alice');
+  const savedSwitch = listed.quickActions?.find(a => a.label === '/login switch alice');
   assert.equal(savedSwitch?.command, '/login switch alice@github.com');
 
   const stalePending = await f.coordinator.execute('a:owner-1on1', 'switch pending:flow-gh:pend-bob');

@@ -25,8 +25,9 @@ import { currentConversationContext } from './conversation-context.js';
 import { downloadInboundImages, type InboundImage } from './teams-attachments.js';
 import {
   buildCommandCards,
-  buildHelpQuickActions,
+  buildCommandSuggestedActions,
   isCommandShareable,
+  shouldRenderCommandCard,
 } from './agent/command-cards.js';
 
 export interface OwnerCommandContext {
@@ -109,7 +110,7 @@ export function teamsCommandHelp(nativeCommands?: readonly string[]): CommandRep
     ['env', '`/env` - Environment'],
     ['autopilot', '`/autopilot` - Toggle agent mode'],
     ['plan', '`/plan` - Toggle Plan mode'],
-    ['model', '`/model [id] [effort=...] [tier=default|long_context]` - Model'],
+    ['model', '`/model [id] [effort=...] [tier=default|long_context] [scope=global]` - Model'],
     ['compact', '`/compact [focus]` - Compact context'],
     ['mcp', '`/mcp list` - MCP servers'],
     ['skills', '`/skills [list|info name]` - Skills'],
@@ -129,7 +130,7 @@ export function teamsCommandHelp(nativeCommands?: readonly string[]): CommandRep
     '- `/setting list` - Settings',
     '- `/diagnose [instruction]` - Diagnose thread',
     ...(nativeCommands ? [] : ['', 'Most Copilot commands need an active session. `/model` also works before the first task.']),
-  ].join('\n'), quickActions: buildHelpQuickActions() };
+  ].join('\n') };
 }
 
 const NO_ARG_COMMANDS = new Set([
@@ -161,7 +162,7 @@ export function unsupportedCommandReply(text: string, botAppId?: string): Comman
     session: 'Use `/session [info|files|plan|checkpoints [n]]`.',
     mcp: 'Use `/mcp list`.',
     skills: 'Use `/skills [list|info <name>]`.',
-    model: 'Use `/model [id] [effort=...] [tier=default|long_context]`.',
+    model: 'Use `/model [id] [effort=...] [tier=default|long_context] [scope=global]`.',
     login: 'Use `/login`, `/login github`, `/login <host.ghe.com>`, `/login switch <number|login>`, `/login logout`, or `/login cancel` in your Owner 1:1.',
     enable: 'Use `/enable` for the current chat or channel, or `/enable <target>` from your Owner 1:1 or Console.',
     disable: 'Use `/disable` for the current chat or channel, or `/disable <target>` from your Owner 1:1 or Console.',
@@ -371,12 +372,14 @@ export class TeamsCommands {
   >>();
   constructor(private readonly deps: {
     db: Database;
-    config: () => Pick<AgentConfig, 'botAppId' | 'aadTenantId' | 'ownerOid'>;
+    config: () => Pick<AgentConfig, 'botAppId' | 'aadTenantId' | 'ownerOid'> & Partial<Pick<AgentConfig, 'displayName'>>;
     conversations: Pick<ConversationsRepo, 'getEffective'> & Partial<Pick<ConversationsRepo, 'chatThreadByAddress'>>;
     users: Pick<GlobalUsersRepo, 'getByStableId'>;
     run: (conversationId: string, name: string, input: string, actor?: OwnerCommandContext) => Promise<CommandReply>;
     onChange?: (record: CommandRecord) => void;
     supportsCommandCards?: () => boolean;
+    supportsCommandSuggestedActions?: () => boolean;
+    botDisplayName?: () => string;
   }) {}
 
   async handle(input: unknown, memoryCardId?: string): Promise<CommandReply> {
@@ -675,20 +678,34 @@ export class TeamsCommands {
       .get(id)) as { fingerprint: string; result: string | null } | undefined;
     const commandDisplay = command?.name === 'setting' ? '/setting'
       : command ? `/${command.name}${command.input ? ` ${command.input}` : ''}` : request.command;
-    const attachTeamsCard = (reply: CommandReply): CommandReply => {
-      if (source !== 'teams' || !command || !this.deps.supportsCommandCards?.()) return reply;
-      const cards = buildCommandCards({
-        commandId: id,
-        commandName: command.name,
-        commandDisplay,
-        reply,
-        isSharedConversation: this.isSharedConversation(request.conversationId),
-      });
-      return cards.card || cards.actionCard ? { ...reply, ...cards } : reply;
+    const attachTeamsPresentation = (reply: CommandReply): CommandReply => {
+      if (source !== 'teams' || !command) return reply;
+      const isShared = this.isSharedConversation(request.conversationId);
+      if (shouldRenderCommandCard(command.name, reply, isShared)) {
+        if (!this.deps.supportsCommandCards?.()) return reply;
+        const cards = buildCommandCards({
+          commandId: id,
+          commandName: command.name,
+          commandDisplay,
+          reply,
+          isSharedConversation: isShared,
+        });
+        return cards.card || cards.actionCard ? { ...reply, ...cards } : reply;
+      }
+      if (reply.quickActions?.length && this.deps.supportsCommandSuggestedActions?.()) {
+        const displayName = (this.deps.botDisplayName?.() ?? config.displayName ?? 'Twin').trim() || 'Twin';
+        const suggestedActions = buildCommandSuggestedActions(
+          { botAppId: config.botAppId, displayName },
+          reply.quickActions,
+          isShared,
+        );
+        if (suggestedActions) return { ...reply, suggestedActions };
+      }
+      return reply;
     };
     if (prior) {
       if (prior.fingerprint !== fingerprint) throw new CommandRequestError(409, 'Command activity changed; send a new command.');
-      if (prior.result) return { id, completion: Promise.resolve(attachTeamsCard(JSON.parse(prior.result) as CommandReply)) };
+      if (prior.result) return { id, completion: Promise.resolve(attachTeamsPresentation(JSON.parse(prior.result) as CommandReply)) };
       return { id, completion: this.pending.get(id) ?? Promise.resolve({
         ok: false, text: 'This command was already accepted, but its outcome is unknown after a restart. Check /status before retrying.',
       }) };
@@ -744,7 +761,7 @@ export class TeamsCommands {
           ? 'failed' : 'unknown';
       }
       const shareable = command ? isCommandShareable(command.name, command.input, result) : false;
-      const { card: _card, actionCard: _actionCard, ...rest } = result;
+      const { card: _card, actionCard: _actionCard, suggestedActions: _sa, ...rest } = result;
       const persisted: CommandReply = { ...rest, ...(shareable ? { shareable: true } : {}) };
       this.deps.db.transaction(() => {
         this.deps.db.prepare('UPDATE teams_command_receipts SET result_json = ? WHERE id = ?').run(JSON.stringify(persisted), id);
@@ -752,7 +769,7 @@ export class TeamsCommands {
           .run(JSON.stringify(persisted), status, Date.now(), id);
       })();
       this.notify(id);
-      return attachTeamsCard(persisted);
+      return attachTeamsPresentation(persisted);
     }).finally(() => this.pending.delete(id));
     this.pending.set(id, operation);
     this.notify(id);

@@ -14,7 +14,7 @@ import type { ContextTierLevel, EffectiveModelConfig, ReasoningEffortLevel } fro
 import type { PendingModelSelection } from '../repo/sessions.js';
 import type { CopilotModelCatalogEntry } from './copilot-client.js';
 
-export const MODEL_COMMAND_USAGE = '/model <id> [effort=...] [tier=default|long_context]';
+export const MODEL_COMMAND_USAGE = '/model <id> [effort=...] [tier=default|long_context] [scope=global]';
 
 /** Shape of one token a `/model` argument list may contain. Keys are validated
  *  by `parseModelCommand`, not here, so an unknown key gets a specific error
@@ -259,6 +259,6 @@ export function renderModelSummary(state: ModelState): string {
     '',
     `Tiers: ${list(state.supportedTiers, state.currentModelId === 'fusion' ? 'router-managed' : 'default')}`,
     '',
-    MODEL_COMMAND_USAGE,
+    `\`${MODEL_COMMAND_USAGE}\``,
   ].join('\n');
 }

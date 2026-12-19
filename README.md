@@ -4,7 +4,7 @@
 
 **Meet with TwinX** · 1:30 · [English captions](docs/video/meet-with-twinx.en.vtt) · [Download MP4](docs/video/meet-with-twinx.mp4?raw=true)
 
-https://github.com/user-attachments/assets/d022aea3-2cae-41df-84db-5ab658f14a6b
+https://github.com/user-attachments/assets/745ae502-8682-44ec-a3aa-33f1ea4b94fa
 
 [Scenarios](#everyday-scenarios) · [Quick Start](#quick-start) · [Make it yours](#make-it-yours) · [Deploy](docs/external-tenant-deployment.md) · [Handbook](docs/README.md) · [How to Contribute](#how-to-contribute)
 

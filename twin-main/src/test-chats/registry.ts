@@ -609,7 +609,7 @@ export class TestChatRegistry {
     const responseFormatEditPart = (this.opts.getMessageEditingEnabled?.() ?? false) ? loadPart('response-format-edit') : undefined;
     const scheduleToolsPart = loadPart('schedule-tools');
 
-    const composeTestChatPrompt = (includeSoftCustomPrompt: boolean) => composeMainPrompt({
+    const composeTestChatPrompt = (includeSoftContext: boolean) => composeMainPrompt({
       mainDef,
       subRegistry: [],
       botDisplayName: this.opts.botDisplayName,
@@ -624,8 +624,9 @@ export class TestChatRegistry {
       suggestedActionsPart: (this.opts.getSuggestedActionsMode?.() ?? 'ai') === 'ai' && (baseConv.kind === 'personal' || baseConv.kind === 'groupChat' || baseConv.kind === 'channel')
         ? loadPart('suggested-actions') : undefined,
       scheduleToolsPart,
-      botPersona: { text: includeSoftCustomPrompt ? loadBotPersona(this.opts.botPersonaPath) : '' },
-      customPrompt: { text: includeSoftCustomPrompt ? loadCustomMainPrompt(this.opts.customMainPromptPath) : '' },
+      botPersona: { text: includeSoftContext ? loadBotPersona(this.opts.botPersonaPath) : '' },
+      customPrompt: { text: includeSoftContext ? loadCustomMainPrompt(this.opts.customMainPromptPath) : '' },
+      hardContextOnly: !includeSoftContext,
       conversationContext: { conversationId: baseConv.id, text: baseConv.contextPrompt },
       currentConversation: currentConversationContext(this.opts.conversations.getEffective(baseConv.id) ?? baseConv, {
         botAppId: this.opts.botAppId, testChatId, runtimeUrls: this.opts.runtimeUrls,

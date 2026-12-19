@@ -807,6 +807,7 @@ export interface ComposeMainInput {
   channelMemoryPart?: PartDef;
   channelMemoryLearningPart?: PartDef;
   currentConversation?: import('../conversation-context.js').CurrentConversationContext;
+  hardContextOnly?: boolean;
   mainDef: MainAgentDef;
   subRegistry: SubAgentDef[];
   botDisplayName?: string;
@@ -931,8 +932,16 @@ export function composeMainPrompt(input: ComposeMainInput): ComposedPrompt {
     ].join('\n'),
   });
 
-  const currentConversationBody = input.currentConversation
-    ? `## Current conversation\n\n\`\`\`json\n${JSON.stringify(input.currentConversation, null, 2)}\n\`\`\``
+  // A first recorded message can redate the history file without changing its scope.
+  // Only the steering fingerprint omits these fields, never the SDK prompt.
+  const history = input.currentConversation?.localHistory;
+  const context = input.hardContextOnly && history
+    ? { ...input.currentConversation, localHistory: {
+        ...history, threadFile: undefined, startedAt: undefined, startTimeSource: undefined,
+      } }
+    : input.currentConversation;
+  const currentConversationBody = context
+    ? `## Current conversation\n\n\`\`\`json\n${JSON.stringify(context, null, 2)}\n\`\`\``
     : '';
   const contextPlaceholder = '{{CURRENT_CONVERSATION}}';
   if (input.currentConversation && !partRaw(input.twinCtxPart).includes(contextPlaceholder)) {

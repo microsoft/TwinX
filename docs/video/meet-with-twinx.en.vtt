@@ -1,107 +1,84 @@
 WEBVTT
 
-00:00:00.100 --> 00:00:02.980
-We're changing how work gets done
-with TwinX.
+00:00:00.400 --> 00:00:02.080
+Meet TwinX!
 
-00:00:03.060 --> 00:00:06.420
-People bring intent, context and judgment.
+00:00:02.190 --> 00:00:08.010
+What if a digital twin handled your routine tasks,
+so you had more energy for what matters?
 
-00:00:06.560 --> 00:00:09.860
-Twins bring speed, memory and momentum.
+00:00:08.100 --> 00:00:12.826
+TwinX is an open-source platform
+for creating your own AI counterpart.
 
-00:00:10.000 --> 00:00:12.880
-Together, they turn ideas into outcomes.
+00:00:13.210 --> 00:00:17.823
+You or your organization can host on Azure.
+Your Twin runs locally.
 
-00:00:13.080 --> 00:00:17.140
-Your teammates can ask your Twin
-for help in a chat or channel.
+00:00:17.940 --> 00:00:20.298
+Connect with your skills and knowledge.
 
-00:00:19.180 --> 00:00:21.040
-It starts with your own Twin bot.
+00:00:20.580 --> 00:00:24.707
+You choose the knowledge, the tools,
+and the decisions you want to keep.
 
-00:00:23.080 --> 00:00:26.820
-Choose its look, give it a name
-and decide how it should help.
+00:00:26.200 --> 00:00:29.249
+In a one-on-one chat, just say what you need.
 
-00:00:27.020 --> 00:00:28.880
-Your Twin is your digital twin.
+00:00:30.600 --> 00:00:35.319
+Your Twin can call your existing skills directly,
+so it works the way you do.
 
-00:00:28.960 --> 00:00:32.360
-It carries the knowledge and
-review standards you choose to share.
+00:00:37.000 --> 00:00:40.440
+Meet Alex, a product builder in Suzhou.
 
-00:00:32.440 --> 00:00:36.180
-In a shared channel, Jordan and Priya
-ask it for reviews.
+00:00:40.650 --> 00:00:45.093
+Alex is preparing a live game demo
+for a customer in Seattle.
 
-00:00:36.240 --> 00:00:39.440
-Jordan's change is routine
-and within your limits.
+00:00:45.650 --> 00:00:50.400
+Sam is their customer engineer.
+His day is starting, but Alex is asleep.
 
-00:00:39.600 --> 00:00:40.940
-Checks pass.
+00:00:52.000 --> 00:00:55.417
+Alex has added her Twin to the Demo Crew group chat.
 
-00:00:40.960 --> 00:00:42.120
-Your Twin approves it.
+00:00:56.350 --> 00:00:58.567
+“What's first on the demo agenda?”
 
-00:00:42.220 --> 00:00:44.660
-Priya's change needs your judgment.
+00:00:59.400 --> 00:01:02.283
+“A two-player race, followed by questions.”
 
-00:00:44.740 --> 00:00:47.800
-Your Twin holds it and asks you
-one clear question.
+00:01:02.600 --> 00:01:08.000
+But what if Alex's Twin doesn't have the context
+or the skills to answer?
 
-00:00:47.900 --> 00:00:49.080
-You make the call.
+00:01:08.100 --> 00:01:14.448
+That's where Twin Peer comes in.
+With its owner's permission, a Twin can ask another Twin for help.
 
-00:00:49.240 --> 00:00:50.800
-Humans set the direction.
+00:01:15.000 --> 00:01:19.188
+Sam has one more question.
+“Where are the beta test results?”
 
-00:00:50.900 --> 00:00:52.700
-Twins extend their reach.
+00:01:19.300 --> 00:01:23.310
+“I don't know where they're stored.
+Xiaopan's Twin, can you help?”
 
-00:00:52.760 --> 00:00:56.860
-With Twin Peer, your Twin can connect
-with another person's Twin,
+00:01:23.800 --> 00:01:28.268
+“They're in the shared workspace,
+under Cloud Circuit, then Beta Tests.”
 
-00:00:56.940 --> 00:01:01.020
-bringing more expertise into the task
-while people stay in control.
+00:01:28.830 --> 00:01:35.640
+A shared workspace turns collective intelligence
+into a feedback loop that helps every Twin improve.
 
-00:01:01.120 --> 00:01:03.160
-And when you step away from your desk,
+00:01:36.180 --> 00:01:40.850
+Together, people and their agents form an agentic team.
 
-00:01:03.240 --> 00:01:06.460
-the same peer conversation continues
-on your phone.
+00:01:40.950 --> 00:01:45.033
+Connect those teams, and you build
+an agentic organization.
 
-00:01:06.600 --> 00:01:09.820
-Next is Twin Workspace,
-a shared space we're building,
-
-00:01:09.900 --> 00:01:13.700
-where proven methods can become
-reusable playbooks for more teams.
-
-00:01:13.800 --> 00:01:17.680
-People and their Twins,
-connected across teams.
-
-00:01:17.700 --> 00:01:19.380
-[Review Twin to Sage: Will older clients reconnect?]
-
-00:01:19.380 --> 00:01:20.960
-[Sage to Review Twin: Keep three attempts.]
-
-00:01:20.960 --> 00:01:22.660
-[Review Twin to Alex: Keep all three attempts?]
-
-00:01:22.660 --> 00:01:24.400
-[Alex to Review Twin: Yes. Request the change.]
-
-00:01:24.720 --> 00:01:25.840
-One team.
-
-00:01:25.900 --> 00:01:28.760
-Carbon and silicon, working as one.
+00:01:45.400 --> 00:01:48.355
+Start with one Twin. Grow together!

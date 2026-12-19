@@ -2,7 +2,7 @@
 
 ![Another digital you. Your knowledge. Your way of working. Alex beside her AI Twin.](docs/images/summary.png)
 
-https://github.com/user-attachments/assets/745ae502-8682-44ec-a3aa-33f1ea4b94fa
+https://github.com/user-attachments/assets/c86c9af4-94ac-47c5-8ba8-b7a4c379e5fc
 
 [Scenarios](#everyday-scenarios) · [Quick Start](#quick-start) · [Make it yours](#make-it-yours) · [Deploy](docs/external-tenant-deployment.md) · [Handbook](docs/README.md) · [How to Contribute](#how-to-contribute)
 

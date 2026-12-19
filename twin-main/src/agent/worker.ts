@@ -4726,7 +4726,9 @@ export class ConversationWorker {
       contextTier: this.opts.contextTier,
     },
   ): CreateSessionOptions {
-    mkdirSync(this.opts.workspaceDir, { recursive: true });
+    if (this.opts.workspaceDir) {
+      mkdirSync(this.opts.workspaceDir, { recursive: true });
+    }
     const cfg: CreateSessionOptions = {
       workingDirectory: this.opts.workspaceDir,
       clientName: 'twin-main',

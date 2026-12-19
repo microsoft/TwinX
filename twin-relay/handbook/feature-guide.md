@@ -28,7 +28,7 @@ Most settings are in the Twin Console on the computer that runs your Twin's Clie
 | Check or steer Twin with a command | [Commands and controls](./commands-and-controls.md) |
 | Fix a reply Twin already sent | [Edit earlier replies](./editing-replies.md) |
 | Start your next message from a suggested draft | [Suggested replies](./suggested-replies.md) |
-| Choose how progress appears | [Progress messages](./process-messages.md) |
+| Choose how progress appears | [Progress messages](./progress-messages.md) |
 | See that Twin received your message | [Receipt reactions](./receipt-reactions.md) |
 | Limit replies to working hours with 24/7 exceptions | [Working hours](./working-hours.md) |
 | Add a second check before replies go out | [AI reply review](./reply-review.md) |

@@ -50,8 +50,7 @@ Fresh installations apply secure-by-default settings:
 - **Loopback-only Console:** Bound strictly to `127.0.0.1` with a global `Host` allowlist (`127.0.0.1`, `localhost`, `[::1]`) on all HTTP methods to prevent DNS rebinding, plus route-level rate limiting.
 - **Caller access & tool policy:** Non-owner access defaults to `allowlist`; `ExternalToolPolicy` defaults to `enabled: true`, `mode: "none"`.
 - **WorkIQ MCP:** Defaults to **OFF** across all conversations (strict opt-in per conversation in Console).
-- **Copilot OS Command Sandboxing (MXC / Seatbelt / `bwrap`):** Enabled by default on supported hosts (`enabled: true`, `sandboxMcpServers: true`, `allowBypass: false`). See [SECURITY.md](../SECURITY.md) for host-support boundaries.
-- **Sandbox network access:** Sandboxed commands and local stdio MCP servers block outbound and host-local connections by default. To [opt in](../twin-relay/handbook/security-and-privacy.md#restrict-network-access-for-tools), set `allowOutbound` or `allowLocalNetwork` to `true` under `sandbox.userPolicy.network` and restart the client. This policy does not cover the `twin-main` host process or Azure Relay.
+- **Copilot OS Command Sandboxing (MXC / Seatbelt / `bwrap`):** Enabled by default on supported hosts (`enabled: true`, `sandboxMcpServers: true`, `allowBypass: false`), with outbound and host-local tool network access denied by default. See [SECURITY.md](../SECURITY.md#local-execution-scope) for host-support boundaries and [Security & privacy](../twin-relay/handbook/security-and-privacy.md#command-and-mcp-sandboxing-copilot-sandbox--mxc) for network opt-in and `local-overrides.json` options.
 
 ### Per-workstation `local-overrides.json`
 
@@ -68,7 +67,7 @@ Keep portable Relay onboarding config (`config.json` imported from your bot `.zi
 }
 ```
 
-With sandboxing enabled, an explicit `supported: false` from Copilot blocks session creation and resume with `SANDBOX_UNAVAILABLE`, even with the settings above. TwinX does not send the message or retry without the sandbox. If the host check is missing or throws, TwinX passes the enabled policy to Copilot by default. Set `"failIfUnavailable": true` to block those sessions too.
+See [Security & privacy](../twin-relay/handbook/security-and-privacy.md#command-and-mcp-sandboxing-copilot-sandbox--mxc) for full `sandbox` and `failIfUnavailable` behavior.
 
 ## Development & Tests
 

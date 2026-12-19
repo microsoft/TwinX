@@ -4,7 +4,7 @@ contact_links:
     url: https://github.com/microsoft/TwinX/discussions
     about: Ask usage questions, share deployment tips, and discuss ideas with the community.
   - name: Documentation
-    url: https://github.com/microsoft/TwinX/blob/main/docs/README.md
+    url: https://github.com/microsoft/TwinX/blob/main/docs/deployment.md
     about: Browse setup, deployment, troubleshooting, and Handbook guides before opening an issue.
   - name: Security Vulnerability (Private Report)
     url: https://github.com/microsoft/TwinX/blob/main/SECURITY.md

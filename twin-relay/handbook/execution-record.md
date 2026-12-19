@@ -15,7 +15,7 @@ It's a view. There's nothing to turn on.
 | Signal | What it tells you |
 | --- | --- |
 | [Receipt reaction](./receipt-reactions.md) | Twin received your message. |
-| [Progress messages](./process-messages.md) | Updates in Teams while Twin works. |
+| [Progress messages](./progress-messages.md) | Updates in Teams while Twin works. |
 | Execution record | What Twin did, which you can review afterward in the Console. |
 
 Advanced diagnostics (SDK) is a different view, for technical session details such as loaded skills.

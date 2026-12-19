@@ -34,16 +34,6 @@ Give Twin the link and desired output:
 
 Tools never bypass data permissions; Twin reads only what the tool can access.
 
-## Guild events
-
-Guild posts issue update cards into one conversation:
-
-1. Install the Guild CLI and run its local daemon.
-2. In **Console > Conversations > Capabilities & behavior**, check **Receive Guild events**, then **Save & Restart** (or save and restart later).
-3. Ask Twin to subscribe to a named Guild issue.
-
-Cards don't enter Copilot's context or trigger replies. **Copy URL** reveals a secret token link; **Rotate token** invalidates it immediately.
-
 ## Related topics
 
 - Reusable workflows: [Skills](./skills.md)

@@ -43,16 +43,16 @@ flowchart LR
 | Path | Description |
 |---|---|
 | [`twin-main/`](twin-main/README.md) | Local per-user agent runtime, Copilot SDK worker, access controls, Console UI, and SQLite persistence |
-| [`twin-relay/`](twin-relay/README.md) | Single-tenant Bot Framework bridge, `/twin` WebSocket relay, self-service Portal (`/portal`), and bundled user [Handbook](docs/README.md#user-handbook-twin-relayhandbook) |
+| [`twin-relay/`](twin-relay/README.md) | Single-tenant Bot Framework bridge, `/twin` WebSocket relay, self-service Portal (`/portal`), and bundled user [Handbook](twin-relay/handbook/feature-guide.md) |
 | [`protocol/`](protocol/README.md) | Shared TypeScript `.d.ts` contract definitions between `twin-main` and `twin-relay` |
 | [`twin-peer-service/`](twin-peer-service/README.md) | Optional self-hosted Peer discovery and A2A collaboration service |
 | [`twin-identity-provider/`](twin-identity-provider/README.md) | Optional self-hosted UAMI token broker for scaling beyond single-App-Service identity limits |
-| [`docs/`](docs/README.md) | Deployment, local development, optional integrations, troubleshooting, and Handbook index |
+| [`docs/`](docs/deployment.md) | Self-hosted deployment guide and admin troubleshooting |
 | `scripts/` | Cross-platform deployment helpers and public lockfile verifier |
 
 ## Quickstart
 
-- **Organization Admin (Azure Relay & Portal):** Follow the [Self-Hosted Single-Tenant Deployment Guide](docs/external-tenant-deployment.md) (includes prerequisites, cost estimate, and resource clean-up) using `twin-relay/scripts/provision-external.mjs` and `twin-relay/scripts/deploy-external.mjs`.
+- **Organization Admin (Azure Relay & Portal):** Follow the [Self-Hosted Single-Tenant Deployment Guide](docs/deployment.md) (includes prerequisites, cost estimate, and resource clean-up) using `twin-relay/scripts/provision-external.mjs` and `twin-relay/scripts/deploy-external.mjs`.
 - **End User (Local Agent):** Prerequisites are **Node.js 24+** (matching `.node-version`) and **GitHub Copilot CLI** (`@github/copilot`); no Azure CLI or Azure subscription is required. Sign in to your organization's Portal to download your bot `.zip` (one combined package used for both local Console onboarding and Teams app upload), then build and run `twin-main` locally from source:
 
 ```bash
@@ -71,12 +71,10 @@ Open `http://127.0.0.1:7321`, import the downloaded `.zip`, complete native Micr
 
 | Guide | Audience |
 |---|---|
-| [Documentation Index & User Handbook](docs/README.md) | Everyone — full index including all 27 end-user Handbook chapters |
-| [Self-Hosted Single-Tenant Deployment Guide](docs/external-tenant-deployment.md) | Organization admins — provisioning, deployment, cost estimate, clean-up |
-| [Core vs. Optional Components](docs/optional-integrations.md) | Admins & architects — Peer Service, Identity Provider, WorkIQ MCP, icons |
-| [Local Development Guide](docs/local-development.md) | Contributors — cloud-free builds, unit tests, Node.js version matrix |
+| [Self-Hosted Single-Tenant Deployment Guide](docs/deployment.md) | Organization admins — provisioning, deployment, Day-2 ops, optional services, cost, clean-up |
 | [Troubleshooting Guide](docs/troubleshooting.md) | Admins & end users — Entra/RBAC, Teams sideload, MSAL, MXC sandbox |
-| [Relay Operations Runbook](twin-relay/RUNBOOK.md) | Organization admins — Quick Index, provisioning, deployment, registry ops, and troubleshooting |
+| [User Handbook (`twin-relay/handbook/`)](twin-relay/handbook/feature-guide.md) | End users — getting started, features, controls, security, updates (also served at `/portal/guides`) |
+| [Contributing & Local Development](CONTRIBUTING.md) | Contributors — cloud-free builds, unit tests, Node.js version matrix, PR guidelines |
 | [Responsible AI Transparency FAQs](TRANSPARENCY_FAQ.md) | Reviewers & adopters — intended uses, limitations, safety defaults |
 
 ## Security, Responsible AI & Support

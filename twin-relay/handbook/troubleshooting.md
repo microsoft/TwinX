@@ -24,7 +24,7 @@
 - **SHA256 mismatch:** retry; never skip validation.
 - **Azure / Relay sign-in (`INVALID_TOKEN`):** run `az login` (or `twin auth login` while Twin is running). This authenticates Azure Relay only, not GitHub Copilot.
 - **GitHub credential authority error: Sign in to Microsoft Entra again:** As the bot owner, wait until the bot is idle, then select **Restart Copilot** in the Twin Console. This interrupts active work across the bot's chats. Check what completed before retrying; Twin doesn't replay interrupted work automatically. If the error persists, send `/login` in your Owner 1:1 chat or run `node dist/index.js login --web-flow` from the `twin-main` directory.
-- **GitHub / Copilot CLI sign-in:** on Twin `0.8.40` or later, send `/login` in your Owner 1:1 chat (to sign in with a device code or switch accounts) or run `twin login` on your computer. On earlier versions (`0.8.39` and older), `twin login` and `/login` are not available — run `copilot login` (or `gh auth login --web` for `github.com`), or upgrade to `0.8.40+` once available on your update channel.
+- **GitHub / Copilot CLI sign-in:** send `/login` in your Owner 1:1 chat (to sign in with a device code or switch accounts) or run `node dist/index.js login` from `twin-main/` on your computer.
 - **`NOT_OWNER`:** use the registered owner's account.
 - **`BOT_DISABLED`:** ask an admin to re-enable the bot.
 - **Adding a new bot:** click **Onboard a new bot** in **Console → Settings** (or run `twin start --onboard`), then import its zip or connect a bot from your account.
@@ -35,14 +35,7 @@
 
 ## Update on your computer
 
-Check active work first, then update from source in your checkout directory:
-
-```text
-git pull --ff-only
-cd twin-main
-npm ci && npm run build
-node dist/index.js restart
-```
+See [Updates and maintenance](./updates-and-maintenance.md#upgrade-twinx) for upgrading from Git source or an offline `.zip` package.
 
 ## Get help
 

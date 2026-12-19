@@ -127,8 +127,8 @@ test('rendered Portal pages expose one <main>, one <h1>, and a skip-to-content l
     assert.equal((html.match(/<\/main>/gi) ?? []).length, 1, `${route} must close exactly one </main>`);
     assert.equal((html.match(/<h1\b/gi) ?? []).length, 1, `${route} must render exactly one <h1>`);
     assert.match(html, /<a class="skip-link" href="#main-content">Skip to main content<\/a>/, `${route} must include skip link`);
-    assert.match(html, /<main id="main-content" class="wrap" tabindex="-1">/, `${route} must target #main-content`);
-    const headerMatch = html.match(/<header>([\s\S]*?)<\/header>/i);
+    assert.match(html, /<main id="main-content" class="wrap\b[^"]*" tabindex="-1"/, `${route} must target #main-content`);
+    const headerMatch = html.match(/<header\b[^>]*>([\s\S]*?)<\/header>/i);
     assert.ok(headerMatch, `${route} must include <header>`);
     assert.doesNotMatch(headerMatch[1], /<h1\b/i, `${route} header brand must not use <h1>`);
   }
@@ -148,7 +148,7 @@ test('Portal CSS Fluent 2 Light and Dark tokens satisfy WCAG 2.1 AA 4.5:1 contra
   assert.ok(lightMatch, 'missing :root Light Fluent 2 tokens');
   assert.ok(darkMatch, 'missing :root[data-theme="dark"] Dark Fluent 2 tokens');
   assert.match(html, /@media\s*\(prefers-color-scheme:\s*dark\)/, 'missing system dark-mode readiness');
-  assert.match(html, /id="portal-theme-toggle"/, 'missing Portal Light/Dark theme toggle');
+  assert.match(html, /role="group" aria-label="Color theme"[\s\S]*data-theme="light"[\s\S]*data-theme="dark"/, 'missing Portal Light/Dark theme picker');
 
   for (const [themeName, block] of [['light', lightMatch[1]], ['dark', darkMatch[1]]]) {
     const t = parseTokens(block);

@@ -2,7 +2,10 @@
 // Plain string templates aligned with TwinX Console's Fluent 2 design tokens
 // (Light/Dark ready, Strong CSP & WCAG 2.1 AA compliant).
 
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { botSearch, glyph, portalHeaderScript, themePicker, workspaceScript } from './bot-workspace.js';
+import { botStyles } from './bot-styles.js';
+import { portalStyles } from './portal-styles.js';
 import { csrfBootstrap, csrfInput } from './csrf.js';
 import { PRESENCE_PANEL_SCRIPT, PRESENCE_TOAST_HTML } from './presence-panel.js';
 import { localTimestampScript } from './local-timestamp.js';
@@ -255,15 +258,6 @@ const CSS = `
   .skip-link { position: absolute; left: -9999px; top: auto; width: 1px; height: 1px; overflow: hidden; }
   .skip-link:focus { position: fixed; left: 12px; top: 12px; width: auto; height: auto; overflow: visible; z-index: 2000; padding: 8px 14px; border-radius: var(--radius-2); background: var(--bg-elev); color: var(--accent); border: 2px solid var(--focus); font-size: 14px; font-weight: 600; text-decoration: underline; box-shadow: var(--shadow-2); }
   #main-content:focus { outline: none; }
-  .wrap { max-width: 1020px; margin: 0 auto; padding: var(--sp-5); }
-  header { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); padding: 14px var(--sp-5); background: var(--bg-elev); border-bottom: 1px solid var(--border); }
-  header .brand-title { font-size: 18px; line-height: 1.4; margin: 0; font-weight: 600; letter-spacing: -.01em; white-space: nowrap; }
-  header .me { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 13px; color: var(--text-muted); }
-  header .me .portal-guide-link { position: relative; }
-  .theme-toggle { padding: 4px 10px; font-size: 12px; font-weight: 500; line-height: 1.4; border-radius: var(--radius-1); background: var(--bg-elev2); color: var(--text-secondary); border: 1px solid var(--border-strong); cursor: pointer; transition: background var(--ease), border-color var(--ease); }
-  .theme-toggle:hover { background: var(--bg-hover); color: var(--text); border-color: var(--border-accessible); }
-  .nav-new { position: absolute; top: -10px; right: -8px; padding: 1px 3px; border-radius: 2px; background: var(--danger-bg); color: #fff; font-size: 8px; font-weight: 700; line-height: 1; text-transform: uppercase; letter-spacing: 0; white-space: nowrap; pointer-events: none; }
-  .brand { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; min-width: 0; }
   .portal-link { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; font-size: 12px; line-height: 1.5; border-radius: 999px; background: var(--info-bg); color: var(--info-fg); border: 1px solid var(--info-border); cursor: pointer; font-family: inherit; white-space: nowrap; }
   .portal-link:hover { background: var(--accent-bg); color: var(--accent); border-color: var(--brand-border); }
   .portal-link .portal-link-url { font-family: ui-monospace, SFMono-Regular, monospace; font-weight: 600; }
@@ -388,11 +382,6 @@ const CSS = `
   .tabs a { padding: 8px 14px; color: var(--text-muted); font-size: 14px; font-weight: 500; border: 1px solid transparent; border-bottom: none; border-radius: var(--radius-2) var(--radius-2) 0 0; text-decoration: none; margin-bottom: -1px; white-space: nowrap; }
   .tabs a:hover { color: var(--text); background: var(--bg-hover); text-decoration: none; }
   .tabs a.active { color: var(--accent); background: var(--bg-elev); border-color: var(--border); font-weight: 600; }
-  .portal-home-tabs { display: flex; gap: 6px; margin: 0 0 var(--sp-4); }
-  .portal-home-tabs a { padding: 7px 14px; border-radius: var(--radius-2); color: var(--text-secondary); font-weight: 500; text-decoration: none; border: 1px solid transparent; transition: background var(--ease), color var(--ease); }
-  .portal-home-tabs a:hover { color: var(--text); background: var(--bg-hover); text-decoration: none; }
-  .portal-home-tabs a.active { color: var(--accent); background: var(--accent-bg); border-color: var(--brand-border); font-weight: 600; }
-  .portal-home-tabs span { font-weight: 400; }
   .portal-empty { text-align: center; padding: 36px var(--sp-5); }
   .portal-empty h2 { font-size: 18px; margin-bottom: var(--sp-2); }
   .portal-empty-lead { max-width: 520px; margin: 0 auto var(--sp-4); color: var(--text-muted); font-size: 14px; }
@@ -433,7 +422,7 @@ const CSS = `
   .network-node.bot > circle { fill: var(--ok-bg); }
   .network-topology-label { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text); font: 600 14px/22px "Segoe UI Variable","Segoe UI",-apple-system,BlinkMacSystemFont,sans-serif; }
   .network-topology-avatar { display: grid; width: 32px; height: 32px; place-items: center; color: var(--ok-fg); font: 600 13px/1 "Segoe UI Variable","Segoe UI",-apple-system,BlinkMacSystemFont,sans-serif; }
-  .network-topology-avatar::before { content: attr(data-initial); }
+  .network-topology-avatar:empty::before { content: attr(data-initial); }
   .network-node.bot > text:not(.label) { font-weight: 600; fill: var(--ok-fg); }
   .network-node.chat > rect { fill: var(--warn-bg); stroke: var(--warn-border); }
   .network-node.chat > text:first-of-type { fill: var(--warn-fg); }
@@ -651,13 +640,6 @@ const CSS = `
   .tg-lightbox-close:hover { background: var(--bg-hover); }
   .tg-lightbox-image { display: block; width: 100%; max-height: calc(100vh - 110px); object-fit: contain; background: var(--bg-elev2); }
   @media (max-width: 700px) {
-    header { gap: 12px; padding: 14px 16px; }
-    header .me { font-size: 0; white-space: nowrap; }
-    header .me .badge { margin-right: 0 !important; font-size: 12px; }
-    header .me .theme-toggle { font-size: 12px; }
-    header .me a { display: none; }
-    .wrap { padding: 16px; }
-    .community-banner { align-items: flex-start; flex-direction: column; }
     .tg-add-shots { grid-template-columns: 1fr; gap: 22px; }
     .tg-add-shots img { aspect-ratio: auto; }
   }
@@ -716,28 +698,83 @@ const CSS = `
   .cf-inline input[type=checkbox] { width: auto; margin-top: 3px; }
 `;
 
-function communityBanner(communityUrl?: string): string {
-  if (!communityUrl) return '';
-  return html`<div class="flash info community-banner">
-      <span><img class="banner-icon" src="/portal/preset-icons/high-voltage/color-thumb.png" alt=""><b>Have a question or a request?</b> Join the Twin community to ask, share feedback, or request a feature.</span>
-      <a class="btn btn-neutral" href="${esc(communityUrl)}" target="_blank" rel="noopener">Join community</a>
-    </div>`;
+function iconDownloadSvg(): string {
+  return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4.5v10.5"/><path d="M7.8 10.8L12 15l4.2-4.2"/><path d="M4.5 16.5v1.8A1.7 1.7 0 0 0 6.2 20h11.6a1.7 1.7 0 0 0 1.7-1.7v-1.8"/></svg>';
 }
 
-export function shell(title: string, session: PortalSession, body: string, opts?: { isAdmin?: boolean; role?: UserRole }): string {
+interface OwnerWorkspace {
+  bots: { bot: BotRecord; connection: FleetConnectionInfo | undefined }[];
+  canCreate: boolean;
+  showNetwork: boolean;
+}
+
+function ownerState(info: FleetConnectionInfo | undefined) {
+  return info?.connected ? 'online' : info?.lastSeenAt ? 'offline' : 'new';
+}
+
+function ownerIcon(bot: BotRecord) {
+  return `<span class="bot-avatar">${botIconHtml(bot)}</span>`;
+}
+
+function agentLabel(connection: FleetConnectionInfo | undefined, withAge = false) {
+  const state = ownerState(connection);
+  const age = withAge && connection?.connected && connection.connectedSince ? ' · ' + humanizeAge(Date.now() - connection.connectedSince) : '';
+  return `<span class="agent-state ${state}">${state === 'new' ? 'Not connected' : state === 'online' ? 'Online' : 'Offline'}${age}</span>`;
+}
+
+const emptySearch = '<div class="bot-empty" hidden>No matching bots. <button type="button" class="btn-neutral">Clear filters</button></div>';
+
+function ownerRail({ bots, canCreate }: OwnerWorkspace): string {
+  return `<aside class="bot-rail" aria-label="Your bots"><details open>
+    <summary>Your bots / <span></span></summary>
+    <div class="rail-head"><a href="/portal">${glyph('back')}Your bots</a>
+      ${canCreate ? `<a data-bot-link href="/portal/register" aria-label="Register bot" title="Register bot">${glyph('plus')}</a>` : ''}</div>
+    ${botSearch()}<div class="rail-list">${bots.map(({ bot, connection }) => {
+      const age = connection?.connected && connection.connectedSince ? humanizeAge(Date.now() - connection.connectedSince) : '';
+      return `<a class="rail-item" data-bot-link href="/portal/bots/${esc(bot.botAppId)}" data-roster-item="${ownerState(connection)}"
+        data-search="${esc(bot.displayName)}" title="${esc(bot.displayName)}">${ownerIcon(bot)}
+        <span class="rail-copy"><b>${esc(bot.displayName)}</b><span>${agentLabel(connection)}
+        ${bot.status !== 'active' || bot.adminEnabled === false ? availabilityHtml(bot) : ''}</span></span>
+        <span class="age">${age}</span>${glyph('right')}</a>`;
+    }).join('')}</div>${emptySearch}
+  </details></aside>`;
+}
+
+type PortalSection = 'bots' | 'network' | 'handbook';
+function workspaceHeader(session: PortalSession, role: UserRole, section: PortalSection | undefined, network: boolean, adminLink: string, chip: string, community: string | undefined, isAdmin: boolean) {
+  const current = (key: PortalSection) => section === key ? ' aria-current="page"' : '';
+  const initials = session.name.trim().split(/\s+/).slice(0, 2).map(part => Array.from(part)[0]).join('').toUpperCase();
+  const accountMeta = isAdmin ? `${role} · instance ${getInstanceId()}` : session.upn;
+  return `<header class="owner-head"><a class="skip-link" href="#main-content">Skip to main content</a><a class="owner-brand" href="/portal"><img src="/favicon.svg" width="34" height="34" alt="">TwinX Portal${isTestEnvironment() ? '<small>Test</small>' : ''}</a>
+    <nav aria-label="Portal home"><a href="/portal?tab=bots"${current('bots')}>${glyph('bots')}Bots</a>
+    ${network ? `<a href="/portal?tab=network"${current('network')}>${glyph('network')}Network</a>` : ''}</nav>
+    <div class="owner-links"><a href="/portal/guides"${current('handbook')}>Handbook</a>${community ? `<a href="${esc(community)}" target="_blank" rel="noopener">Community</a>` : ''}</div>
+    ${themePicker}<button type="button" class="profile" popovertarget="portal-menu" aria-label="Account and portal links"><b>${esc(initials || '?')}</b>${glyph('down')}</button>
+    <div id="portal-menu" popover><b>${esc(session.name)}</b><small>${esc(accountMeta)}</small>${chip}
+    <a href="/">Home</a><a href="/portal/guides">Handbook</a>${community ? `<a href="${esc(community)}" target="_blank" rel="noopener">Join community</a>` : ''}${adminLink}<a href="/portal/auth/logout">Sign out</a></div>
+  </header>`;
+}
+
+type BotPage = { showNetwork: boolean; workspace?: OwnerWorkspace; route?: string };
+
+export function shell(title: string, session: PortalSession, body: string, opts?: { isAdmin?: boolean; role?: UserRole; botPage?: BotPage; section?: PortalSection; showNetwork?: boolean }): string {
   const adminLink = opts?.isAdmin
-    ? ` · <a href="/portal/admin/users" id="admin-instance-open" aria-haspopup="dialog">admin</a> · <a href="/portal/preview/viewer">viewer preview</a>`
+    ? `<a href="/portal/admin/users" id="admin-instance-open" aria-haspopup="dialog">admin</a><a href="/portal/preview/viewer">viewer preview</a>`
     : '';
   const role: UserRole = opts?.role ?? (opts?.isAdmin ? 'admin' : 'viewer');
-  const roleBadge = `<span class="badge role-${esc(role)}" style="margin-right:8px">${esc(role)}</span>`;
   const portalShortlink = resolvePortalShortlink();
   const shortlinkChip = portalShortlink
     ? `\n    <button type="button" class="portal-link" data-copy="${esc(portalShortlink)}" title="Click to copy the Twin portal link">\n      <span class="portal-link-url">${esc(portalShortlink.replace(/^https?:\/\//, '').replace(/\/$/, ''))}</span>\n    </button>`
     : '';
   const communityUrl = resolveCommunityUrl();
-  const communityNavLink = communityUrl
-    ? ` · <a href="${esc(communityUrl)}" target="_blank" rel="noopener">community</a>`
-    : '';
+  const page = opts?.botPage;
+  const section = page ? 'bots' : opts?.section;
+  const workspace = page?.workspace;
+  // Fall back to full navigation if the signed-in context or available destinations changed.
+  const scope = workspace && createHash('sha256').update(JSON.stringify([
+    session.oid, session.csrfToken, role, opts?.isAdmin, page?.showNetwork, workspace.canCreate,
+    workspace.bots.map(({ bot }) => bot.botAppId),
+  ])).digest('hex');
   const pageHeading = /<h1\b/i.test(body) ? '' : `<h1 class="sr-only">${esc(title)}</h1>\n`;
   return `<!doctype html>
 <html lang="en">
@@ -747,22 +784,15 @@ export function shell(title: string, session: PortalSession, body: string, opts?
 ${csrfBootstrap(session.csrfToken)}
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <title>${isTestEnvironment() ? '[Test] ' : ''}${esc(title)} · TwinX Portal</title>
-<script>(() => { try { const t = localStorage.getItem('twinx.portal.theme'); if (t === 'dark' || t === 'light') document.documentElement.setAttribute('data-theme', t); } catch (_e) {} })();</script>
 <style>${CSS}</style>
+<style>${page?.route ? ICON_WIDGET_CSS : ''}\n${botStyles}\n${page ? '' : portalStyles}</style>
 </head>
-<body>
-  <a class="skip-link" href="#main-content">Skip to main content</a>
-<header>
-  <div class="brand">
-    <span class="brand-title"><a href="/portal" style="color: inherit; text-decoration: none;">TwinX Portal${isTestEnvironment() ? ' [Test]' : ''}</a></span>${shortlinkChip}
-    <small class="instance-meta">instance ${esc(getInstanceId())}</small>
-  </div>
-  <div class="me">${roleBadge}${esc(session.name)}${adminLink} · <a class="portal-guide-link" aria-description="New content" href="/">home<span class="nav-new" aria-hidden="true">New</span></a> · <a class="portal-guide-link" aria-description="New content" href="/portal/guides">handbook<span class="nav-new" aria-hidden="true">New</span></a>${communityNavLink} · <button type="button" class="theme-toggle" id="portal-theme-toggle" aria-label="Toggle color theme" title="Switch Light / Dark theme">Dark</button> · <a href="/portal/auth/logout">sign out</a></div>
-</header>
-<main id="main-content" class="wrap" tabindex="-1">
-${pageHeading}${communityBanner(communityUrl)}${body}
-</main>
-${localTimestampScript()}
+<body class="owner-ui">
+${workspaceHeader(session, role, section, page?.showNetwork ?? opts?.showNetwork ?? section === 'network', adminLink, shortlinkChip, communityUrl, !!opts?.isAdmin)}
+${page ? `<main id="main-content" class="wrap bot-workspace${workspace ? ' split' : ''}" tabindex="-1" data-scope="${scope ?? ''}">
+  ${pageHeading}${workspace ? ownerRail(workspace) : ''}<div class="bot-page" data-route="${esc(page.route)}"><div>${body}</div></div>
+  </main>` : `<main id="main-content" class="wrap portal-content" tabindex="-1">${pageHeading}${body}</main>`}
+${localTimestampScript(!!page?.route)}
 ${opts?.isAdmin ? `<dialog id="admin-instance-dialog" aria-labelledby="admin-instance-title">
   <div class="ai-content">
     <h2 id="admin-instance-title" tabindex="-1">Select an instance</h2>
@@ -851,28 +881,6 @@ ${opts?.isAdmin ? `<dialog id="admin-instance-dialog" aria-labelledby="admin-ins
     try { document.execCommand('copy'); } catch (_e) {}
     document.body.removeChild(ta);
   }
-  (function(){
-    var btn = document.getElementById('portal-theme-toggle');
-    if (!btn) return;
-    function effectiveTheme(){
-      var explicit = document.documentElement.getAttribute('data-theme');
-      if (explicit === 'dark' || explicit === 'light') return explicit;
-      return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-    }
-    function sync(){
-      var dark = effectiveTheme() === 'dark';
-      btn.textContent = dark ? 'Light' : 'Dark';
-      btn.setAttribute('aria-pressed', String(dark));
-      btn.setAttribute('aria-label', dark ? 'Switch to light theme' : 'Switch to dark theme');
-    }
-    sync();
-    btn.addEventListener('click', function(){
-      var next = effectiveTheme() === 'dark' ? 'light' : 'dark';
-      document.documentElement.setAttribute('data-theme', next);
-      try { localStorage.setItem('twinx.portal.theme', next); } catch (_e) {}
-      sync();
-    });
-  })();
   document.addEventListener('click', function(e){
     var el = e.target && e.target.closest ? e.target.closest('[data-copy]') : null;
     if (!el) return;
@@ -971,9 +979,9 @@ ${opts?.isAdmin ? `<dialog id="admin-instance-dialog" aria-labelledby="admin-ins
       s.textContent = '\u2713 up to date';
       if (version) { s.title = 'Now running v' + version; }
       cell.replaceChildren(s);
-      var row = form.closest ? form.closest('tr') : null;
+      var row = cell.closest ? cell.closest('tr') : null;
       var ver = row ? row.querySelector('.ver') : null;
-      if (ver && version) { ver.textContent = 'v' + version; }
+      if (ver && version) { ver.textContent = 'v' + version; ver.title = s.title; }
     }
     function poll(){
       if (Date.now() - started > UPD_TIMEOUT_MS) { fail('\u26a0 took too long \u2014 '); return; }
@@ -1046,6 +1054,7 @@ ${opts?.isAdmin ? `<dialog id="admin-instance-dialog" aria-labelledby="admin-ins
     var go = a.getAttribute('data-cf-go') || a.getAttribute('href');
     if (open(a.getAttribute('data-cf'), function(){ window.location.assign(go); })) e.preventDefault();
   });
+  function bindConfirmations() {
   [].slice.call(document.querySelectorAll('form[data-cf]')).forEach(function(form){
     var inline = form.querySelector('[data-cf-inline]');
     if (inline){ inline.style.display = 'none'; var c0 = inline.querySelector('input[name=consent]'); if (c0) c0.removeAttribute('required'); }
@@ -1066,6 +1075,8 @@ ${opts?.isAdmin ? `<dialog id="admin-instance-dialog" aria-labelledby="admin-ins
       }
     });
   });
+  }
+  ${page?.route ? `document.addEventListener('portal:panel',bindConfirmations);` : 'bindConfirmations();'}
 })();
 </script>
 <dialog id="tg-lightbox" class="tg-lightbox" aria-labelledby="tg-lightbox-title">
@@ -1100,6 +1111,27 @@ ${opts?.isAdmin ? `<dialog id="admin-instance-dialog" aria-labelledby="admin-ins
     if (opener) opener.focus();
     opener = null;
   });
+})();
+</script>
+<script>
+(() => {
+  ${portalHeaderScript}
+  ${page?.route ? `function initBotPanel() {
+    if (document.querySelector('.icon-section')) {
+      ${renderIconWidgetScript()}
+      if (document.getElementById('autoForm')) {
+        ${registrationScript()}
+        previewRegistration();
+      } else {
+        ${editScript()}
+      }
+    } else {
+      ${PRESENCE_PANEL_SCRIPT}
+    }
+    document.dispatchEvent(new Event('portal:panel'));
+  }
+  initBotPanel();` : ''}
+  ${page ? workspaceScript : ''}
 })();
 </script>
 </body>
@@ -1196,7 +1228,7 @@ function renderAdminListControls(path: string, label: string, list: AdminListVie
       <label><span>Rows</span><select name="pageSize">
         ${[10, 25, 50].map((n) => `<option value="${n}"${n === list.pageSize ? ' selected' : ''}>${n}</option>`).join('')}
       </select></label>
-      <button type="submit" class="btn-neutral">Apply</button>
+      <button type="submit" class="btn">Apply</button>
       <a class="btn btn-neutral" href="${path}${list.signedInOnly === false ? '?signedIn=0' : ''}">Clear</a>
     </div>
   </form>`;
@@ -1355,7 +1387,7 @@ function updateActionCell(
     case 'update_available':
       return html`<form class="inline-form" method="POST" action="/portal/bots/${esc(botAppId)}/update" style="display:inline" data-update-form data-current="${esc(status.running)}" data-latest="${esc(status.stable)}" data-poll="/portal/bots/${esc(botAppId)}/version">
         ${csrfInput(csrfToken)}
-        <button type="submit" class="btn btn-warn btn-sm" aria-label="Update to v${esc(status.stable)}" title="update available: v${esc(status.running)} → v${esc(status.stable)}. Runs twin update + restart on your machine."><span aria-hidden="true">⬆</span> v${esc(status.stable)}</button>
+        <button type="submit" class="btn btn-warn btn-sm" aria-label="Update to v${esc(status.stable)}" title="update available: v${esc(status.running)} → v${esc(status.stable)}. Runs twin update + restart on your machine.">Update</button>
       </form>`;
     case 'up_to_date':
       return `<span class="upd upd-ok" title="Running the latest published bundle">✓ up to date</span>`;
@@ -1454,7 +1486,7 @@ function agentCell(info: FleetConnectionInfo | undefined, latest: string | null,
  * Always render dates through this helper to keep a single bad row from
  * crashing list/detail views.
  */
-function fmtDateUtc(raw: unknown, sliceLen: number = 10): string {
+export function fmtDateUtc(raw: unknown, sliceLen: number | 'short' | 'long' = 10): string {
   let ms: number;
   if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
     ms = raw;
@@ -1472,6 +1504,11 @@ function fmtDateUtc(raw: unknown, sliceLen: number = 10): string {
   try {
     const d = new Date(ms);
     const iso = d.toISOString();
+    if (typeof sliceLen === 'string') {
+      const date = d.toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric',
+        year: sliceLen === 'long' || d.getUTCFullYear() !== new Date().getUTCFullYear() ? 'numeric' : undefined });
+      return `<time class="muted" datetime="${iso}" title="${iso}">${date}</time>`;
+    }
     if (sliceLen === 19) {
       return `<time class="muted" data-local-timestamp datetime="${esc(iso)}">${esc(iso.slice(0, 19).replace('T', ' '))} (UTC+00:00)</time>`;
     }
@@ -1530,72 +1567,91 @@ export function renderBotsList(opts: {
   let myCard: string;
   if (myBots.length > 0) {
     const createBtn = canCreateBot
-      ? html`<a class="btn" href="/portal/register">+ Register another bot</a>`
+      ? html`<a class="btn create-bot" href="/portal/register" title="Register another bot">${glyph('plus')}Register bot</a>`
       : '';
 
-    const neverConnectedBots = myBots.filter((b) => {
-      const connection = myBotsConnections?.[b.botAppId];
-      return connection?.connected !== true && !connection?.lastSeenAt;
-    });
-    const disconnectedBots = myBots.filter((b) => {
-      const connection = myBotsConnections?.[b.botAppId];
-      return connection?.connected !== true && !!connection?.lastSeenAt;
-    });
-    const connectionReminder = neverConnectedBots.length || disconnectedBots.length
-      ? html`<div class="flash warn" style="display:block;">
-          <b>⚠ Local agent attention needed.</b>
-          ${neverConnectedBots.length ? html`${neverConnectedBots.length === 1 ? 'One bot has' : `${neverConnectedBots.length} bots have`} not connected yet. Finish connection setup.` : ''}
-          ${disconnectedBots.length ? html`${disconnectedBots.length === 1 ? ' One previously connected bot is' : ` ${disconnectedBots.length} previously connected bots are`} offline; check or repair the connection.` : ''}
-          <div style="margin-top:8px;">
-            ${neverConnectedBots.map((b) => html`<a href="/portal/bots/${esc(b.botAppId)}#connection-setup" style="display:inline-block; margin:2px 8px 2px 0;">→ Set up ${esc(b.displayName)}</a>`).join('')}
-            ${disconnectedBots.map((b) => html`<a href="/portal/bots/${esc(b.botAppId)}#connection-setup" style="display:inline-block; margin:2px 8px 2px 0;">→ Repair ${esc(b.displayName)}</a>`).join('')}
+    const filters = [['', 'All bots'], ['online', 'Online'], ['offline', 'Offline'], ['new', 'Not connected']];
+    const cardsHtml = myBots.map((b) => {
+      const conn = myBotsConnections?.[b.botAppId];
+      const state = ownerState(conn);
+      const actionLink = conn?.connected
+        ? html`<a class="bot-card-action online" href="/portal/bots/${esc(b.botAppId)}">Bot details ${glyph('right')}</a>`
+        : html`<a class="bot-card-action ${state}" href="/portal/bots/${esc(b.botAppId)}#connection-setup">${conn?.lastSeenAt ? 'Setup guide' : 'Finish setup'} ${glyph('right')}</a>`;
+      const verText = ownerVersionCell(conn, latestAgentVersion, latestPreviewVersion);
+      const updHtml = updateActionCell(conn, latestAgentVersion, b.botAppId, session.csrfToken, latestPreviewVersion);
+      const hasUpdateBtn = updHtml.includes('data-update-form');
+      const cardVer = hasUpdateBtn ? updHtml : (conn?.agentVersion ? verText : '');
+      return html`<article class="bot-card" data-roster-item="${state}" data-created="${b.createdAt}" data-search="${esc(b.displayName + ' ' + (conn?.machineName ?? ''))}">
+        <div class="bot-card-head">
+          ${ownerIcon(b)}
+          <div class="bot-card-meta">
+            <a class="bot-card-title" href="/portal/bots/${esc(b.botAppId)}">${esc(b.displayName)}</a>
+            <div class="bot-card-sub">${agentLabel(conn, true)}${b.status !== 'active' || b.adminEnabled === false ? availabilityHtml(b) : ''}</div>
           </div>
-        </div>`
-      : '';
-
-    myCard = html`<div class="card">
-        <h2>Your bots (${myBots.length})</h2>
-        <p class="help" style="margin-top:-4px;">
-          After registering a bot, <b>click into it</b> to run <b>Bot connection setup</b> on your
-          machine. Keep going until its <b>Local agent</b> badge shows
-          <span class="badge online">online</span> — that's when Teams chat starts routing to your Twin.
-        </p>
-        ${connectionReminder}
+          <details class="card-menu">
+            <summary aria-label="More actions for ${esc(b.displayName)}" title="More actions">${glyph('more')}</summary>
+            <div class="card-menu-list">
+              <a href="/portal/bots/${esc(b.botAppId)}">${glyph('info')}Bot details</a>
+              <a href="/portal/bots/${esc(b.botAppId)}/edit">${glyph('edit')}Edit name &amp; icons</a>
+              <a href="/portal/bots/${esc(b.botAppId)}/teams-zip" data-cf="cf-tpl-zip" data-cf-go="/portal/bots/${esc(b.botAppId)}/teams-zip?confirmed=1">${iconDownloadSvg()}Download Teams package</a>
+            </div>
+          </details>
+        </div>
+        <div class="bot-card-foot">
+          ${actionLink}
+          <div class="bot-card-ver">${cardVer}</div>
+        </div>
+      </article>`;
+    }).join('');
+    myCard = html`<div class="bot-list" data-view="list">
+        <div class="list-title"><h2>Your bots <small>${myBots.length}</small></h2>${createBtn}</div>
+        <div class="list-tools-owner"><div class="bot-filters" role="group" aria-label="Local agent status">
+          ${filters.map(([key, label]) => html`<button type="button" data-status-filter="${key}" aria-pressed="${!key}">
+            <span class="agent-state ${key}">${label}</span>${myBots.filter(b => !key || ownerState(myBotsConnections?.[b.botAppId]) === key).length}
+          </button>`).join('')}
+        </div><div class="list-controls-right">${botSearch()}<div class="view-switch" role="group" aria-label="View mode">
+          <button type="button" data-bots-view="list" aria-pressed="true" title="List view">${glyph('list')}<span>List</span></button>
+          <button type="button" data-bots-view="cards" aria-pressed="false" title="Card view">${glyph('bots')}<span>Cards</span></button>
+        </div></div></div>
+        <div class="bot-cards" aria-label="Your bots cards">${cardsHtml}</div>
         <div class="table-scroll" role="region" aria-label="Your bots" tabindex="0">
         <table class="owner-bots">
           <thead><tr>
-            <th>Display name</th>
+            <th>Bot</th>
             <th>Status</th>
             <th>Local agent</th>
             <th>Version</th>
-            <th>Update</th>
-            <th>Created</th>
+            <th aria-sort="descending"><button type="button" data-sort-created>Created ${glyph('up')}</button></th>
             <th class="col-actions">Actions</th>
           </tr></thead>
           <tbody>
-            ${myBots.map((b) => html`<tr data-agent-version="${esc(myBotsConnections?.[b.botAppId]?.agentVersion ?? '')}">
-              <td><div class="bot-name">${botIconHtml(b)}<a href="/portal/bots/${esc(b.botAppId)}">${esc(b.displayName)}</a></div></td>
+            ${myBots.map((b) => {
+              const conn = myBotsConnections?.[b.botAppId];
+              return html`<tr data-agent-version="${esc(conn?.agentVersion ?? '')}" data-roster-item="${ownerState(conn)}" data-created="${b.createdAt}" data-search="${esc(b.displayName + ' ' + (conn?.machineName ?? ''))}">
+              <td><div class="bot-name">${ownerIcon(b)}<a href="/portal/bots/${esc(b.botAppId)}">${esc(b.displayName)}</a></div></td>
               <td>${availabilityHtml(b)}</td>
-              <td>${connectionBadge(myBotsConnections?.[b.botAppId])}</td>
-              <td class="nowrap" data-agent-version-cell>${ownerVersionCell(myBotsConnections?.[b.botAppId], latestAgentVersion, latestPreviewVersion)}</td>
-              <td class="nowrap" data-agent-update-cell>${updateActionCell(myBotsConnections?.[b.botAppId], latestAgentVersion, b.botAppId, session.csrfToken, latestPreviewVersion)}</td>
-              <td class="nowrap">${fmtDateUtc(b.createdAt, 10)}</td>
+              <td>${agentLabel(conn, true)}${conn?.machineName ? `<div class="cell-sub"><span class="sr-only">${hostingMachineIcon(conn.connected)}</span>${esc(conn.machineName)}</div>` : ''}</td>
+              <td><div data-agent-version-cell>${ownerVersionCell(conn, latestAgentVersion, latestPreviewVersion)}
+                <div data-agent-update-cell>${updateActionCell(conn, latestAgentVersion, b.botAppId, session.csrfToken, latestPreviewVersion)}</div></div></td>
+              <td class="nowrap"><span class="created-label">Created </span>${fmtDateUtc(b.createdAt, 'short')}</td>
               <td class="col-actions presence-control" data-presence-panel
                 data-bot-name="${esc(b.displayName)}"
                 data-preference-url="/portal/bots/${esc(b.botAppId)}/presence-notifications"
                 data-revision="${esc(b.revision)}" data-can-edit="${b.ownerOid === session.oid}" data-admin-enabled="${!!opts.presenceNotificationsGloballyEnabled}">
                 <div class="actions">
-                  <a class="btn btn-neutral btn-sm" href="/portal/bots/${esc(b.botAppId)}/teams-zip" data-cf="cf-tpl-zip" data-cf-go="/portal/bots/${esc(b.botAppId)}/teams-zip?confirmed=1">⬇ zip</a>
+                  ${conn?.connected ? '' :
+                    html`<a class="setup-link" href="/portal/bots/${esc(b.botAppId)}#connection-setup" aria-label="Setup guide for ${esc(b.displayName)}">${conn?.lastSeenAt ? 'Setup guide' : 'Set up'} ${glyph('right')}</a>`}
+                  <a class="row-icon-btn" href="/portal/bots/${esc(b.botAppId)}/teams-zip" data-cf="cf-tpl-zip" data-cf-go="/portal/bots/${esc(b.botAppId)}/teams-zip?confirmed=1" aria-label="Download Teams package (.zip)" title="Download Teams package (.zip)">${iconDownloadSvg()}</a>
                   ${presenceBell(b, b.ownerOid === session.oid, !!opts.presenceNotificationsGloballyEnabled, `presence-help-${b.botAppId}`)}
                 </div>
                 <span id="presence-help-${esc(b.botAppId)}" data-presence-disabled${opts.presenceNotificationsGloballyEnabled ? ' hidden' : ''}>Disabled by administrator.</span>
                 <p role="status" aria-live="polite" data-presence-save-status></p>
               </td>
-            </tr>`).join('')}
+            </tr>`;
+            }).join('')}
           </tbody>
         </table>
-        </div>
-        <div style="margin-top: 12px;">${createBtn}</div>
+        </div>${emptySearch}
       </div>`;
   } else if (canCreateBot) {
     myCard = html`<div class="card portal-empty">
@@ -1627,12 +1683,8 @@ export function renderBotsList(opts: {
   // Ticker visibility is decided HERE, by role, so EVERY caller of
   // renderBotsList (the live bots list AND /preview/viewer) stays consistent:
   // a viewer never sees the recent-notes ticker, whatever a caller passes.
-  const tickerBlock = role !== 'viewer' ? (tickerHtml ?? '') : '';
-  const homeTabs = html`<nav class="portal-home-tabs" aria-label="Portal home">
-    <a class="active" href="/portal?tab=bots" aria-current="page">Bots <span>(${myBots.length})</span></a>
-    ${opts.showNetwork ? '<a href="/portal?tab=network">Network</a>' : ''}
-  </nav>`;
-  return shell('Bots', session, homeTabs + tickerBlock + flashBlock + myCard + (myBots.length ? zipRiskTemplate() + PRESENCE_TOAST_HTML + html`<script>${PRESENCE_PANEL_SCRIPT}</script>` : ''), { isAdmin: admin, role });
+  const tickerBlock = !myBots.length && role !== 'viewer' ? (tickerHtml ?? '') : '';
+  return shell('Bots', session, flashBlock + myCard + tickerBlock + (myBots.length ? zipRiskTemplate() + PRESENCE_TOAST_HTML + html`<script>${PRESENCE_PANEL_SCRIPT}</script>` : ''), { isAdmin: admin, role, botPage: { showNetwork: !!opts.showNetwork } });
 }
 
 export function renderRegisterOnboarding(session: PortalSession, role: UserRole, isAdmin: boolean): string {
@@ -1653,7 +1705,6 @@ export function renderPeerJoinPage(opts: {
   session: PortalSession; role: UserRole; isAdmin: boolean; eligible: boolean; canJoin: boolean; creatorOptIn?: boolean; peerOptIn?: boolean; message?: string;
 }): string {
   return shell('Join Peer Network', opts.session, html`
-    <nav class="portal-home-tabs" aria-label="Portal home"><a href="/portal?tab=bots">Bots</a><a class="active" href="/portal/peer/join" aria-current="page">Peer Network</a></nav>
     <article class="card">
       <p class="muted">TWIN PEER NETWORK</p>
       <h1>Let your Twin collaborate with other Twins.</h1>
@@ -1676,7 +1727,7 @@ export function renderPeerJoinPage(opts: {
         : !opts.canJoin
         ? `<p role="status">${opts.creatorOptIn ? 'Become a creator before joining the network.' : 'Creator access is required to join. Ask a Portal administrator to grant Creator access to your account. You can still read this guide.'}</p>${opts.creatorOptIn ? creatorOptInForm('network', opts.session.csrfToken) : ''}`
         : `<form method="post" action="/portal/peer/join">${csrfInput(opts.session.csrfToken)}<label><input type="checkbox" name="consent" value="yes" required> I understand the account-wide effects and how to turn Peer off.</label><p><button class="btn" type="submit">Join Peer Network for my account</button></p></form>`}
-    </article>`, { role: opts.role, isAdmin: opts.isAdmin });
+    </article>`, { role: opts.role, isAdmin: opts.isAdmin, section: 'network' });
 }
 
 export function renderDevWorkspaceGuidePage(opts: {
@@ -1707,6 +1758,7 @@ export function renderCollaborationGuidePage(opts: {
  */
 export function renderAdminBots(opts: {
   session: PortalSession;
+  showNetwork?: boolean;
   bots: BotRecord[];
   fleetConnections: Record<string, FleetConnectionInfo>;
   botProviders?: Record<string, string | null>;
@@ -1724,8 +1776,7 @@ export function renderAdminBots(opts: {
           <th class="nowrap">Provider ${columnFilter('/portal/admin/bots', list, 'provider')}</th>
           <th class="nowrap">Status ${columnFilter('/portal/admin/bots', list, 'status')}</th>
           <th class="nowrap">Agent ${columnFilter('/portal/admin/bots', list, 'connection')} ${columnFilter('/portal/admin/bots', list, 'version')}</th>
-          <th class="nowrap">Created</th>
-          <th class="nowrap" title="Managed-identity activity refresh">Identity</th>
+          <th class="nowrap">Details</th>
           <th class="nowrap">Peer</th>
           <th class="col-actions" scope="col">Manage</th>
         </tr></thead>
@@ -1753,8 +1804,14 @@ export function renderAdminBots(opts: {
               </div>
             </td>
             <td class="nowrap">${agentCell(fleetConnections[b.botAppId], latestAgentVersion, latestPreviewVersion)}</td>
-            <td class="nowrap">${fmtDateUtc(b.createdAt, 10)}</td>
-            <td class="nowrap" title="Managed-identity activity — how long ago this bot's UAMI last minted an ARM token (registers Entra activity). Click &#8635; to refresh now.">${refreshedAge(b.lastRefreshedAt)}<form method="post" action="/portal/admin/bots/${esc(b.botAppId)}/refresh-activity" style="display:inline;margin-left:6px" title="Refresh this bot's managed-identity activity now (mints an ARM token as its UAMI)">${csrfInput(session.csrfToken)}<button type="submit" aria-label="Refresh managed-identity activity" style="background:none;border:0;font:inherit;line-height:1;color:#2563eb;cursor:pointer;vertical-align:middle">&#8635;</button></form></td>
+            <td><details class="fleet-details">
+              <summary>Identity &amp; auth</summary>
+              <div>Created ${fmtDateUtc(b.createdAt, 10)}</div>
+              <form method="post" action="/portal/admin/bots/${esc(b.botAppId)}/refresh-activity" title="Refresh this bot's managed-identity activity now (mints an ARM token as its UAMI)">
+                ${csrfInput(session.csrfToken)}Identity ${refreshedAge(b.lastRefreshedAt)}
+                <button type="submit" aria-label="Refresh managed-identity activity">&#8635;</button>
+              </form>
+            </details></td>
             <td class="nowrap">
               ${(['send', 'receive'] as const).map(direction => html`<form method="post" action="/portal/admin/bots/${esc(b.botAppId)}/peer/${direction}" class="inline-form">
                 ${csrfInput(session.csrfToken)}
@@ -1767,7 +1824,7 @@ export function renderAdminBots(opts: {
               </form>`).join('')}
             </td>
             <td class="col-actions"><a href="/portal/bots/${esc(b.botAppId)}">manage</a></td>
-          </tr>`).join('') || '<tr><td colspan="8" class="muted">No bots match these filters.</td></tr>'}
+          </tr>`).join('') || '<tr><td colspan="7" class="muted">No bots match these filters.</td></tr>'}
         </tbody>
       </table>`;
 
@@ -1775,7 +1832,8 @@ export function renderAdminBots(opts: {
     ? html` · Preview: <code>v${esc(latestPreviewVersion)}</code>`
     : '';
   const latestNote = latestAgentVersion
-    ? html`<p class="help" style="margin-top:-4px;">Latest published bundle: <code>v${esc(latestAgentVersion)}</code>${previewNote} · <span class="badge offline">⬆</span> = update available · <span class="badge preview">Preview</span> = newer than stable · <span class="badge online">⚡ on</span> = direct dev tunnel · <span class="badge stale">stale</span> = identity not refreshed in 30+ days.</p>`
+    ? html`<details class="help"><summary>Latest published bundle: <code>v${esc(latestAgentVersion)}</code>${previewNote}</summary>
+        <p>⬆ Update available · Preview: newer than stable · stale: identity not refreshed in 30+ days.</p></details>`
     : '';
 
   const body = renderAdminTabs('bots') + flashBlock + html`
@@ -1788,7 +1846,7 @@ export function renderAdminBots(opts: {
     </div>
     ${COLUMN_FILTER_SCRIPT}
   `;
-  return shell('Admin · Bots', session, body, { isAdmin: true, role: 'admin' });
+  return shell('Admin · Bots', session, body, { isAdmin: true, role: 'admin', showNetwork: opts.showNetwork });
 }
 
 // ── Confirmation dialogs (create-bot consent + zip risk warning) ────────────
@@ -1891,16 +1949,9 @@ const ICON_WIDGET_CSS = `
       @keyframes btn-spin { to { transform: rotate(360deg); } }
 `;
 
-function renderIconWidgetScript(
-  presets: Array<{ slug: string; label: string; emoji: string; featured?: boolean; group?: string }>,
-): string {
-  const presetsJson = JSON.stringify(presets);
+function renderIconWidgetScript(): string {
   return `
       // ── Per-form icon widget (keep / preset / upload, mutually exclusive). ──
-      var presets = ${presetsJson};
-      var presetMap = {};
-      presets.forEach(function(p){ presetMap[p.slug] = p; });
-
       function initIconWidget(root) {
         var scope = root.getAttribute('data-scope');
         var radios = root.querySelectorAll('input[type=radio][name="iconMode-' + scope + '"]');
@@ -1908,6 +1959,7 @@ function renderIconWidgetScript(
         var uploadPane = root.querySelector('.upload-pane');
         var outlinePane = root.querySelector('.outline-pane');
         var thumbs = root.querySelectorAll('.preset-thumb');
+        var presetMap = new Map(Array.from(thumbs, t => [t.dataset.slug, t]));
         var colorPreview = root.querySelector('.iconColorPreview');
         var outlinePreview = root.querySelector('.iconOutlinePreview');
         var slugHidden = root.querySelector('.presetSlug');
@@ -1931,10 +1983,10 @@ function renderIconWidgetScript(
         }
 
         function selectPreset(slug) {
-          var p = presetMap[slug];
+          var p = presetMap.get(slug);
           if (!p) return;
           slugHidden.value = slug;
-          if (selectedLabel) selectedLabel.textContent = (p.emoji ? p.emoji + ' ' : '') + p.label;
+          if (selectedLabel) selectedLabel.textContent = p.title;
           thumbs.forEach(function(t){ t.classList.toggle('selected', t.getAttribute('data-slug') === slug); });
           if (colorPreview) colorPreview.src = '/portal/preset-icons/' + slug + '/color-192.png';
           if (outlinePreview) outlinePreview.src = '/portal/preset-icons/' + slug + '/outline-32.png';
@@ -1976,11 +2028,11 @@ function renderIconWidgetScript(
         var groupSel = root.querySelector('.preset-group');
         var searchEmpty = root.querySelector('.preset-search-empty');
         if (moreToggle && moreBody) {
-          var moreCount = moreGrid ? moreGrid.querySelectorAll('.preset-thumb').length : 0;
           moreToggle.addEventListener('click', function(){
             var show = moreBody.hidden;
             moreBody.hidden = !show;
-            moreToggle.textContent = show ? 'Hide more icons' : 'Show more icons (' + moreCount + ')';
+            moreToggle.setAttribute('aria-expanded', String(show));
+            moreToggle.textContent = show ? 'Fewer icons' : 'More icons';
             if (show && search) search.focus();
           });
         }
@@ -2004,7 +2056,7 @@ function renderIconWidgetScript(
         var initialMode = root.getAttribute('data-initial-mode') || 'preset';
         var initialPreset = root.getAttribute('data-initial-preset') || '';
         setMode(initialMode);
-        if (initialPreset && presetMap[initialPreset]) selectPreset(initialPreset);
+        if (initialPreset && presetMap.has(initialPreset)) selectPreset(initialPreset);
         else if (thumbs.length) selectPreset(thumbs[0].getAttribute('data-slug'));
       }
 
@@ -2014,6 +2066,8 @@ function renderIconWidgetScript(
 
 export function renderRegisterForm(opts: {
   session: PortalSession;
+  workspace?: OwnerWorkspace;
+  isAdmin?: boolean;
   role: UserRole;
   publicBaseUrl: string;
   azureResourceGroup?: string;
@@ -2028,8 +2082,7 @@ export function renderRegisterForm(opts: {
     azureBotName?: string;
   };
 }): string {
-  const { session, role, azureResourceGroup, presets, error, formValues = {} } = opts;
-  const provisioningResourceGroup = azureResourceGroup || process.env.TWIN_AZURE_RESOURCE_GROUP || 'the configured Azure resource group';
+  const { session, role, presets, error, formValues = {} } = opts;
   const errBlock = error ? html`<div class="flash error">${esc(error)}</div>` : '';
   const initialDisplayName = formValues.displayName
     ?? `${session.name.split(' ')[0]}'s Twin`.slice(0, BOT_DISPLAY_NAME_MAX_LENGTH);
@@ -2039,39 +2092,44 @@ export function renderRegisterForm(opts: {
   // stays intact for stored rows.
   const body = html`
     ${errBlock}
-    <div class="card">
-      <h2>Register a bot</h2>
-      <p class="muted" style="margin-top: 0;">We'll create a User-Assigned Managed Identity, an Azure Bot resource, and enable the Microsoft Teams channel — all in <code>${esc(provisioningResourceGroup)}</code>. Takes ~60 seconds.</p>
+    <div class="bot-editor">
       <form id="autoForm" method="POST" action="/portal/register" enctype="multipart/form-data" data-cf="cf-tpl-create">
         <noscript><p role="alert">Enable JavaScript to submit uploads with a session-bound request token.</p></noscript>
         <input type="hidden" name="mode" value="auto">
         <input type="hidden" name="requestId" value="${randomUUID()}">
 
-        <label for="displayName">Display name</label>
-        <input type="text" id="displayName" name="displayName" required maxlength="${BOT_DISPLAY_NAME_MAX_LENGTH}" value="${esc(initialDisplayName)}">
-        <div class="help">Shown in Teams. Maximum ${BOT_DISPLAY_NAME_MAX_LENGTH} characters. Personal scope.</div>
+        <div class="bot-hero">
+          <span class="new-icon">${glyph('plus')}</span>
+          <div><h2>Register a bot</h2><span class="muted">Personal bot &nbsp; · &nbsp; About 1 minute</span></div>
+          <div class="form-actions"><a class="btn btn-neutral" href="/portal">Cancel</a><button type="submit">Create bot</button></div>
+        </div>
+        <div class="bot-surface">
+        <div class="name-row">
+          <div><label for="displayName">Display name</label>
+            <input type="text" id="displayName" name="displayName" required maxlength="${BOT_DISPLAY_NAME_MAX_LENGTH}" value="${esc(initialDisplayName)}">
+            <div class="help">Up to ${BOT_DISPLAY_NAME_MAX_LENGTH} characters</div>
+          </div>
+          <div class="teams-preview"><span class="bot-avatar"><canvas data-preview-icon width="144" height="144"></canvas></span>
+            <div><b data-preview-name>${esc(initialDisplayName)}</b><div class="help">Teams preview</div></div>
+          </div>
+        </div>
 
         ${iconWidget('auto', presets)}
+        </div>
 
         <div class="cf-inline" data-cf-inline>
           <div class="cf-copy">${renderCreateConsentBody()}</div>
           <label><input type="checkbox" name="consent" value="1" required> I consent to my organization’s collection and use of these statistics as described above.</label>
         </div>
-        <div style="margin-top: 20px;">
-          <button type="submit">Create bot</button>
-          <a class="btn btn-neutral" href="/portal" style="margin-left: 8px;">Cancel</a>
-        </div>
-        <p class="muted" style="margin-top: 16px; font-size: 12px;">~60s to provision UAMI + Azure Bot + Teams channel.</p>
       </form>
-    </div>
+    </div>`;
+  return shell('Register bot', session, body + createConsentTemplate(), {
+    role, isAdmin: opts.isAdmin, botPage: { route: '/portal/register', workspace: opts.workspace, showNetwork: !!opts.workspace?.showNetwork },
+  });
+}
 
-    <style>
-      ${ICON_WIDGET_CSS}
-    </style>
-
-    <script>
-    (function(){
-      ${renderIconWidgetScript(presets)}
+function registrationScript(): string {
+  return `
 
       var registrationBusy = false;
       function attachSubmitFeedback(formId, label) {
@@ -2183,9 +2241,7 @@ export function renderRegisterForm(opts: {
         });
       }
       attachSubmitFeedback('autoForm', 'Creating bot…');
-    })();
-    </script>`;
-  return shell('Register bot', session, body + createConsentTemplate(), { role });
+  `;
 }
 
 /**
@@ -2215,12 +2271,9 @@ function iconWidget(
   const allowKeep = options.allowKeepCurrent === true;
   const initialMode = options.initialMode ?? (allowKeep ? 'keep' : 'preset');
   const initialPreset = options.initialPresetSlug ?? '';
-  // Featured presets are the curated default grid (always visible). Everything
-  // else lives in a collapsible, searchable "More icons" section. If no preset
-  // is flagged featured (e.g. an older manifest), fall back to showing them all.
-  const anyFeatured = presets.some((p) => p.featured);
-  const featuredList = anyFeatured ? presets.filter((p) => p.featured) : presets;
-  const moreList = anyFeatured ? presets.filter((p) => !p.featured) : [];
+  const featured = presets.filter(p => p.featured);
+  const featuredList = (featured.length ? featured : presets).slice(0, 8);
+  const moreList = presets.filter(p => !featuredList.includes(p));
 
   // Distinct Fluent categories present in the "more" set, for the filter <select>.
   const groups = Array.from(
@@ -2233,7 +2286,7 @@ function iconWidget(
           </button>`;
 
   const grid = presets.length === 0
-    ? html`<p class="muted">No presets installed. Run <code>node scripts/fetch-preset-icons.mjs</code>.</p>`
+    ? html`<p class="muted">No preset icons are available right now.</p>`
     : html`<div class="preset-grid">
         ${featuredList.map(thumb).join('')}
       </div>`;
@@ -2246,7 +2299,7 @@ function iconWidget(
 
   const moreBlock = moreList.length === 0 ? '' : html`
       <div class="preset-more">
-        <button type="button" class="preset-more-toggle btn btn-neutral">Show more icons (${moreList.length})</button>
+        <button type="button" class="preset-more-toggle btn btn-neutral" aria-expanded="false">More icons</button>
         <div class="preset-more-body" hidden>
           <div class="preset-filters">
             <input type="search" class="preset-search" placeholder="Search ${moreList.length} icons…" autocomplete="off">
@@ -2261,7 +2314,7 @@ function iconWidget(
 
   return html`
     <div class="icon-section" data-scope="${scope}" data-initial-mode="${esc(initialMode)}" data-initial-preset="${esc(initialPreset)}">
-      <h3 style="margin-top: 24px;">Icon</h3>
+      <h3>Bot icon</h3>
 
       <div class="icon-mode-toggle">
         ${allowKeep ? html`<label><input type="radio" name="iconMode-${scope}" value="keep"${initialMode === 'keep' ? ' checked' : ''}> Keep current icons</label>` : ''}
@@ -2297,6 +2350,7 @@ function iconWidget(
 
 export function renderBotEditForm(opts: {
   session: PortalSession;
+  workspace?: OwnerWorkspace;
   bot: BotRecord;
   role: UserRole;
   isAdmin: boolean;
@@ -2318,29 +2372,26 @@ export function renderBotEditForm(opts: {
 
   const body = html`
     <div id="editBotError" class="flash error" role="alert"${error ? '' : ' hidden'}>${error ? esc(error) : ''}</div>
-    <div class="card">
-      <p class="muted" style="margin-top:0;"><a href="${esc(detailHref)}">&larr; Back to ${esc(bot.displayName)}</a></p>
-      <h2>Edit bot name &amp; icons</h2>
-      <p class="muted" style="margin-top:0;">
-        Preserves Bot AppId <code>${esc(bot.botAppId)}</code>, existing Azure resources, and conversation history.
-        Saving updates your connected local agent and increments the Teams app manifest version; download and upload/update the updated package in Teams for Teams-visible branding to change (Teams clients may still cache the old bot name on message headers and existing 1:1 chats for 24+ hours afterward).
-      </p>
-
-      <div class="preset-preview" style="margin: 12px 0 18px;">
-        <span class="muted">Current icons:</span>
-        <span class="preset-preview-imgs">
-          <span style="display:inline-block; border:1px solid #ddd; padding:4px; border-radius:6px; background:#fff;" title="Current color icon (192×192)"><img src="${esc(colorUrl)}" width="48" height="48" alt="Current color icon"></span>
-          <span style="display:inline-block; border:1px solid #ddd; padding:4px; border-radius:6px; background:#333;" title="Current outline icon (32×32)"><img src="${esc(outlineUrl)}" width="32" height="32" alt="Current outline icon"></span>
-        </span>
-      </div>
-
+    <div class="bot-editor">
       <form id="editBotForm" method="POST" action="${esc(detailHref)}/edit" enctype="multipart/form-data">
         <noscript><p role="alert">Enable JavaScript to submit uploads with a session-bound request token.</p></noscript>
         <input type="hidden" name="revision" value="${esc(bot.revision)}">
-
-        <label for="editDisplayName">Display name</label>
-        <input type="text" id="editDisplayName" name="displayName" required maxlength="${BOT_DISPLAY_NAME_MAX_LENGTH}" value="${esc(initialDisplayName)}">
-        <div class="help">Shown in Teams and your local Twin console. Maximum ${BOT_DISPLAY_NAME_MAX_LENGTH} characters.</div>
+        <div class="bot-hero">${ownerIcon(bot)}
+          <div><h2>Edit bot</h2><a class="muted" data-bot-link href="${esc(detailHref)}">${esc(bot.displayName)}</a></div>
+          <div class="form-actions"><a class="btn btn-neutral" data-bot-link href="${esc(detailHref)}">Cancel</a><button type="submit">Save changes</button></div>
+        </div>
+        <div class="bot-surface">
+        <div class="name-row">
+          <div><label for="editDisplayName">Display name</label>
+            <input type="text" id="editDisplayName" name="displayName" required maxlength="${BOT_DISPLAY_NAME_MAX_LENGTH}" value="${esc(initialDisplayName)}">
+            <div class="help">Up to ${BOT_DISPLAY_NAME_MAX_LENGTH} characters</div>
+          </div>
+          <div class="teams-preview current-icons">
+            <img src="${esc(colorUrl)}" width="48" height="48" alt="Current color icon">
+            <img src="${esc(outlineUrl)}" width="32" height="32" alt="Current outline icon">
+            <span class="muted">Current icons</span>
+          </div>
+        </div>
 
         ${iconWidget('edit', presets, {
           allowKeepCurrent: true,
@@ -2348,19 +2399,22 @@ export function renderBotEditForm(opts: {
           initialPresetSlug,
         })}
 
-        <div style="margin-top: 20px;">
-          <button type="submit">Save changes</button>
-          <a class="btn btn-neutral" href="${esc(detailHref)}" style="margin-left: 8px;">Cancel</a>
+        <details class="provision"><summary>What changes when you save ${glyph('down')}</summary>
+          <p>Saving updates your connected Twin and prepares an updated Teams app package.
+            Your Bot App ID and conversation history stay the same.</p>
+          <p>Teams may still show the old name for 24+ hours after updating.</p>
+        </details>
         </div>
+        <p class="help">After saving, update the app in Teams to show the new name and icons.</p>
       </form>
-    </div>
+    </div>`;
+  return shell(`Edit ${bot.displayName}`, session, body, {
+    isAdmin: admin, role, botPage: { route: detailHref + '/edit', workspace: opts.workspace, showNetwork: !!opts.workspace?.showNetwork },
+  });
+}
 
-    <style>
-      ${ICON_WIDGET_CSS}
-    </style>
-    <script>
-    (function(){
-      ${renderIconWidgetScript(presets)}
+function editScript(): string {
+  return `
       var f = document.getElementById('editBotForm');
       var errBox = document.getElementById('editBotError');
       var busy = false;
@@ -2413,14 +2467,12 @@ export function renderBotEditForm(opts: {
           });
         });
       }
-    })();
-    </script>`;
-
-  return shell(`Edit ${bot.displayName}`, session, body, { isAdmin: admin, role });
+  `;
 }
 
 export function renderBotDetail(opts: {
   session: PortalSession;
+  workspace?: OwnerWorkspace;
   bot: BotRecord;
   isOwner: boolean;
   presenceNotificationsGloballyEnabled?: boolean;
@@ -2442,7 +2494,7 @@ export function renderBotDetail(opts: {
 
   const canEdit = (isOwner || admin) && (bot.status === 'active' || bot.status === 'disabled');
 
-  const infoCard = renderInfoCard({
+  const { hero, connectionBlock, teamsBlock, identityBlock } = renderInfoCard({
     bot,
     connection,
     latestAgentVersion,
@@ -2452,105 +2504,83 @@ export function renderBotDetail(opts: {
     azureResourceGroup,
     showVersion: isOwner || admin,
     showPackage: isOwner,
+    isAdmin: admin,
   });
 
-  // Admin / Danger zone — privileged controls in one card. Each action carries a
-  // one-line hint explaining what it does. Shown if the viewer is an admin or can
-  // deprovision.
   const showAdminCard = admin || canDeprovision || isOwner;
-  const adminCard = showAdminCard ? html`<div class="card">
-      <h2>Admin</h2>
-      ${admin && connection?.ownerUpn ? html`<table>
-        <tr><th style="width:170px;">WS-authenticated as</th><td><code>${esc(connection.ownerUpn)}</code></td></tr>
-      </table>` : ''}
-      <div style="display:flex; flex-direction:column; gap:14px; margin-top:14px;">
-        <div style="display:flex; align-items:center; justify-content:space-between; gap:16px;">
-          <div>
-            <b>Availability</b>
-            <span style="margin-left:6px;">${availabilityHtml(bot)}</span>
+  const presence = isOwner || admin;
+  const presenceAttrs = presence ? html`data-presence-panel
+        data-bot-name="${esc(bot.displayName)}"
+        data-preference-url="/portal/bots/${esc(bot.botAppId)}/presence-notifications"
+        data-history-url="/portal/bots/${esc(bot.botAppId)}/presence-events"
+        data-revision="${esc(bot.revision)}" data-can-edit="${isOwner}" data-admin-enabled="${!!opts.presenceNotificationsGloballyEnabled}"` : '';
+  const settings = showAdminCard || canEdit ? html`<section class="bot-section"><h3>Bot settings</h3><div class="bot-surface">
+      ${canEdit ? html`<a class="bot-action" data-bot-link href="/portal/bots/${esc(bot.botAppId)}/edit">${glyph('edit')}Edit name &amp; icons ${glyph('right')}</a>` : ''}
+      ${presence ? html`<div class="bot-action preference">
+        ${glyph('bell')}
+        ${presenceBell(bot, isOwner, !!opts.presenceNotificationsGloballyEnabled, 'presenceNotificationsHelp presenceDisabledHint')}
+        <div><b>Online/offline notifications</b>
+          <p id="presenceNotificationsHelp" class="sr-only">Add this bot to your personal chat to receive notifications.</p>
+          <p id="presenceDisabledHint" data-presence-disabled${opts.presenceNotificationsGloballyEnabled ? ' hidden' : ''}>Disabled by administrator.</p>
+          <p role="status" aria-live="polite" data-presence-save-status></p>
+        </div>
+      </div>` : ''}
+      ${showAdminCard ? html`<details id="management">
+      <summary class="bot-action">${glyph('controls')}Manage bot <small>Availability &amp; history</small>${glyph('right')}</summary>
+      ${admin && connection?.ownerUpn ? html`<div class="bot-action">${glyph('shield')}Agent signed in as<small>${esc(connection.ownerUpn)}</small></div>` : ''}
+      ${presence ? html`<div class="bot-action history">
+        ${glyph('history')}<div><b>Connection history</b>
+          <div class="presence-history" role="region" aria-label="Online/offline history (local time with UTC offset)" tabindex="0">
+            <ul data-presence-events aria-label="Confirmed transitions"></ul>
           </div>
+          <p role="status" aria-live="polite" data-presence-history-status>Loading…</p>
+          <button type="button" class="btn-neutral" data-presence-more hidden>Load more</button>
+          <noscript>Enable JavaScript to view history and change notifications.</noscript>
+        </div>
+      </div>` : ''}
+        <div class="bot-action">${glyph('power')}
+          <div><b>Availability</b> ${availabilityHtml(bot)}</div>
           ${isOwner && (bot.status === 'active' || bot.status === 'disabled') ? html`<form class="inline-form" data-presence-availability method="POST" action="/portal/bots/${esc(bot.botAppId)}/${bot.status === 'active' ? 'disable' : 'enable'}">
             ${csrfInput(session.csrfToken)}
             <input type="hidden" name="revision" value="${esc(bot.revision)}">
             <button type="submit" class="${bot.status === 'active' ? 'btn-warn' : ''}">${bot.status === 'active' ? 'Disable bot' : 'Enable bot'}</button>
           </form>` : ''}
         </div>
-        ${admin && connection?.connected ? html`<div style="display:flex; align-items:flex-start; justify-content:space-between; gap:16px;">
-          <div class="help" style="margin:0;"><b>Kick machine</b> — force-disconnect the owner's machine from the relay. It can reconnect.</div>
+        ${admin && connection?.connected ? html`<div class="bot-action">${glyph('network')}
+          <div><b>Connected machine</b><p>Disconnect the owner's machine from the relay. It can reconnect.</p></div>
           <form class="inline-form" method="POST" action="/portal/bots/${esc(bot.botAppId)}/kick" data-confirm="Force-disconnect the machine?">
             ${csrfInput(session.csrfToken)}
             <button type="submit" class="btn-neutral">Kick machine</button>
           </form>
         </div>` : ''}
-        ${canDeprovision ? html`<div style="display:flex; align-items:flex-start; justify-content:space-between; gap:16px;">
-          <div class="help" style="margin:0;"><b>Retire bot</b> — check Teams installations before permanently removing the registration.</div>
+        ${canDeprovision ? html`<div class="bot-action">${glyph('trash')}
+          <div><b>Retire bot</b><p>Check Teams installations before permanently removing this bot.</p></div>
           <a class="btn btn-neutral" href="/portal/bots/${esc(bot.botAppId)}/retire">Review cleanup</a>
         </div>` : ''}
-      </div>
-      ${isOwner || admin ? html`<section class="presence-panel" data-presence-panel
-        data-bot-name="${esc(bot.displayName)}"
-        data-preference-url="/portal/bots/${esc(bot.botAppId)}/presence-notifications"
-        data-history-url="/portal/bots/${esc(bot.botAppId)}/presence-events"
-        data-revision="${esc(bot.revision)}" data-can-edit="${isOwner ? 'true' : 'false'}" data-admin-enabled="${opts.presenceNotificationsGloballyEnabled ? 'true' : 'false'}">
-        <div class="presence-heading">${presenceBell(bot, isOwner, !!opts.presenceNotificationsGloballyEnabled, 'presenceNotificationsHelp presenceDisabledHint')}<b>Online/offline notifications</b></div>
-        <p id="presenceNotificationsHelp" class="help">Add this bot to your personal chat to receive notifications.</p>
-        <p id="presenceDisabledHint" class="help" data-presence-disabled${opts.presenceNotificationsGloballyEnabled ? ' hidden' : ''}>Disabled by administrator.</p>
-        <p role="status" aria-live="polite" data-presence-save-status></p>
-        <div class="presence-history" role="region" aria-label="Online/offline history (local time with UTC offset)" tabindex="0">
-          <ul data-presence-events aria-label="Confirmed transitions"></ul>
-        </div>
-        <p role="status" aria-live="polite" data-presence-history-status>Loading…</p>
-        <button type="button" class="btn-neutral" data-presence-more hidden>Load more</button>
-        <noscript>Enable JavaScript to view history and change notifications.</noscript>
-      </section>` : ''}
-    </div>` : '';
+      </details>` : ''}
+    </div></section>` : '';
 
-  // Generic, machine-level setup steps (owner only). Intentionally carries NO
-  // per-bot variable items — the bot-specific package + config live in infoCard.
   const setupCard = isOwner ? renderSetupCard({
     bot,
-    expanded: !connection?.connected && !connection?.lastSeenAt,
+    expanded: flash?.type === 'ok' && !connection?.connected && !connection?.lastSeenAt,
     publicBaseUrl,
   }) : '';
-  // Short transparency summary — shown to everyone who can see the bot. The full
-  // architecture / data-flow / identity / sharing / risk breakdown lives in the
-  // static TSG (#how-it-works) so it stays in one place and non-owners get it too.
-  const aboutCard = html`<div class="card">
-    <h2>How this bot works · privacy &amp; risk</h2>
-    <h3 style="margin:12px 0 4px; font-size:14px;">How this bot works</h3>
-    <p class="help" style="margin-top:0;">
-      Twin is a <b>personal</b> assistant running on
-      <b>${esc(bot.ownerDisplayName)}</b>'s own machine. This portal and the relay
-      are only a Teams bridge — no AI model, prompt, or conversation memory lives here.
-      It acts <b>as the owner</b> (their <code>az login</code> / GitHub session and
-      machine access).
-    </p>
-    <h3 style="margin:16px 0 4px; font-size:14px;">Privacy &amp; risk</h3>
-    <p class="help" style="margin-top:0;">
-      Anyone in a chat it's added to can prompt it and see its replies, so only share
-      it where everyone is meant to see the conversation, and
-      <b>don't paste secrets into a shared chat</b>. It fails closed when an action's
-      identity can't be verified as the owner.
-    </p>
-    <p class="help" style="margin-top:10px;">
-      Full architecture, data flow, identity, sharing, and risk details:
-      <a href="/portal/guides/security-and-privacy">Security &amp; privacy</a>.
-      Connection problems or no reply in Teams? See the
-      <a href="/portal/guides/troubleshooting">Troubleshooting guide</a>.
-    </p>
-  </div>`;
+  const aboutCard = html`<details class="bot-privacy" id="privacy">
+    <summary>Privacy &amp; risk</summary>
+    <p>This bot runs on ${esc(bot.ownerDisplayName)}’s computer with the owner’s local access and signed-in Azure and GitHub sessions.
+      The relay routes messages. It doesn’t host the model, prompts or conversation memory.</p>
+    <p><b>Everyone in the chat can prompt the bot and see its replies.</b> Use trusted chats and never paste secrets.
+      Owner-only actions require verified identity.</p>
+    <p><a href="/portal/guides/security-and-privacy">Security &amp; privacy</a></p>
+  </details>`;
 
-  const body = flashBlock + html`
-    ${infoCard}
-
-    ${aboutCard}
-
-    ${setupCard}
-
-    ${adminCard}
-    ${isOwner || admin ? PRESENCE_TOAST_HTML + html`<script>${PRESENCE_PANEL_SCRIPT}</script>` : ''}
-  `;
-  return shell(bot.displayName, session, body, { isAdmin: admin, role });
+  const body = flashBlock + html`<div class="bot-overview">${hero}${identityBlock}</div>
+    <div class="bot-detail" ${presenceAttrs}>
+    ${connectionBlock}${teamsBlock}${settings}
+    <div class="bot-resources">${setupCard}${aboutCard}<a href="/portal/guides/troubleshooting">Troubleshooting</a></div>
+    </div>${presence ? PRESENCE_TOAST_HTML : ''}`;
+  return shell(bot.displayName, session, body, { isAdmin: admin, role,
+    botPage: { route: `/portal/bots/${bot.botAppId}`, workspace: opts.workspace, showNetwork: !!opts.workspace?.showNetwork } });
 }
 
 export interface PeerMembershipView {
@@ -2574,8 +2604,9 @@ function renderInfoCard(opts: {
   azureResourceGroup?: string;
   showVersion: boolean;
   showPackage: boolean;
-}): string {
-  const { bot, connection, latestAgentVersion, latestPreviewVersion, canEdit, appearanceUpdated, azureResourceGroup, showVersion, showPackage } = opts;
+  isAdmin?: boolean;
+}) {
+  const { bot, connection, latestAgentVersion, latestPreviewVersion, canEdit, appearanceUpdated, azureResourceGroup, showVersion, showPackage, isAdmin = false } = opts;
   const running = connection?.agentVersion ?? null;
   const online = connection?.connected === true;
   const everSeen = online || !!connection?.lastSeenAt;
@@ -2585,15 +2616,9 @@ function renderInfoCard(opts: {
   // bundle is published it is by definition older — recommend an update too.
   const oldUnversioned = !running && !!latestAgentVersion && everSeen;
 
-  // Last-online line: live uptime when connected, else "x ago" from lastSeenAt.
-  let lastOnline: string;
-  if (online && connection?.connectedSince) {
-    lastOnline = html`<span class="badge online">online</span> <span class="muted">since ${fmtDateUtc(connection.connectedSince, 19)}</span>`;
-  } else if (connection?.lastSeenAt) {
-    lastOnline = html`<span class="badge offline">offline</span> <span class="muted">last seen ${fmtDateUtc(connection.lastSeenAt, 19)} (${esc(humanizeAge(Date.now() - connection.lastSeenAt))} ago)</span>`;
-  } else {
-    lastOnline = html`<span class="badge offline">offline</span> <span class="muted">never connected</span>`;
-  }
+  const stamp = online ? connection?.connectedSince : connection?.lastSeenAt;
+  const lastOnline = stamp ? html`<span class="sr-only">${online ? 'since' : 'last seen'} ${fmtDateUtc(stamp, 19)}</span>
+    <span title="${esc(new Date(stamp).toUTCString())}">${esc(humanizeAge(Date.now() - stamp))}${online ? '' : ' ago'}</span>` : online ? '—' : 'Never';
 
   let runningCell: string;
   switch (versionStatus.kind) {
@@ -2644,7 +2669,7 @@ function renderInfoCard(opts: {
       ? 'This agent is running the latest published Preview bundle.'
       : 'Last reported version matches the latest published Preview bundle.'}</p>`;
   } else if (versionStatus.kind === 'ahead_of_stable') {
-    updateBlock = html`<p class="help" style="margin-top:10px;">This agent is running a version newer than the latest published Stable bundle (<code>v${esc(versionStatus.stable)}</code>).</p>`;
+    updateBlock = html`<p class="help" style="margin-top:10px;">${online ? 'This agent is running a version' : 'The last reported version is'} newer than the latest published Stable bundle (<code>v${esc(versionStatus.stable)}</code>).</p>`;
   } else {
     let okMsg: string;
     if (running && latestAgentVersion && versionStatus.kind === 'up_to_date') {
@@ -2671,14 +2696,6 @@ function renderInfoCard(opts: {
   const previewRowHint = latestAgentVersion && latestPreviewVersion && compareAgentVersions(latestPreviewVersion, latestAgentVersion) === 1
     ? html` <span class="muted">· preview <code>v${esc(latestPreviewVersion)}</code></span>`
     : '';
-  const versionRows = showVersion ? html`
-      <tr><th>Agent version</th><td>${runningCell}${latestAgentVersion ? html` <span class="muted">· latest <code>v${esc(latestAgentVersion)}</code></span>` : ''}${previewRowHint}</td></tr>
-      <tr><th>Connection</th><td>${lastOnline}</td></tr>
-      <tr><th>${hostingMachineIcon(online)}</th><td>${connection?.machineName ? esc(connection.machineName) : '<span class="muted">Not reported by client</span>'}</td></tr>` : '';
-
-  const consoleBlock = showPackage ? html`
-    <h3 style="margin:18px 0 6px; font-size:14px;">Console</h3>
-    <p class="help">The local Console runs on <code>http://127.0.0.1</code> on the machine running <code>twin-main</code> (default port <code>7321</code>).</p>` : '';
 
   const zipHref = `/portal/bots/${esc(bot.botAppId)}/teams-zip`;
   const updatedPackageCallout = appearanceUpdated && (showPackage || canEdit) ? html`<div class="flash warn" style="display:block; margin-top:12px;">
@@ -2689,29 +2706,36 @@ function renderInfoCard(opts: {
       </div>
     </div>` : '';
 
-  return html`<div class="card">
-    <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
-      <div class="bot-name">
-        ${botIconHtml(bot)}
-        <h2 style="margin:0;">${esc(bot.displayName)}</h2>
-        ${pill}
-      </div>
-      ${canEdit ? html`<a class="btn btn-neutral" href="/portal/bots/${esc(bot.botAppId)}/edit">Edit name &amp; icons</a>` : ''}
-    </div>
-    ${updatedPackageCallout}
-    <h3 style="margin:16px 0 6px; font-size:14px;">Overview</h3>
-    <table style="margin-top:8px;">
-      <tr><th style="width:170px;">Owner</th><td>${esc(bot.ownerDisplayName)} <span class="muted">(${esc(bot.ownerUpn)})</span></td></tr>
-      <tr><th>Bot AppId</th><td><code>${esc(bot.botAppId)}</code></td></tr>
-      <tr><th>Created</th><td>${fmtDateUtc(bot.createdAt, 19)}</td></tr>
-    </table>
-    ${showVersion ? html`<h3 style="margin:18px 0 6px; font-size:14px;">Connection &amp; runtime</h3>
-    <table>
-      ${versionRows}
-    </table>` : ''}
-    ${updateBlock}
-    ${consoleBlock}
+  const hero = html`<div class="bot-hero">${ownerIcon(bot)}
+    <div><h2>${esc(bot.displayName)}</h2><span class="muted">${availabilityHtml(bot)} &nbsp; · &nbsp; Created ${fmtDateUtc(bot.createdAt, 'long')}</span></div>
   </div>`;
+  const connectionBlock = showVersion ? html`<section class="bot-surface" aria-label="Connection &amp; runtime">
+    <div class="bot-state"><div>${agentLabel(connection ?? undefined)}
+      <p>${online ? 'Connected and ready. Manage conversations in local Console at http://127.0.0.1:7321.' : everSeen ? 'Disconnected from your computer.' : 'Not connected yet.'}</p></div>
+      ${!online && showPackage ? `<a class="setup-link" href="#connection-setup">${everSeen ? 'Setup guide' : 'Set up'} ${glyph('right')}</a>` : ''}
+    </div>
+    ${everSeen ? html`<div class="runtime">
+      <div>${online ? 'Hosting machine' : 'Last reported machine'}<strong><span class="sr-only">${hostingMachineIcon(online)}</span>${esc(connection?.machineName || 'Not reported by client')}</strong></div>
+      <div>Agent version<strong>${runningCell}</strong></div>
+      <div>${online ? 'Uptime' : 'Last seen'}<strong>${lastOnline}</strong></div>
+    </div>` : ''}
+  </section>` : '';
+  const teamsBlock = html`${updatedPackageCallout}${showPackage ? html`<section class="bot-section"><h3>Microsoft Teams</h3><div class="bot-surface">
+    <a class="bot-action" href="${zipHref}" data-cf="cf-tpl-zip" data-cf-go="${zipHref}?confirmed=1">${iconDownloadSvg()}Download Teams package<small>.zip</small></a>
+  </div></section>` : ''}`;
+  const showProvisioning = isAdmin || bot.provisioningMode === 'manual';
+  const identityBlock = html`<details class="bot-section" id="bot-info">
+    <summary class="btn btn-neutral">Bot info ${glyph('down')}</summary>
+    <div class="bot-surface">
+    <dl><dt>Owner</dt><dd>${esc(bot.ownerDisplayName)} <span class="muted">${esc(bot.ownerUpn)}</span></dd>
+      <dt>Bot App ID</dt><dd>${esc(bot.botAppId)}</dd>
+      <dt>Created</dt><dd>${fmtDateUtc(bot.createdAt, 19)}${showProvisioning ? html` &nbsp; · &nbsp; ${pill}` : ''}</dd>
+      ${showVersion && !everSeen ? html`<dt>Hosting machine</dt><dd><span class="sr-only">${hostingMachineIcon(false)}</span>${esc(connection?.machineName || 'Not reported by client')}</dd>` : ''}
+      ${showVersion && latestAgentVersion ? html`<dt>Latest release</dt><dd>v${esc(latestAgentVersion)}${previewRowHint}</dd>` : ''}
+    </dl>
+    ${showVersion ? updateBlock : ''}
+    </div></details>`;
+  return { hero, connectionBlock, teamsBlock, identityBlock };
 }
 
 function renderSetupCard(opts: { bot: BotRecord; expanded: boolean; publicBaseUrl?: string }): string {
@@ -2868,6 +2892,7 @@ oid:   ${esc(oid)}</pre>
 /** Admin · Creators tab — just the creator allowlist textarea. */
 export function renderAdminCreators(opts: {
   session: PortalSession;
+  showNetwork?: boolean;
   allowedCreators: readonly string[];
   networkUsers?: readonly string[];
   flash?: { type: 'ok' | 'error'; msg: string };
@@ -2920,12 +2945,13 @@ export function renderAdminCreators(opts: {
       </form>
     </div>
   `;
-  return shell('Admin · Creators', session, body, { isAdmin: true, role: 'admin' });
+  return shell('Admin · Creators', session, body, { isAdmin: true, role: 'admin', showNetwork: opts.showNetwork });
 }
 
 /** Admin · Admins tab — DB-admin textarea + read-only env-admins block. */
 export function renderAdminAdmins(opts: {
   session: PortalSession;
+  showNetwork?: boolean;
   dbAdmins: readonly string[];
   envAdmins: readonly string[];
   flash?: { type: 'ok' | 'error'; msg: string };
@@ -2957,12 +2983,13 @@ export function renderAdminAdmins(opts: {
       ${envAdminsList}
     </div>
   `;
-  return shell('Admin · Admins', session, body, { isAdmin: true, role: 'admin' });
+  return shell('Admin · Admins', session, body, { isAdmin: true, role: 'admin', showNetwork: opts.showNetwork });
 }
 
 /** Admin · Settings — durable controls shared by relay workers. */
 export function renderAdminSettings(opts: {
   session: PortalSession;
+  showNetwork?: boolean;
   botOfflineAutoReply: string;
   teamsManifestTemplate?: string;
   presenceNotificationsEnabled?: boolean;
@@ -2989,12 +3016,12 @@ export function renderAdminSettings(opts: {
   const body = renderAdminTabs('settings') + flashBlock + html`
     <div class="card">
       <h2>Admin settings</h2>
-      <div class="settings-row">
-        <h3>Teams app manifest</h3>
+      <details class="settings-row">
+        <summary>Teams app manifest</summary>
         <p>Versioned templates with a JSON editor, highlighted comparisons and explicit activation.</p>
         <a class="btn" href="/portal/admin/manifest-templates">Manage manifest templates &#8599;</a>
         <p class="help">Templates have their own Save and Enable actions, separate from the settings below.</p>
-      </div>
+      </details>
       <form method="POST" action="/portal/admin/settings">
         ${csrfInput(session.csrfToken)}
         <input type="hidden" name="revision" value="${esc(revision)}">
@@ -3068,7 +3095,7 @@ export function renderAdminSettings(opts: {
       })();
     </script>
   `;
-  return shell('Admin · Settings', session, body, { isAdmin: true, role: 'admin' });
+  return shell('Admin · Settings', session, body, { isAdmin: true, role: 'admin', showNetwork: opts.showNetwork });
 }
 
 // =========================================================================
@@ -3108,6 +3135,7 @@ export interface UserPatternRow {
 
 export function renderUsersList(opts: {
   session: PortalSession;
+  showNetwork?: boolean;
   rows: UserListRow[];
   patterns: UserPatternRow[];
   list: AdminListView;
@@ -3314,5 +3342,5 @@ export function renderUsersList(opts: {
     ${patternsCard}
     ${COLUMN_FILTER_SCRIPT}
   `;
-  return shell('Admin · Users', session, body, { isAdmin: true, role: 'admin' });
+  return shell('Admin · Users', session, body, { isAdmin: true, role: 'admin', showNetwork: opts.showNetwork });
 }

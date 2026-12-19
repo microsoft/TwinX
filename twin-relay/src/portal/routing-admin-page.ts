@@ -50,7 +50,7 @@ function instanceOptions(instances: RoutingInstance[], selected: string, placeho
       ? `<option selected value="${esc(selected)}">Instance ${esc(selected)} (unavailable)</option>` : ''}`;
 }
 
-export function renderRoutingAdminPage(session: PortalSession, data: RoutingPageData): string {
+export function renderRoutingAdminPage(session: PortalSession, data: RoutingPageData, showNetwork?: boolean): string {
   const { settings, instances, filters, pagination, bypassPagination } = data;
   const defaultInstanceId = settings && instances.some(instance => instance.instanceId === settings.defaultInstanceId)
     ? settings.defaultInstanceId : '';
@@ -88,7 +88,7 @@ export function renderRoutingAdminPage(session: PortalSession, data: RoutingPage
       <section class="card" aria-labelledby="routing-users-title">
         <div class="routing-heading">
           <h2 id="routing-users-title">User routes <span class="routing-count">${pagination.total}</span></h2>
-          <button id="routing-add" type="button" aria-haspopup="dialog"${settings ? '' : ' disabled'}>Add route</button>
+          <button id="routing-add" type="button" class="btn" aria-haspopup="dialog"${settings ? '' : ' disabled'}>Add route</button>
         </div>
         <form id="routing-filters" class="routing-bar routing-filters" method="GET" action="${base}">
           <label class="routing-search">Name or email<input type="search" name="q" value="${esc(filters.q)}" placeholder="Search users"></label>
@@ -113,7 +113,7 @@ export function renderRoutingAdminPage(session: PortalSession, data: RoutingPage
       <section class="card" aria-labelledby="routing-bypass-title">
         <div class="routing-heading">
           <h2 id="routing-bypass-title">Bypass <span class="routing-count">${bypassPagination.total}</span></h2>
-          <button id="routing-add-bypass" type="button" aria-haspopup="dialog"${settings ? '' : ' disabled'}>Add bypass</button>
+          <button id="routing-add-bypass" type="button" class="btn" aria-haspopup="dialog"${settings ? '' : ' disabled'}>Add bypass</button>
         </div>
         <p class="help">Admins bypass routing automatically. Test routing also applies routing to admins and bypass-listed users.</p>
         <div class="table-scroll" role="region" aria-label="Bypass" tabindex="0">
@@ -168,13 +168,12 @@ export function renderRoutingAdminPage(session: PortalSession, data: RoutingPage
       #routing-page .routing-test-row { justify-content:space-between; }
       #routing-page .routing-test-row label { min-width:160px; }
       #routing-page label { margin:0; font-size:12px; }
-      #routing-page select, #routing-page input[type=search] { display:block; box-sizing:border-box; width:100%; min-height:34px; margin-top:5px; padding:6px 10px; border:1px solid #d0d7de; border-radius:6px; background:#fff; color:#1f2328; font:inherit; font-size:13px; }
-      #routing-page select:focus-visible { outline:2px solid #0969da; outline-offset:2px; }
-      #routing-page button { min-height:34px; font-family:inherit; }
+      #routing-page select, #routing-page input[type=search] { display:block; box-sizing:border-box; width:100%; min-height:var(--ctl-h,38px); margin-top:5px; padding:6px 10px; border:1px solid var(--edge,#d0d7de); border-radius:var(--ctl-r,9px); background:var(--paper,#fff); color:var(--text,#1f2328); font:inherit; font-size:14px; }
+      #routing-page select:focus-visible { outline:2px solid var(--blue,#0969da); outline-offset:2px; }
       #routing-page button:disabled { opacity:.55; cursor:not-allowed; }
       #routing-page .routing-filters { margin-bottom:14px; }
       #routing-page fieldset { border:0; padding:0; margin:0; min-width:0; }
-      #routing-page input[type=text], #routing-page input[type=email] { display:block; box-sizing:border-box; width:100%; min-height:34px; margin-top:5px; padding:6px 10px; border:1px solid #d0d7de; border-radius:6px; font:inherit; font-size:13px; }
+      #routing-page input[type=text], #routing-page input[type=email] { display:block; box-sizing:border-box; width:100%; min-height:var(--ctl-h,38px); margin-top:5px; padding:6px 10px; border:1px solid var(--edge,#d0d7de); border-radius:var(--ctl-r,9px); font:inherit; font-size:14px; }
       #routing-page :is(input, button, summary, a):focus-visible { outline:2px solid #0969da; outline-offset:2px; }
       #routing-page details { margin-top:14px; }
       #routing-page summary { cursor:pointer; font-size:13px; }
@@ -434,5 +433,5 @@ export function renderRoutingAdminPage(session: PortalSession, data: RoutingPage
         finally { button.disabled = false; }
       });
     })();
-    </script>`, { isAdmin: true, role: 'admin' });
+    </script>`, { isAdmin: true, role: 'admin', showNetwork });
 }

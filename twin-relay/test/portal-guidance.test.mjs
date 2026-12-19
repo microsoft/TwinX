@@ -51,18 +51,14 @@ function page(render) {
   return render({ session, isAdmin: true, role: 'admin' });
 }
 
-test('Home and handbook have New corner badges for every signed-in role', () => {
+test('the shared header keeps theme, handbook and home access without duplicate promotions', () => {
   for (const role of ['viewer', 'creator', 'admin']) {
     const html = shell('Test', session, '', { role, isAdmin: role === 'admin' });
-    assert.equal((html.match(/class="nav-new" aria-hidden="true">New<\/span>/g) ?? []).length, 2);
-    assert.ok(html.includes('href="/">home<span class="nav-new" aria-hidden="true">New</span>'));
-    assert.ok(html.includes('href="/portal/guides">handbook<span class="nav-new" aria-hidden="true">New</span>'));
-    assert.equal((html.match(/aria-description="New content"/g) ?? []).length, 2);
-    assert.match(html, /\.portal-guide-link \{ position: relative; \}/);
-    assert.match(html, /\.nav-new \{ position: absolute;/);
-    assert.match(html, /\.nav-new \{[^}]*font-size: 8px;/);
-    assert.match(html, /pointer-events: none;/);
-    assert.doesNotMatch(html, /body > header \{ flex-wrap|header \.me a\.portal-guide-link \{ display/);
+    assert.match(html, /<header class="owner-head">[\s\S]*?href="\/portal\/guides">Handbook<\/a>/);
+    assert.match(html, /data-theme="light"[\s\S]*data-theme="dark"/);
+    assert.match(html, /id="portal-menu" popover>[\s\S]*?href="\/">Home<\/a>/);
+    assert.doesNotMatch(html, /class="nav-new"|class="flash info community-banner"/);
+    assert.equal(html.includes('id="admin-instance-open"'), role === 'admin');
   }
 });
 

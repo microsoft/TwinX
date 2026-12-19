@@ -104,11 +104,12 @@
     baselineModel.setValue(text);
     $('base-caption').textContent = $('compare-base').selectedOptions[0].textContent;
   }
+  const editorTheme = () => document.documentElement.dataset.theme === 'dark' ? 'vs-dark' : 'vs';
   function mountEditor() {
     editor?.dispose();
     $('editor-host').replaceChildren();
     const options = {
-      theme: 'vs', automaticLayout: true, fontSize: 13,
+      theme: editorTheme(), automaticLayout: true, fontSize: 13,
       fontFamily: 'Cascadia Code, Consolas, monospace', minimap: { enabled: false },
       scrollBeyondLastLine: false, tabSize: 2, padding: { top: 16 }, wordWrap: 'off', readOnly: !editing || busy,
     };
@@ -233,6 +234,7 @@
       sourceModel = monaco.editor.createModel('', 'json');
       baselineModel = monaco.editor.createModel('', 'json');
       sourceModel.onDidChangeContent(buttons);
+      document.addEventListener('portal:theme', () => monaco.editor.setTheme(editorTheme()));
       mountEditor();
       data = await api(); renderBases();
       loading = false;

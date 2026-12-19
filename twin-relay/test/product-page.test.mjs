@@ -95,7 +95,7 @@ test('onboarding retains the portal flow and the signed-in portal links back to 
   assert.doesNotMatch(built, /id="get-started"|Make room for|class="first-mission"|class="steps"|class="setup-note"/);
   assert.match(built, /<!--HANDBOOK_TOC-->/);
   const html = shell('Test', { oid: 'test', upn: 'test@example.test', name: 'Test', exp: Date.now() + 60_000 }, '');
-  assert.ok(html.includes('href="/">home<span class="nav-new" aria-hidden="true">New</span></a>'));
+  assert.match(html, /<div id="portal-menu" popover>[\s\S]*?href="\/">Home<\/a>/);
   assert.match(navigation, /Teams \+ mobile<\/a><a href="#customize">Customize<\/a><a href="#handbook">Handbook<\/a>/);
   assert.match(built, /rel="icon" type="image\/svg\+xml" href="\/favicon.svg"/);
   assert.match(html, /rel="icon" type="image\/svg\+xml" href="\/favicon.svg"/);

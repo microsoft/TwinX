@@ -126,6 +126,7 @@ async function startPortal(repo, overrides = {}) {
     repo,
     settings: { get: () => ({ allowedCreators: ['*@example.com'], dbAdmins: [] }) },
     adminSettings: {
+      getCached: () => ({ peerSelfEnrollmentEnabled: false }),
       reload: async () => ({ presenceNotificationsEnabled: false }),
       readTeamsManifestTemplate: async () => overrides.manifestTemplate ?? JSON.stringify({
         $schema: 'https://developer.microsoft.com/json-schemas/teams/v1.30/MicrosoftTeams.schema.json',

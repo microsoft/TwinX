@@ -24,6 +24,7 @@
 - **SHA256 mismatch:** retry; never skip validation.
 - **Azure / Relay sign-in (`INVALID_TOKEN`):** run `az login` (or `twin auth login` while Twin is running). This authenticates Azure Relay only, not GitHub Copilot.
 - **GitHub credential authority error: Sign in to Microsoft Entra again:** As the bot owner, wait until the bot is idle, then select **Restart Copilot** in the Twin Console. This interrupts active work across the bot's chats. Check what completed before retrying; Twin doesn't replay interrupted work automatically. If the error persists, send `/login` in your Owner 1:1 chat or run `node dist/index.js login --web-flow` from the `twin-main` directory.
+- **Copilot HTTP 401 (`unauthorized: token authentication failed`) or `Unable to discover model capabilities`:** for `Unable to discover model capabilities`, check available models with `/model` first. Otherwise, as the bot owner, wait until the bot is idle, then select **Restart Copilot** in the Twin Console. This interrupts active work across the bot's chats; check what completed before retrying a failed task because Twin doesn't replay it automatically. If the error persists, follow the Copilot sign-in steps below.
 - **GitHub / Copilot CLI sign-in:** send `/login` in your Owner 1:1 chat (to sign in with a device code or switch accounts) or run `node dist/index.js login` from `twin-main/` on your computer.
 - **`NOT_OWNER`:** use the registered owner's account.
 - **`BOT_DISABLED`:** ask an admin to re-enable the bot.

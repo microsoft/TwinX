@@ -255,12 +255,33 @@ export interface SessionErrorRecoveryContext {
   providerErrorCode?: string;
   sawRequestTooLargeRetry?: boolean;
   streamingErrorRetries?: number;
+  usesCustomProvider?: boolean;
 }
 
 const SAFE_MODEL_ID_RE = /^[A-Za-z0-9._:/-]+$/;
 const REQUEST_TOO_LARGE_RE = /\b(?:HTTP\s+413|(?:Request\s+Entity|Payload|Content)\s+Too\s+Large)\b/i;
 const MODEL_NOT_SUPPORTED_RE = /\b(?:requested\s+model\s+is\s+not\s+supported|model_not_supported)\b/i;
 const HTTP_400_MODEL_NOT_SUPPORTED_RE = /\b(?:HTTP\s+)?400\b[^\r\n]{0,80}\b(?:requested\s+model\s+is\s+not\s+supported|model_not_supported)\b/i;
+const TOKEN_AUTH_FAILED_RE = /\bunauthorized:\s*token authentication failed\b/i;
+const MODEL_CAPABILITIES_DISCOVERY_FAILED_RE = /\bUnable to discover model capabilities for\b/i;
+const RESTART_COPILOT_AUTH_HINT =
+  '\n\nRecovery hint: The bot owner should wait until the bot is idle, then select **Restart Copilot** in the Twin Console. This interrupts active work across chats. If the error persists, send `/login` in the Owner 1:1 chat or run `node dist/index.js login --web-flow` from the `twin-main` directory.';
+
+function extractSdkErrorMetadata(error: unknown): {
+  errorCode?: string;
+  statusCode?: number;
+  providerErrorCode?: string;
+} {
+  if (!error || typeof error !== 'object') return {};
+  const data = (error as { data?: unknown }).data;
+  if (!data || typeof data !== 'object') return {};
+  const fields = data as { errorCode?: unknown; statusCode?: unknown; providerErrorCode?: unknown };
+  return {
+    ...(typeof fields.errorCode === 'string' ? { errorCode: fields.errorCode } : {}),
+    ...(typeof fields.statusCode === 'number' && Number.isInteger(fields.statusCode) ? { statusCode: fields.statusCode } : {}),
+    ...(typeof fields.providerErrorCode === 'string' ? { providerErrorCode: fields.providerErrorCode } : {}),
+  };
+}
 
 function normalizeContextTier(value: unknown): ContextTierLevel | null | undefined {
   if (value === 'default' || value === 'long_context') return value;
@@ -283,10 +304,18 @@ export function sessionErrorRecoveryHint(
     return '\n\nRecovery hint: Copilot CLI is not signed in. Send `/login` in your Owner 1:1 chat or run `twin login` on this machine.';
   }
   if (/\bGitHub credential authority error:\s*Sign in to Microsoft Entra again\b/i.test(rawMessage)) {
-    return '\n\nRecovery hint: The bot owner should wait until the bot is idle, then select **Restart Copilot** in the Twin Console. This interrupts active work across chats. If the error persists, send `/login` in the Owner 1:1 chat or run `node dist/index.js login --web-flow` from the `twin-main` directory.';
+    return RESTART_COPILOT_AUTH_HINT;
+  }
+  if (!sessionContext?.usesCustomProvider
+    && (statusCode == null || statusCode === 401)
+    && TOKEN_AUTH_FAILED_RE.test(rawMessage)) {
+    return RESTART_COPILOT_AUTH_HINT;
   }
   if (statusCode === 413 || (statusCode == null && REQUEST_TOO_LARGE_RE.test(rawMessage))) {
     return '\n\nRecovery hint: The model request payload was too large (HTTP 413). Retrying immediately in the current session may keep failing — try `/restart` to reload the session from disk and drop in-memory bloat, `/compact` to shrink context, or send smaller attachments.';
+  }
+  if (!sessionContext?.usesCustomProvider && MODEL_CAPABILITIES_DISCOVERY_FAILED_RE.test(rawMessage)) {
+    return '\n\nRecovery hint: Copilot could not fetch model capabilities (this can happen after an expired CLI auth session or if the selected model is unavailable). Try `/model` to check available models, or as the bot owner wait until the bot is idle and select **Restart Copilot** in the Twin Console (this interrupts active work across chats). If the error persists, send `/login` in the Owner 1:1 chat or run `node dist/index.js login --web-flow` from the `twin-main` directory.';
   }
   if (sessionContext?.sawRequestTooLargeRetry && (statusCode == null || statusCode >= 500)) {
     return '\n\nRecovery hint: This turn hit a `request_too_large` retry before failing. The bot owner can try `/restart` to reload this conversation from disk, `/compact` to shrink its context, or send smaller attachments.';
@@ -3246,7 +3275,17 @@ export class ConversationWorker {
         return;
       }
       const remapped = remapToUserError(raw);
-      this.flog.error('session.send / createSession failed', { err: raw, remapped });
+      const { errorCode, statusCode, providerErrorCode } = extractSdkErrorMetadata(err);
+      const hint = sessionErrorRecoveryHint(raw, null, errorCode, statusCode, {
+        model: this.activeModelId(),
+        contextTier: this.effectiveContextTier(),
+        providerErrorCode,
+      });
+      this.flog.error('session.send / createSession failed', {
+        err: raw,
+        remapped,
+        ...(hint ? { recoveryHintAppended: true } : {}),
+      });
       if (turn.eventId) {
         try {
           this.opts.onMessageFailed?.(turn.eventId, err as Error, turn.meta);
@@ -3261,7 +3300,7 @@ export class ConversationWorker {
       // marks the dispatcher as finishing, then its reply-drain barrier awaits
       // this callback before clearing the turn.
       void this.reportTurnFailure(
-        `Sorry — Copilot couldn't take this turn. ${remapped}`,
+        `Sorry — Copilot couldn't take this turn. ${remapped}${hint}`,
         turn.meta,
         turn.eventId,
       );
@@ -3617,9 +3656,17 @@ export class ConversationWorker {
     turn: DispatchedMessage<TurnMeta, TurnAttachment>,
     error: Error,
   ): Promise<void> {
+    const raw = error.message;
+    const remapped = remapToUserError(raw);
+    const { errorCode, statusCode, providerErrorCode } = extractSdkErrorMetadata(error);
+    const hint = sessionErrorRecoveryHint(raw, null, errorCode, statusCode, {
+      model: this.activeModelId(),
+      contextTier: this.effectiveContextTier(),
+      providerErrorCode,
+    });
     try {
       await this.deliverReply(
-        `Sorry — Copilot couldn't take your follow-up. ${remapToUserError(error.message)}`,
+        `Sorry — Copilot couldn't take your follow-up. ${remapped}${hint}`,
         turn.meta,
         { captureResult: false },
       );

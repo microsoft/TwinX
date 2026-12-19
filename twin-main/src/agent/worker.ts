@@ -68,6 +68,7 @@ import { isDefaultConfigDirectory, isSameConfigDirectory } from './session-store
 import { GeminiToolTurnReplayTracker } from './gemini-tool-turn-replay.js';
 import { parseAssistantMessages } from './response-envelope.js';
 import { listInuseLocks, summarizeLocks, toLogShape } from './sdk-session-locks.js';
+import { mkdirSync } from 'node:fs';
 import { getLogger, type Logger } from '../log.js';
 
 interface TaskCompletion {
@@ -4725,6 +4726,7 @@ export class ConversationWorker {
       contextTier: this.opts.contextTier,
     },
   ): CreateSessionOptions {
+    mkdirSync(this.opts.workspaceDir, { recursive: true });
     const cfg: CreateSessionOptions = {
       workingDirectory: this.opts.workspaceDir,
       clientName: 'twin-main',

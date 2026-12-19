@@ -153,6 +153,8 @@ export function resolveSandboxPolicy(
   options?: {
     conversationId?: string;
     scopeId?: string;
+    /** Bot runtime data directory to protect from sandboxed commands. */
+    dataDir?: string;
   },
 ): ResolvedSandboxPolicy | undefined {
   const { conversations, ...globalFields } = override ?? {};
@@ -171,6 +173,19 @@ export function resolveSandboxPolicy(
     };
   }
 
+  const userPolicy = mergeUserPolicy(
+    { network: { allowOutbound: false, allowLocalNetwork: false } },
+    merged.userPolicy,
+  );
+  const protectedDataDir = options?.dataDir?.trim();
+  if (protectedDataDir && userPolicy) {
+    const existingDenied = userPolicy.filesystem?.deniedPaths ?? [];
+    const deniedPaths = existingDenied.includes(protectedDataDir)
+      ? existingDenied
+      : [...existingDenied, protectedDataDir];
+    userPolicy.filesystem = { ...userPolicy.filesystem, deniedPaths };
+  }
+
   const config: SandboxConfig = {
     enabled: true,
     sandboxMcpServers: merged.sandboxMcpServers ?? true,
@@ -180,10 +195,7 @@ export function resolveSandboxPolicy(
     ...(merged.sandboxLspServers !== undefined ? { sandboxLspServers: merged.sandboxLspServers } : {}),
     ...(merged.sandboxExtensions !== undefined ? { sandboxExtensions: merged.sandboxExtensions } : {}),
     ...(merged.allowDevToolAccess !== undefined ? { allowDevToolAccess: merged.allowDevToolAccess } : {}),
-    userPolicy: mergeUserPolicy(
-      { network: { allowOutbound: false, allowLocalNetwork: false } },
-      merged.userPolicy,
-    ),
+    userPolicy,
     ...(merged.auth ? { auth: merged.auth } : {}),
     ...(merged.credentials ? { credentials: merged.credentials } : {}),
   };

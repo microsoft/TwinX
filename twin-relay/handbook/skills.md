@@ -1,7 +1,5 @@
 A skill is a reusable Copilot workflow, written in a SKILL.md file. For example, a skill might hold your team's release-notes checklist so Twin follows the same steps each time.
 
-These Copilot skills are different from the Skills/Guild webhook card in a Twin conversation.
-
 ## Where skills come from
 
 Twin uses the skills available to its current Copilot session:

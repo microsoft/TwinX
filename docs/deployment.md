@@ -173,9 +173,40 @@ node dist/index.js upgrade --from ./twin-main-<version>.zip --sha256 <sha256>
 
 ---
 
+## Day-2 Admin Operations
+
+- **Health & stats:** `curl -sS https://<your-relay>.azurewebsites.net/api/health` and `/api/twin/relay-stats`.
+- **Stream logs:** `az webapp log tail -g <resource-group> -n <web-app-name>` (useful filters: `[inbound]`, `[outbound]`, `[ws]`, `[portal]`, `[adapter] onTurnError`).
+- **Grant Portal admin access:** Append an email (`alice@contoso.com`), domain wildcard (`*@contoso.com`), or Entra OID to `TWIN_ADMINS`:
+
+```bash
+current=$(az webapp config appsettings list -g <resource-group> -n <web-app-name> --query "[?name=='TWIN_ADMINS'].value | [0]" -o tsv)
+az webapp config appsettings set -g <resource-group> -n <web-app-name> --settings "TWIN_ADMINS=${current:+$current,}$NEW_ENTRY"
+```
+
+- **Inspect the bot registry (OAuth-only):**
+
+```bash
+az storage entity query --account-name <storage-account> --table-name registry --auth-mode login \
+  --filter "PartitionKey eq 'bot'" --select ownerUpn botAppId status createdAt -o table
+```
+
+- **Rotate cookie signing key or force TeamsLayer rebuild:** Cookie signing keys are ephemeral per worker (`TWIN_COOKIE_SECRET` is ignored). Run `az webapp restart -g <resource-group> -n <web-app-name>` to rotate sessions immediately or rebuild the Bot Framework adapter map.
+- **Add an extra redirect URI (e.g. local dev):** `az ad app update --id <AUTH_APP_ID> --web-redirect-uris 'https://<your-relay>.azurewebsites.net/portal/auth/callback' 'http://localhost:3978/portal/auth/callback'` (pass all URIs you want to keep).
+
+---
+
 ## Optional Services
 
-See [Optional Integrations](optional-integrations.md) for deploying optional **TwinX Peer Service** (`twin-peer-service/scripts/provision.mjs` & `deploy.mjs`) and **TwinX Identity Provider** (`twin-identity-provider/scripts/provision.mjs` & `deploy.mjs`), or fetching the full Fluent Emoji icon set (`node twin-relay/scripts/fetch-preset-icons.mjs`).
+Core Teams chat requires only `twin-relay`, `twin-main`, `protocol`, and `@microsoft/copilot-sdk` / `@github/copilot`. All optional components below default **OFF** and never block startup or basic turns:
+
+| Component / Integration | How to enable | Behavior when absent / disabled |
+|---|---|---|
+| **TwinX Peer Service** (`twin-peer-service`) | Deploy via `twin-peer-service/scripts/provision.mjs` & `deploy.mjs`; set `TWIN_PEER_AUDIENCE` + `TWIN_PEER_RELAY_AUDIENCE` on Relay; enable in Relay Admin & Client Console | Peer traffic and Twin Peer Network default **OFF**; single-bot chats and channels operate normally. |
+| **TwinX Identity Provider** (`twin-identity-provider`) | Deploy via `twin-identity-provider/scripts/provision.mjs` & `deploy.mjs`; register in Portal Admin > Identities | Not needed for standard single-Relay bot scale; only needed when scaling past single-App-Service UAMI attachment limits. |
+| **WorkIQ built-in MCP** (`@microsoft/workiq`) | Per-chat MCP toggle in local Console (defaults **OFF**) | Not injected into Copilot sessions; installed on demand from SHA-512 lockfile only when enabled. |
+| **Full Fluent Emoji preset icons** | Run `node twin-relay/scripts/fetch-preset-icons.mjs` | 32 curated icons ship in-repo under `twin-relay/public/preset-icons/`; custom uploads also work out of the box. |
+| **Application Insights** | Set `APPLICATIONINSIGHTS_CONNECTION_STRING` on your Azure Relay | No-op when unset; structured stdout logs remain active. Microsoft collects zero telemetry. |
 
 ---
 

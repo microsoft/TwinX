@@ -1,6 +1,6 @@
 # Troubleshooting Guide
 
-This guide covers common issues when deploying `twin-relay` in your Entra tenant/Azure subscription or running `twin-main` on a user workstation. For day-to-day user diagnostics inside Teams and the local Console, also see the [Handbook Troubleshooting chapter](../twin-relay/handbook/troubleshooting.md) and [`twin-relay/RUNBOOK.md`](../twin-relay/RUNBOOK.md#troubleshooting).
+This guide covers common issues when deploying `twin-relay` in your Entra tenant/Azure subscription or running `twin-main` on a user workstation. For day-to-day user diagnostics inside Teams and the local Console, also see the [Handbook Troubleshooting chapter](../twin-relay/handbook/troubleshooting.md).
 
 ---
 
@@ -15,6 +15,10 @@ This guide covers common issues when deploying `twin-relay` in your Entra tenant
 - **Symptom:** `403` / `AuthorizationPermissionMismatch` on `registry`, `adminsettings`, or `conversationrefs`.
 - **Cause:** TwinX enforces OAuth-only Azure Storage (`allowSharedKeyAccess=false`, `defaultToOAuthAuthentication=true`). RBAC propagation for `Storage Table Data Contributor` on the Web App's System-Assigned Managed Identity can take several minutes on a fresh deployment.
 - **Fix:** Wait 2–5 minutes after provisioning and confirm the Web App's System-Assigned Identity holds `Storage Table Data Contributor` on the storage account.
+
+### Managed bot retirement stops with Azure `04606`
+- **Cause:** App Service could not access a managed identity during a site identity PATCH.
+- **Fix:** Leave the bot in `deprovisioning` (do not repeat the PATCH or reset status). Match the bot ID and UTC timestamp in Relay and Azure Activity logs (`Microsoft.Web/sites/write`, HTTP 400, code `04606`), inspect bindings via `az webapp identity show --ids <site-resource-id>`, detach only confirmed stale bindings, verify Relay health, and have the owner re-confirm **Permanently deprovision** once.
 
 ---
 
@@ -31,8 +35,24 @@ This guide covers common issues when deploying `twin-relay` in your Entra tenant
 ### Teams says the bot "is unable to respond"
 - **Fix:**
   1. Check `https://<your-relay>.azurewebsites.net/api/health` returns HTTP 200.
-  2. Tail Relay logs with `az webapp log tail -g <resource-group> -n <web-app-name>` and filter for `[inbound]` / `[ws]`.
+  2. Tail Relay logs with `az webapp log tail -g <resource-group> -n <web-app-name>` and filter for `[inbound]` / `[outbound]` / `[ws]`. (For a brand-new bot, UAMI propagation to IMDS can take ~60s; wait 1 minute and retry.)
   3. Confirm `twin-main` is running and connected in the local Console (`http://127.0.0.1:7321`).
+
+### `/api/messages` returns 401 for a known bot
+- **Cause:** The relay's `TeamsLayer` does not have the bot in its connections map (deprovisioned or pending rebuild).
+- **Fix:** Check the `registry` table `status` column and run `az webapp restart -g <resource-group> -n <web-app-name>` if needed.
+
+### Teams inbound silent after an endpoint migration (outbound still works)
+- **Cause:** `az bot update --endpoint` updates `properties.endpoint`, but the Microsoft Teams channel can retain a stale endpoint binding.
+- **Fix:** Re-provision the Teams channel server-side (no Teams app re-import needed) and verify inbound delivery with a real Teams message:
+
+```bash
+az bot msteams delete -n <bot> -g <rg>
+az bot msteams create -n <bot> -g <rg>
+az bot update -n <bot> -g <rg> --endpoint https://<your-relay>.azurewebsites.net/api/messages
+```
+
+*(Note: re-installing a Teams app package can also rotate a personal chat's `a:1…` conversation ID and `29:…` user MRI.)*
 
 ---
 

@@ -2,8 +2,6 @@
 
 ![Another digital you. Your knowledge. Your way of working. Alex beside her AI Twin.](docs/images/summary.png)
 
-**Meet with TwinX** · 1:30 · [English captions](docs/video/meet-with-twinx.en.vtt) · [Download MP4](docs/video/meet-with-twinx.mp4?raw=true)
-
 https://github.com/user-attachments/assets/745ae502-8682-44ec-a3aa-33f1ea4b94fa
 
 [Scenarios](#everyday-scenarios) · [Quick Start](#quick-start) · [Make it yours](#make-it-yours) · [Deploy](docs/external-tenant-deployment.md) · [Handbook](docs/README.md) · [How to Contribute](#how-to-contribute)
@@ -21,6 +19,8 @@ Connect your Twin to Microsoft Teams so teammates can ask questions or work with
 <a id="product-preview"></a>
 
 Alex is preparing a ten-minute demo for her team in Suzhou. Here's how she uses her Twin before Friday.
+
+![Alex plans the demo with her Twin in a 1:1 chat. Her Twin answers the team's questions, then checks the demo account with Support Twin.](docs/images/alex-collaboration.png)
 
 ### 1. Give your Twin a task in a 1:1 chat
 

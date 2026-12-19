@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="300" viewBox="0 0 1200 300" font-family="Segoe UI, Arial, Helvetica, sans-serif" role="img" aria-labelledby="title desc">
+<title id="title">Get started in three steps</title>
+<desc id="desc">Step 1, Register your Twin: a portal window shows a new assistant. Step 2, Connect your computer: a laptop shows a connected status. Step 3, Add it to Teams: a chat shows a mention and the assistant's reply.</desc>
+<rect width="1200" height="300" rx="20" fill="#F7F6FC"/>
+<rect x="84" y="42" width="244" height="176" rx="14" fill="#1E1B3A" opacity="0.07"/>
+<rect x="78" y="34" width="244" height="176" rx="14" fill="#FFFFFF" stroke="#CFCBEA" stroke-width="2.5"/>
+<path d="M92,34 H308 a14,14 0 0 1 14,14 V64 H78 V48 a14,14 0 0 1 14,-14 Z" fill="#E7E5FC"/>
+<circle cx="98" cy="49" r="5" fill="#B8B3EC"/>
+<circle cx="114" cy="49" r="5" fill="#B8B3EC"/>
+<circle cx="130" cy="49" r="5" fill="#B8B3EC"/>
+<rect x="90" y="78" width="50" height="120" rx="8" fill="#F3F2FB"/>
+<rect x="100" y="92" width="30" height="7" rx="3.5" fill="#CFCBEA"/>
+<rect x="100" y="116" width="22" height="7" rx="3.5" fill="#CFCBEA"/>
+<rect x="100" y="140" width="30" height="7" rx="3.5" fill="#CFCBEA"/>
+<rect x="100" y="164" width="22" height="7" rx="3.5" fill="#CFCBEA"/>
+<rect x="154" y="82" width="150" height="112" rx="12" fill="#D5F0EB" stroke="#0F766E" stroke-width="2.5"/>
+<circle cx="192" cy="122" r="22" fill="#0F766E"/><path d="M192,109 L195.64,118.36 L205,122 L195.64,125.64 L192,135 L188.36,125.64 L179,122 L188.36,118.36 Z" fill="#FFFFFF"/>
+<rect x="224" y="110" width="62" height="9" rx="4.5" fill="#0F766E"/><rect x="224" y="126" width="44" height="7" rx="3.5" fill="#7CC5BA"/>
+<rect x="172" y="160" width="114" height="18" rx="9" fill="#FFFFFF" stroke="#7CC5BA" stroke-width="2"/>
+<circle cx="304" cy="82" r="17" fill="#4338CA" stroke="#FFFFFF" stroke-width="3"/><path d="M304,74 V90 M296,82 H312" stroke="#FFFFFF" stroke-width="3.5" stroke-linecap="round"/>
+<rect x="490" y="46" width="220" height="140" rx="12" fill="#24214A"/>
+<rect x="502" y="58" width="196" height="116" rx="4" fill="#FBFBFF"/>
+<path d="M464,188 H736 L746,204 a6,6 0 0 1 -5,8 H459 a6,6 0 0 1 -5,-8 Z" fill="#CDD0EA"/>
+<rect x="576" y="188" width="48" height="6" rx="3" fill="#A7ABD4"/>
+<line x1="460" y1="210" x2="740" y2="210" stroke="#A7ABD4" stroke-width="2"/>
+<g transform="rotate(-40 600 104)" fill="none" stroke="#0F766E" stroke-width="6" stroke-linecap="round"><rect x="564" y="92" width="40" height="24" rx="12"/><rect x="596" y="92" width="40" height="24" rx="12"/></g>
+<rect x="540" y="142" width="120" height="22" rx="11" fill="#D5F0EB"/><circle cx="554" cy="153" r="6" fill="#0F766E"/><rect x="568" y="149" width="78" height="8" rx="4" fill="#7CC5BA"/>
+<circle cx="710" cy="46" r="20" fill="#0F766E" stroke="#F7F6FC" stroke-width="4"/><path d="M701.0,46.6 L707.4,53.0 L719.0,39.6" fill="none" stroke="#FFFFFF" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="884" y="42" width="244" height="176" rx="14" fill="#1E1B3A" opacity="0.07"/>
+<rect x="878" y="34" width="244" height="176" rx="14" fill="#FFFFFF" stroke="#CFCBEA" stroke-width="2.5"/>
+<circle cx="910" cy="78" r="16" fill="#4338CA"/>
+<rect x="936" y="56" width="170" height="50" rx="12" fill="#E7E5FC"/>
+<text x="950.0" y="90.0" font-size="28" font-weight="700" fill="#4338CA" text-anchor="start" xml:space="preserve" >@</text>
+<rect x="982" y="70" width="104" height="8" rx="4" fill="#A9A4EA"/><rect x="982" y="85" width="70" height="8" rx="4" fill="#A9A4EA"/>
+<path d="M910,100 V152 Q910,162 920,162 H928" fill="none" stroke="#DCD9EF" stroke-width="3" stroke-linecap="round"/>
+<circle cx="948" cy="162" r="16" fill="#0F766E"/><path d="M948,152 L950.8,159.2 L958,162 L950.8,164.8 L948,172 L945.2,164.8 L938,162 L945.2,159.2 Z" fill="#FFFFFF"/>
+<rect x="974" y="134" width="132" height="58" rx="12" fill="#D5F0EB" stroke="#0F766E" stroke-width="2"/>
+<rect x="988" y="148" width="100" height="8" rx="4" fill="#7CC5BA"/><rect x="988" y="164" width="72" height="8" rx="4" fill="#7CC5BA"/>
+<line x1="350" y1="122" x2="430" y2="122" stroke="#A9A4EA" stroke-width="4" stroke-dasharray="2 9" stroke-linecap="round"/>
+<polygon points="446.0,122.0 430.0,112.0 430.0,132.0" fill="#4338CA" stroke="#4338CA" stroke-width="2" stroke-linejoin="round"/>
+<line x1="762" y1="122" x2="840" y2="122" stroke="#A9A4EA" stroke-width="4" stroke-dasharray="2 9" stroke-linecap="round"/>
+<polygon points="856.0,122.0 840.0,112.0 840.0,132.0" fill="#4338CA" stroke="#4338CA" stroke-width="2" stroke-linejoin="round"/>
+<text x="200.0" y="268.0" font-size="28" font-weight="600" fill="#1E1B3A" text-anchor="middle" xml:space="preserve" ><tspan fill="#4338CA">1</tspan>  Register your Twin</text>
+<text x="600.0" y="268.0" font-size="28" font-weight="600" fill="#1E1B3A" text-anchor="middle" xml:space="preserve" ><tspan fill="#4338CA">2</tspan>  Connect your computer</text>
+<text x="1000.0" y="268.0" font-size="28" font-weight="600" fill="#1E1B3A" text-anchor="middle" xml:space="preserve" ><tspan fill="#4338CA">3</tspan>  Add it to Teams</text>
+</svg>

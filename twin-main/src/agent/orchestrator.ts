@@ -7863,12 +7863,12 @@ export class Orchestrator {
     const peerV2Options = this.peerV2.workerOptions(conv, options?.managedCreation);
     const chatThreadToolEnabled = () => this.canCreateChatThread(conv.id);
     let ownerAuthorizationConfiguration: OwnerAuthorizationConfiguration | undefined;
-    const composeConversationPrompt = (includeSoftCustomPrompt: boolean) => {
+    const composeConversationPrompt = (includeSoftContext: boolean) => {
       const authRecording = authorizationRecordingEnabled();
-      const includeOwnerText = includeSoftCustomPrompt || authRecording;
+      const includeOwnerText = includeSoftContext || authRecording;
       const botPersona = includeOwnerText ? loadBotPersona(this.opts.botPersonaPath) : '';
       const customPrompt = includeOwnerText ? loadCustomMainPrompt(this.opts.customMainPromptPath) : '';
-      if (includeSoftCustomPrompt) {
+      if (includeSoftContext) {
         ownerAuthorizationConfiguration = authRecording
           ? captureOwnerAuthorizationConfiguration(this.opts.events, conv.id, this.opts.ownerAadId,
             [botPersona, customPrompt, conv.contextPrompt ?? ''].filter(text => text.length > 0).join('\n\n'))
@@ -7902,6 +7902,7 @@ export class Orchestrator {
       chatThreadsPart: chatThreadToolEnabled() ? loadPart('chat-threads') : undefined,
       botPersona: { text: botPersona },
       customPrompt: { text: customPrompt },
+      hardContextOnly: !includeSoftContext,
       conversationContext: { conversationId: conv.id, text: conv.contextPrompt },
       currentConversation: this.getConversationContext(conv.id),
       consoleSettingsPart: loadPart('console-settings'),

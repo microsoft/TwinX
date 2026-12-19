@@ -102,7 +102,7 @@ test('renderBotsList: online + update cap + newer promoted → Update button', (
     '0.7.0',
   );
   assert.ok(html.includes('aria-label="Update to v0.7.0"'), 'Update action has an accessible name');
-  assert.ok(html.includes('<span aria-hidden="true">⬆</span> v0.7.0</button>'), 'compact icon + target version');
+  assert.match(html, /<button[^>]+aria-label="Update to v0\.7\.0"[^>]*>Update<\/button>/);
   assert.ok(/action="\/portal\/bots\/[^"]+\/update"/.test(html), 'button posts to the per-bot update route');
 });
 

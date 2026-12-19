@@ -58,7 +58,13 @@ test('portal setup and register pages use deployment publicBaseUrl', () => {
     const reg = renderRegisterForm({
       session, role: 'creator', publicBaseUrl: 'https://twin.contoso.example', azureResourceGroup: 'rg-contoso-twin', presets: [],
     });
-    assert.match(reg, /<code>rg-contoso-twin<\/code>/);
+    assert.doesNotMatch(reg, /rg-contoso-twin/);
+
+    const adminDetail = renderBotDetail({
+      session, bot, isOwner: false, canDeprovision: true, isAdmin: true, role: 'admin',
+      connection: null, azureResourceGroup: 'rg-contoso-twin',
+    });
+    assert.match(adminDetail, /rg-contoso-twin/);
   } finally {
     if (prev !== undefined) process.env.TWIN_PUBLIC_BASE_URL = prev;
   }

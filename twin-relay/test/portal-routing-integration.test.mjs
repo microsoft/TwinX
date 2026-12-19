@@ -4,11 +4,13 @@ import { get as httpGet } from 'node:http';
 import https from 'node:https';
 import { syncBuiltinESMExports } from 'node:module';
 import test from 'node:test';
+import { runInNewContext } from 'node:vm';
 import { generation, sessionStore, csrfHeaders } from './fixtures/portal-session.mjs';
 import express from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { SignJWT } from 'jose';
 import { buildPortalRouter } from '../dist/portal/routes.js';
+import { renderPortalNetwork } from '../dist/portal/network-page.js';
 import { buildAuth } from '../dist/portal/auth.js';
 import { createProductPagesRouter, serveHandbookFavicon } from '../dist/portal/handbook.js';
 import { AzureOps } from '../dist/portal/azure-ops.js';
@@ -126,6 +128,7 @@ async function fixture(t, jwk) {
     },
   });
   const repo = {
+    reload: async () => {},
     getByBotAppId: id => state.created.find(b => b.botAppId === id) ?? null,
     listByOwnerOid: oid => state.created.filter(b => b.ownerOid === oid),
     refreshOwnerOnSignIn: async () => {},
@@ -145,7 +148,7 @@ async function fixture(t, jwk) {
     authFactory: (config, hooks) => buildAuth(config, { ...hooks, sessionStore }),
     settings: { get: () => ({ allowedCreators: state.creatorAllowed ? [USER] : [], dbAdmins: [],
       networkUsers: state.networkEligible ? [USER, ADMIN] : [] }) },
-    adminSettings: { reload: async () => snapshot, getCached: () => snapshot },
+    adminSettings: { reload: async () => snapshot, getCached: () => snapshot, readTeamsManifestTemplate: async () => undefined },
     users: { upsertSignIn: async user => { state.signIns.push(user); }, listAll: () => [] },
     notes,
     getConnectionInfo: () => state.connection,
@@ -680,6 +683,171 @@ test('auto registration returns a job, deduplicates concurrent/replayed creates 
   assert.equal((await submit('22222222-2222-4222-8222-222222222222')).job.status, 'succeeded');
   assert.equal(creates, 1);
   assert.equal(state.created.length, 1);
+});
+
+test('owner workspace pages retain direct routes and scope the rail to the signed-in owner', async t => {
+  const { state, base } = await fixture(t);
+  state.enabled = false;
+  const other = '00000000-0000-4000-8000-000000000004';
+  const bot = { botAppId: BOT, ownerOid: USER, displayName: 'My <Twin>', status: 'active', createdAt: 1, revision: 'one' };
+  state.created.push(bot, { ...bot, botAppId: other, ownerOid: ADMIN, displayName: 'Another owner' });
+  const headers = { cookie: cookie(USER) };
+  for (const [route, content] of [
+    ['/portal/register', 'id="autoForm"'],
+    [`/portal/bots/${BOT}`, 'id="connection-setup">'],
+    [`/portal/bots/${BOT}?flash=Created&flash_kind=ok`, 'id="connection-setup" open'],
+    [`/portal/bots/${BOT}/edit`, 'id="editBotForm"'],
+  ]) {
+    const response = await fetch(base + route, { headers, redirect: 'manual' });
+    assert.equal(response.status, 200, route);
+    const html = await response.text();
+    assert.ok(html.includes(`data-route="${new URL(route, base).pathname}"`));
+    assert.match(html, /href="\/portal\?tab=network"/, `Network opt-in navigation on ${route}`);
+    assert.ok(html.includes(content));
+    const rail = html.match(/<aside class="bot-rail"[\s\S]*?<\/aside>/)?.[0];
+    assert.ok(rail?.includes('My &lt;Twin&gt;'));
+    assert.ok(rail.includes(`href="/portal/bots/${BOT}"`));
+    assert.ok(!rail.includes('Another owner'));
+    assert.ok(!html.includes('id="admin-instance-open"'));
+  }
+  const viewer = await fetch(base + '/portal/preview/viewer', { headers: { cookie: cookie(ADMIN) } });
+  assert.equal(viewer.status, 200);
+  assert.doesNotMatch(await viewer.text(), /id="admin-instance-open"|class="bot-rail"|Another owner/);
+});
+
+test('Network navigation follows enrollment and eligibility on every signed-in surface, including Admin', async t => {
+  const { state, snapshot, base } = await fixture(t);
+  state.enabled = false;
+  const headers = { cookie: cookie(ADMIN) };
+  for (const [optIn, eligible] of [[false, false], [true, false], [false, true]]) {
+    snapshot.peerSelfEnrollmentEnabled = optIn;
+    state.networkEligible = eligible;
+    for (const route of ['/portal', '/portal/guides', '/portal/admin/settings']) {
+      const response = await fetch(base + route, { headers, redirect: 'manual' });
+      assert.equal(response.status, 200, route);
+      const header = (await response.text()).match(/<header class="owner-head">[\s\S]*?<\/header>/)?.[0];
+      assert.equal(header?.includes('href="/portal?tab=network"'), optIn || eligible, route);
+    }
+  }
+});
+
+test('Network sample preview omits scope rename form, keeps live rename intact, and is ignored in prod', async t => {
+  const execDetailHtml = (pageHtml) => {
+    const dataRaw = pageHtml.match(/<script id="network-data" type="application\/json">([\s\S]*?)<\/script>/)?.[1];
+    const scriptBody = pageHtml.match(/<script id="network-data"[\s\S]*?<\/script>\s*<script>([\s\S]*?)<\/script>/)?.[1];
+    assert.ok(dataRaw && scriptBody, 'rendered Network page must include data and script');
+    const makeEl = () => ({
+      hidden: false, value: '', innerHTML: '', textContent: '', dataset: {}, style: {},
+      elements: {},
+      setAttribute() {}, getAttribute() { return ''; },
+      replaceChildren() { this.innerHTML = ''; },
+      append() {},
+      querySelector() { return makeEl(); },
+      querySelectorAll() { return []; },
+      addEventListener() {},
+      dispatchEvent() {},
+    });
+    const detail = makeEl();
+    detail.querySelector = (sel) => (sel === '.network-detail-close' ? makeEl() : null);
+    const els = {
+      'network-data': { textContent: dataRaw },
+      'network-graph': makeEl(),
+      'network-graph-wrap': makeEl(),
+      'network-directory': makeEl(),
+      'network-detail': detail,
+      'network-no-results': makeEl(),
+      'network-search': makeEl(),
+      'network-scope': makeEl(),
+      'network-availability': makeEl(),
+      'network-status': makeEl(),
+      'network-zoom-in': makeEl(),
+      'network-zoom-out': makeEl(),
+      'network-fit': makeEl(),
+      'network-clear': makeEl(),
+    };
+    const posted = [];
+    const doc = {
+      getElementById: id => els[id] ?? makeEl(),
+      createElement: () => makeEl(),
+      querySelectorAll: () => [],
+      addEventListener() {},
+    };
+    runInNewContext(scriptBody, {
+      document: doc,
+      window: { setTimeout, addEventListener() {}, location: { search: '' } },
+      history: { replaceState() {} },
+      matchMedia: () => ({ matches: false }),
+      URL, URLSearchParams, Map, Set, JSON, Math, String, Array, Boolean, Number, Date,
+      fetch: (...args) => { posted.push(args); return Promise.resolve({ ok: true, json: async () => ({}) }); },
+    });
+    return { detailHtml: detail.innerHTML, posted };
+  };
+
+  const prevEnv = process.env.TWIN_ENVIRONMENT;
+  t.after(() => {
+    if (prevEnv === undefined) delete process.env.TWIN_ENVIRONMENT;
+    else process.env.TWIN_ENVIRONMENT = prevEnv;
+  });
+
+  process.env.TWIN_ENVIRONMENT = 'test';
+  const { base: testBase, state: testState } = await fixture(t);
+  testState.enabled = false;
+  testState.networkEligible = true;
+  const sampleRes = await fetch(`${testBase}/portal?tab=network&sample=1&scope=sample-design-studio`, {
+    headers: { cookie: cookie(USER) },
+  });
+  assert.equal(sampleRes.status, 200);
+  const samplePage = await sampleRes.text();
+  assert.match(samplePage, /class="network-sample-bar"/);
+  const samplePayload = JSON.parse(samplePage.match(/<script id="network-data" type="application\/json">([\s\S]*?)<\/script>/)[1]);
+  assert.equal(samplePayload.samplePreview, true);
+  samplePayload.focusBotId = null;
+  samplePayload.focusScopeId = 'sample-design-studio';
+  const patchedSampleHtml = samplePage.replace(
+    /<script id="network-data" type="application\/json">[\s\S]*?<\/script>/,
+    `<script id="network-data" type="application/json">${JSON.stringify(samplePayload)}</script>`,
+  );
+  const { detailHtml: sampleScopeDetail, posted: samplePosts } = execDetailHtml(patchedSampleHtml);
+  assert.match(sampleScopeDetail, /Design Studio/);
+  assert.match(sampleScopeDetail, /Scope renaming is disabled in read-only sample preview/);
+  assert.doesNotMatch(sampleScopeDetail, /class="network-rename"|\/portal\/network\/scopes\/display-name|Save name/);
+  assert.equal(samplePosts.length, 0);
+
+  const livePage = renderPortalNetwork({
+    session: { oid: USER, upn: 'user@example.com', name: 'User', csrfToken: 'tok' },
+    view: {
+      ownedBots: [{ botAppId: BOT, displayName: 'Live Bot' }],
+      bots: [{ botId: BOT, displayName: 'Live Bot', owned: true, managedHere: true, acceptPeerMessages: true, connection: 'online', cardStatus: 'loaded', cardEditable: true, scopeIds: ['19:live@thread.v2'], capabilityCard: null }],
+      scopes: [{ scopeId: '19:live@thread.v2', displayName: 'Live Room', kind: 'channel', current: true, reportedAt: '2026-12-19T00:00:00.000Z', sourceBotId: BOT }],
+      warnings: [],
+    },
+    role: 'creator',
+    isAdmin: false,
+    peerEnvironment: 'prod',
+    focusScopeId: '19:live@thread.v2',
+    samplePreview: false,
+  });
+  const { detailHtml: liveScopeDetail } = execDetailHtml(livePage);
+  assert.match(liveScopeDetail, /class="network-rename"/);
+  assert.match(liveScopeDetail, /action="\/portal\/network\/scopes\/display-name"/);
+  assert.match(liveScopeDetail, /Save name/);
+
+  process.env.TWIN_ENVIRONMENT = 'prod';
+  const { base: prodBase, state: prodState } = await fixture(t);
+  prodState.enabled = false;
+  prodState.networkEligible = true;
+  const prodRes = await fetch(`${prodBase}/portal?tab=network&sample=1`, {
+    headers: { cookie: cookie(USER) },
+  });
+  assert.equal(prodRes.status, 200);
+  const prodPage = await prodRes.text();
+  assert.doesNotMatch(prodPage, /class="network-sample-bar"|sample-design-studio/);
+  const prodPayloadMatch = prodPage.match(/<script id="network-data" type="application\/json">([\s\S]*?)<\/script>/);
+  if (prodPayloadMatch) {
+    const prodPayload = JSON.parse(prodPayloadMatch[1]);
+    assert.equal(prodPayload.samplePreview, false);
+    assert.equal(prodPayload.filters.environment, 'prod');
+  }
 });
 
 test('auto registration sends the exact Teams package color icon to Azure Bot Service', async t => {

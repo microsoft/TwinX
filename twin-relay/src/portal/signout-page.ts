@@ -7,7 +7,12 @@ export function signOutPage(state: 'confirm' | 'complete' | 'unavailable', csrfT
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${isTestEnvironment() ? '[Test] ' : ''}${heading} · TwinX Portal</title>
 ${csrfBootstrap(csrfToken)}
-<style>body{font:16px system-ui,sans-serif;max-width:38rem;margin:4rem auto;padding:1rem;line-height:1.5}button{font:inherit;padding:.5rem 1rem}a{color:#0969da}</style>
+<style>
+html{background:#f5f7fc;color:#16223c;--paper:#fff;--line:#dee6f1;--accent:#2756cd}
+@media(prefers-color-scheme:dark){html{background:#10181d;color:#eef6f6;--paper:#172228;--line:#2e3c45;--accent:#8ce4c7}}
+body{font:15px/1.55 "Segoe UI Variable Text","Segoe UI",sans-serif;max-width:36rem;margin:10vh auto;padding:2rem;background:var(--paper);border:1px solid var(--line);border-radius:16px}
+h1{margin:0 0 1rem;font-size:28px;letter-spacing:-.7px}button{font:inherit;font-weight:600;padding:.7rem 1rem;background:var(--accent);color:var(--paper);border:0;border-radius:9px;cursor:pointer}a{color:var(--accent)}
+</style>
 </head><body><h1>${heading}</h1>
 ${state === 'confirm' ? `<p>This ends existing sessions for the accounts signed in here on all devices using this Portal, and clears this browser's Portal data. It does not sign you out of Microsoft or other Portal environments.</p>
 <form method="post" action="/portal/auth/logout">${csrfInput(csrfToken)}<button type="submit">Sign out on all devices</button></form>` : ''}

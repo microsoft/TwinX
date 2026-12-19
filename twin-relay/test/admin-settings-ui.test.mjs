@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { renderAdminBots, renderAdminSettings, renderBotDetail, renderBotsList } from '../dist/portal/pages.js';
+import { renderAdminBots, renderAdminSettings, renderBotDetail, renderBotsList, renderRegisterForm } from '../dist/portal/pages.js';
 
 const session = { oid: 'admin', upn: 'admin@example.test', name: 'Admin', exp: 0 };
 const bot = {
@@ -105,11 +105,11 @@ test('My bots distinguishes never-connected setup from a previously connected of
     isAdmin: false,
     role: 'owner',
   });
-  assert.match(html, /One bot has not connected yet/);
-  assert.match(html, /One previously connected bot is offline/);
-  assert.match(html, /→ Set up New bot/);
-  assert.match(html, /→ Repair Known bot/);
-  assert.doesNotMatch(html, /A bot stays offline until/);
+  const rows = html.match(/<tr data-agent-version=[\s\S]*?<\/tr>/g);
+  assert.equal(rows.length, 2);
+  assert.match(rows[0], /data-roster-item="new"[\s\S]*Not connected[\s\S]*href="\/portal\/bots\/new-bot#connection-setup"/);
+  assert.match(rows[1], /data-roster-item="offline"[\s\S]*Offline[\s\S]*href="\/portal\/bots\/known-bot#connection-setup"/);
+  assert.ok(rows.every(row => !row.includes('aria-label="Open Console"')));
 });
 
 test('owner presence preference stays checked when globally disabled; non-owner admins cannot edit it', () => {
@@ -122,7 +122,9 @@ test('owner presence preference stays checked when globally disabled; non-owner 
   assert.match(disabled, /data-presence-toggle checked disabled/);
   assert.match(disabled, /data-revision="etag-1"/);
   assert.match(disabled, /data-preference-url="\/portal\/bots\/bot\/presence-notifications"/);
-  assert.match(disabled, /<h2>Admin<\/h2>[\s\S]*data-presence-panel/);
+  assert.match(disabled, /data-presence-panel[\s\S]*data-presence-toggle[\s\S]*<details id="management">[\s\S]*data-presence-events/);
+  assert.match(disabled, /<details [^>]*id="bot-info">[\s\S]*?Bot App ID[\s\S]*?<\/details>/);
+  assert.match(disabled, /<details [^>]*id="privacy">[\s\S]*?security-and-privacy[\s\S]*?<\/details>/);
   assert.doesNotMatch(disabled, /<h2>Presence notifications<\/h2>|Save preference|View recent online\/offline records/);
   assert.doesNotMatch(disabled, /href="\/portal\/bots\/bot\/presence-events"/);
   assert.match(disabled, /role="region" aria-label="Online\/offline history \(local time with UTC offset\)" tabindex="0"/);
@@ -209,4 +211,38 @@ test('non-active lifecycle replaces delivery status while transitional', () => {
   assert.doesNotMatch(html, /<span class="badge active">Enabled<\/span>/);
   assert.doesNotMatch(html, /name="override"/);
   assert.doesNotMatch(html, />active</);
+});
+
+test('owner-facing register and detail omit legacy ops copy while keeping admin metadata', () => {
+  const reg = renderRegisterForm({
+    session, role: 'creator', isAdmin: false, publicBaseUrl: 'https://relay.example.test',
+    azureResourceGroup: 'rg-internal-ops', presets: [],
+  });
+  assert.doesNotMatch(reg, /What gets created|managed identity|rg-internal-ops|Next: review consent|Instance \d/);
+
+  const detail = renderBotDetail({
+    session, bot, isOwner: true, isAdmin: false, canDeprovision: true, role: 'creator',
+    connection: { ...connection, connected: true, connectedSince: Date.now() },
+    azureResourceGroup: 'rg-internal-ops',
+  });
+  assert.match(detail, /<summary class="btn btn-neutral">Bot info /);
+  assert.doesNotMatch(detail, /auto-provisioned|rg-internal-ops|connected to Relay|Instance \d/);
+  assert.match(detail, /Connected and ready\./);
+
+  const adminDetail = renderBotDetail({
+    session, bot, isOwner: false, isAdmin: true, canDeprovision: true, role: 'admin',
+    connection, azureResourceGroup: 'rg-internal-ops',
+  });
+  assert.match(adminDetail, /auto-provisioned/);
+  assert.match(adminDetail, /admin · instance /);
+  assert.doesNotMatch(adminDetail, /class="bot-footer"/);
+
+  const listHtml = renderBotsList({
+    session, myBots: [bot], myBotsConnections: { bot: { ...connection, connected: true, connectedSince: Date.now() } },
+    canCreate: true, isAdmin: false, role: 'creator',
+  });
+  assert.match(listHtml, /data-bots-view="list"[\s\S]*data-bots-view="cards"/);
+  assert.match(listHtml, /class="bot-cards"/);
+  assert.doesNotMatch(listHtml, /class="bot-footer"|style="--hue:/);
+  assert.match(listHtml, /@keyframes pulse-online/);
 });

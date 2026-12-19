@@ -13,6 +13,7 @@ import { log } from '../shared/log.js';
 export interface RoutingAdminDeps {
   store: RoutingStore;
   isAdmin: (session: PortalSession) => boolean;
+  showNetwork?: (session: PortalSession) => boolean;
   instanceId: string;
   users: Pick<UsersRepo, 'listAll'>;
   routePage?: RequestHandler;
@@ -181,7 +182,8 @@ export function registerRoutingAdminRoutes(router: Router, deps: RoutingAdminDep
       currentUserOid: sessionOf(req)!.oid, saved: req.query.saved === '1',
     };
     if (wantsJson(req)) { res.json({ ok: true, ...data }); return; }
-    res.send(renderRoutingAdminPage(sessionOf(req)!, data));
+    const session = sessionOf(req)!;
+    res.send(renderRoutingAdminPage(session, data, deps.showNetwork?.(session)));
   });
   admin.get('/instances', async (_req, res) => {
     const [settings, instances] = await Promise.all([store.getSettings(), store.listInstances()]);

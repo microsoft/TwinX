@@ -359,6 +359,13 @@ export function buildPortalRouter(deps: PortalDeps): Router {
   const roleOf = (s: PortalSession) => userRole(s, cfg, allowedNow(), dbAdminsNow());
   const networkEligible = (s: PortalSession): boolean =>
     networkUsersNow().some((entry) => matchesCreatorEntry(entry, s.upn, s.oid));
+  const showNetwork = (s: PortalSession, optIn?: boolean): boolean =>
+    (optIn ?? adminSettings?.getCached?.()?.peerSelfEnrollmentEnabled ?? true) || networkEligible(s);
+  const ownerWorkspace = (s: PortalSession, res: express.Response) => ({
+    bots: (repo.listByOwnerOid ? repo.listByOwnerOid(s.oid) : []).map(bot => ({ bot, connection: getConnectionInfo(bot.botAppId) })),
+    canCreate: sessionCanCreate(s),
+    showNetwork: showNetwork(s, res.locals.peerOptIn),
+  });
   const errArgs = (s: PortalSession) => ({ role: roleOf(s), isAdmin: isAdminNow(s) });
   const effectiveBotLimitForSession = async (s: PortalSession): Promise<number> => {
     const defaultLimit = registrationBotLimit();
@@ -589,8 +596,8 @@ export function buildPortalRouter(deps: PortalDeps): Router {
       return;
     }
     next();
-  }, identityRouter(deps.identities));
-  registerRoutingAdminRoutes(router, { store: routingStore, isAdmin: isAdminNow, instanceId, users, routePage: portalRouting.page });
+  }, identityRouter(deps.identities, showNetwork));
+  registerRoutingAdminRoutes(router, { store: routingStore, isAdmin: isAdminNow, showNetwork, instanceId, users, routePage: portalRouting.page });
 
   // Preset icon library used by the register form. Static files only; the
   // picker grid loads <slug>/color-thumb.png, and on submit the form sends just
@@ -746,7 +753,76 @@ export function buildPortalRouter(deps: PortalDeps): Router {
         }));
         return;
       }
-      const peerEnvironment: PeerServiceKey = environmentValue === 'test' ? 'test' : 'prod';
+      const peerEnvironment: PeerServiceKey = environmentValue === 'test'
+        ? 'test'
+        : environmentValue === 'prod'
+          ? 'prod'
+          : (isTestEnvironment() ? 'test' : 'prod');
+      const canPreviewSample = isTestEnvironment();
+      const samplePreview = canPreviewSample && scalar(req.query.sample) === '1';
+      if (samplePreview) {
+        const nowIso = new Date().toISOString();
+        const sampleScopes: PortalNetworkScope[] = [
+          { scopeId: 'sample-design-studio', displayName: 'Design Studio', kind: 'channel', current: true, reportedAt: nowIso, sourceBotId: 'sample-twin-dev' },
+          { scopeId: 'sample-launch-room', displayName: 'Launch Room', kind: 'channel', current: true, reportedAt: nowIso, sourceBotId: 'sample-twin-dev' },
+          { scopeId: 'sample-customer-lab', displayName: 'Customer Lab', kind: 'group-chat', current: true, reportedAt: nowIso, sourceBotId: 'sample-scout' },
+        ];
+        const sampleBots: PortalNetworkBot[] = [
+          {
+            botId: 'sample-twin-dev', displayName: 'Twin Dev', iconUrl: '/portal/preset-icons/rocket/color-thumb.png',
+            owned: true, managedHere: true, acceptPeerMessages: true, connection: 'online', cardStatus: 'loaded', cardEditable: false,
+            scopeIds: ['sample-design-studio', 'sample-launch-room'],
+            capabilityCard: { capabilities: ['Review code changes and explain test failures.'], interests: ['Developer tools'], availability: 'available', published: true, version: 1, updatedAt: nowIso },
+          },
+          {
+            botId: 'sample-scout', displayName: 'Scout', iconUrl: '/portal/preset-icons/fox/color-thumb.png',
+            owned: true, managedHere: true, acceptPeerMessages: true, connection: 'online', cardStatus: 'loaded', cardEditable: false,
+            scopeIds: ['sample-design-studio', 'sample-customer-lab'],
+            capabilityCard: { capabilities: ['Summarize customer interviews and field notes.'], interests: ['Research'], availability: 'available', published: true, version: 1, updatedAt: nowIso },
+          },
+          {
+            botId: 'sample-studio', displayName: 'Studio', iconUrl: '/portal/preset-icons/sparkles/color-thumb.png',
+            owned: true, managedHere: true, acceptPeerMessages: false, connection: 'offline', cardStatus: 'loaded', cardEditable: false,
+            scopeIds: ['sample-design-studio'],
+            capabilityCard: { capabilities: ['Prepare design reviews and visual comparisons.'], interests: ['Product design'], availability: 'limited', published: false, version: 1, updatedAt: nowIso },
+          },
+          {
+            botId: 'sample-orbit', displayName: 'Orbit', iconUrl: '/portal/preset-icons/crystal-ball/color-thumb.png',
+            owned: false, managedHere: false, connection: 'online', cardStatus: 'loaded', cardEditable: false,
+            scopeIds: ['sample-launch-room'],
+            capabilityCard: { capabilities: ['Coordinate releases and flag dependencies.'], interests: ['Planning'], availability: 'available', published: true, version: 1, updatedAt: nowIso },
+          },
+          {
+            botId: 'sample-wave', displayName: 'Wave', iconUrl: '/portal/preset-icons/owl/color-thumb.png',
+            owned: false, managedHere: false, connection: 'online', cardStatus: 'loaded', cardEditable: false,
+            scopeIds: ['sample-design-studio', 'sample-customer-lab'],
+            capabilityCard: { capabilities: ['Check copy for clarity and consistency.'], interests: ['Content design'], availability: 'limited', published: true, version: 1, updatedAt: nowIso },
+          },
+          {
+            botId: 'sample-fern', displayName: 'Fern', iconUrl: '/portal/preset-icons/brain/color-thumb.png',
+            owned: false, managedHere: false, connection: 'offline', cardStatus: 'loaded', cardEditable: false,
+            scopeIds: ['sample-customer-lab'],
+            capabilityCard: { capabilities: ['Organize field notes into a research brief.'], interests: ['Research'], availability: 'unavailable', published: true, version: 1, updatedAt: nowIso },
+          },
+        ];
+        const qSearch = scalar(req.query.q);
+        const qAvailability = scalar(req.query.availability);
+        const qView = scalar(req.query.view);
+        const page = renderPortalNetwork({
+          session,
+          view: { ownedBots: myBots, bots: sampleBots, scopes: sampleScopes, warnings: [] },
+          role: roleOf(session),
+          isAdmin: isAdminNow(session),
+          search: typeof qSearch === 'string' ? qSearch.slice(0, 80) : undefined,
+          availability: qAvailability === 'available' || qAvailability === 'limited' || qAvailability === 'unavailable' ? qAvailability : undefined,
+          networkView: qView === 'directory' || qView === 'topology' ? qView : undefined,
+          peerEnvironment,
+          samplePreview: true,
+          canPreviewSample: true,
+        });
+        res.set('Cache-Control', 'private, no-store').send(page);
+        return;
+      }
       const warnings: string[] = [];
       const maxDirectoryCalls = 32;
       const botMap = new Map<string, PortalNetworkBot>();
@@ -760,6 +836,7 @@ export function buildPortalRouter(deps: PortalDeps): Router {
         botMap.set(bot.botAppId, {
           botId: bot.botAppId,
           displayName: bot.displayName,
+          iconUrl: `/portal/bots/${encodeURIComponent(bot.botAppId)}/icon/color`,
           owned: true,
           managedHere: true,
           connection: myBotsConnections[bot.botAppId]?.connected ? 'online' : 'offline',
@@ -1014,6 +1091,7 @@ export function buildPortalRouter(deps: PortalDeps): Router {
           : undefined,
         peerEnvironment,
         notice: renamed ? 'Portal display name saved.' : undefined,
+        canPreviewSample,
       });
       networkPhase(req, 'send', { htmlBytes: Buffer.byteLength(page) });
       res.set('Cache-Control', 'private, no-store').send(page);
@@ -1028,7 +1106,7 @@ export function buildPortalRouter(deps: PortalDeps): Router {
       presenceNotificationsGloballyEnabled: (await adminSettings.reload(true)).presenceNotificationsEnabled,
       canCreate: sessionCanCreate(session),
       creatorOptIn: res.locals.creatorOptIn,
-      showNetwork: res.locals.peerOptIn || networkEligible(session),
+      showNetwork: showNetwork(session, res.locals.peerOptIn),
       isAdmin: isAdminNow(session),
       role: roleOf(session),
       latestAgentVersion: releaseVersions.stable,
@@ -1197,6 +1275,8 @@ export function buildPortalRouter(deps: PortalDeps): Router {
     const safeBody = body.replaceAll('<main ', '<div ').replaceAll('<main>', '<div>').replaceAll('</main>', '</div>');
     res.set('Cache-Control', 'private, no-store').set('X-Handbook-Revision', revision).send(shell(
       book.chapters.find(c => c.slug === slug)?.title ?? (book.schema === 2 ? book.indexTitle : 'Twin handbook'), session, safeBody, {
+      section: 'handbook',
+      showNetwork: showNetwork(session),
       isAdmin: isAdminNow(session),
       role: roleOf(session),
     }));
@@ -1276,7 +1356,8 @@ export function buildPortalRouter(deps: PortalDeps): Router {
       res.redirect('/portal?flash=' + encodeURIComponent(botLimitReachedMessage(limit)) + '&flash_kind=error');
       return;
     }
-    res.send(renderRegisterForm({ session, role: roleOf(session), publicBaseUrl: cfg.publicBaseUrl, azureResourceGroup: cfg.azureResourceGroup, presets: presetManifest }));
+    res.send(renderRegisterForm({ session, ...errArgs(session), workspace: ownerWorkspace(session, res),
+      publicBaseUrl: cfg.publicBaseUrl, azureResourceGroup: cfg.azureResourceGroup, presets: presetManifest }));
   });
 
   router.post(
@@ -1710,6 +1791,7 @@ export function buildPortalRouter(deps: PortalDeps): Router {
     res.send(renderBotEditForm({
       session,
       bot,
+      workspace: ownerWorkspace(session, res),
       role: roleOf(session),
       isAdmin: isAdminNow(session),
       presets: presetManifest,
@@ -2154,6 +2236,7 @@ export function buildPortalRouter(deps: PortalDeps): Router {
     res.send(renderBotDetail({
       session,
       bot,
+      workspace: ownerWorkspace(session, res),
       isOwner,
       presenceNotificationsGloballyEnabled: (await adminSettings.reload(true)).presenceNotificationsEnabled,
       canDeprovision: true,
@@ -2535,7 +2618,7 @@ export function buildPortalRouter(deps: PortalDeps): Router {
       return;
     }
     const show = (body: string, status = 200) => {
-      res.status(status).send(shell(receipt ? 'Retirement summary' : 'Retire bot', session, body, errArgs(session)));
+      res.status(status).send(shell(receipt ? 'Retirement summary' : 'Retire bot', session, body, { ...errArgs(session), showNetwork: showNetwork(session) }));
     };
     if (req.method !== 'POST') {
       show(receipt ? retirementSummary(bot, receipt.summary, session) : retirementForm(bot, session, 'check'));
@@ -2628,6 +2711,7 @@ export function buildPortalRouter(deps: PortalDeps): Router {
     const flash = parseFlash(req.query.flash, req.query.flash_kind);
     res.send(renderAdminCreators({
       session,
+      showNetwork: showNetwork(session),
       allowedCreators: settings.get().allowedCreators,
       networkUsers: settings.get().networkUsers ?? [],
       flash,
@@ -2815,6 +2899,7 @@ export function buildPortalRouter(deps: PortalDeps): Router {
     const flash = parseFlash(req.query.flash, req.query.flash_kind);
     res.send(renderAdminAdmins({
       session,
+      showNetwork: showNetwork(session),
       dbAdmins: settings.get().dbAdmins,
       envAdmins: cfg.admins,
       flash,
@@ -2845,6 +2930,7 @@ export function buildPortalRouter(deps: PortalDeps): Router {
   // ---- admin: durable relay settings ----
   registerManifestEditor(router, adminSettings, {
     isAdmin: isAdminNow,
+    showNetwork,
     publicDir: publicBase,
     origin: () => new URL(cfg.publicBaseUrl).origin,
     onActivated: (templateVersion) => {
@@ -2889,6 +2975,7 @@ export function buildPortalRouter(deps: PortalDeps): Router {
   ): string => renderAdminSettings({
     session,
     ...snapshot,
+    showNetwork: showNetwork(session, snapshot.peerSelfEnrollmentEnabled ?? true),
     creatorSelfEnrollmentEnabled: snapshot.creatorSelfEnrollmentEnabled ?? cfg.creatorSelfEnrollmentEnabled ?? false,
     peerSelfEnrollmentEnabled: snapshot.peerSelfEnrollmentEnabled ?? true,
     maxOfflineReplyLength: BOT_OFFLINE_AUTO_REPLY_MAX_LENGTH,
@@ -3208,6 +3295,7 @@ export function buildPortalRouter(deps: PortalDeps): Router {
     const releaseVersions = await readAgentReleaseVersions(cfg.agentDistributionUrl);
     res.send(renderAdminBots({
       session,
+      showNetwork: showNetwork(session),
       bots,
       fleetConnections,
       botProviders,
@@ -3354,6 +3442,7 @@ export function buildPortalRouter(deps: PortalDeps): Router {
       : [];
     return renderUsersList({
       session,
+      showNetwork: showNetwork(session),
       rows,
       patterns: built.patterns,
       list,

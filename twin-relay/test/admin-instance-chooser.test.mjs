@@ -15,17 +15,17 @@ test('explicit TEST environment marks every instance without marking production'
     process.env.TWIN_ENVIRONMENT = 'test';
     const html = shell('Notes', session, '', { isAdmin: true });
     assert.match(html, /<title>\[Test\] Notes · TwinX Portal<\/title>/);
-    assert.match(html, /<span class="brand-title"><a [^>]+>TwinX Portal \[Test\]<\/a><\/span>/);
+    assert.match(html, /class="owner-brand"[^>]+>.*TwinX Portal<small>Test<\/small>/);
     assert.doesNotMatch(html, /class="test-environment"|#fff3cd/);
-    assert.match(html, /\.brand \{ display: flex; align-items: center; flex-wrap: wrap;/);
-    assert.match(html, new RegExp(`<small class="instance-meta">instance ${id}</small>`));
+    assert.ok(html.includes(`admin · instance ${id}`));
+    assert.doesNotMatch(html, /class="bot-footer"/);
   }
   process.env.TWIN_INSTANCE_ID = '1';
   for (const env of ['prod', '']) {
     process.env.TWIN_ENVIRONMENT = env;
     const html = shell('Notes', session, '');
     assert.match(html, /<title>Notes · TwinX Portal<\/title>/);
-    assert.doesNotMatch(html, /\[Test\]/);
+    assert.doesNotMatch(html, /\[Test\]|<small>Test<\/small>/);
   }
 });
 
@@ -38,7 +38,7 @@ test('Admin entry is one accessible instance chooser and Routing is an existing 
   });
   const html = shell('Routing', session, renderAdminTabs('routing'), { isAdmin: true });
   assert.match(html, /id="admin-instance-open" aria-haspopup="dialog">admin<\/a>/);
-  assert.match(html, /<span class="brand-title"><a [^>]+>TwinX Portal<\/a><\/span>\s*<button [^>]+class="portal-link"[^>]+>[\s\S]*?<\/button>\s*<small class="instance-meta">instance [^<]+<\/small>/);
+  assert.match(html, /<div id="portal-menu" popover>[\s\S]*?class="portal-link" data-copy="https:\/\/portal.contoso.example\/"/);
   assert.doesNotMatch(html, /href="\/portal\/admin\/routing">routing<\/a>/);
   assert.match(html, /href="\/portal\/admin\/routing" class="active">Routing<\/a>/);
   assert.match(html, /<dialog id="admin-instance-dialog" aria-labelledby="admin-instance-title"/);

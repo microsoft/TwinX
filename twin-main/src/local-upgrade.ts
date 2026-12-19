@@ -19,14 +19,16 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join, normalize, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, normalize, resolve, sep } from 'node:path';
 import JSZip from 'jszip';
 
 export const PACKAGE_METADATA_FILE = '.twinx-package.json';
-const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/;
+const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z.-]+))?$/;
 const SHA256_RE = /^[0-9a-f]{64}$/i;
 const URL_SCHEME_RE = /^[a-z][a-z0-9+.-]*:\/\//i;
 const DRIVE_PREFIX_RE = /^[a-z]:/i;
+const CONTROL_CHAR_RE = /[\0\r\n]/;
+const SHELL_META_RE = /[&|<>^"`$\0\r\n]/;
 const UNIX_SYMLINK_MODE = 0o120000;
 const UNIX_FILE_TYPE_MASK = 0o170000;
 
@@ -58,7 +60,7 @@ export interface LocalUpgradeOptions {
   nodeAbi?: string;
   execPath?: string;
   runNpmInstall?: (targetDir: string, registry: string) => void;
-  runRestart?: (entryScript: string, opts: { dataRoot?: string; ifIdle: boolean }) => number;
+  runRestart?: (entryScript: string, opts: { dataRoot: string; ifIdle: boolean }) => number;
   log?: (msg: string) => void;
 }
 
@@ -69,10 +71,33 @@ export interface LocalUpgradeResult {
   installDir: string;
   reusedNodeModules: boolean;
   shimPath: string | null;
-  restartStatus: 'skipped-flag' | 'restarted' | 'busy' | 'not-running';
+  restartStatus: 'skipped-flag' | 'restarted' | 'busy';
 }
 
-/** Strict numeric X.Y.Z semver comparison; returns null if either is invalid. */
+function comparePrerelease(a: string | undefined, b: string | undefined): -1 | 0 | 1 {
+  if (!a && !b) return 0;
+  if (!a) return 1; // release > prerelease
+  if (!b) return -1;
+  const pa = a.split('.');
+  const pb = b.split('.');
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i++) {
+    if (i >= pa.length) return -1;
+    if (i >= pb.length) return 1;
+    const ia = pa[i];
+    const ib = pb[i];
+    if (ia === ib) continue;
+    const numA = /^\d+$/.test(ia);
+    const numB = /^\d+$/.test(ib);
+    if (numA && numB) return BigInt(ia) > BigInt(ib) ? 1 : -1;
+    if (numA) return -1;
+    if (numB) return 1;
+    return ia > ib ? 1 : -1;
+  }
+  return 0;
+}
+
+/** SemVer 2.0 comparison (including prerelease identifiers); returns null if either is invalid. */
 export function compareSemver(a: string, b: string): -1 | 0 | 1 | null {
   const ma = SEMVER_RE.exec(a.trim());
   const mb = SEMVER_RE.exec(b.trim());
@@ -82,7 +107,25 @@ export function compareSemver(a: string, b: string): -1 | 0 | 1 | null {
     const nb = BigInt(mb[i]);
     if (na !== nb) return na > nb ? 1 : -1;
   }
-  return 0;
+  return comparePrerelease(ma[4], mb[4]);
+}
+
+/** Strictly validate an npm registry URL (http/https only, no shell metacharacters). */
+export function validateRegistryUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed || SHELL_META_RE.test(trimmed)) {
+    throw new Error(`Invalid npm registry URL: ${JSON.stringify(raw)}`);
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error(`Invalid npm registry URL: ${raw}`);
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new Error(`Unsupported npm registry protocol (${parsed.protocol}); expected http: or https:.`);
+  }
+  return parsed.toString();
 }
 
 /** Reject URLs and verify the source path points to an existing local file. */
@@ -134,13 +177,39 @@ function isSymlinkEntry(entry: JSZip.JSZipObject): boolean {
   return (unixPerms & UNIX_FILE_TYPE_MASK) === UNIX_SYMLINK_MODE;
 }
 
+function resolveNpmCliInvocation(
+  args: string[],
+  platform: NodeJS.Platform = process.platform,
+  nodeExecPath: string = process.execPath,
+  env: NodeJS.ProcessEnv = process.env,
+): { file: string; args: string[] } {
+  if (platform !== 'win32') {
+    return { file: 'npm', args };
+  }
+  const bundledNpmCli = join(dirname(nodeExecPath), 'node_modules', 'npm', 'bin', 'npm-cli.js');
+  if (existsSync(bundledNpmCli) && statSync(bundledNpmCli).isFile()) {
+    return { file: nodeExecPath, args: [bundledNpmCli, ...args] };
+  }
+  const npmExecPath = env.npm_execpath;
+  if (
+    npmExecPath &&
+    basename(npmExecPath).toLowerCase() === 'npm-cli.js' &&
+    existsSync(npmExecPath) &&
+    statSync(npmExecPath).isFile()
+  ) {
+    return { file: nodeExecPath, args: [npmExecPath, ...args] };
+  }
+  throw new Error('Could not locate npm-cli.js alongside Node.js. Ensure npm is installed with Node.js 24+.');
+}
+
 function defaultRunNpmInstall(targetDir: string, registry: string): void {
-  const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-  const args = ['ci', '--omit=dev', `--registry=${registry}`, '--no-audit', '--no-fund'];
-  const res = spawnSync(npmCmd, args, {
+  const safeRegistry = validateRegistryUrl(registry);
+  const inv = resolveNpmCliInvocation(['ci', '--omit=dev', `--registry=${safeRegistry}`, '--no-audit', '--no-fund']);
+  const res = spawnSync(inv.file, inv.args, {
     cwd: targetDir,
     stdio: 'inherit',
-    shell: process.platform === 'win32',
+    shell: false,
+    windowsHide: true,
   });
   if (res.error) throw res.error;
   if (res.status !== 0) {
@@ -150,11 +219,10 @@ function defaultRunNpmInstall(targetDir: string, registry: string): void {
 
 function defaultRunRestart(
   entryScript: string,
-  opts: { dataRoot?: string; ifIdle: boolean },
+  opts: { dataRoot: string; ifIdle: boolean },
   execPath: string,
 ): number {
-  const args = [entryScript, 'restart', '--all'];
-  if (opts.dataRoot) args.push('--data-root', opts.dataRoot);
+  const args = [entryScript, 'restart', '--all', '--data-root', opts.dataRoot];
   if (opts.ifIdle) args.push('--if-idle');
   try {
     execFileSync(execPath, args, { stdio: 'inherit' });
@@ -166,6 +234,15 @@ function defaultRunRestart(
   }
 }
 
+function assertSafeShimPath(label: string, value: string, platform: NodeJS.Platform): void {
+  if (!value || CONTROL_CHAR_RE.test(value)) {
+    throw new Error(`Unsafe control character in ${label} path.`);
+  }
+  if (platform === 'win32' && value.includes('"')) {
+    throw new Error(`Double quote is not allowed in Windows ${label} path.`);
+  }
+}
+
 /** Write/update the `~/.twin/bin/twin(.cmd)` shim pointing at the installed version. */
 export function writeTwinShim(
   installRoot: string,
@@ -174,17 +251,23 @@ export function writeTwinShim(
 ): string {
   const platform = opts.platform ?? process.platform;
   const execPath = opts.execPath ?? process.execPath;
+  const dataRoot = opts.dataRoot ?? join(installRoot, 'data');
+
+  assertSafeShimPath('dataRoot', dataRoot, platform);
+  assertSafeShimPath('execPath', execPath, platform);
+  assertSafeShimPath('entryScript', entryScript, platform);
+
   const binDir = join(installRoot, 'bin');
   mkdirSync(binDir, { recursive: true });
-  const dataRoot = opts.dataRoot ?? join(installRoot, 'data');
 
   if (platform === 'win32') {
     const shimPath = join(binDir, 'twin.cmd');
+    const escCmd = (s: string) => s.replaceAll('%', '%%');
     const body = [
       '@echo off',
       'setlocal',
-      `if not defined TWIN_DATA_ROOT set "TWIN_DATA_ROOT=${dataRoot}"`,
-      `"${execPath}" "${entryScript}" %*`,
+      `if not defined TWIN_DATA_ROOT set "TWIN_DATA_ROOT=${escCmd(dataRoot)}"`,
+      `"${escCmd(execPath)}" "${escCmd(entryScript)}" %*`,
       '',
     ].join('\r\n');
     writeFileSync(shimPath, body, 'utf8');
@@ -192,13 +275,14 @@ export function writeTwinShim(
   }
 
   const shimPath = join(binDir, 'twin');
-  const escapedDataRoot = dataRoot.replaceAll("'", "'\\''");
-  const escapedExec = execPath.replaceAll("'", "'\\''");
-  const escapedEntry = entryScript.replaceAll("'", "'\\''");
+  const escSh = (s: string) => s.replaceAll("'", "'\\''");
   const body = [
     '#!/usr/bin/env sh',
-    `export TWIN_DATA_ROOT="\${TWIN_DATA_ROOT:-'${escapedDataRoot}'}"`,
-    `exec '${escapedExec}' '${escapedEntry}' "$@"`,
+    'if [ -z "${TWIN_DATA_ROOT:-}" ]; then',
+    `  TWIN_DATA_ROOT='${escSh(dataRoot)}'`,
+    'fi',
+    'export TWIN_DATA_ROOT',
+    `exec '${escSh(execPath)}' '${escSh(entryScript)}' "$@"`,
     '',
   ].join('\n');
   writeFileSync(shimPath, body, 'utf8');
@@ -217,7 +301,10 @@ export async function upgradeFromLocalZip(opts: LocalUpgradeOptions): Promise<Lo
   const nodeAbi = opts.nodeAbi ?? process.versions.modules;
   const execPath = opts.execPath ?? process.execPath;
   const installRoot = resolve(opts.installRoot ?? join(homedir(), '.twin'));
-  const registry = (opts.registry ?? process.env.TWIN_NPM_REGISTRY ?? 'https://registry.npmjs.org/').trim();
+  const effectiveDataRoot = resolve(
+    opts.dataRoot ?? (process.env.TWIN_DATA_ROOT?.trim() || join(installRoot, 'data')),
+  );
+  const registry = validateRegistryUrl(opts.registry ?? process.env.TWIN_NPM_REGISTRY ?? 'https://registry.npmjs.org/');
 
   const zipPath = validateLocalZipPath(opts.from);
   const zipBytes = readFileSync(zipPath);
@@ -279,6 +366,7 @@ export async function upgradeFromLocalZip(opts: LocalUpgradeOptions): Promise<Lo
   const targetDir = join(installRoot, `twin-main-${targetVersion}`);
   let backupDir: string | null = null;
 
+  let reusedNodeModules = false;
   try {
     mkdirSync(stageDir, { recursive: true });
     for (const [entryName, entry] of Object.entries(archive.files)) {
@@ -299,14 +387,14 @@ export async function upgradeFromLocalZip(opts: LocalUpgradeOptions): Promise<Lo
       }
     }
 
-    const canReuseNodeModules =
+    reusedNodeModules =
       metadata?.includesNodeModules === true &&
       metadata.platform === platform &&
       metadata.arch === arch &&
       metadata.nodeAbi === nodeAbi &&
       existsSync(join(stageDir, 'node_modules'));
 
-    if (canReuseNodeModules) {
+    if (reusedNodeModules) {
       log(`Reusing prebuilt node_modules (${platform}/${arch}, Node ABI ${nodeAbi}).`);
     } else {
       const stagedNodeModules = join(stageDir, 'node_modules');
@@ -350,7 +438,7 @@ export async function upgradeFromLocalZip(opts: LocalUpgradeOptions): Promise<Lo
 
   const entryScript = join(targetDir, 'dist', 'index.js');
   const shimPath = writeTwinShim(installRoot, entryScript, {
-    dataRoot: opts.dataRoot,
+    dataRoot: effectiveDataRoot,
     platform,
     execPath,
   });
@@ -365,7 +453,7 @@ export async function upgradeFromLocalZip(opts: LocalUpgradeOptions): Promise<Lo
       previousVersion: opts.currentVersion,
       sha256: actualSha256,
       installDir: targetDir,
-      reusedNodeModules: existsSync(join(targetDir, 'node_modules')) && metadata?.includesNodeModules === true && metadata.platform === platform && metadata.arch === arch && metadata.nodeAbi === nodeAbi,
+      reusedNodeModules,
       shimPath,
       restartStatus: 'skipped-flag',
     };
@@ -373,7 +461,7 @@ export async function upgradeFromLocalZip(opts: LocalUpgradeOptions): Promise<Lo
 
   const ifIdle = opts.ifIdle !== false;
   const restartFn = opts.runRestart ?? ((script, rOpts) => defaultRunRestart(script, rOpts, execPath));
-  const exitCode = restartFn(entryScript, { dataRoot: opts.dataRoot, ifIdle });
+  const exitCode = restartFn(entryScript, { dataRoot: effectiveDataRoot, ifIdle });
 
   let restartStatus: LocalUpgradeResult['restartStatus'];
   if (exitCode === 0) {
@@ -381,7 +469,7 @@ export async function upgradeFromLocalZip(opts: LocalUpgradeOptions): Promise<Lo
   } else if (exitCode === 3) {
     restartStatus = 'busy';
     log(`v${targetVersion} is installed, but an active conversation turn is in flight.`);
-    log(`When idle, run: node "${entryScript}" restart --all`);
+    log(`When idle, run: node "${entryScript}" restart --all --data-root "${effectiveDataRoot}"`);
   } else {
     throw new Error(`New version v${targetVersion} was installed at ${targetDir}, but restart exited with code ${exitCode}.`);
   }
@@ -391,7 +479,7 @@ export async function upgradeFromLocalZip(opts: LocalUpgradeOptions): Promise<Lo
     previousVersion: opts.currentVersion,
     sha256: actualSha256,
     installDir: targetDir,
-    reusedNodeModules: metadata?.includesNodeModules === true && metadata.platform === platform && metadata.arch === arch && metadata.nodeAbi === nodeAbi,
+    reusedNodeModules,
     shimPath,
     restartStatus,
   };

@@ -2637,7 +2637,7 @@ function renderInfoCard(opts: {
     </div>`;
   } else if (versionStatus.kind === 'preview_outdated') {
     updateBlock = html`<p class="help" style="margin-top:10px;">
-      Newer Preview version <code>v${esc(versionStatus.preview)}</code> is available. Update from the local Console or wait for automatic Preview updates (<code>twin update</code> targets Stable <code>v${esc(versionStatus.stable)}</code>).
+      Newer Preview version <code>v${esc(versionStatus.preview)}</code> is available. Upgrade from source (<code>git pull --ff-only &amp;&amp; npm run setup</code>) or from a shared <code>.zip</code> (<code>node dist/index.js upgrade --from &lt;zip&gt;</code>).
     </p>`;
   } else if (versionStatus.kind === 'preview_current') {
     updateBlock = html`<p class="help" style="margin-top:10px;">${online

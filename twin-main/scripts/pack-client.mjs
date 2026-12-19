@@ -15,7 +15,7 @@ import JSZip from 'jszip';
 const scriptFile = fileURLToPath(import.meta.url);
 const defaultPkgRoot = dirname(dirname(scriptFile));
 
-function addDirectoryToZip(zip, rootDir, relDir) {
+function addDirectoryToZip(zip, rootDir, relDir, { skipNodeModulesBinSymlinks = false } = {}) {
   const absDir = join(rootDir, relDir);
   if (!existsSync(absDir)) return 0;
   let count = 0;
@@ -24,6 +24,9 @@ function addDirectoryToZip(zip, rootDir, relDir) {
       const fullPath = join(dir, entry.name);
       const zipPath = relative(rootDir, fullPath).replaceAll('\\', '/');
       if (entry.isSymbolicLink()) {
+        if (skipNodeModulesBinSymlinks && zipPath.startsWith('node_modules/.bin/')) {
+          continue;
+        }
         throw new Error(`Cannot pack symlink into portable client zip: ${zipPath}`);
       }
       if (entry.isDirectory()) {
@@ -81,7 +84,7 @@ export async function packClient({
     if (!existsSync(nmDir)) {
       throw new Error('node_modules not found. Run "npm ci --omit=dev" (or "npm ci") before packing with --with-deps.');
     }
-    fileCount += addDirectoryToZip(zip, absRoot, 'node_modules');
+    fileCount += addDirectoryToZip(zip, absRoot, 'node_modules', { skipNodeModulesBinSymlinks: true });
   }
 
   const metadata = {
@@ -143,7 +146,15 @@ function parseArgs(argv) {
   return { withDeps, outPath };
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === scriptFile) {
+function isMainModule() {
+  if (!process.argv[1]) return false;
+  const invoked = resolve(process.argv[1]);
+  return process.platform === 'win32'
+    ? invoked.toLowerCase() === scriptFile.toLowerCase()
+    : invoked === scriptFile;
+}
+
+if (isMainModule()) {
   const opts = parseArgs(process.argv.slice(2));
   packClient(opts).catch((err) => {
     console.error(err.message);

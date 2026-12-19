@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import JSZip from 'jszip';
@@ -13,6 +13,8 @@ import {
   sanitizeArchiveEntryPath,
   upgradeFromLocalZip,
   validateLocalZipPath,
+  validateRegistryUrl,
+  writeTwinShim,
 } from '../dist/local-upgrade.js';
 
 function makeTempDir(prefix) {
@@ -35,12 +37,57 @@ function makeFakePkgCheckout(root, version, opts = {}) {
   }
 }
 
-test('compareSemver compares numeric X.Y.Z versions accurately', () => {
+test('compareSemver compares numeric X.Y.Z and SemVer 2.0 prerelease versions accurately', () => {
   assert.equal(compareSemver('0.8.53', '0.8.52'), 1);
   assert.equal(compareSemver('0.8.52', '0.8.52'), 0);
   assert.equal(compareSemver('0.8.51', '0.8.52'), -1);
   assert.equal(compareSemver('0.10.0', '0.9.99'), 1);
+  assert.equal(compareSemver('0.9.0', '0.9.0-preview.1'), 1);
+  assert.equal(compareSemver('0.9.0-rc.1', '0.9.0'), -1);
+  assert.equal(compareSemver('0.9.0-alpha.2', '0.9.0-alpha.10'), -1);
   assert.equal(compareSemver('invalid', '0.8.52'), null);
+});
+
+test('validateRegistryUrl allows http/https and rejects shell metacharacters or bad schemes', () => {
+  assert.equal(validateRegistryUrl('https://registry.npmjs.org/'), 'https://registry.npmjs.org/');
+  assert.throws(() => validateRegistryUrl('https://registry.npmjs.org/&calc'), /Invalid npm registry URL/);
+  assert.throws(() => validateRegistryUrl('https://registry.npmjs.org/\ncalc'), /Invalid npm registry URL/);
+  assert.throws(() => validateRegistryUrl('file:///tmp/reg'), /Unsupported npm registry protocol/);
+});
+
+test('writeTwinShim emits safe POSIX and Windows shims and rejects unsafe characters', () => {
+  const work = makeTempDir('twinx-shim-');
+  try {
+    const posixPath = writeTwinShim(work, '/opt/twin/dist/index.js', {
+      platform: 'linux',
+      execPath: '/usr/bin/node',
+      dataRoot: "/Users/o'neil/$home/.twin/data",
+    });
+    const posixBody = readFileSync(posixPath, 'utf8');
+    assert.match(posixBody, /if \[ -z "\$\{TWIN_DATA_ROOT:-\}" \]; then/);
+    assert.ok(posixBody.includes("TWIN_DATA_ROOT='/Users/o'\\''neil/$home/.twin/data'"));
+    assert.ok(!posixBody.includes("${TWIN_DATA_ROOT:-'"));
+
+    const winPath = writeTwinShim(work, 'C:\\Users\\a%b\\.twin\\twin-main-1.0.0\\dist\\index.js', {
+      platform: 'win32',
+      execPath: 'C:\\Program Files\\nodejs\\node.exe',
+      dataRoot: 'C:\\Users\\a%b\\.twin\\data',
+    });
+    const winBody = readFileSync(winPath, 'utf8');
+    assert.ok(winBody.includes('set "TWIN_DATA_ROOT=C:\\Users\\a%%b\\.twin\\data"'));
+    assert.ok(winBody.includes('"C:\\Users\\a%%b\\.twin\\twin-main-1.0.0\\dist\\index.js"'));
+
+    assert.throws(
+      () => writeTwinShim(work, '/tmp/a\nb', { platform: 'linux', execPath: '/usr/bin/node', dataRoot: '/tmp/d' }),
+      /Unsafe control character/,
+    );
+    assert.throws(
+      () => writeTwinShim(work, 'C:\\a"b\\index.js', { platform: 'win32', execPath: 'C:\\node.exe', dataRoot: 'C:\\d' }),
+      /Double quote/,
+    );
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
 });
 
 test('validateLocalZipPath rejects URLs and missing files', () => {
@@ -109,6 +156,7 @@ test('packClient + upgradeFromLocalZip installs cross-platform zip, verifies sha
         restartCalls++;
         assert.ok(script.endsWith(join('twin-main-0.9.0', 'dist', 'index.js')));
         assert.equal(opts.ifIdle, true);
+        assert.equal(opts.dataRoot, join(installRoot, 'data'));
         return 0;
       },
       log: () => {},
@@ -248,6 +296,42 @@ test('upgradeFromLocalZip rejects malicious zip-slip archive', async () => {
       /traversal|relative/,
     );
     assert.equal(existsSync(join(work, 'evil.txt')), false);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test('packClient --with-deps skips node_modules/.bin symlinks while rejecting disallowed symlinks', async (t) => {
+  const work = makeTempDir('twinx-symlink-');
+  try {
+    const srcRoot = join(work, 'src');
+    makeFakePkgCheckout(srcRoot, '0.9.2', { withNodeModules: true });
+    mkdirSync(join(srcRoot, 'node_modules', '.bin'), { recursive: true });
+    const binLink = join(srcRoot, 'node_modules', '.bin', 'dummy');
+    try {
+      symlinkSync(join(srcRoot, 'node_modules', 'dummy-pkg', 'index.js'), binLink);
+    } catch (err) {
+      if (err && (err.code === 'EPERM' || err.code === 'EACCES')) {
+        t.skip('Symlink creation requires elevated/Developer Mode privileges on this Windows host');
+        return;
+      }
+      throw err;
+    }
+
+    const packed = await packClient({
+      pkgRoot: srcRoot,
+      withDeps: true,
+      outPath: join(work, 'ok.zip'),
+      log: () => {},
+    });
+    assert.ok(existsSync(packed.outPath));
+
+    // A symlink inside dist/ must still be rejected.
+    symlinkSync(join(srcRoot, 'package.json'), join(srcRoot, 'dist', 'bad-link.json'));
+    await assert.rejects(
+      () => packClient({ pkgRoot: srcRoot, withDeps: true, outPath: join(work, 'bad.zip'), log: () => {} }),
+      /Cannot pack symlink/,
+    );
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

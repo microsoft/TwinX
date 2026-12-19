@@ -4026,6 +4026,20 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
         eventsLog.appendChild(renderCommandRecord(u.command, copyToClipboard, {
           expanded: commandExpanded.get(u.command.id),
           onExpanded: open => commandExpanded.set(u.command.id, open),
+          isSharedConversation: conv.kind === 'channel' || conv.kind === 'groupChat',
+          onRunCommand: async (cmd) => {
+            try {
+              const rec = await post(`${sdkApiBase}/commands`, { requestId: crypto.randomUUID(), command: cmd });
+              if (rec?.id) upsertCommand(rec);
+            } catch (err) { showToast(err?.message || 'Command failed', { error: true }); }
+          },
+          onShareCommand: async (commandId, mode) => {
+            try {
+              const res = await post(`${sdkApiBase}/commands/${encodeURIComponent(commandId)}/share`, mode ? { mode } : {});
+              if (res?.record) upsertCommand(res.record);
+              showToast(res?.alreadyShared ? 'Already shared to conversation' : 'Shared to conversation');
+            } catch (err) { showToast(err?.message || 'Share failed', { error: true }); }
+          },
         }));
         curBody = null;
       } else {

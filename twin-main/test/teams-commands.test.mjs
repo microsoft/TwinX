@@ -545,7 +545,7 @@ test('todos is owner-only, routed to the exact known conversation, and deduplica
 });
 test('owner command returns native output from exact current conversation without transforming it', async t => {
   const f = fixture(t);
-  assert.deepEqual(await f.service.handle(f.request), { ok: true, text: 'Native output', markdown: true });
+  assert.deepEqual(await f.service.handle(f.request), { ok: true, text: 'Native output', markdown: true, shareable: true });
   assert.deepEqual(f.calls, [[f.request.conversationId, 'usage', '']]);
 });
 test('identity, expiry, block and conversation guards execute before command logic', async t => {
@@ -679,7 +679,10 @@ test('autopilot toggles the SDK and the worker continuation policy only after ve
   let mode = 'interactive';
   f.session.rpc.mode = { get: async () => mode, set: async args => { mode = args.mode; return {}; } };
   for (const expected of ['autopilot', 'interactive']) {
-    assert.deepEqual(await f.worker.runCommand('autopilot', ''), { ok: true, text: `Current mode: ${expected}.` });
+    const res = await f.worker.runCommand('autopilot', '');
+    assert.equal(res.ok, true);
+    assert.equal(res.text, `Current mode: ${expected}.`);
+    assert.ok(Array.isArray(res.quickActions) && res.quickActions.length > 0);
     assert.equal(mode, expected);
     assert.equal(f.worker.usesNativeAutopilot(), expected === 'autopilot');
   }
@@ -711,7 +714,10 @@ test('plan toggles only when idle and restores the verified previous mode withou
 
   for (const previous of ['interactive', 'autopilot']) {
     mode = previous;
-    assert.deepEqual(await toggle(), { ok: true, text: 'Current mode: plan.' });
+    const entered = await toggle();
+    assert.equal(entered.ok, true);
+    assert.equal(entered.text, 'Current mode: plan.');
+    assert.ok(Array.isArray(entered.quickActions) && entered.quickActions.some(a => a.command === '/plan'));
     assert.equal(f.opts.agentMode, 'plan');
     assert.equal(mode, 'plan');
     assert.equal((await f.worker.runCommand('autopilot', '')).ok, false);
@@ -719,12 +725,18 @@ test('plan toggles only when idle and restores the verified previous mode withou
     await assert.rejects(toggle(), /mode mismatch/);
     assert.equal(f.opts.agentMode, 'plan');
     f.session.rpc.mode.set = set;
-    assert.deepEqual(await toggle(), { ok: true, text: `Current mode: ${previous}.` });
+    const restored = await toggle();
+    assert.equal(restored.ok, true);
+    assert.equal(restored.text, `Current mode: ${previous}.`);
+    assert.ok(Array.isArray(restored.quickActions) && restored.quickActions.length > 0);
     assert.equal(f.opts.agentMode, previous);
     assert.equal(mode, previous);
   }
   mode = 'plan';
-  assert.deepEqual(await toggle(), { ok: true, text: 'Current mode: interactive.' });
+  const fallback = await toggle();
+  assert.equal(fallback.ok, true);
+  assert.equal(fallback.text, 'Current mode: interactive.');
+  assert.ok(Array.isArray(fallback.quickActions) && fallback.quickActions.length > 0);
   assert.deepEqual(f.sends, []);
   assert.deepEqual(f.invocations, []);
 });

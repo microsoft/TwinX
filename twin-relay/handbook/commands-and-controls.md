@@ -17,6 +17,14 @@ Console commands are live operations on your bot, not a test. Their output stays
 
 Commands are owner-only; typing one gives other participants no control. Most commands marked (Copilot) need an active Copilot session, but `/model` also works before the first message. Send `/help` to see what's available now.
 
+## Private command cards, quick actions & one-click sharing
+
+When a command supports follow-up actions or sharing, Twin renders its private reply in Teams as an owner-only Adaptive Card (and shows the same actions in the Console command view):
+
+- **Quick action buttons** run follow-up commands privately and refresh the card in place — for example, selecting any available model, reasoning effort, or context tier from `/model`, saving the current choice as the bot's global default (**Apply to global default** / `/model scope=global`), confirming `/new-session` or `/restart-copilot`, switching `/session` views, drilling into `/skills info`, toggling `/autopilot`, `/plan`, `/enable`/`/disable`, switching `/login` accounts in your 1:1, or applying scalar `/setting` values.
+- **One-click sharing in shared chats and channels** adds **Send to conversation** (and **Share answer** / **Share Q&A** for `/btw` and `/ask`) so you can post a verified private result into the current thread as a visible message without starting a new AI turn. Sensitive commands (`/env`, `/login`, `/setting`) and status-change receipts never offer one-click sharing.
+- Very long outputs fall back to normal private text chunks followed by a compact action card so content is never truncated.
+
 ## Ask alongside work
 
 `/btw <question>` or `/ask <question>` asks the current Copilot session a side question. You get a short text-only answer, no tools run, and the main task carries on. It can't fetch fresh files or data or start a separate task. The other commands aren't side questions: each has its own effect, below.

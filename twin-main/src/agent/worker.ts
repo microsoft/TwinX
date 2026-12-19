@@ -141,6 +141,13 @@ import { stripVTControlCharacters } from 'node:util';
 import type { OutboundRetry, OutboundRetryCandidate } from './outbound-retry.js';
 import { PEER_CREATION_FAILURE_SCENARIO } from './peer-v2.js';
 import { teamsCommandHelp, type CommandReply } from '../teams-commands.js';
+import {
+  buildContextQuickActions,
+  buildModeQuickActions,
+  buildModelQuickActions,
+  buildSessionQuickActions,
+  buildSkillsQuickActions,
+} from './command-cards.js';
 
 /** Per-turn provenance handed back on `onReply` so the orchestrator can decide
  *  turn-source-dependent behavior (e.g. suppressing the visible `[silent…]`
@@ -2492,7 +2499,12 @@ export class ConversationWorker {
   async modelSummary(scopeLabel?: string): Promise<CommandReply> {
     const state = await this.modelState();
     if (!state) return { ok: false, text: 'No active Copilot session. Send a normal message first.' };
-    return { ok: true, markdown: true, text: renderModelSummary({ ...state, scopeLabel }) };
+    return {
+      ok: true,
+      markdown: true,
+      text: renderModelSummary({ ...state, scopeLabel }),
+      quickActions: buildModelQuickActions(state),
+    };
   }
 
   async forkSession(name: string): Promise<string> {
@@ -2563,7 +2575,7 @@ export class ConversationWorker {
         this.opts.agentMode = mode;
         this.modeBeforePlan = current === 'plan' ? undefined : current;
         this.lastActivityAt = this.now();
-        return { ok: true, text: `Current mode: ${mode}.` };
+        return { ok: true, text: `Current mode: ${mode}.`, quickActions: buildModeQuickActions(mode) };
       }
       if ((current !== 'interactive' && current !== 'autopilot') || this.opts.agentMode === 'shell')
         return { ok: false, text: '/autopilot only switches between interactive and autopilot modes.' };
@@ -2572,7 +2584,7 @@ export class ConversationWorker {
       this.initialAgentMode ??= current;
       this.opts.agentMode = mode;
       this.lastActivityAt = this.now();
-      return { ok: true, text: `Current mode: ${mode}.` };
+      return { ok: true, text: `Current mode: ${mode}.`, quickActions: buildModeQuickActions(mode) };
     }
     if (this.isBusy() && !command.allowDuringAgentExecution)
       return { ok: false, text: 'Conversation is busy. Wait for the current work to finish.' };
@@ -2590,15 +2602,22 @@ export class ConversationWorker {
       if (message.includes('Unknown slash command:')) return { ok: false, text: `/${name} is not supported by this Copilot runtime.` };
       throw error;
     }
+    const attachNativeQuickActions = (reply: CommandReply): CommandReply => {
+      if (!reply.ok) return reply;
+      if (name === 'session') return { ...reply, quickActions: buildSessionQuickActions(input, reply.text) };
+      if (name === 'skills') return { ...reply, quickActions: buildSkillsQuickActions(input, reply.text) };
+      if (name === 'context') return { ...reply, quickActions: buildContextQuickActions() };
+      return reply;
+    };
     if (result.kind === 'text') {
       const text = stripVTControlCharacters(result.text);
-      if (result.markdown) return { ok: true, text, markdown: true };
-      return { ok: true, text, preformatted: true };
+      if (result.markdown) return attachNativeQuickActions({ ok: true, text, markdown: true });
+      return attachNativeQuickActions({ ok: true, text, preformatted: true });
     }
-    if (result.kind === 'completed') return { ok: true, text: result.message ?? 'Command completed.' };
-    if (result.kind === 'select-subcommand') return {
+    if (result.kind === 'completed') return attachNativeQuickActions({ ok: true, text: result.message ?? 'Command completed.' });
+    if (result.kind === 'select-subcommand') return attachNativeQuickActions({
       ok: true, text: [result.title, ...result.options.map(option => `${option.name} - ${option.description}`)].join('\n'),
-    };
+    });
     // SDK 1.0.21 added model-specific result kinds. Without these, `/model <id>`
     // (now `set-model`) and bare `/model` (now a `show-dialog` model picker)
     // fell through to the generic "unsupported interaction" reply.

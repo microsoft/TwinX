@@ -317,11 +317,23 @@ export interface TeamsCommandRequest {
   chatRootMessageId?: string;
 }
 
+/** Quick action button offered on a private command card or Console command output. */
+export interface CommandQuickAction {
+  label: string;
+  command?: string;
+  url?: string;
+  group?: string;
+  style?: 'default' | 'positive' | 'destructive';
+  disabled?: boolean;
+  cancel?: boolean;
+}
+
 /**
  * Callback payload returned by twin-main for `teamsCommand`.
- * Relay validates and renders `ok`, `text`, `markdown`, and `preformatted`;
- * optional local metadata fields (`confirmationRequired`, `nativeCommandId`)
- * may also be present when twin-main returns its `CommandReply` directly.
+ * Relay validates and renders `ok`, `text`, `markdown`, `preformatted`, and
+ * optional Adaptive Card attachments (`card` / `actionCard`); optional local
+ * metadata fields (`confirmationRequired`, `nativeCommandId`, `quickActions`,
+ * `shareable`, `shared`) support Console and card-action continuity.
  */
 export interface TeamsCommandReply {
   ok: boolean;
@@ -330,6 +342,11 @@ export interface TeamsCommandReply {
   preformatted?: boolean;
   confirmationRequired?: boolean;
   nativeCommandId?: string;
+  quickActions?: CommandQuickAction[];
+  shareable?: boolean;
+  shared?: { messageId?: string; at: number };
+  card?: Record<string, unknown>;
+  actionCard?: Record<string, unknown>;
 }
 
 /**

@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { loadMainAgent } from '../dist/agent-files/index.js';
 import { readLocalOverrides, resolveConfigPaths } from '../dist/config.js';
 import {
   resolveSandboxPolicy,
@@ -341,3 +342,22 @@ test('permission handlers never silently auto-approve requestSandboxBypass reque
   assert.equal((await gate.permissionHandler({ allowSandboxBypassApproval: () => false })(bypassRequest, { sessionId: 'sess-1' })).kind, 'reject');
   assert.equal((await gate.permissionHandler({ allowSandboxBypassApproval: () => true })(bypassRequest, { sessionId: 'sess-1' })).kind, 'no-result');
 });
+
+test('resolveSandboxPolicy denies bot dataDir by default and preserves user deniedPaths', () => {
+  const botDataDir = join(tmpdir(), 'twin-bot-data');
+  const resolved = resolveSandboxPolicy(undefined, { dataDir: botDataDir });
+  assert.deepEqual(resolved?.config.userPolicy?.filesystem?.deniedPaths, [botDataDir]);
+
+  const withUserDenied = resolveSandboxPolicy(
+    { userPolicy: { filesystem: { deniedPaths: ['/secrets', botDataDir] } } },
+    { dataDir: botDataDir },
+  );
+  assert.deepEqual(withUserDenied?.config.userPolicy?.filesystem?.deniedPaths, ['/secrets', botDataDir]);
+});
+
+test('default main agent workspaceDir uses ~/TwinX instead of home root', () => {
+  const def = loadMainAgent('default');
+  assert.equal(def.frontmatter.workspaceDir, join(homedir(), 'TwinX'));
+  assert.notEqual(def.frontmatter.workspaceDir, homedir());
+});
+

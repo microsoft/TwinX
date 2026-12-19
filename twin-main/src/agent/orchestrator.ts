@@ -8332,6 +8332,7 @@ export class Orchestrator {
       sandbox: resolveSandboxPolicy(this.opts.sandboxOverride, {
         conversationId: conv.id,
         scopeId: this.opts.conversations.configScopeId(conv.id),
+        dataDir: this.opts.toolProvidersDataDir,
       }),
       systemPrompt,
       getSystemPrompt,

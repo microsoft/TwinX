@@ -122,6 +122,7 @@ export interface TestChatRegistryOptions {
   /** Best-effort reset of the in-memory SDK debug snapshot. */
   onSessionReset?: (testChatId: string) => void;
   sandboxOverride?: SandboxOverride;
+  dataDir?: string;
   /** Returns the orchestrator's live message-editing flag so test chats compose
    *  the SAME response-format (with/without edit instructions) as production.
    *  Omit → off (agent only sends new messages). */
@@ -724,6 +725,7 @@ export class TestChatRegistry {
       sandbox: resolveSandboxPolicy(this.opts.sandboxOverride, {
         conversationId: baseConv.id,
         scopeId: this.opts.conversations.configScopeId(baseConv.id),
+        dataDir: this.opts.dataDir,
       }),
       systemPrompt,
       getSystemPrompt,

@@ -2277,7 +2277,7 @@ async function buildOrchestratorBundle(state: RuntimeState, opts: ServerOptions)
   resolveLocalHistoryEnabled(historyOverride, preview);
   const progressOverrides = await readLocalOverrides(opts.paths, true);
   const sandboxOverride = validateSandboxOverride(progressOverrides?.sandbox);
-  const resolvedDefaultSandbox = resolveSandboxPolicy(sandboxOverride);
+  const resolvedDefaultSandbox = resolveSandboxPolicy(sandboxOverride, { dataDir: opts.paths.dataDir });
   if (resolvedDefaultSandbox) {
     blog.info('copilot sandbox override configured', {
       enabled: resolvedDefaultSandbox.config.enabled,
@@ -2410,6 +2410,7 @@ async function buildOrchestratorBundle(state: RuntimeState, opts: ServerOptions)
       sdkEventLog.resetSessionSnapshot(testChatId);
     },
     sandboxOverride,
+    dataDir: opts.paths.dataDir,
   });
 
   orchestrator.setDiagnosticTestChatStarter((source, prompt, title, images) =>
@@ -2479,6 +2480,7 @@ async function buildOrchestratorBundle(state: RuntimeState, opts: ServerOptions)
     resolveSandbox: (conversationId: string) => resolveSandboxPolicy(sandboxOverride, {
       conversationId,
       scopeId: conversations.configScopeId(conversationId),
+      dataDir: opts.paths.dataDir,
     }),
     db,
     conversations,

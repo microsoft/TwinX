@@ -166,6 +166,7 @@ export function buildStatusQuickActions(state: { idle: boolean }): CommandQuickA
   if (!state.idle) {
     return [
       { label: '/stop', command: '/stop', style: 'destructive', group: 'Actions' },
+      { label: '/progress', command: '/progress', group: 'Actions' },
       { label: '/status', command: '/status', group: 'Actions' },
     ];
   }

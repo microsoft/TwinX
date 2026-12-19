@@ -98,7 +98,7 @@ const Request = z.object({
 
 export const TEAMS_COMMANDS = [
   'usage', 'context', 'session', 'env', 'model', 'autopilot', 'plan', 'compact', 'mcp', 'skills',
-  'help', 'status', 'todos', 'stop', 'new-session', 'restart', 'restart-copilot', 'login',
+  'help', 'status', 'progress', 'todos', 'stop', 'new-session', 'restart', 'restart-copilot', 'login',
   'enable', 'disable', 'setting', 'diagnose', 'btw', 'ask',
 ] as const;
 
@@ -119,6 +119,7 @@ export function teamsCommandHelp(nativeCommands?: readonly string[]): CommandRep
     ...(native.length ? ['**Copilot**', ...native, ''] : []),
     '**Twin**',
     '- `/status` - Chat status',
+    '- `/progress` - Turn progress',
     '- `/todos` - Session todos',
     '- `/btw <question>` / `/ask <question>` - Side question',
     '- `/stop` - Stop current turn',
@@ -134,7 +135,7 @@ export function teamsCommandHelp(nativeCommands?: readonly string[]): CommandRep
 }
 
 const NO_ARG_COMMANDS = new Set([
-  'usage', 'context', 'env', 'autopilot', 'plan', 'help', 'status', 'todos', 'stop', 'restart',
+  'usage', 'context', 'env', 'autopilot', 'plan', 'help', 'status', 'progress', 'todos', 'stop', 'restart',
 ]);
 
 function extractCommandName(text: string, botAppId?: string): string | null {

@@ -13,6 +13,7 @@ export const COMMAND_SUGGESTIONS = [
   ['skills', 'Skills', '[list|info name]'],
   ['help', 'Available commands'],
   ['status', 'Chat status'],
+  ['progress', 'Show one-time main-agent progress card for this turn'],
   ['todos', 'Session todos'],
   ['btw', 'Side question; saved in command history, not model history', '<question>'],
   ['ask', 'Alias for /btw', '<question>'],

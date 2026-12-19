@@ -71,14 +71,14 @@ test('credential-bearing command arguments are rejected before execution and rec
 });
 
 test('only explicit safe command arguments are admitted', () => {
-  for (const text of ['usage', '/context', '/todos', 'session info', 'session checkpoints 2', 'skills info test-skill',
+  for (const text of ['usage', '/context', '/progress', '/todos', 'session info', 'session checkpoints 2', 'skills info test-skill',
     '/autopilot', '/plan', 'model gpt-5-mini', 'compact focus on tests', 'new-session', 'new-session confirm', 'restart',
     'restart-copilot', 'restart-copilot confirm', 'login', 'login github', 'login microsoft.ghe.com', 'login switch 2',
     'login logout confirm', 'login cancel',
     '/diagnose', '/diagnose Investigate timeout\nUse the most recent request'])
     assert.ok(parseTeamsCommand(text), text);
   for (const text of ['usage extra', 'session delete-all', 'session rename hi', 'mcp auth', 'skills add url',
-    'model --global gpt-5', 'model x\n--global', 'status extra', 'restart all', 'restart-copilot --force',
+    'model --global gpt-5', 'model x\n--global', 'status extra', 'progress now', '/progress on', 'restart all', 'restart-copilot --force',
     'restart confirm', 'restart confirm abc-123', 'restart-copilot confirm abc-123', 'new-session confirm abc-123',
     'login localhost', 'login switch', 'login logout now',
     'todos all', '/todos pending', '/autopilot do work', '/plan make a change', 'arbitrary private input'])
@@ -519,6 +519,7 @@ test('help is concise Markdown with one command per line and accurate allowed sy
   assert.equal(help.markdown, true);
   assert.match(help.text, /^\*\*Copilot\*\*\n- `\/usage`/);
   assert.match(help.text, /\n\*\*Twin\*\*\n- `\/status`/);
+  assert.match(help.text, /- `\/progress` - Turn progress/);
   assert.match(help.text, /- `\/mcp list` - MCP servers/);
   assert.match(help.text, /- `\/plan` - Toggle Plan mode/);
   assert.match(help.text, /- `\/restart-copilot confirm`/);
@@ -526,7 +527,7 @@ test('help is concise Markdown with one command per line and accurate allowed sy
   assert.match(help.text, /- `\/todos` - Session todos/);
   assert.match(help.text, /Copilot commands need an active session/);
   assert.match(help.text, /`\/model` also works before the first task/);
-  assert.ok(help.text.length < 1000);
+  assert.ok(help.text.length < 1100);
   const available = teamsCommandHelp(['usage', 'env', 'delete-all']);
   assert.match(available.text, /`\/usage`/);
   assert.match(available.text, /`\/env`/);

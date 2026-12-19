@@ -6025,6 +6025,51 @@ export class Orchestrator {
         ...(quickActions.length ? { quickActions } : {}),
       };
     }
+    if (name === 'progress') {
+      if (key.startsWith('test.')) {
+        return { ok: false, text: 'Main-agent progress cards are not posted in test chats.' };
+      }
+      const result = this._nativeCardTracker
+        ? await this._nativeCardTracker.enableAndFlushMainTurn(key)
+        : { ok: false as const, reason: 'no-active-turn' as const };
+      if (result.ok) {
+        const audience = result.visibility === 'public' ? 'public' : 'owner-only';
+        return {
+          ok: true,
+          markdown: true,
+          text: result.action === 'posted'
+            ? `Main-agent progress card enabled for this turn (${audience}). It will keep updating until this turn finishes; future turns stay on your saved setting.`
+            : `Main-agent progress card refreshed for this turn (${audience}).`,
+        };
+      }
+      switch (result.reason) {
+        case 'no-active-turn': {
+          const worker = this.workers.get(key)?.worker;
+          if (worker?.isTurnInFlight()) {
+            return { ok: false, text: 'This active turn does not use a main-agent progress card.' };
+          }
+          return {
+            ok: true,
+            markdown: true,
+            text: 'No active turn in this conversation. Send `/progress` while Twin is working to show a one-time progress card for that turn.',
+          };
+        }
+        case 'turn-ended':
+          return { ok: true, text: 'The active turn already finished before a progress card was posted.' };
+        case 'unavailable':
+          return { ok: false, text: 'Progress cards are unavailable for this conversation.' };
+        case 'transport-unavailable':
+        case 'skipped':
+          return { ok: false, text: `Could not post the main-agent progress card (${result.error}).` };
+        case 'delivery-failed':
+          return {
+            ok: false,
+            text: result.retryScheduled
+              ? `Main-agent progress card enabled for this turn, but immediate delivery failed (${result.error}). Twin will retry automatically while the turn is running.`
+              : `Could not update the main-agent progress card (${result.error}).`,
+          };
+      }
+    }
     if (name === 'setting') {
       if (!actor?.authorizeSetting || actor.source !== 'teams'
         || actor.actorOid.toLowerCase() !== this.opts.ownerAadId.toLowerCase()
@@ -8867,11 +8912,11 @@ export class Orchestrator {
         } else {
           this.turnStallNotices?.endTurn(conv.id);
         }
-        const cardId = this.getMainAgentTrackerEnabled(conv.id)
-          && !isPeerTaskTurn
+        const cardId = !isPeerTaskTurn
           ? this.nativeCardTracker().startMainTurn(
               conv.id, this.opts.mentionCompose?.displayName ?? 'Twin', worker?.activeModelId?.() ?? modelConfig.model ?? '—',
               this.mainTurnTitle(conv.id, meta),
+              { armed: this.getMainAgentTrackerEnabled(conv.id) },
             )
           : undefined;
         mainCard = cardId ? { id: cardId, origin: meta?.originEventId } : undefined;
@@ -10276,7 +10321,7 @@ export class Orchestrator {
     const at = input.conversationId;
     const conv = this.opts.conversations.get(at);
     if (!conv || conv.kind !== 'channel') return at;
-    const occ = this.workers.get(at)?.worker.currentOccurrence();
+    const occ = this.workers.get(at)?.worker.currentOccurrence?.();
     const route = resolveThreadRoute({
       conversationId: at,
       occurrenceId: occ ?? undefined,

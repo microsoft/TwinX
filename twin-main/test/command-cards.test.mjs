@@ -36,7 +36,7 @@ test('isCommandShareable restricts one-click sharing strictly to btw, ask, and t
     assert.equal(isCommandShareable(name, '', { ok: true, confirmationRequired: true }), false, `${name} unconfirmed`);
   }
   for (const excluded of [
-    'model', 'session', 'context', 'usage', 'status', 'skills', 'mcp', 'help',
+    'model', 'session', 'context', 'usage', 'status', 'progress', 'skills', 'mcp', 'help',
     'env', 'login', 'setting', 'stop', 'restart', 'new-session', 'diagnose',
   ]) {
     assert.equal(isCommandShareable(excluded, '', { ok: true }), false, excluded);
@@ -116,7 +116,7 @@ test('subtracted quick-action builders emit minimal Action.Compose commands', ()
   assert.deepEqual(buildSessionQuickActions('info').map(a => a.command), ['/session plan', '/session files', '/session checkpoints']);
   assert.deepEqual(buildSessionQuickActions('plan').map(a => a.command), ['/session files', '/session checkpoints', '/session info']);
 
-  assert.deepEqual(buildStatusQuickActions({ idle: false }).map(a => a.command), ['/stop', '/status']);
+  assert.deepEqual(buildStatusQuickActions({ idle: false }).map(a => a.command), ['/stop', '/progress', '/status']);
   assert.deepEqual(buildStatusQuickActions({ idle: true }), []);
 
   assert.deepEqual(

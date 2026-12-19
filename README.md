@@ -20,7 +20,7 @@ Connect your Twin to Microsoft Teams so teammates can ask questions or work with
 
 Alex is preparing a ten-minute demo for her team in Suzhou. Here's how she uses her Twin before Friday.
 
-![Alex plans the demo with her Twin in a 1:1 chat. Her Twin answers the team's questions, then checks the demo account with Support Twin.](docs/images/alex-collaboration.png)
+![Alex plans the demo with her own AI Twin. Her Twin answers a question from Sam, Alex's teammate, then checks the demo account with a colleague's AI, Support Twin.](docs/images/alex-collaboration.png)
 
 ### 1. Give your Twin a task in a 1:1 chat
 
@@ -32,9 +32,9 @@ Alex starts in private so she can try a few versions before sharing anything.
 
 ### 2. Answer questions in a group chat or channel
 
-Alex [adds her Twin to the channel](twin-relay/handbook/add-to-teams.md), gives her team access and posts the agenda. While she's in a meeting, a teammate asks:
+Alex [adds her Twin to the channel](twin-relay/handbook/add-to-teams.md), gives her team access and posts the agenda. While she's in a meeting, her teammate Sam asks:
 
-> **Teammate:** @Alex’s Twin, can I fit in a password reset demo too?
+> **Sam:** @Alex’s Twin, can I fit in a password reset demo too?
 >
 > **Alex’s Twin:** The sign-in walkthrough already has seven minutes. A two-minute reset demo would use all the Q&A time. Want a shorter walkthrough instead?
 

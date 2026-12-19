@@ -34,6 +34,7 @@ Run with `node dist/index.js <command>` after `npm run build`:
 | `start` | Connect to `twin-relay`, run the Copilot SDK orchestrator, and serve the loopback Console (`--port`, `--data-root`, `--data`, `--bot`, `--onboard`) |
 | `stop [--if-idle]` | Stop running `twin-main` agent(s) under the configured data root (`--if-idle` skips if a main turn is active) |
 | `restart [--if-idle]` | Stop and restart the running `twin-main` agent (`--if-idle` skips if a main turn is active) |
+| `upgrade --from <zip>` | Upgrade offline from a local `.zip` built with `npm run pack:client` (supports `--sha256`, `--allow-downgrade`, `--no-restart`, `--force`) |
 | `auth login` | Complete native MSAL sign-in for your organization's Relay |
 | `login [--check]` | Sign in to (or check status of) the GitHub Copilot CLI |
 | `install-cli` | Idempotently install the optional `@github/copilot` CLI |

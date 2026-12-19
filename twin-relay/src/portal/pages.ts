@@ -2628,17 +2628,16 @@ function renderInfoCard(opts: {
   } else if (updateAvailable) {
     updateBlock = html`<div class="flash warn" style="display:block; margin-top:12px;">
       <b>⬆ Update available — v${esc(running!)} → v${esc(latestAgentVersion!)}.</b>
-      Run <code>twin update</code> to update. ${howToUpdate}
+      Upgrade from source (<code>git pull --ff-only &amp;&amp; npm run setup</code>) or from a shared <code>.zip</code> (<code>node dist/index.js upgrade --from &lt;zip&gt;</code>). ${howToUpdate}
     </div>`;
   } else if (oldUnversioned) {
     updateBlock = html`<div class="flash warn" style="display:block; margin-top:12px;">
       <b>⬆ Update recommended.</b> This agent predates version-reporting
-      (latest is <code>v${esc(latestAgentVersion!)}</code>). Run
-      <code>twin update</code> to update. ${howToUpdate}
+      (latest is <code>v${esc(latestAgentVersion!)}</code>). Upgrade from source (<code>git pull --ff-only &amp;&amp; npm run setup</code>) or from a shared <code>.zip</code> (<code>node dist/index.js upgrade --from &lt;zip&gt;</code>). ${howToUpdate}
     </div>`;
   } else if (versionStatus.kind === 'preview_outdated') {
     updateBlock = html`<p class="help" style="margin-top:10px;">
-      Newer Preview version <code>v${esc(versionStatus.preview)}</code> is available. Update from the local Console or wait for automatic Preview updates (<code>twin update</code> targets Stable <code>v${esc(versionStatus.stable)}</code>).
+      Newer Preview version <code>v${esc(versionStatus.preview)}</code> is available. Upgrade from source (<code>git pull --ff-only &amp;&amp; npm run setup</code>) or from a shared <code>.zip</code> (<code>node dist/index.js upgrade --from &lt;zip&gt;</code>).
     </p>`;
   } else if (versionStatus.kind === 'preview_current') {
     updateBlock = html`<p class="help" style="margin-top:10px;">${online
@@ -2744,16 +2743,20 @@ function renderSetupCard(opts: { bot: BotRecord; expanded: boolean; publicBaseUr
             <p class="help" style="margin:4px 0;">Run in PowerShell (targets <code>${esc(relayUrl)}</code> after zip onboarding):</p>
 <pre>git clone https://github.com/microsoft/TwinX.git
 cd TwinX\\twin-main
-npm ci
-npm run build</pre>
+npm run setup
+node dist/index.js start</pre>
           </div>
           <div class="os-pane os-mac-pane">
             <p class="help" style="margin:4px 0;">Run in Terminal (targets <code>${esc(relayUrl)}</code> after zip onboarding):</p>
 <pre>git clone https://github.com/microsoft/TwinX.git
 cd TwinX/twin-main
-npm ci &amp;&amp; npm run build</pre>
+npm run setup
+node dist/index.js start</pre>
           </div>
         </div>
+        <p class="help" style="margin-top:6px;">
+          To upgrade later from source, run <code>git pull --ff-only &amp;&amp; npm run setup</code>. To upgrade offline from a client <code>.zip</code> built by your organization (<code>npm run pack:client</code>), run <code>node dist/index.js upgrade --from &lt;path-to-zip&gt;</code>.
+        </p>
       </li>
 
       <li>

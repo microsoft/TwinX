@@ -30,7 +30,7 @@ export const AGENT_CAPABILITIES = ['update', 'workload', 'teams-commands', 'mess
 export type AgentCapability = (typeof AGENT_CAPABILITIES)[number];
 
 export const SELF_UPDATE_DISABLED_REASON =
-  'Self-update is disabled in source-only TwinX. Upgrade from source via git pull and npm run build.';
+  'Self-update is disabled in source-only TwinX. Upgrade from Git source (`git pull --ff-only && npm run setup`) or offline from a shared zip (`node dist/index.js upgrade --from <zip>`).';
 
 /** Source-only distributions (TwinX) disable Relay self-update by default and
  *  upgrade from Git tags/rebuilds instead of a Relay-hosted update service.

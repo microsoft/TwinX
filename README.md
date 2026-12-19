@@ -61,7 +61,11 @@ cd twin-main
 node dist/index.js start
 ```
 
-Open `http://127.0.0.1:7321`, import the downloaded `.zip`, complete native Microsoft Entra MSAL sign-in in Console (or run `node dist/index.js auth login`), verify GitHub Copilot CLI sign-in (`node dist/index.js login --check` or `node dist/index.js login`), and upload the same `.zip` in Microsoft Teams. See [`twin-main/README.md`](twin-main/README.md) for all `node dist/index.js <command>` subcommands (including `stop --if-idle` and `restart --if-idle`).
+To upgrade an existing client later, choose either command:
+- **From Git source:** `git pull --ff-only && npm run setup` then `node dist/index.js restart --all --if-idle` (from `twin-main/`).
+- **Offline from an organization-shared `.zip`** (built once via `npm run pack:client`): `node dist/index.js upgrade --from <path-to-zip> [--sha256 <hash>]`.
+
+Open `http://127.0.0.1:7321`, import the downloaded `.zip`, complete native Microsoft Entra MSAL sign-in in Console (or run `node dist/index.js auth login`), verify GitHub Copilot CLI sign-in (`node dist/index.js login --check` or `node dist/index.js login`), and upload the same `.zip` in Microsoft Teams. See [`twin-main/README.md`](twin-main/README.md) for all `node dist/index.js <command>` subcommands (including `stop --if-idle`, `restart --if-idle`, and `upgrade --from <zip>`).
 
 ## Documentation
 

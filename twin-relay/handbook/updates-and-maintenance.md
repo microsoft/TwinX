@@ -1,17 +1,13 @@
 Keep Twin current, tidy and reachable. Most settings are in Console > Settings > Updates & maintenance.
 
-## Upgrade TwinX from source
+## Upgrade TwinX
 
-TwinX is distributed source-only and does not automatically download or install binaries from a remote relay. To upgrade your local client:
+TwinX is source-only and does not download binaries from a remote relay.
 
-```text
-git pull --ff-only
-cd twin-main
-npm ci && npm run build
-node dist/index.js restart
-```
+- **From Git source:** `git pull --ff-only && npm run setup`, then `node dist/index.js restart --all --if-idle` (`twin-main/`).
+- **Offline from an org-shared `.zip`:** Pack once via `npm run build && npm run pack:client` (`-- --with-deps` adds same-platform `node_modules`), then run `node dist/index.js upgrade --from ./twin-main-<version>.zip --sha256 <sha256>`. Extracts to `~/.twin/twin-main-<version>/`, checks SHA-256 and downgrades, updates `~/.twin/bin/twin`, and restarts idle bots while preserving `~/.twin/data/`.
 
-To upgrade your self-hosted Relay, pull the latest commits and re-run `twin-relay/scripts/deploy-external.mjs`.
+To upgrade your Relay, pull latest commits and re-run `twin-relay/scripts/deploy-external.mjs`.
 
 ## Preview defaults
 

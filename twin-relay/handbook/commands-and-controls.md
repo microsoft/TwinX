@@ -21,9 +21,9 @@ Commands are owner-only; typing one gives other participants no control. Most co
 
 Private command replies stay concise and reuse the normal Teams command flow:
 
-- **Quick-command pills (`Action.Compose`, up to 3)**: Where a clear follow-up exists (such as `/model <id>` or `/model scope=global` on the `/model` list/switch reply, `/new-session confirm`, `/restart-copilot confirm`, `/login logout confirm`, `/compact` after `/context`, `/stop` when `/status` is busy, `/session` sub-views, scalar `/setting get` alternatives, or `/login` account switching), Twin attaches lightweight suggested-action pills directly to the private text reply. Clicking a pill prefills the Teams composer with the exact command so you review and send it normally.
+- **Quick-command pills (`Action.Compose`, up to 3)**: Where a clear follow-up exists (such as `/model <id>` or `/model scope=global` on the `/model` list/switch reply, `/new-session confirm`, `/restart-copilot confirm`, `/login logout confirm`, `/compact` after `/context`, `/stop` and `/progress` when `/status` is busy, `/session` sub-views, scalar `/setting get` alternatives, or `/login` account switching), Twin attaches lightweight suggested-action pills directly to the private text reply. Clicking a pill prefills the Teams composer with the exact command so you review and send it normally.
 - **Global model option**: Pass `scope=global` with `/model` (for example `/model <id> scope=global` or `/model scope=global` after switching) to save the selection as your bot-wide default in addition to the current session.
-- **One-click sharing in shared chats and channels**: Only `/btw`, `/ask` (**Share answer** / **Share Q&A**), and `/todos` (**Send to conversation**) render a compact private card with one-click sharing to post a verified private result into the current thread without starting a new AI turn. Control panels, diagnostics, and sensitive commands (`/model`, `/status`, `/context`, `/usage`, `/help`, `/env`, `/login`, `/setting`) never offer one-click sharing.
+- **One-click sharing in shared chats and channels**: Only `/btw`, `/ask` (**Share answer** / **Share Q&A**), and `/todos` (**Send to conversation**) render a compact private card with one-click sharing to post a verified private result into the current thread without starting a new AI turn. Control panels, diagnostics, and sensitive commands (`/model`, `/status`, `/progress`, `/context`, `/usage`, `/help`, `/env`, `/login`, `/setting`) never offer one-click sharing.
 - Very long `/btw` / `/todos` outputs fall back to normal private text chunks followed by a compact share card so content is never truncated.
 
 ## Ask alongside work
@@ -35,6 +35,7 @@ Private command replies stay concise and reuse the normal Teams command flow:
 These show the session and what Twin recorded locally. They don't fetch new business data.
 
 - `/status`: this chat's status.
+- `/progress`: turns on the main-agent work card once for the active turn and posts (or refreshes) its current progress immediately, without changing your saved `main-agent-tracker` setting for future turns. Follows this conversation's configured visibility (owner-only by default). When no turn is running, reports that the conversation is idle.
 - `/todos`: the session's to-do list.
 - `/usage` (Copilot): usage.
 - `/context` (Copilot): context window use.

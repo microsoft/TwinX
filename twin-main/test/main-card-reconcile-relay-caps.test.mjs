@@ -256,3 +256,134 @@ test('onRelayCapabilities fires after connect and reconnect so pre-capability ow
   assert.deepEqual(await bridge.updateOwnerTargetedCard(updateInput), { messageId: 'card-1' });
   assert.equal(targetedUpdates.length, 2);
 });
+
+test('standby main turns record progress silently and /progress enables one-time turn progress cards without mutating saved settings', async (t) => {
+  const OWNER = '11111111-2222-4333-8444-555555555555';
+  const BOT = '00000000-0000-4000-8000-000000000101';
+  const TENANT = '22222222-2222-4222-8222-222222222222';
+  const db = openDb(':memory:');
+  migrate(db);
+  t.after(() => db.close());
+  const conversations = new ConversationsRepo(db);
+  const events = new EventsRepo(db);
+  const pendingEvents = new PendingEventsRepo(db);
+  const sessions = new SessionsRepo(db);
+  const botMessages = new BotMessagesRepo(db);
+  const schedules = new SchedulesRepo(db);
+
+  const progConvId = '19:prog@thread.tacv2;messageid=1001';
+  conversations.upsertOnActivity({ id: progConvId, kind: 'channel', serviceUrl: 'https://example.test/', tenantId: TENANT });
+  conversations.setEnabled(progConvId, true);
+  const testConvId = 'test.progress-sandbox';
+  conversations.upsertOnActivity({ id: testConvId, kind: 'personal', serviceUrl: 'https://example.test/', tenantId: TENANT });
+  conversations.setEnabled(testConvId, true);
+
+  const ownerSent = [];
+  const ownerEdited = [];
+  const publicSent = [];
+  let now = 10_000;
+  let workerOpts;
+  let cardTargetCalls = 0;
+  const relay = {
+    sendOwnerTargetedCard: async (req) => { ownerSent.push(req); return { messageId: `priv-${ownerSent.length}` }; },
+    updateOwnerTargetedCard: async (req) => { ownerEdited.push(req); return { messageId: req.messageId }; },
+    sendActivity: async (req) => { publicSent.push(req); return { messageId: `pub-${publicSent.length}` }; },
+    updateActivity: async (req) => ({ messageId: req.messageId }),
+  };
+
+  const orchestrator = new Orchestrator({
+    botAppId: BOT, tenantId: TENANT, ownerUpn: 'owner@example.test', ownerAadId: OWNER,
+    conversations, events, pendingEvents, sessions, botMessages, schedules,
+    relay, output: relay,
+    mentionCompose: { displayName: 'Sample Bot', botAppId: BOT },
+    mainAgentTrackerEnabled: false,
+    progressVisibility: { 'main-agent-tracker': 'owner' },
+    createWorker: (opts) => {
+      workerOpts = opts;
+      return {
+        isBusy: () => false,
+        isTurnInFlight: () => false,
+        hasLiveSession: () => true,
+        currentSessionId: () => 'sdk-sess',
+        activeModelId: () => 'model-a',
+        abortCurrentTurn: async () => false,
+        shutdown: () => {},
+        shutdownAndWait: async () => {},
+        pushUserTurn: () => {},
+      };
+    },
+  });
+  let visibility = 'owner';
+  orchestrator._nativeCardTracker = new NativeSubAgentCardTracker({
+    relay: ownerOnlyTrackerRelay(() => relay, conversations, OWNER),
+    publicRelay: publicTrackerRelay(() => relay, conversations, OWNER),
+    visibility: () => visibility,
+    conversations, botMessages, events,
+    cardTarget: (cid) => { cardTargetCalls++; return cid.startsWith('test.') ? 'drop' : cid; },
+    shouldTrack: () => false,
+    intervalMs: 15,
+    now: () => now,
+  });
+  t.after(() => orchestrator._nativeCardTracker.dispose());
+
+  const waitFor = async (fn) => {
+    for (let i = 0; i < 80; i++) {
+      if (fn()) return;
+      await new Promise(r => setTimeout(r, 15));
+    }
+    assert.fail('timed out waiting for progress card update');
+  };
+
+  // 1. Test chat is rejected; idle conversation gives guidance without arming future turns.
+  const testReply = await orchestrator.runTeamsCommand(testConvId, 'progress', '');
+  assert.equal(testReply.ok, false);
+  assert.match(testReply.text, /test chats/i);
+
+  const idleReply = await orchestrator.runTeamsCommand(progConvId, 'progress', '');
+  assert.equal(idleReply.ok, true);
+  assert.match(idleReply.text, /No active turn/i);
+
+  // 2. Standby turn stays silent (and defers cardTarget), then /progress arms and posts immediately.
+  orchestrator.getOrCreateWorker(conversations.getEffective(progConvId));
+  workerOpts.onTurnStart({ source: 'teams', originEventId: 'ev-1' });
+  workerOpts.onTurnEvent({
+    type: 'tool.execution_start',
+    data: { toolCallId: 'step-1', toolName: 'view', toolTitle: 'Read config' },
+    timestamp: '2026-12-19T09:05:00Z',
+  });
+  assert.equal(cardTargetCalls, 0);
+  assert.equal(ownerSent.length, 0);
+
+  const progReply = await orchestrator.runTeamsCommand(progConvId, 'progress', '');
+  assert.equal(progReply.ok, true);
+  assert.match(progReply.text, /enabled for this turn \(owner-only\)/i);
+  assert.equal(ownerSent.length, 1);
+  assert.match(JSON.stringify(ownerSent[0].card), /Read config/);
+
+  // 3. Second /progress refreshes immediately bypassing edit throttle; turn completion closes the card.
+  const refreshReply = await orchestrator.runTeamsCommand(progConvId, 'progress', '');
+  assert.equal(refreshReply.ok, true);
+  assert.match(refreshReply.text, /refreshed for this turn/i);
+  assert.equal(ownerEdited.length, 1);
+
+  await workerOpts.onTurnEnd({ source: 'teams' }, false);
+  await waitFor(() => ownerEdited.length === 2);
+  assert.match(JSON.stringify(ownerEdited[1].card), /COMPLETED/);
+
+  // 4. Subsequent turn stays silent because saved setting was not mutated.
+  assert.equal(orchestrator.getMainAgentTrackerEnabled(progConvId), false);
+  workerOpts.onTurnStart({ source: 'teams' });
+  now += 60_000;
+  await new Promise(r => setTimeout(r, 40));
+  assert.equal(ownerSent.length, 1);
+  await workerOpts.onTurnEnd({ source: 'teams' }, false);
+
+  // 5. Public visibility keeps header generic when arming a standby card.
+  visibility = 'public';
+  const pubCall = orchestrator._nativeCardTracker.startMainTurn(progConvId, 'Sample Bot', 'model-a', 'Private secret title', { armed: false });
+  const pubRes = await orchestrator._nativeCardTracker.enableAndFlushMainTurn(progConvId);
+  assert.deepEqual(pubRes, { ok: true, action: 'posted', visibility: 'public' });
+  assert.equal(publicSent.length, 1);
+  assert.doesNotMatch(JSON.stringify(publicSent[0].activity), /Private secret title/);
+  orchestrator._nativeCardTracker.finishMainTurn(progConvId, pubCall, 'completed');
+});

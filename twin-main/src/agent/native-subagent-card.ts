@@ -293,9 +293,19 @@ export interface NativeAgentCard {
   main?: { startedAt: number; lastActivityAt?: number; stopping?: boolean; phaseStatus?: string };
 }
 
+export type MainTurnFlushResult =
+  | { ok: true; action: 'posted' | 'refreshed'; visibility: ProgressVisibility }
+  | { ok: false; reason: 'no-active-turn' | 'unavailable' | 'turn-ended' }
+  | { ok: false; reason: 'transport-unavailable' | 'skipped'; error: string }
+  | { ok: false; reason: 'delivery-failed'; error: string; retryScheduled: boolean };
+
 type TrackedAgentCard = NativeAgentCard & {
-  relay: TrackerRelay;
-  tools: NativeAgentTool[]; timer: NodeJS.Timeout; queued: Promise<void>;
+  relay?: TrackerRelay;
+  armed: boolean;
+  forceImmediatePost?: boolean;
+  forceRefresh?: boolean;
+  lastSkipError?: string;
+  tools: NativeAgentTool[]; timer?: NodeJS.Timeout; queued: Promise<void>;
   hiddenToolIds: Set<string>;
   mainSilentSince: number; mainReplyStreaming: boolean; mainReplyTail: string;
   mainCompacting: boolean; mainRetryCount: number;
@@ -488,19 +498,132 @@ export class NativeSubAgentCardTracker {
     return () => this.descriptions.delete(key);
   }
 
-  startMainTurn(conversationId: string, name: string, model: string, title?: string): string | undefined {
+  startMainTurn(
+    conversationId: string,
+    name: string,
+    model: string,
+    title?: string,
+    options?: { armed?: boolean },
+  ): string | undefined {
     if (this.deps.conversations.getEffective(conversationId)?.enabled !== 1) return;
-    const target = this.deps.cardTarget(conversationId);
-    if (target === 'drop') return;
     const callId = randomUUID();
     const now = this.now();
     const description = sanitizeMainAgentTitle(title) ?? MAIN_AGENT_DEFAULT_TITLE;
+    if (options?.armed === false) {
+      const key = `${conversationId}\0${callId}`;
+      this.calls.set(key, {
+        conversationId, callId, name: name.slice(0, 100), description,
+        model, status: 'running', output: '',
+        main: { startedAt: now },
+        armed: false,
+        tools: [], hiddenToolIds: new Set(),
+        mainSilentSince: now, mainReplyStreaming: false, mainReplyTail: '',
+        mainCompacting: false, mainRetryCount: 0,
+        lastPostedAt: 0, lastPostedOutput: '', lastPostedModel: '', lastPostedTools: '',
+        lastPostedPhaseStatus: '',
+        lastPostedStopping: false,
+        failures: 0, nextAttemptAt: 0, queued: Promise.resolve(),
+      });
+      return callId;
+    }
+    const target = this.deps.cardTarget(conversationId);
+    if (target === 'drop') return;
     this.startCard({
       conversationId, callId, target, name: name.slice(0, 100), description,
       model, status: 'running', output: '',
       main: { startedAt: now },
     });
     return callId;
+  }
+
+  async enableAndFlushMainTurn(conversationId: string): Promise<MainTurnFlushResult> {
+    let foundKey: string | undefined;
+    let card: TrackedAgentCard | undefined;
+    for (const [key, entry] of this.calls) {
+      if (entry.conversationId === conversationId && entry.main && entry.status === 'running') {
+        foundKey = key;
+        card = entry;
+        break;
+      }
+    }
+    if (!foundKey || !card) return { ok: false, reason: 'no-active-turn' };
+    if (this.deps.conversations.getEffective(conversationId)?.enabled !== 1) {
+      return { ok: false, reason: 'unavailable' };
+    }
+    const target = card.target ?? this.deps.cardTarget(conversationId);
+    if (target === 'drop') return { ok: false, reason: 'unavailable' };
+    if (!card.armed) {
+      const visibility = this.deps.visibility?.('main-agent-tracker', conversationId);
+      const relay = visibility === 'public' ? this.deps.publicRelay : this.deps.relay;
+      if (!relay) {
+        return { ok: false, reason: 'transport-unavailable', error: 'Public progress transport is unavailable.' };
+      }
+      const resolvedVisibility = relay.visibility ?? visibility ?? card.visibility;
+      card.relay = relay;
+      card.target = target;
+      card.visibility = resolvedVisibility;
+      if (resolvedVisibility === 'public') card.description = MAIN_AGENT_DEFAULT_TITLE;
+      card.armed = true;
+      const key = foundKey;
+      card.timer = setInterval(() => this.queue(key), this.intervalMs);
+    }
+    const key = foundKey;
+    const activeCard = card;
+    if (activeCard.retryTimer) {
+      clearTimeout(activeCard.retryTimer);
+      activeCard.retryTimer = undefined;
+    }
+    let outcome: MainTurnFlushResult = { ok: false, reason: 'turn-ended' };
+    activeCard.queued = activeCard.queued.then(async () => {
+      if (this.calls.get(key) !== activeCard || activeCard.status !== 'running') {
+        outcome = { ok: false, reason: 'turn-ended' };
+        return;
+      }
+      activeCard.forceImmediatePost = true;
+      activeCard.forceRefresh = true;
+      activeCard.lastSkipError = undefined;
+      activeCard.nextAttemptAt = 0;
+      const attemptStatus = activeCard.status;
+      try {
+        const result = await this.publish(activeCard);
+        activeCard.failures = 0;
+        activeCard.nextAttemptAt = 0;
+        if (result === 'posted') {
+          outcome = { ok: true, action: 'posted', visibility: activeCard.visibility ?? 'owner' };
+        } else if (result === 'updated') {
+          outcome = { ok: true, action: 'refreshed', visibility: activeCard.visibility ?? 'owner' };
+        } else if (result === 'skipped') {
+          outcome = {
+            ok: false,
+            reason: 'skipped',
+            error: activeCard.lastSkipError ?? 'Progress card delivery was skipped by Teams.',
+          };
+        } else {
+          outcome = { ok: false, reason: 'turn-ended' };
+        }
+      } catch (err) {
+        activeCard.forceRefresh = false;
+        if (attemptStatus === 'running' && activeCard.status !== 'running') {
+          log.warn('stale running card edit failed after terminal transition', {
+            conversationId: activeCard.conversationId, callId: activeCard.callId,
+            status: activeCard.status, err: (err as Error).message,
+          });
+          outcome = { ok: false, reason: 'turn-ended' };
+          return;
+        }
+        outcome = {
+          ok: false,
+          reason: 'delivery-failed',
+          error: err instanceof Error ? err.message : String(err),
+          retryScheduled: activeCard.status === 'running',
+        };
+        throw err;
+      }
+    }).catch((err) => {
+      this.handlePublishError(key, activeCard, err);
+    });
+    await activeCard.queued;
+    return outcome;
   }
 
   onMainVisibleReply(conversationId: string): void {
@@ -614,6 +737,10 @@ export class NativeSubAgentCardTracker {
     const key = `${conversationId}\0${callId}`;
     const card = this.calls.get(key);
     if (!card?.main || card.status !== 'running') return;
+    if (!card.armed) {
+      this.calls.delete(key);
+      return;
+    }
     card.main.phaseStatus = undefined;
     card.mainCompacting = false;
     card.mainRetryCount = 0;
@@ -662,7 +789,7 @@ export class NativeSubAgentCardTracker {
     if (!relay) throw new Error('Public progress transport is unavailable.');
     const resolvedVisibility = relay.visibility ?? visibility ?? input.visibility;
     const card: TrackedAgentCard = {
-      ...input, relay, visibility: resolvedVisibility,
+      ...input, relay, armed: true, visibility: resolvedVisibility,
       ...(input.main && resolvedVisibility === 'public' ? { description: MAIN_AGENT_DEFAULT_TITLE } : {}),
       tools: [], hiddenToolIds: new Set(),
       mainSilentSince: input.main?.startedAt ?? this.now(), mainReplyStreaming: false, mainReplyTail: '',
@@ -853,7 +980,7 @@ export class NativeSubAgentCardTracker {
     this.disposed = true;
     this.reconcileMainCardsAgain = false;
     for (const card of this.calls.values()) {
-      clearInterval(card.timer);
+      if (card.timer) clearInterval(card.timer);
       if (card.retryTimer) clearTimeout(card.retryTimer);
     }
     this.calls.clear();
@@ -873,6 +1000,10 @@ export class NativeSubAgentCardTracker {
     }
     for (const [key, card] of this.calls) {
       if (card.conversationId !== conversationId || card.status !== 'running') continue;
+      if (!card.armed) {
+        this.calls.delete(key);
+        continue;
+      }
       card.output = 'Conversation worker stopped.';
       this.finishCard(key, card, 'aborted');
     }
@@ -993,7 +1124,7 @@ export class NativeSubAgentCardTracker {
   private finishCard(key: string, card: TrackedAgentCard, status: 'completed' | 'failed' | 'aborted'): void {
     card.status = status;
     if (card.main) card.main.stopping = false;
-    clearInterval(card.timer);
+    if (card.timer) clearInterval(card.timer);
     if (card.retryTimer) {
       clearTimeout(card.retryTimer);
       card.retryTimer = undefined;
@@ -1003,9 +1134,29 @@ export class NativeSubAgentCardTracker {
     this.queue(key);
   }
 
+  private handlePublishError(key: string, card: TrackedAgentCard, err: unknown): void {
+    card.failures++;
+    const rateLimited = err instanceof CardDeliveryError && err.rateLimited;
+    const delay = rateLimited
+      ? Math.min(RATE_LIMIT_MAX_MS, Math.max(this.intervalMs, err.retryAfterMs ?? RATE_LIMIT_DEFAULT_MS))
+      : Math.min(60_000, this.intervalMs * 2 ** Math.min(card.failures - 1, 4));
+    card.nextAttemptAt = Date.now() + delay;
+    log.warn('card delivery failed', { conversationId: card.conversationId, callId: card.callId, failures: card.failures, retryMs: delay, ...(rateLimited ? { rateLimited: true } : {}), err: (err as Error).message });
+    if (card.status !== 'running' && card.failures < 3) {
+      if (card.retryTimer) clearTimeout(card.retryTimer);
+      card.retryTimer = setTimeout(() => {
+        card.retryTimer = undefined;
+        card.nextAttemptAt = 0;
+        this.queue(key);
+      }, delay);
+    } else if (card.status !== 'running') {
+      this.calls.delete(key);
+    }
+  }
+
   private queue(key: string): void {
     const card = this.calls.get(key);
-    if (!card) return;
+    if (!card || !card.armed) return;
     card.queued = card.queued.then(async () => {
       if (this.calls.get(key) !== card || Date.now() < card.nextAttemptAt) return;
       const attemptStatus = card.status;
@@ -1024,29 +1175,15 @@ export class NativeSubAgentCardTracker {
         throw err;
       }
     }).catch((err) => {
-      card.failures++;
-      const rateLimited = err instanceof CardDeliveryError && err.rateLimited;
-      const delay = rateLimited
-        ? Math.min(RATE_LIMIT_MAX_MS, Math.max(this.intervalMs, err.retryAfterMs ?? RATE_LIMIT_DEFAULT_MS))
-        : Math.min(60_000, this.intervalMs * 2 ** Math.min(card.failures - 1, 4));
-      card.nextAttemptAt = Date.now() + delay;
-      log.warn('card delivery failed', { conversationId: card.conversationId, callId: card.callId, failures: card.failures, retryMs: delay, ...(rateLimited ? { rateLimited: true } : {}), err: (err as Error).message });
-      if (card.status !== 'running' && card.failures < 3) {
-        if (card.retryTimer) clearTimeout(card.retryTimer);
-        card.retryTimer = setTimeout(() => {
-          card.retryTimer = undefined;
-          card.nextAttemptAt = 0;
-          this.queue(key);
-        }, delay);
-      } else if (card.status !== 'running') {
-        this.calls.delete(key);
-      }
+      this.handlePublishError(key, card, err);
     });
   }
 
-  private async publish(card: TrackedAgentCard): Promise<void> {
+  private async publish(card: TrackedAgentCard): Promise<'posted' | 'updated' | 'skipped' | 'noop'> {
+    if (!card.relay) return 'noop';
+    const relay = card.relay;
     const key = `${card.conversationId}\0${card.callId}`;
-    const ref = trackerCardRef(card.relay, card.main ? 'main-agent' : 'native-subagent', card.callId);
+    const ref = trackerCardRef(relay, card.main ? 'main-agent' : 'native-subagent', card.callId);
     const previous = this.deps.botMessages.findLatestByRef(ref);
     const messageId = card.messageId ?? previous?.messageId;
     if (card.main && !messageId) {
@@ -1054,15 +1191,15 @@ export class NativeSubAgentCardTracker {
         ? MAIN_CARD_TOOL_DELAY_MS : MAIN_CARD_THINKING_DELAY_MS;
       const quietMs = this.now() - card.mainSilentSince;
       const replyingWithoutRunningTool = card.mainReplyStreaming && !card.tools.some(tool => tool.status === 'running');
-      if (card.status !== 'running' || quietMs < delayMs || replyingWithoutRunningTool) {
+      if (card.status !== 'running' || (!card.forceImmediatePost && (quietMs < delayMs || replyingWithoutRunningTool))) {
         if (card.status !== 'running') this.calls.delete(key);
-        return;
+        return 'noop';
       }
     }
     const target = card.target ?? previous?.conversationId ?? this.deps.cardTarget(card.conversationId);
     if (target === 'drop') {
       if (card.status !== 'running') this.calls.delete(`${card.conversationId}\0${card.callId}`);
-      return;
+      return 'noop';
     }
     const conv = this.deps.conversations.get(target) ?? this.deps.conversations.getEffective(card.conversationId);
     if (card.diagnostic || card.main) {
@@ -1072,9 +1209,12 @@ export class NativeSubAgentCardTracker {
           && channelScopeId(card.conversationId) === channelScopeId(target)
           ? this.deps.conversations.getEffective(target) : null);
       if (source?.enabled !== 1) {
-        clearInterval(card.timer);
+        if (card.timer) {
+          clearInterval(card.timer);
+          card.timer = undefined;
+        }
         this.calls.delete(key);
-        return;
+        return 'noop';
       }
     }
     if (!conv || !conv.serviceUrl.trim()) throw new Error(`no Teams route for ${card.conversationId}`);
@@ -1087,7 +1227,7 @@ export class NativeSubAgentCardTracker {
     const { output, model, status } = card;
     const stopping = !!card.main?.stopping && status === 'running';
     const phaseStatus = card.main?.phaseStatus ?? '';
-    const storedText = card.relay.ownerAadId ? `${card.name}: ${status}` : output;
+    const storedText = relay.ownerAadId ? `${card.name}: ${status}` : output;
     const tools = JSON.stringify(card.main
       ? card.tools.map(({ progress: _, ...tool }) => tool)
       : card.tools);
@@ -1098,14 +1238,17 @@ export class NativeSubAgentCardTracker {
       conversationName: conv.displayName?.trim() || undefined,
       activity,
     };
+    let outcome: 'posted' | 'updated';
     if (messageId) {
       const stoppingChanged = stopping !== card.lastPostedStopping;
+      const forceRefresh = !!card.forceRefresh;
       const elapsed = this.now() - card.lastPostedAt;
       const editMinMs = card.main ? MAIN_EDIT_MIN_MS : EDIT_MIN_MS;
-      if (card.status === 'running' && !stoppingChanged && (elapsed < editMinMs
+      if (card.status === 'running' && !stoppingChanged && !forceRefresh && (elapsed < editMinMs
         || (card.output === card.lastPostedOutput && card.model === card.lastPostedModel
-          && tools === card.lastPostedTools && phaseStatus === card.lastPostedPhaseStatus))) return;
-      const result = await card.relay.updateActivity({ ...base, messageId });
+          && tools === card.lastPostedTools && phaseStatus === card.lastPostedPhaseStatus))) return 'noop';
+      card.forceRefresh = false;
+      const result = await relay.updateActivity({ ...base, messageId });
       if (result.error) {
         throw new CardDeliveryError(
           `Teams card edit: ${result.error.code} ${result.error.message}`,
@@ -1122,10 +1265,17 @@ export class NativeSubAgentCardTracker {
       card.lastPostedPhaseStatus = phaseStatus;
       card.lastPostedStopping = stopping;
       this.deps.botMessages.recordEdit(messageId, storedText);
+      outcome = 'updated';
     } else {
-      const result = await card.relay.sendActivity(base);
+      const result = await relay.sendActivity(base);
       if (result.error && SKIPPABLE_CARD_POST_ERRORS.has(result.error.code)) {
-        clearInterval(card.timer);
+        card.forceImmediatePost = false;
+        card.forceRefresh = false;
+        card.lastSkipError = `${result.error.code}: ${result.error.message}`;
+        if (card.timer) {
+          clearInterval(card.timer);
+          card.timer = undefined;
+        }
         if (card.retryTimer) clearTimeout(card.retryTimer);
         this.calls.delete(key);
         if (!card.main && !card.diagnostic && card.status === 'running') {
@@ -1139,7 +1289,7 @@ export class NativeSubAgentCardTracker {
           conversationId: target, callId: card.callId,
           code: result.error.code, err: result.error.message,
         });
-        return;
+        return 'skipped';
       }
       if (result.error || !result.messageId) {
         const detail = result.error ? `${result.error.code} ${result.error.message}` : 'missing message ID';
@@ -1149,6 +1299,8 @@ export class NativeSubAgentCardTracker {
           result.error?.retryAfterMs,
         );
       }
+      card.forceImmediatePost = false;
+      card.forceRefresh = false;
       card.messageId = result.messageId;
       card.target = target;
       card.lastPostedAt = this.now();
@@ -1161,7 +1313,7 @@ export class NativeSubAgentCardTracker {
         conversationId: target, source: 'bot', actorKind: 'bot', actorName: 'Twin',
         kind: 'botPosted', text: `${card.name}: ${status}`,
         raw: { activity,
-          ...(card.relay.ownerAadId && card.visibility !== 'public' ? { ownerOnly: true, notificationFor: ref } : {}),
+          ...(relay.ownerAadId && card.visibility !== 'public' ? { ownerOnly: true, notificationFor: ref } : {}),
           ...(card.main ? { mainAgentTurnId: card.callId } : { nativeSubAgentCallId: card.callId }) },
         fedToModel: 0,
       });
@@ -1171,8 +1323,10 @@ export class NativeSubAgentCardTracker {
       if (card.main) {
         this.schedulePriorCompletedMainCardCleanup(target, conv, result.messageId, card.callId);
       }
+      outcome = 'posted';
     }
     if (status !== 'running') this.calls.delete(key);
+    return outcome;
   }
 
   private markPriorMainCardUncleanable(messageId: string): void {

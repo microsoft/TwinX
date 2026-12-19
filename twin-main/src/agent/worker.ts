@@ -5046,28 +5046,20 @@ export class ConversationWorker {
       this.opts.disabledMcpServers?.includes('workiq') || this.fallbackDisabledBuiltinMcp.has('workiq'),
     );
     const suppressWorkiqConnector = workiqDisabled || Boolean(this.opts.mcpServers?.workiq);
-    if (suppressWorkiqConnector) this.workiqSuppressionUnconfirmed = true;
     const clearSuppressionGuard = () => {
       if (suppressWorkiqConnector && current()) this.workiqSuppressionUnconfirmed = false;
     };
     try {
       const caps = await connectors.getCapabilities();
       if (!current()) return;
-      if (caps?.availability !== 'enabled') {
-        clearSuppressionGuard();
-        return;
-      }
+      if (caps?.availability !== 'enabled') return;
       const account = await connectors.getAccount();
       if (!current()) return;
-      if (!account?.accountId) {
-        clearSuppressionGuard();
-        return;
-      }
+      if (!account?.accountId) return;
 
       if (suppressWorkiqConnector) {
         if (typeof mcp?.disable !== 'function') {
           this.flog.warn('mcp.connectors.skipped_cannot_suppress_workiq');
-          clearSuppressionGuard();
           return;
         }
         if (typeof connectors.list === 'function') {
@@ -5076,13 +5068,15 @@ export class ConversationWorker {
           const hasOtherConnected = catalog.connectors?.some(
             c => c.status === 'connected' && c.name !== 'workiqmcp',
           );
-          if (!hasOtherConnected) {
-            clearSuppressionGuard();
-            return;
-          }
+          if (!hasOtherConnected) return;
         }
       }
 
+      // Arm the fail-closed suppression guard immediately before reconcile() so pre-reconcile
+      // read-only check failures degrade gracefully on a clean session, while any reconcile()
+      // or disable/stop failure or timeout blocks sending and retires the session.
+      if (!current()) return;
+      if (suppressWorkiqConnector) this.workiqSuppressionUnconfirmed = true;
       const reconciled = await connectors.reconcile({ accountId: account.accountId });
       if (!current()) return;
       const runtimeServers = Array.isArray(reconciled?.runtimeServers) ? reconciled.runtimeServers : [];

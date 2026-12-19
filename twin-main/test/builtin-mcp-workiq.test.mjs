@@ -574,6 +574,9 @@ test('GitHub Copilot Connectors opt-in/default eligibility, WorkIQ policy suppre
     mcpServers,
     catalog,
     runtimeServers,
+    failGetAccount = false,
+    failList = false,
+    hangList = false,
     failDisable = false,
     hangReconcile = false,
     timeoutMs = 5000,
@@ -591,8 +594,15 @@ test('GitHub Copilot Connectors opt-in/default eligibility, WorkIQ policy suppre
       rpc: {
         connectors: {
           getCapabilities: async () => ({ availability: 'enabled' }),
-          getAccount: async () => ({ accountId: 'acct-1' }),
-          list: async () => ({ connectors: catalog }),
+          getAccount: async () => {
+            if (failGetAccount) throw new Error('account API 503');
+            return { accountId: 'acct-1' };
+          },
+          list: async () => {
+            if (failList) throw new Error('connectors list 429');
+            if (hangList) await new Promise(() => {});
+            return { connectors: catalog };
+          },
           reconcile: async () => {
             calls.push('reconcile');
             if (hangReconcile) await new Promise(() => {});
@@ -627,6 +637,23 @@ test('GitHub Copilot Connectors opt-in/default eligibility, WorkIQ policy suppre
     await sent.promise;
     return { calls, disconnected, failedErr };
   };
+
+  // Pre-reconcile read-only RPC failure or timeout skips reconciliation and sends cleanly without retiring session
+  for (const preflightFailure of [
+    { failGetAccount: true },
+    { failList: true },
+    { hangList: true, timeoutMs: 30 },
+  ]) {
+    const degraded = await runConnectorTurn({
+      disabledMcpServers: ['workiq'],
+      catalog: [{ name: 'figma', status: 'connected' }],
+      runtimeServers: [{ connectorName: 'workiqmcp', runtimeServerId: 'conn:workiq' }],
+      ...preflightFailure,
+    });
+    assert.deepEqual(degraded.calls, ['send']);
+    assert.equal(degraded.disconnected, false);
+    assert.equal(degraded.failedErr, null);
+  }
 
   // Only workiqmcp connected + WorkIQ disabled -> skip reconcile completely
   const onlyWorkiq = await runConnectorTurn({

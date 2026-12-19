@@ -154,6 +154,23 @@ node dist/index.js start
 
 For day-to-day lifecycle management from `twin-main/`, use `node dist/index.js status`, `node dist/index.js stop [--if-idle]`, and `node dist/index.js restart [--if-idle]`.
 
+### Optional: Build once and share a client `.zip` within your organization
+
+If you prefer not to have every employee clone the repository and run a full TypeScript/Vite build, an organization admin can build once and share the resulting `.zip` internally:
+
+```bash
+cd twin-main
+npm run build
+npm run pack:client                  # Cross-platform zip (teammates install prod deps automatically)
+# or: npm run pack:client -- --with-deps   # Same OS/arch/Node 24 zip with node_modules included
+```
+
+Share `.bundle-out/twin-main-<version>.zip` and its SHA-256 internally. Teammates upgrade offline into a version-isolated directory (`~/.twin/twin-main-<version>/`) while keeping all data under `~/.twin/data/`:
+
+```bash
+node dist/index.js upgrade --from ./twin-main-<version>.zip --sha256 <sha256>
+```
+
 ---
 
 ## Optional Services

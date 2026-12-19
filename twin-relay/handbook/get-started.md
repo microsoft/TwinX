@@ -6,12 +6,12 @@
 
 ## 2. On your own computer
 
-Clone and build the source-only TwinX client (requires Node.js 24+):
+Clone and build the source-only TwinX client (requires Node.js 24+; `npm run setup` runs `npm ci`, `npm run build`, and checks Copilot CLI sign-in):
 
 ```text
 git clone https://github.com/microsoft/TwinX.git
 cd TwinX/twin-main
-npm ci && npm run build
+npm run setup
 node dist/index.js start
 ```
 

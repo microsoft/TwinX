@@ -35,7 +35,7 @@ const CLI_PACKAGE = '@github/copilot';
  *  with the `@github/copilot` pin in package.json and the `@microsoft/copilot-sdk` it
  *  pairs with — a version-less manifest must still target an SDK-compatible CLI
  *  (the SDK resolves the CLI at runtime and only supports a matching layout). */
-const CLI_VERSION_FALLBACK = '1.0.115';
+const CLI_VERSION_FALLBACK = '1.0.125';
 
 /** Structured record of the most recent failed CLI install (issue #42). Kept in
  *  module state so the Settings readiness check can surface a copy-pasteable

@@ -31,6 +31,10 @@ export function getDiscoveredCliMcpServer(serverId: string): DiscoveredCliMcpSer
   return Object.hasOwn(cachedExternalMcp, serverId) ? cachedExternalMcp[serverId] : undefined;
 }
 
+export function getDiscoveredCliMcpServers(): Readonly<DiscoveredCliMcpMap> {
+  return { ...cachedExternalMcp };
+}
+
 export function setDiscoveredCliMcpServers(map: DiscoveredCliMcpMap): void {
   cachedExternalMcp = { ...map };
 }

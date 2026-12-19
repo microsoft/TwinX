@@ -65,6 +65,7 @@ import { ExternalToolGate, externalToolId, isHostBookkeepingTool, type ExternalT
 import { NATIVE_SCHEDULE_SCENARIO, NativeScheduleOrigins, type NativeScheduleOrigin, type NativeScheduleInputOrigin } from './native-schedule-origins.js';
 import { isNativeSessionToolOverride, SESSION_MESSAGE_INPUT_SOURCE } from './native-session-message.js';
 import { isDefaultConfigDirectory, isSameConfigDirectory } from './session-store-migration.js';
+import { getDiscoveredCliMcpServers } from './copilot-builtin-plugins.js';
 import { GeminiToolTurnReplayTracker } from './gemini-tool-turn-replay.js';
 import { parseAssistantMessages } from './response-envelope.js';
 import { listInuseLocks, summarizeLocks, toLogShape } from './sdk-session-locks.js';
@@ -518,6 +519,7 @@ export interface WorkerOptions {
   nativeSessionPeer?: boolean;
   captureRaiCreditIdentity?: () => boolean;
   conversationId: string;
+  isOwnerPersonal?: boolean;
   isTestChat?: boolean;
   nativePermissions?: NativePermissionManager;
   ownerAadId?: string;
@@ -4786,6 +4788,14 @@ export class ConversationWorker {
     if (disabledMcpServers.length > 0) {
       cfg.mcp = { ...cfg.mcp, disabledServers: disabledMcpServers };
     }
+    // SDK OAuth storage applies to the entire session, not just the plugin. Never opt shared chats in.
+    const discoverProfile = cfg.enableConfigDiscovery && isDefaultConfigDirectory(this.currentConfigDirectory());
+    if (discoverProfile && this.opts.isOwnerPersonal && !this.opts.isTestChat && !this.opts.managedCreation
+      && Object.entries(getDiscoveredCliMcpServers()).some(([id, server]) =>
+        server.source === 'plugin' && (server.transport === 'http' || server.transport === 'sse')
+        && !disabledMcpServers.includes(id) && !cfg.mcp?.servers?.[id])) {
+      cfg.mcp = { ...cfg.mcp, oauthTokenStorage: 'persistent' };
+    }
     if (this.opts.model) cfg.model = this.opts.model;
     // Select after create/resume so agent frontmatter cannot overwrite the model
     // before we capture the configured or persisted session selection.
@@ -5109,6 +5119,7 @@ export class ConversationWorker {
   }
 
   private observeBuiltinMcpEvent(event: SessionEvent, session: CopilotSession): void {
+    if (event.agentId) return;
     if (event.type === 'session.shutdown') {
       this.workiqSessionShuttingDown = true;
       this.resetWorkiqTimeoutRetryState(false);

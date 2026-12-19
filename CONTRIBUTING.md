@@ -39,8 +39,8 @@ npm run check:lockfiles  # Verify lockfiles resolve exclusively from registry.np
 
 Component-level dev loops:
 - **`twin-main`:** `npm run dev` (frontend + `tsx` watch), `node dist/index.js local --data ./tmp-local-run` (offline turn test), or Console **Test Chats** (`http://127.0.0.1:7321`).
-- **`twin-relay`:** `npm run dev`, `npm run handbook` (rebuild `public/handbook/book.json`), `npm run bundle` (single-file esbuild artifact).
-- **`protocol`:** After editing `protocol/*.d.ts`, rebuild and run `node --test test/protocol-core-contract.test.mjs` in both `twin-main` and `twin-relay`.
+- **`twin-relay`:** `npm run dev`, `npm run handbook` (rebuild the handbook content pack), `npm run bundle` (single-file esbuild artifact).
+- **`protocol`:** After editing `protocol/*.d.ts`, rebuild and run `node --test test/relay-handshake.test.mjs` in `twin-main` and `node --test test/protocol-core-contract.test.mjs` in `twin-relay`.
 
 ## Pull Requests
 

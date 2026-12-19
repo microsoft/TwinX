@@ -71,7 +71,7 @@ Authoring sources:
 - `public/index.html`: product-page template with `<!--HANDBOOK_TOC-->`.
 - `public/portal/guidance/*.png`: authenticated screenshot assets bundled into the pack.
 
-Run `npm run handbook` to rebuild only `public/handbook/book.json`; `npm run build` and `npm run bundle` include it automatically. Redeploy with `node scripts/deploy-external.mjs` to publish updated handbook content.
+Run `npm run handbook` to rebuild the handbook content pack (`.handbook-out/book.json` by default); `npm run build` and `npm run bundle` compile it into `public/handbook/book.json` automatically. Redeploy with `node scripts/deploy-external.mjs` to publish updated handbook content.
 
 ## Architecture
 
@@ -196,7 +196,7 @@ and is not claimed to be exactly once.
 | `TWIN_PEER_AUDIENCE` | Peer service Entra audience used for Relay→Peer tokens. |
 | `TWIN_PEER_RELAY_AUDIENCE` | Relay peer-ingress Entra audience used for Peer→Relay tokens. |
 
-Configure the Peer service catalog and chat/channel routing via `GET`/`PUT /portal/admin/peer-routing` (unmapped scopes fail closed). Relay uses its system-assigned identity for Relay→Peer calls and validates Peer→Relay bearer tokens against `TWIN_AAD_AUDIENCE` (no secrets or connection strings). Committed Peer text is Teams-first (forwarded only after a confirmed Teams `messageId`), and owners control per-bot reception via **Accept Peer messages** on `/portal/network`. See [`twin-peer-service/README.md`](../twin-peer-service/README.md) and [`protocol/README.md`](../protocol/README.md#peer-event-summary-peerdts) for the Peer API and wire contracts.
+Configure the Peer service catalog and chat/channel routing via `GET`/`PUT /portal/admin/peer-routing` (unmapped scopes fail closed). Relay uses its system-assigned identity for Relay→Peer calls and validates Peer→Relay bearer tokens against `TWIN_PEER_RELAY_AUDIENCE` (no secrets or connection strings). Committed Peer text is Teams-first (forwarded only after a confirmed Teams `messageId`), and owners control per-bot reception via **Accept Peer messages** on `/portal?tab=network`. See [`twin-peer-service/README.md`](../twin-peer-service/README.md) and [`protocol/README.md`](../protocol/README.md#peer-event-summary-peerdts) for the Peer API and wire contracts.
 
 ## How a user onboards
 

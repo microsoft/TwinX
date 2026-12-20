@@ -12954,9 +12954,28 @@ async function renderSettings() {
               if (!await confirmDialog(`Restart ${bot.displayName}? Active replies on this bot will stop.`)) return;
               restartBtn.disabled = true;
               try {
-                await post(`/api/machine/bots/${encodeURIComponent(bot.botAppId)}/restart`, {});
-                showToast(`Restarting ${bot.displayName}…`);
-                setTimeout(() => void refreshMachine(), 1500);
+                const resp = await post(`/api/machine/bots/${encodeURIComponent(bot.botAppId)}/restart`, {});
+                if (isCurrent || resp?.self) {
+                  showToast(`Restarting ${bot.displayName}… Waiting for Console to reconnect.`);
+                  const deadline = Date.now() + 25_000;
+                  const waitReconnect = async () => {
+                    await new Promise((r) => setTimeout(r, 1500));
+                    while (Date.now() < deadline) {
+                      try {
+                        const r = await fetch('/api/healthz', { cache: 'no-store' });
+                        if (r.ok) {
+                          await refreshMachine();
+                          return;
+                        }
+                      } catch { /* restarting */ }
+                      await new Promise((r) => setTimeout(r, 800));
+                    }
+                  };
+                  void waitReconnect();
+                } else {
+                  showToast(`Restarting ${bot.displayName}…`);
+                  setTimeout(() => void refreshMachine(), 1500);
+                }
               } catch (err) {
                 showToast(`Restart failed: ${err.message}`, { error: true });
                 restartBtn.disabled = false;
@@ -12967,9 +12986,13 @@ async function renderSettings() {
               if (!await confirmDialog(`Stop ${bot.displayName}? It will go offline in Teams until started again.`)) return;
               stopBtn.disabled = true;
               try {
-                await post(`/api/machine/bots/${encodeURIComponent(bot.botAppId)}/stop`, {});
-                showToast(`Stopped ${bot.displayName}`);
-                await refreshMachine();
+                const resp = await post(`/api/machine/bots/${encodeURIComponent(bot.botAppId)}/stop`, {});
+                if (isCurrent || resp?.self) {
+                  showToast(`Stopping ${bot.displayName}… This Console will disconnect shortly.`);
+                } else {
+                  showToast(`Stopped ${bot.displayName}`);
+                  await refreshMachine();
+                }
               } catch (err) {
                 showToast(`Stop failed: ${err.message}`, { error: true });
                 stopBtn.disabled = false;

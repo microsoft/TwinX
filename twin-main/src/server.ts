@@ -928,7 +928,7 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
   // Proxies owner-scoped machine operations to this dataRoot's twin-daemon
   // over local Named Pipe / UDS. Enforces state.cfg.ownerOid so one bot's
   // Console can never inspect or control another owner's bots.
-  const resolveDaemonDataRoot = (): string => opts.rootDir ?? dirname(opts.paths.dataDir);
+  const resolveDaemonDataRoot = (): string => resolveDaemonDataRootForBot(opts, state.cfg?.botAppId);
   const getMachineDaemonClient = async (): Promise<DaemonClient | null> => {
     if (opts.daemonClient !== undefined) return opts.daemonClient;
     if (state.daemonClient && await state.daemonClient.isAlive()) return state.daemonClient;
@@ -951,6 +951,23 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
       return false;
     }
     return true;
+  };
+  const isCurrentBotTarget = (botAppId: string): boolean => {
+    const selfId = state.cfg?.botAppId?.trim();
+    return Boolean(selfId && botAppId.trim().toLowerCase() === selfId.toLowerCase());
+  };
+  const sendMachineProxyError = (res: Response, err: unknown, fallback = 'Machine service request failed'): void => {
+    const rawStatus = (err as { status?: unknown })?.status;
+    const status = typeof rawStatus === 'number' && Number.isInteger(rawStatus) && rawStatus >= 400 && rawStatus < 600
+      ? rawStatus
+      : 502;
+    if (status >= 500) {
+      blog.warn('machine daemon proxy failed', { status, err: (err as Error)?.message ?? String(err) });
+      res.status(status).json({ ok: false, error: fallback });
+    } else {
+      const msg = err instanceof Error && err.message ? err.message : fallback;
+      res.status(status).json({ ok: false, error: msg });
+    }
   };
 
   app.get('/api/machine/summary', async (_req: Request, res: Response) => {
@@ -987,7 +1004,7 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
         readiness,
       });
     } catch (err) {
-      res.status(502).json({ ok: false, error: (err as Error).message });
+      sendMachineProxyError(res, err);
     }
   });
 
@@ -1001,8 +1018,7 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
       const result = await client.startBot(String(req.params.botAppId), ownerOid);
       res.json(result);
     } catch (err) {
-      const status = (err as { status?: number }).status ?? 502;
-      res.status(status).json({ ok: false, error: (err as Error).message });
+      sendMachineProxyError(res, err);
     }
   });
 
@@ -1010,16 +1026,36 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
     if (!requireSameOriginConsole(req, res)) return;
     const ownerOid = requireConfiguredOwner(res);
     if (!ownerOid) return;
+    const targetBotId = String(req.params.botAppId);
+    const ifIdle = req.body?.ifIdle === true;
+    const force = req.body?.force === true;
     try {
       const client = await getMachineDaemonClient();
       if (!client) { res.status(503).json({ ok: false, error: 'Machine service is unavailable' }); return; }
-      const ifIdle = req.body?.ifIdle === true;
-      const force = req.body?.force === true;
-      const result = await client.stopBot(String(req.params.botAppId), { ownerOid, ifIdle, force });
+      if (isCurrentBotTarget(targetBotId)) {
+        if (!await client.isAlive()) {
+          res.status(503).json({ ok: false, error: 'Machine service is unavailable' });
+          return;
+        }
+        if (ifIdle) {
+          const check = daemonUpdateIdle();
+          if (!check.idle) {
+            res.status(409).json({ ok: false, error: check.reason });
+            return;
+          }
+        }
+        res.status(202).json({ ok: true, self: true, accepted: true, action: 'stop' });
+        res.once('finish', () => {
+          void client.stopBot(targetBotId, { ownerOid, ifIdle, force }).catch((err) => {
+            blog.error('deferred self-stop via daemon failed', { err: (err as Error).message });
+          });
+        });
+        return;
+      }
+      const result = await client.stopBot(targetBotId, { ownerOid, ifIdle, force });
       res.json(result);
     } catch (err) {
-      const status = (err as { status?: number }).status ?? 502;
-      res.status(status).json({ ok: false, error: (err as Error).message });
+      sendMachineProxyError(res, err);
     }
   });
 
@@ -1027,15 +1063,35 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
     if (!requireSameOriginConsole(req, res)) return;
     const ownerOid = requireConfiguredOwner(res);
     if (!ownerOid) return;
+    const targetBotId = String(req.params.botAppId);
+    const ifIdle = req.body?.ifIdle === true;
     try {
       const client = await getMachineDaemonClient();
       if (!client) { res.status(503).json({ ok: false, error: 'Machine service is unavailable' }); return; }
-      const ifIdle = req.body?.ifIdle === true;
-      const result = await client.restartBot(String(req.params.botAppId), { ownerOid, ifIdle });
+      if (isCurrentBotTarget(targetBotId)) {
+        if (!await client.isAlive()) {
+          res.status(503).json({ ok: false, error: 'Machine service is unavailable' });
+          return;
+        }
+        if (ifIdle) {
+          const check = daemonUpdateIdle();
+          if (!check.idle) {
+            res.status(409).json({ ok: false, error: check.reason });
+            return;
+          }
+        }
+        res.status(202).json({ ok: true, self: true, accepted: true, action: 'restart' });
+        res.once('finish', () => {
+          void client.restartBot(targetBotId, { ownerOid, ifIdle }).catch((err) => {
+            blog.error('deferred self-restart via daemon failed', { err: (err as Error).message });
+          });
+        });
+        return;
+      }
+      const result = await client.restartBot(targetBotId, { ownerOid, ifIdle });
       res.json(result);
     } catch (err) {
-      const status = (err as { status?: number }).status ?? 502;
-      res.status(status).json({ ok: false, error: (err as Error).message });
+      sendMachineProxyError(res, err);
     }
   });
 
@@ -2274,6 +2330,14 @@ async function connectIfReady(state: RuntimeState, opts: ServerOptions, app: Exp
   }
 }
 
+function resolveDaemonDataRootForBot(opts: Pick<ServerOptions, 'rootDir' | 'paths'>, botAppId?: string | null): string {
+  if (opts.rootDir) return opts.rootDir;
+  if (botAppId && basename(opts.paths.dataDir).toLowerCase() === botAppId.trim().toLowerCase()) {
+    return dirname(opts.paths.dataDir);
+  }
+  return opts.paths.dataDir;
+}
+
 function attachBotDaemonIfNeeded(state: RuntimeState, opts: ServerOptions): void {
   if (!state.cfg || state.daemonSession || state.closing) return;
   const dtPort = opts.port;
@@ -2282,7 +2346,7 @@ function attachBotDaemonIfNeeded(state: RuntimeState, opts: ServerOptions): void
   const dtOwnerOid = state.cfg.ownerOid;
   const dtOwnerUpn = state.cfg.ownerUpn;
   const dtDataDir = opts.paths.dataDir;
-  const dtDataRoot = opts.rootDir ?? dirname(dtDataDir);
+  const dtDataRoot = resolveDaemonDataRootForBot(opts, dtBot);
 
   let detached = false;
   state.daemonSession = {

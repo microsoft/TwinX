@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import os from 'node:os';
 import { join } from 'node:path';
@@ -466,4 +466,119 @@ test('attachBotToDaemon re-registers automatically after daemon replacement', as
     await new Promise((r) => setTimeout(r, 50));
   }
   assert.equal(reregistered, true, 'bot must auto-re-register on fresh replacement daemon');
+});
+
+test('daemon IPC redacts unexpected 500 errors and enforces 0o600 UDS permissions on POSIX', async (t) => {
+  const root = makeTempRoot(t, 'twin-daemon-sec-');
+  const daemon = await startDaemonServer({
+    dataRoot: root,
+    autoExitOnEmpty: false,
+    extensions: {
+      updater: {
+        start() {},
+        stop() {},
+        async tick() {},
+        notifyConfigChanged() {},
+        async getStatus() { throw new Error('sensitive internal path C:\\secret\\token'); },
+        async triggerCheck() { throw new Error('sensitive internal path'); },
+        async applyNow() { return { ok: false, targetVersion: '', restartedCount: 0 }; },
+      },
+    },
+  });
+  t.after(async () => { await daemon.stop(); });
+
+  if (process.platform !== 'win32') {
+    const mode = statSync(daemon.pipePath).mode & 0o777;
+    assert.equal(mode, 0o600, 'POSIX daemon UDS socket must be restricted to owner-only 0o600');
+  }
+
+  const client = new DaemonClient(root);
+  await assert.rejects(
+    () => client.getUpdateStatus(),
+    (err) => err.status === 500 && err.message === 'Internal daemon error',
+  );
+});
+
+test('Express /api/machine/bots/:self/stop and /restart return 202 and defer daemon call until response finishes', async (t) => {
+  const root = makeTempRoot(t, 'twin-daemon-self-');
+  const ownerA = 'aaaa1111-1111-1111-1111-111111111111';
+  const botId = '99999999-0000-0000-0000-000000000001';
+  const botDir = writeBotConfig(root, botId, { displayName: 'SelfBot', ownerOid: ownerA });
+  writeFileSync(join(botDir, 'local-overrides.json'), JSON.stringify({ shortcutsBootstrappedAt: Date.now() }), 'utf8');
+
+  const probeSrv = createServer();
+  await new Promise((r) => probeSrv.listen(0, '127.0.0.1', r));
+  const freePort = probeSrv.address().port;
+  await new Promise((r) => probeSrv.close(r));
+
+  const deferredCalls = [];
+  const fakeDaemonClient = {
+    async isAlive() { return true; },
+    async health() {
+      return {
+        ok: true, protocolVersion: 1, pid: process.pid, version: '0.9.25',
+        dataRoot: root, pipePath: 'fake', startedAt: Date.now(), uptimeMs: 1,
+        nodeVersion: process.version, platform: process.platform, arch: process.arch,
+        botCount: 1, runningBotCount: 1,
+        capabilities: { devtunnel: false, autoUpdate: false, keepWarm: false, tokenBroker: false },
+        devtunnel: { state: 'idle', tunnelId: null, cluster: null, partitionedAuth: false, user: null, maxPorts: 10, ports: [], error: null, lastRestartAt: null },
+      };
+    },
+    async registerBot() { return { ok: true, daemonPid: process.pid, daemonStartedAt: Date.now(), botAppId: botId, port: freePort, tunnelId: null, tunnelUrl: null, partitionedAuth: false, devtunnelState: 'idle' }; },
+    async unregisterBot() { return { ok: true }; },
+    async stopBot(id, opts) { deferredCalls.push({ action: 'stop', id, opts }); return { ok: true, stopped: true }; },
+    async restartBot(id, opts) { deferredCalls.push({ action: 'restart', id, opts }); return { ok: true, restarted: true }; },
+  };
+
+  const { resolveConfigPaths } = await import('../dist/config.js');
+  const { startServer } = await import('../dist/server.js');
+  const prevNoOpen = process.env.TWIN_NO_OPEN;
+  process.env.TWIN_NO_OPEN = '1';
+  t.after(() => {
+    if (prevNoOpen === undefined) delete process.env.TWIN_NO_OPEN;
+    else process.env.TWIN_NO_OPEN = prevNoOpen;
+  });
+
+  const srv = await startServer({
+    port: freePort,
+    paths: resolveConfigPaths(botDir),
+    rootDir: root,
+    botAppId: botId,
+    daemonClient: fakeDaemonClient,
+    tokenSourceFactory: () => ({
+      lastPath: 'mock',
+      async ensureToken() { throw new Error('offline-test-token'); },
+      invalidateRejectedToken() {},
+    }),
+  });
+  t.after(async () => { await srv.close(); });
+
+  const stopResp = await fetch(`http://127.0.0.1:${srv.port}/api/machine/bots/${botId}/stop`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: '{}',
+  });
+  assert.equal(stopResp.status, 202);
+  const stopBody = await stopResp.json();
+  assert.deepEqual(stopBody, { ok: true, self: true, accepted: true, action: 'stop' });
+
+  const restartResp = await fetch(`http://127.0.0.1:${srv.port}/api/machine/bots/${botId}/restart`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: '{}',
+  });
+  assert.equal(restartResp.status, 202);
+  const restartBody = await restartResp.json();
+  assert.deepEqual(restartBody, { ok: true, self: true, accepted: true, action: 'restart' });
+
+  // Wait briefly for res.once('finish') callbacks
+  for (let i = 0; i < 20 && deferredCalls.length < 2; i++) {
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  assert.equal(deferredCalls.length, 2);
+  assert.equal(deferredCalls[0].action, 'stop');
+  assert.equal(deferredCalls[0].id, botId);
+  assert.equal(deferredCalls[0].opts.ownerOid, ownerA);
+  assert.equal(deferredCalls[1].action, 'restart');
+  assert.equal(deferredCalls[1].id, botId);
 });

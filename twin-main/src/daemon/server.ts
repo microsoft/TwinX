@@ -9,6 +9,7 @@
 
 import { spawn } from 'node:child_process';
 import {
+  chmodSync,
   closeSync,
   existsSync,
   mkdirSync,
@@ -1083,8 +1084,22 @@ export async function startDaemonServer(opts: StartDaemonOptions): Promise<Daemo
 
       sendJson(res, 404, { ok: false, error: `Unknown daemon IPC endpoint: ${method} ${path}` });
     } catch (err) {
-      const status = (err as { status?: number })?.status ?? 500;
-      sendJson(res, status, { ok: false, error: (err as Error).message || String(err) });
+      const rawStatus = (err as { status?: unknown })?.status;
+      const status = typeof rawStatus === 'number' && Number.isInteger(rawStatus) && rawStatus >= 400 && rawStatus < 600
+        ? rawStatus
+        : 500;
+      if (status >= 500) {
+        log.error('daemon IPC handler failed', {
+          method,
+          path,
+          status,
+          err: (err as Error)?.message ?? String(err),
+        });
+        sendJson(res, status, { ok: false, error: 'Internal daemon error' });
+      } else {
+        const message = err instanceof Error && err.message ? err.message : 'Bad request';
+        sendJson(res, status, { ok: false, error: message });
+      }
     }
   });
 
@@ -1096,6 +1111,17 @@ export async function startDaemonServer(opts: StartDaemonOptions): Promise<Daemo
     server.once('error', onErr);
     server.listen(pipePath, () => {
       server.removeListener('error', onErr);
+      if (process.platform !== 'win32') {
+        try {
+          chmodSync(pipePath, 0o600);
+        } catch (chmodErr) {
+          server.close();
+          try { unlinkSync(pipePath); } catch { /* ignore */ }
+          releaseDaemonLock(lockPath);
+          rejectListen(chmodErr as Error);
+          return;
+        }
+      }
       resolveListen();
     });
   });

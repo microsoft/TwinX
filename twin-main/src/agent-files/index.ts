@@ -87,9 +87,9 @@ const MainFmSchema = z.object({
   // Default true: pick up project-scope `.mcp.json`, `.vscode/mcp.json`,
   // and skill dirs from the working directory.
   enableConfigDiscovery: z.boolean().default(true),
-  // Selects between the built-in agent loops. Default `autopilot` for the
-  // owner-side main agent (no interactive prompts).
-  agentMode: AgentModeSchema.default('autopilot'),
+  // Selects between the built-in agent loops. Default `interactive` in TwinX;
+  // owners can override to `autopilot`, `plan`, or `shell` via Console or frontmatter.
+  agentMode: AgentModeSchema.default('interactive'),
   // Forwarded to CreateSessionOptions.skills.directories / disabledSkills.
   skillDirectories: z.array(z.string()).optional(),
   disabledSkills: z.array(z.string()).optional(),

@@ -4026,6 +4026,20 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
         eventsLog.appendChild(renderCommandRecord(u.command, copyToClipboard, {
           expanded: commandExpanded.get(u.command.id),
           onExpanded: open => commandExpanded.set(u.command.id, open),
+          isSharedConversation: conv.kind === 'channel' || conv.kind === 'groupChat',
+          onRunCommand: async (cmd) => {
+            try {
+              const rec = await post(`${sdkApiBase}/commands`, { requestId: crypto.randomUUID(), command: cmd });
+              if (rec?.id) upsertCommand(rec);
+            } catch (err) { showToast(err?.message || 'Command failed', { error: true }); }
+          },
+          onShareCommand: async (commandId, mode) => {
+            try {
+              const res = await post(`${sdkApiBase}/commands/${encodeURIComponent(commandId)}/share`, mode ? { mode } : {});
+              if (res?.record) upsertCommand(res.record);
+              showToast(res?.alreadyShared ? 'Already shared to conversation' : 'Shared to conversation');
+            } catch (err) { showToast(err?.message || 'Share failed', { error: true }); }
+          },
         }));
         curBody = null;
       } else {
@@ -5283,7 +5297,7 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
         : h('div', { class: 'sdk-list' },
             ...s.mcpServers.map((m) => row(
               h('span', { class: `sdk-dot ${statusClass(m.status)}` }),
-              h('span', { class: 'sdk-name mono' }, m.name),
+              h('span', { class: 'sdk-name mono', ...(m.displayName ? { title: m.name } : {}) }, m.displayName || m.name),
               h('span', { class: 'sdk-meta small muted' }, m.source || ''),
               h('span', { class: 'sdk-meta small' }, m.status),
               m.error ? h('div', { class: 'sdk-err-msg small' }, truncate(m.error, 200)) : null,
@@ -7185,13 +7199,21 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
   let mcpInitialKey = null;
   let mcpSaving = false;
 
+  const isOwnerPersonalConv = !!mcpSource?.isOwnerPersonal;
+  const connectorsDefaultOn = isOwnerPersonalConv;
+  let connectorsInitial = mcpSource?.copilotConnectorsEnabled ?? null;
+  let connectorsDraft = connectorsInitial;
+  const effectiveConnectors = (val) => val === null ? connectorsDefaultOn : Boolean(val);
+  const isConnectorsDirty = () => !settingsLocked && effectiveConnectors(connectorsDraft) !== effectiveConnectors(connectorsInitial);
+
   function mcpAsCurrentValue() {
     const enabledBuiltinMcp = [...mcpSelected].sort();
     const enabledBuiltinMcpTools = Object.fromEntries(enabledBuiltinMcp.map(id => [id, [...mcpTools.get(id)].sort()]));
     return { enabledBuiltinMcp, enabledBuiltinMcpTools };
   }
-  const isMcpDirty = () => !settingsLocked && mcpInitialKey !== null
+  const isMcpOnlyDirty = () => !settingsLocked && mcpInitialKey !== null
     && JSON.stringify(mcpAsCurrentValue()) !== mcpInitialKey;
+  const isMcpDirty = () => isMcpOnlyDirty() || isConnectorsDirty();
 
   const mcpBody = h('div', { class: 'allowlist-checkboxes' });
   mcpBody.appendChild(h('div', { class: 'small muted' }, 'Loading built-in MCP servers…'));
@@ -7200,6 +7222,42 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
     mcpDirtyDot.textContent = isMcpDirty() ? '● unsaved' : '';
     refreshConfigNotes();
   }
+
+  const connectorsNotice = h('div', { class: 'workiq-conv-notice' });
+  function refreshConnectorsNotice() {
+    if (!isOwnerPersonalConv && effectiveConnectors(connectorsDraft)) {
+      connectorsNotice.replaceChildren(h('p', { class: 'tool-permission-warning small' },
+        'Owner identity notice: GitHub Copilot Connectors run under your authenticated GitHub and connected service accounts. Only enable them in shared spaces you trust, and review non-owner tool permissions in Access.'));
+    } else {
+      connectorsNotice.replaceChildren();
+    }
+  }
+  const connectorsCbId = `mcp-copilot-connectors-${isTest ? 't' : 'p'}`;
+  const connectorsCb = h('input', {
+    type: 'checkbox',
+    id: connectorsCbId,
+    ...(effectiveConnectors(connectorsDraft) ? { checked: '' } : {}),
+    ...(settingsLocked ? { disabled: '' } : {}),
+  });
+  connectorsCb.addEventListener('change', () => {
+    connectorsDraft = connectorsCb.checked;
+    refreshConnectorsNotice();
+    refreshMcpDirty();
+    refreshMcpButtons();
+  });
+  const connectorsRow = h('label', {
+    class: 'allowlist-row mcp-row',
+    for: connectorsCbId,
+    title: 'Project cloud Connectors already connected in GitHub Copilot App into this conversation.',
+  },
+    connectorsCb,
+    h('span', { class: 'allowlist-slug mcp-name' }, 'GitHub Copilot Connectors'),
+    h('span', { class: 'small muted mcp-desc' },
+      connectorsDefaultOn
+        ? 'Reuse Connectors connected in GitHub Copilot App (default: on in Owner 1:1).'
+        : 'Opt in to reuse Connectors connected in GitHub Copilot App (default: off in shared spaces).'),
+  );
+  refreshConnectorsNotice();
 
   function renderMcpCheckboxes() {
     mcpBody.innerHTML = '';
@@ -7278,14 +7336,26 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
 
   async function saveMcp() {
     if (!isMcpDirty()) return;
+    const mcpChanged = isMcpOnlyDirty();
+    const connectorsChanged = isConnectorsDirty();
     const value = mcpAsCurrentValue();
-    await patch(`/api/twin/conversations/${encodeURIComponent(conv.id)}`, value);
-    Object.assign(conv, value);
-    mcpInitialKey = JSON.stringify(value);
-    for (const s of mcpAllServers) {
-      if (!mcpSelected.has(s.id)) mcpTools.set(s.id, new Set(s.defaultTools));
+    const patchBody = {
+      ...(mcpChanged ? value : {}),
+      ...(connectorsChanged ? { copilotConnectorsEnabled: connectorsDraft } : {}),
+    };
+    await patch(`/api/twin/conversations/${encodeURIComponent(conv.id)}`, patchBody);
+    if (mcpChanged) {
+      Object.assign(conv, value);
+      mcpInitialKey = JSON.stringify(value);
+      for (const s of mcpAllServers) {
+        if (!mcpSelected.has(s.id)) mcpTools.set(s.id, new Set(s.defaultTools));
+      }
+      renderMcpCheckboxes();
     }
-    renderMcpCheckboxes();
+    if (connectorsChanged) {
+      conv.copilotConnectorsEnabled = connectorsDraft;
+      connectorsInitial = connectorsDraft;
+    }
     refreshMcpDirty();
     refreshMcpButtons();
   }
@@ -7308,8 +7378,9 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
     const empty = [...mcpSelected].some(id => mcpTools.get(id)?.size === 0);
     if (empty) mcpDirtyDot.textContent = 'Select at least one tool or turn off the server.';
     if (mcpSaveBtn) mcpSaveBtn.disabled = !dirty || mcpSaving || empty;
-    if (mcpSaveRestartBtn) mcpSaveRestartBtn.disabled = mcpInitialKey === null || mcpSaving || empty;
+    if (mcpSaveRestartBtn) mcpSaveRestartBtn.disabled = (mcpInitialKey === null && !isConnectorsDirty()) || mcpSaving || empty;
     mcpBody.querySelectorAll('input').forEach(input => { input.disabled = settingsLocked || mcpSaving; });
+    connectorsCb.disabled = settingsLocked || mcpSaving;
   }
 
   const mcpBlock = makeConfigSection({
@@ -7320,6 +7391,8 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
     children: [
       h('p', { class: 'small muted' }, 'Choose MCP tools. Existing sessions get changes after a restart.'),
       mcpBody,
+      h('div', { class: 'allowlist-checkboxes', style: 'margin-top:6px' }, connectorsRow),
+      connectorsNotice,
     ],
     footer: settingsLocked ? null : h('div', { class: 'config-section-footer' }, mcpSaveBtn, mcpSaveRestartBtn),
   });

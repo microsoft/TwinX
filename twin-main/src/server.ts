@@ -146,7 +146,15 @@ import type { RelayClient as InnerRelayClient } from './relay/client.js';
 import { registerWebRoutes, mountStaticUi } from './web/server.js';
 import { ConsoleSettings } from './console-settings.js';
 import { incomingTeamsTeamId } from './conversation-context.js';
-import { TeamsCommands } from './teams-commands.js';
+import { TeamsCommands, parseTeamsCommand } from './teams-commands.js';
+import {
+  COMMAND_CARDS_RELAY_CAP,
+  COMMAND_SUGGESTED_ACTIONS_RELAY_CAP,
+  buildCancelledCommandCard,
+  buildCommandTextChunkCards,
+  isCommandCardAction,
+  parseCommandCardAction,
+} from './agent/command-cards.js';
 import { getLogger, configureLogDir, flushLogs } from './log.js';
 import { readTwinPeerV2Enabled } from './config.js';
 import { appendImagePlaceholders, parseInboundMessage, type ParsedInbound } from './teams-inbound.js';
@@ -2277,7 +2285,7 @@ async function buildOrchestratorBundle(state: RuntimeState, opts: ServerOptions)
   resolveLocalHistoryEnabled(historyOverride, preview);
   const progressOverrides = await readLocalOverrides(opts.paths, true);
   const sandboxOverride = validateSandboxOverride(progressOverrides?.sandbox);
-  const resolvedDefaultSandbox = resolveSandboxPolicy(sandboxOverride);
+  const resolvedDefaultSandbox = resolveSandboxPolicy(sandboxOverride, { dataDir: opts.paths.dataDir });
   if (resolvedDefaultSandbox) {
     blog.info('copilot sandbox override configured', {
       enabled: resolvedDefaultSandbox.config.enabled,
@@ -2410,6 +2418,7 @@ async function buildOrchestratorBundle(state: RuntimeState, opts: ServerOptions)
       sdkEventLog.resetSessionSnapshot(testChatId);
     },
     sandboxOverride,
+    dataDir: opts.paths.dataDir,
   });
 
   orchestrator.setDiagnosticTestChatStarter((source, prompt, title, images) =>
@@ -2469,6 +2478,9 @@ async function buildOrchestratorBundle(state: RuntimeState, opts: ServerOptions)
     db, config: () => state.cfg!, conversations, users,
     run: (conversationId, name, input, actor) => orchestrator.runTeamsCommand(conversationId, name, input, actor),
     onChange: record => sseBroker.publish({ channel: 'commands', conversationId: record.conversationId, data: record }),
+    supportsCommandCards: () => state.relay?.hasRelayCapability(COMMAND_CARDS_RELAY_CAP) ?? false,
+    supportsCommandSuggestedActions: () => state.relay?.hasRelayCapability(COMMAND_SUGGESTED_ACTIONS_RELAY_CAP) ?? false,
+    botDisplayName: () => state.cfg?.displayName ?? 'Twin',
   });
   orchestrator.setDiagnosticSourceResolver(id => commands.diagnosticSource(id));
 
@@ -2479,6 +2491,7 @@ async function buildOrchestratorBundle(state: RuntimeState, opts: ServerOptions)
     resolveSandbox: (conversationId: string) => resolveSandboxPolicy(sandboxOverride, {
       conversationId,
       scopeId: conversations.configScopeId(conversationId),
+      dataDir: opts.paths.dataDir,
     }),
     db,
     conversations,
@@ -2648,9 +2661,207 @@ export function personalThreadAddressFromActivity(activity: {
   return teamsThreadConversationId(chatId, rootMessageId);
 }
 
+type CommandCardRelay = Pick<TwinRelayClient, 'sendOwnerTargetedCard' | 'updateOwnerTargetedCard'>;
+
 type ActivityHandlerBundle = Pick<OrchestratorBundle,
   'orchestrator' | 'conversations' | 'members' | 'users' | 'botMessages' | 'events'
-> & { roster?: Pick<ConversationRoster, 'refresh'>; commands?: Pick<TeamsCommands, 'handle'> };
+> & {
+  roster?: Pick<ConversationRoster, 'refresh'>;
+  commands?: Pick<TeamsCommands, 'handle'> & Partial<Pick<
+    TeamsCommands,
+    'handleWithRecord' | 'getRecord' | 'markShared' | 'shareOnce' | 'buildCardForRecord' | 'isSharedConversation'
+  >>;
+};
+
+export async function handleCommandCardClick(input: {
+  activity: ActivityPayload['activity'];
+  conversationId: string;
+  botId: string | undefined;
+  ownerOid: string | undefined;
+  bundle: ActivityHandlerBundle;
+  relay: (ReactionOutput & Partial<CommandCardRelay>) | null;
+}): Promise<void> {
+  const { activity, conversationId, botId, ownerOid, bundle, relay } = input;
+  const parsed = parseCommandCardAction(activity.value);
+  if (!parsed || parsed.op === 'noop') return;
+  const commands = bundle.commands;
+  if (!commands?.getRecord || !commands.handleWithRecord || !commands.markShared || !commands.buildCardForRecord) {
+    blog.warn('command card action ignored: command store unavailable', { conversationId });
+    return;
+  }
+  const same = (a: string | undefined, b: string | undefined) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
+  const actorAadId = typeof activity.from?.aadObjectId === 'string' ? activity.from.aadObjectId : undefined;
+  const actorMri = typeof activity.from?.id === 'string' ? activity.from.id : undefined;
+  const botAppId = botId?.replace(/^28:/, '');
+  const replyToId = typeof activity.replyToId === 'string' ? activity.replyToId.trim() : '';
+  const activityId = typeof activity.id === 'string' ? activity.id.trim() : '';
+  const convTenantId = typeof activity.conversation?.tenantId === 'string' ? activity.conversation.tenantId.trim() : '';
+  const rawDataTenant = (activity.channelData as { tenant?: { id?: unknown } } | undefined)?.tenant?.id;
+  const channelTenantId = typeof rawDataTenant === 'string' ? rawDataTenant.trim() : '';
+  const tenantId = convTenantId && channelTenantId && convTenantId.toLowerCase() !== channelTenantId.toLowerCase()
+    ? undefined
+    : (convTenantId || channelTenantId || undefined);
+
+  if (!ownerOid || !same(actorAadId, ownerOid)
+    || !actorMri || !/^(?:29:|8:orgid:)/i.test(actorMri)
+    || !botAppId || !tenantId || !replyToId || !activityId) {
+    blog.warn('command card action rejected: unauthorized envelope', {
+      conversationId, hasReplyToId: !!replyToId, hasActivityId: !!activityId,
+    });
+    return;
+  }
+
+  const convType = activity.conversation?.conversationType;
+  const isChatScope = convType === 'personal' || convType === 'groupChat';
+  const data = activity.channelData as { chat?: { id?: unknown }; replyChain?: { id?: unknown } } | undefined;
+  const chatId = isChatScope && typeof data?.chat?.id === 'string' && data.chat.id.trim()
+    ? data.chat.id.trim()
+    : undefined;
+  const chatRootMessageId = isChatScope && typeof data?.replyChain?.id === 'string' && /^\d+$/.test(data.replyChain.id.trim())
+    ? data.replyChain.id.trim()
+    : undefined;
+  const chatThread = isChatScope && chatId && chatRootMessageId
+    ? { chatId, rootMessageId: chatRootMessageId }
+    : undefined;
+
+  const matchedChatThread = chatId && chatRootMessageId
+    ? bundle.conversations.chatThreadByAddress?.(chatId, chatRootMessageId)
+    : undefined;
+  const resolvedConvId = matchedChatThread?.id ?? conversationId;
+  const isShared = convType === 'channel' || convType === 'groupChat'
+    || (commands.isSharedConversation?.(resolvedConvId) ?? false);
+
+  const matchesRecordConversation = (recordConvId: string): boolean => {
+    if (recordConvId === resolvedConvId || recordConvId === conversationId) return true;
+    if (convType === 'personal') {
+      const pid = personalChatIdentity(activity);
+      if (pid && bundle.conversations.hasPersonalIdentity(pid, recordConvId)) return true;
+    }
+    return false;
+  };
+
+  const updatePrivateCard = async (card: Record<string, unknown>, fallbackToSend = true): Promise<boolean> => {
+    if (!relay?.updateOwnerTargetedCard) return false;
+    const updated = await relay.updateOwnerTargetedCard({
+      conversationId,
+      messageId: replyToId,
+      card,
+      ...(chatThread ? { chatThread } : {}),
+    });
+    if (!updated?.error) return true;
+    if (fallbackToSend && relay.sendOwnerTargetedCard) {
+      blog.warn('command card in-place update failed; falling back to new private card', {
+        conversationId, replyToId, code: updated.error.code,
+      });
+      const sent = await relay.sendOwnerTargetedCard({
+        conversationId,
+        card,
+        notifyOwner: false,
+        ...(chatThread ? { chatThread } : {}),
+      });
+      return !sent?.error;
+    }
+    return false;
+  };
+
+  const sendAdditionalPrivateCard = async (card: Record<string, unknown>): Promise<boolean> => {
+    if (!relay?.sendOwnerTargetedCard) return false;
+    const sent = await relay.sendOwnerTargetedCard({
+      conversationId,
+      card,
+      notifyOwner: false,
+      ...(chatThread ? { chatThread } : {}),
+    });
+    return !sent?.error;
+  };
+
+  if (parsed.op === 'cancel') {
+    const source = commands.getRecord(parsed.sourceCommandId);
+    if (!source || !matchesRecordConversation(source.conversationId)) {
+      blog.warn('command card cancel rejected: unknown or mismatched source command', { conversationId });
+      return;
+    }
+    await updatePrivateCard(buildCancelledCommandCard(source.command), false);
+    return;
+  }
+
+  if (parsed.op === 'share') {
+    const record = commands.getRecord(parsed.commandId);
+    if (!record || !matchesRecordConversation(record.conversationId) || !record.result?.ok) {
+      blog.warn('command card share rejected: unknown or mismatched command record', { conversationId });
+      return;
+    }
+    const shareResult = commands.shareOnce
+      ? await commands.shareOnce(record.id, fresh => bundle.orchestrator.shareCommandResultToConversation(
+        fresh.conversationId,
+        fresh,
+        parsed.mode,
+      ))
+      : await bundle.orchestrator.shareCommandResultToConversation(record.conversationId, record, parsed.mode);
+    if (!shareResult.ok) {
+      blog.warn('command card share failed', {
+        conversationId, commandId: record.id, code: shareResult.code, message: shareResult.message,
+      });
+      return;
+    }
+    const refreshed = commands.shareOnce
+      ? (commands.getRecord(record.id) ?? record)
+      : (shareResult.alreadyShared ? record : (commands.markShared(record.id, shareResult.messageId) ?? record));
+    const built = commands.buildCardForRecord(refreshed, true);
+    const nextCard = built.card ?? built.actionCard;
+    if (nextCard) await updatePrivateCard(nextCard, false);
+    return;
+  }
+
+  const source = commands.getRecord(parsed.sourceCommandId);
+  if (!source || !matchesRecordConversation(source.conversationId)) {
+    blog.warn('command card run rejected: unknown or mismatched source command', { conversationId });
+    return;
+  }
+  const allowed = source.result?.quickActions?.some(a => !a.disabled && a.command === parsed.command);
+  if (!allowed) {
+    blog.warn('command card run rejected: command not offered on source card', {
+      conversationId, sourceCommandId: source.id,
+    });
+    return;
+  }
+  const parsedCmd = parseTeamsCommand(parsed.command, botAppId);
+  const isSetting = parsedCmd?.name === 'setting';
+  const executed = await commands.handleWithRecord({
+    botAppId,
+    tenantId,
+    actorOid: ownerOid,
+    conversationId,
+    ...(chatId ? { chatId } : {}),
+    ...(chatRootMessageId ? { chatRootMessageId } : {}),
+    activityId,
+    command: parsed.command,
+    deadline: Date.now() + 120_000,
+    ...(isSetting ? { ownerManualSetting: true as const } : {}),
+  });
+  if (executed.reply.card) {
+    await updatePrivateCard(executed.reply.card, true);
+    return;
+  }
+  const display = executed.record?.command ?? parsed.command;
+  const chunkCards = buildCommandTextChunkCards(display, executed.reply, isShared);
+  let allDelivered = true;
+  for (let i = 0; i < chunkCards.length; i++) {
+    const ok = i === 0
+      ? await updatePrivateCard(chunkCards[i]!, true)
+      : await sendAdditionalPrivateCard(chunkCards[i]!);
+    if (!ok) {
+      allDelivered = false;
+      blog.warn('command card chunk delivery failed; skipping follow-up action card', {
+        conversationId, command: display, chunkIndex: i, totalChunks: chunkCards.length,
+      });
+      break;
+    }
+  }
+  if (allDelivered && executed.reply.actionCard) {
+    await sendAdditionalPrivateCard(executed.reply.actionCard);
+  }
+}
 
 export async function handleActivity(
   payload: ActivityPayload,
@@ -2744,6 +2955,18 @@ export async function handleActivity(
       botAppId: botId?.replace(/^28:/, ''),
       replyToId: typeof activity.replyToId === 'string' ? activity.replyToId : undefined,
       value: activity.value,
+    });
+    return;
+  }
+
+  if (isCommandCardAction(activity.value)) {
+    await handleCommandCardClick({
+      activity,
+      conversationId,
+      botId,
+      ownerOid,
+      bundle,
+      relay: reactionCtx.relay,
     });
     return;
   }

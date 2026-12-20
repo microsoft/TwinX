@@ -14,14 +14,15 @@ export const LOCAL_TIMESTAMP_FORMATTER = `
   }
 `;
 
-export function localTimestampScript(): string {
+export function localTimestampScript(onPanelChange = false): string {
   return `<script>
 (() => {
   ${LOCAL_TIMESTAMP_FORMATTER}
-  document.querySelectorAll('time[data-local-timestamp]').forEach(node => {
+  const render = () => document.querySelectorAll('time[data-local-timestamp]').forEach(node => {
     const text = format(node.getAttribute('datetime'));
     if (text !== undefined) node.textContent = text;
   });
+  ${onPanelChange ? "document.addEventListener('portal:panel', render);" : 'render();'}
 })();
 </script>`;
 }

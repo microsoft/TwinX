@@ -29,11 +29,22 @@ import { ReviewFault, publicReviewFailureText, redactReviewError, reviewFailureR
 import {
   formatConversationToggleReply,
   isManualSettingsConversation,
+  parseTeamsCommand,
   resolveConversationToggleTarget,
   teamsCommandHelp,
+  type CommandRecord,
   type CommandReply,
   type OwnerCommandContext,
 } from '../teams-commands.js';
+import {
+  buildAmbiguousToggleQuickActions,
+  buildConfirmationQuickActions,
+  buildModelQuickActions,
+  buildStatusQuickActions,
+  buildStopQuickActions,
+  formatSharedCommandMessage,
+  isCommandShareable,
+} from './command-cards.js';
 import { resolveSuggestedActionsMode, type SuggestedActionsMode, resolveProgressVisibility,
   type ProgressVisibility, type ProgressTrackerSetting } from '../config.js';
 import { resolveSandboxPolicy, type SandboxOverride } from './sandbox.js';
@@ -5960,7 +5971,14 @@ export class Orchestrator {
         };
       }
       const resolved = resolveConversationToggleTarget(this.opts.conversations, targetArg, expectedTenant);
-      if (!resolved.ok) return resolved;
+      if (!resolved.ok) {
+        return {
+          ok: false,
+          text: resolved.text,
+          ...(resolved.markdown ? { markdown: true } : {}),
+          ...(resolved.candidates?.length ? { quickActions: buildAmbiguousToggleQuickActions(name, resolved.candidates) } : {}),
+        };
+      }
       const scope = resolved.scope;
       const wasEnabled = Number(scope.enabled) === 1;
       if (wasEnabled !== wantEnabled) this.opts.conversations.setEnabled(scope.id, wantEnabled);
@@ -5999,7 +6017,58 @@ export class Orchestrator {
       return { ok: false, text: 'Commands require an enabled conversation or channel thread, not channel settings.' };
     if (name === 'status') {
       const state = this.sessionLifecycle(key);
-      return { ok: true, markdown: true, text: `**${state.idle ? 'Idle' : 'Busy'}** - queued: ${this.opts.pendingEvents.depth(key)}\n\nSession: ${state.hasSession ? 'recorded' : 'not started'}; worker: ${state.hasWorker ? 'loaded' : 'not loaded'}.` };
+      const quickActions = buildStatusQuickActions({ idle: state.idle });
+      return {
+        ok: true,
+        markdown: true,
+        text: `**${state.idle ? 'Idle' : 'Busy'}** - queued: ${this.opts.pendingEvents.depth(key)}\n\nSession: ${state.hasSession ? 'recorded' : 'not started'}; worker: ${state.hasWorker ? 'loaded' : 'not loaded'}.`,
+        ...(quickActions.length ? { quickActions } : {}),
+      };
+    }
+    if (name === 'progress') {
+      if (key.startsWith('test.')) {
+        return { ok: false, text: 'Main-agent progress cards are not posted in test chats.' };
+      }
+      const result = this._nativeCardTracker
+        ? await this._nativeCardTracker.enableAndFlushMainTurn(key)
+        : { ok: false as const, reason: 'no-active-turn' as const };
+      if (result.ok) {
+        const audience = result.visibility === 'public' ? 'public' : 'owner-only';
+        return {
+          ok: true,
+          markdown: true,
+          text: result.action === 'posted'
+            ? `Main-agent progress card enabled for this turn (${audience}). It will keep updating until this turn finishes; future turns stay on your saved setting.`
+            : `Main-agent progress card refreshed for this turn (${audience}).`,
+        };
+      }
+      switch (result.reason) {
+        case 'no-active-turn': {
+          const worker = this.workers.get(key)?.worker;
+          if (worker?.isTurnInFlight()) {
+            return { ok: false, text: 'This active turn does not use a main-agent progress card.' };
+          }
+          return {
+            ok: true,
+            markdown: true,
+            text: 'No active turn in this conversation. Send `/progress` while Twin is working to show a one-time progress card for that turn.',
+          };
+        }
+        case 'turn-ended':
+          return { ok: true, text: 'The active turn already finished before a progress card was posted.' };
+        case 'unavailable':
+          return { ok: false, text: 'Progress cards are unavailable for this conversation.' };
+        case 'transport-unavailable':
+        case 'skipped':
+          return { ok: false, text: `Could not post the main-agent progress card (${result.error}).` };
+        case 'delivery-failed':
+          return {
+            ok: false,
+            text: result.retryScheduled
+              ? `Main-agent progress card enabled for this turn, but immediate delivery failed (${result.error}). Twin will retry automatically while the turn is running.`
+              : `Could not update the main-agent progress card (${result.error}).`,
+          };
+      }
     }
     if (name === 'setting') {
       if (!actor?.authorizeSetting || actor.source !== 'teams'
@@ -6022,22 +6091,23 @@ export class Orchestrator {
       const worker = this.workers.get(key)?.worker;
       const wasActive = worker?.isTurnInFlight() ?? false;
       const active = await this.abortWorkerTurn(key);
-      if (wasActive && !active) return {
-        ok: false, markdown: true, text: 'Could not confirm the turn stopped. Queue cleared. Check `/status`.',
-      };
-      if (!active && worker?.hasIsolatedSessionInitialization?.()) return {
+      if (wasActive && !active) {
+        return { ok: false, markdown: true, text: 'Could not confirm the turn stopped. Queue cleared. Check `/status`.' };
+      }
+      if (!active && worker?.hasIsolatedSessionInitialization?.()) {
+        const text = 'No active turn, but Copilot session initialization timed out and the pending SDK operation has not settled yet. Queue cleared; wait for cleanup or run `/restart-copilot confirm` if it stays stuck.';
+        return { ok: true, markdown: true, text, quickActions: buildStopQuickActions(text) };
+      }
+      if (!active && worker?.hasPendingSessionInitialization?.()) {
+        const text = 'No active turn, but Copilot session initialization is still in progress. Queue cleared; wait for it to finish or run `/restart-copilot confirm` if it stays stuck.';
+        return { ok: true, markdown: true, text, quickActions: buildStopQuickActions(text) };
+      }
+      return {
         ok: true,
-        markdown: true,
-        text: 'No active turn, but Copilot session initialization timed out and the pending SDK operation has not settled yet. Queue cleared; wait for cleanup or run `/restart-copilot confirm` if it stays stuck.',
+        text: active
+          ? 'Stop requested; queue cleared. Started tools/subagents may still finish.'
+          : 'No active turn. Queue cleared; subagents unchanged.',
       };
-      if (!active && worker?.hasPendingSessionInitialization?.()) return {
-        ok: true,
-        markdown: true,
-        text: 'No active turn, but Copilot session initialization is still in progress. Queue cleared; wait for it to finish or run `/restart-copilot confirm` if it stays stuck.',
-      };
-      return { ok: true, text: active
-        ? 'Stop requested; queue cleared. Started tools/subagents may still finish.'
-        : 'No active turn. Queue cleared; subagents unchanged.' };
     }
     const sessionId = this.opts.sessions.get(key)?.mainSessionId;
     if (name === 'restart') {
@@ -6055,6 +6125,7 @@ export class Orchestrator {
       if (input !== 'confirm') return {
         ok: !input, markdown: true, confirmationRequired: !input,
         text: '**Send `/restart-copilot confirm`**\n\nStops this bot\'s shared-runtime work; keeps history.',
+        ...(!input ? { quickActions: buildConfirmationQuickActions('/restart-copilot confirm') } : {}),
       };
       if (!this.restartCopilot) return { ok: false, text: 'Copilot runtime restart is unavailable in this client.' };
       const result = await this.restartCopilot();
@@ -6065,6 +6136,7 @@ export class Orchestrator {
       if (input !== 'confirm') return {
         ok: !input, markdown: true, confirmationRequired: !input,
         text: '**Send `/new-session confirm`**\n\nClears this chat\'s model context; keeps history.',
+        ...(!input ? { quickActions: buildConfirmationQuickActions('/new-session confirm') } : {}),
       };
       await this.startNewSession(key);
       return { ok: true, text: 'Context reset. History kept. Send your next message.' };
@@ -6476,13 +6548,100 @@ export class Orchestrator {
     return { config, scopeLabel: personal ? 'this personal chat thread' : 'this personal 1:1 chat' };
   }
 
+  private modelQuickActionOptions(state: {
+    currentModelId: string | null;
+    effort: string | null;
+    tier: string | null;
+  }) {
+    const canApplyGlobal = !!this.opts.mainOverrides && !!state.currentModelId;
+    if (!canApplyGlobal) return { canApplyGlobal: false, isGlobalDefault: false };
+    const globalFm = loadEffectiveMainAgent('default', this.opts.mainOverrides!.getEffective('default')).frontmatter;
+    const isAutoOrFusion = state.currentModelId === 'fusion' || state.currentModelId === 'auto';
+    const isGlobalDefault = globalFm.model === state.currentModelId
+      && (isAutoOrFusion || (globalFm.reasoningEffort ?? null) === (state.effort ?? null))
+      && (isAutoOrFusion || (globalFm.contextTier ?? null) === (state.tier ?? null));
+    return { canApplyGlobal: true, isGlobalDefault };
+  }
+
+  /** Persist a model/effort/tier tuple as the bot-wide default in `main_agent_overrides`
+   *  and mark inheriting conversations so they pick it up on next session/restart. */
+  private async applyGlobalModelDefault(target: {
+    modelId: string | null;
+    effort: string | null;
+    tier: string | null;
+  }): Promise<{ ok: true; text: string } | { ok: false; text: string }> {
+    if (!this.opts.mainOverrides) {
+      return { ok: false, text: 'Global default model overrides are unavailable in this client.' };
+    }
+    if (!target.modelId) {
+      return { ok: false, text: 'No active model is selected to save as the global default. Specify a model ID first.' };
+    }
+
+    let catalog: CopilotModelCatalogEntry[];
+    try {
+      catalog = await (this.opts.listCopilotModels ?? getCopilotModelCatalog)();
+    } catch (error) {
+      olog.warn('copilot model catalog unavailable for global /model save', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return { ok: false, text: 'Could not verify the Copilot model catalog right now. Global default was not changed.' };
+    }
+
+    const selectable = catalog.filter(entry => isSelectableModel(entry));
+    const described = selectable.find(entry => entry.id === target.modelId);
+    if (!described) {
+      return { ok: false, text: `Model ${target.modelId} is not selectable in the Copilot catalog. Global default was not changed.` };
+    }
+    const isAutoOrFusion = target.modelId === 'fusion' || target.modelId === 'auto';
+    const nextEffort = !isAutoOrFusion && target.effort && described.reasoningEfforts.includes(target.effort)
+      ? target.effort
+      : undefined;
+    const nextTier = !isAutoOrFusion && target.tier && described.contextTiers.some(t => t.id === target.tier)
+      ? target.tier
+      : undefined;
+
+    const previous = loadEffectiveMainAgent('default', this.opts.mainOverrides.getEffective('default')).frontmatter;
+    const rawCurrent = { ...this.opts.mainOverrides.getAll('default') } as Record<string, unknown>;
+    rawCurrent.model = target.modelId;
+    if (nextEffort !== undefined) rawCurrent.reasoningEffort = nextEffort;
+    else delete rawCurrent.reasoningEffort;
+    if (nextTier !== undefined) rawCurrent.contextTier = nextTier;
+    else delete rawCurrent.contextTier;
+
+    this.opts.mainOverrides.replaceAll('default', rawCurrent);
+    const effective = loadEffectiveMainAgent('default', this.opts.mainOverrides.getEffective('default')).frontmatter;
+    const modelChanged = previous.model !== effective.model;
+    const effortChanged = previous.reasoningEffort !== effective.reasoningEffort;
+    const tierChanged = previous.contextTier !== effective.contextTier;
+    if (modelChanged || effortChanged || tierChanged) {
+      for (const row of this.opts.conversations.list()) {
+        const eff = this.opts.conversations.getEffective(row.id);
+        if (!eff || eff.model !== null) continue;
+        const inheritsChanged =
+          modelChanged
+          || (effortChanged && eff.reasoningEffort === null && effective.model !== 'fusion')
+          || (tierChanged && eff.contextTier === null && effective.model !== 'fusion');
+        if (inheritsChanged) this.opts.sessions.markConfiguredModelChanged(row.id);
+      }
+    }
+    olog.info('global default model updated via /model scope=global', {
+      model: effective.model,
+      reasoningEffort: effective.reasoningEffort ?? null,
+      contextTier: effective.contextTier ?? null,
+    });
+    return {
+      ok: true,
+      text: `Global bot default set to **${effective.model}** (effort: ${effective.reasoningEffort ?? 'model default'}, tier: ${effective.contextTier ?? 'sdk default'}). Conversations inheriting bot defaults will use this on their next session or restart.`,
+    };
+  }
+
   private async runPendingModelCommand(
     key: string, input: string, actor: OwnerCommandContext, entry?: WorkerEntry,
   ): Promise<CommandReply> {
     const args = parseModelCommand(input);
     if ('error' in args) return { ok: false, markdown: true, text: args.error };
     const unavailable = { ok: false, text: 'No enabled, known conversation matches this command.' };
-    const query = !args.modelId && !args.effort && !args.tier;
+    const query = !args.modelId && !args.effort && !args.tier && args.scope !== 'global';
     let catalog: CopilotModelCatalogEntry[] = [];
     try {
       catalog = (await (this.opts.listCopilotModels ?? getCopilotModelCatalog)()).filter(isSelectableModel);
@@ -6498,41 +6657,88 @@ export class Orchestrator {
     if (query) {
       const effective = resolvePendingModelConfig(base, pending);
       const described = catalog.find(model => model.id === effective.model);
-      return { ok: true, markdown: true, text: renderModelSummary({
+      const modelState = {
         currentModelId: effective.model ?? null, effort: effective.reasoningEffort ?? null,
-        tier: effective.contextTier ?? null, sessionStatus: 'pending', pendingOverrides: !!pending,
+        tier: effective.contextTier ?? null, sessionStatus: 'pending' as const, pendingOverrides: !!pending,
         scopeLabel: target.scopeLabel, models: catalog.map(model => model.id),
         supportedEfforts: effective.model === 'fusion' || effective.model === 'auto' ? [] : described?.reasoningEfforts ?? [],
         supportedTiers: effective.model === 'fusion' ? [] : described?.contextTiers.map(t => t.id) ?? [],
         capabilitiesKnown: !!described,
-      }) };
+      };
+      return {
+        ok: true,
+        markdown: true,
+        text: renderModelSummary(modelState),
+        quickActions: buildModelQuickActions(modelState, this.modelQuickActionOptions(modelState)),
+      };
     }
-    const plan = planPendingModelSelection(args, base, pending, catalog);
-    if (!plan.ok) return { ok: false, text: `${plan.error} Prior selection was left unchanged.` };
-    if (entry) {
-      await this.drainAndDetachWorker(key, entry);
-      if (!this.modelCommandTarget(key, actor) || this.opts.pendingEvents.depth(key)) return unavailable;
+
+    const hasLocalMutation = !!(args.modelId || args.effort || args.tier);
+    let effective = resolvePendingModelConfig(base, pending);
+    const lines: string[] = [];
+    if (hasLocalMutation) {
+      const plan = planPendingModelSelection(args, base, pending, catalog);
+      if (!plan.ok) return { ok: false, text: `${plan.error} Prior selection was left unchanged.` };
+      if (entry) {
+        await this.drainAndDetachWorker(key, entry);
+        if (!this.modelCommandTarget(key, actor) || this.opts.pendingEvents.depth(key)) return unavailable;
+      }
+      this.opts.sessions.setPendingModel(key, plan.selection);
+      effective = resolvePendingModelConfig(base, plan.selection);
+      lines.push(
+        `Pending model selection saved for ${target.scopeLabel}. No session was started.`,
+        `Model: ${effective.model} (effort: ${effective.reasoningEffort ?? 'model default'}, tier: ${effective.contextTier ?? 'sdk default'})`,
+        ...plan.notes,
+      );
+      if (args.scope !== 'global') {
+        lines.push('Status: pending (persists across restarts until first use). Bot and chat/channel defaults are unchanged.');
+      }
     }
-    this.opts.sessions.setPendingModel(key, plan.selection);
-    const effective = resolvePendingModelConfig(base, plan.selection);
-    return { ok: true, markdown: true, text: [
-      `Pending model selection saved for ${target.scopeLabel}. No session was started.`,
-      `Model: ${effective.model} (effort: ${effective.reasoningEffort ?? 'model default'}, tier: ${effective.contextTier ?? 'sdk default'})`,
-      ...plan.notes,
-      'Status: pending (persists across restarts until first use). Bot and chat/channel defaults are unchanged.',
-    ].join('\n\n') };
+
+    if (args.scope === 'global') {
+      const savedGlobal = await this.applyGlobalModelDefault({
+        modelId: effective.model ?? null,
+        effort: effective.reasoningEffort ?? null,
+        tier: effective.contextTier ?? null,
+      });
+      if (!savedGlobal.ok) return savedGlobal;
+      lines.push(savedGlobal.text);
+    }
+
+    const described = catalog.find(model => model.id === effective.model);
+    const updatedState = {
+      currentModelId: effective.model ?? null,
+      models: catalog.map(model => model.id),
+      supportedEfforts: effective.model === 'fusion' || effective.model === 'auto' ? [] : described?.reasoningEfforts ?? [],
+      supportedTiers: effective.model === 'fusion' ? [] : described?.contextTiers.map(t => t.id) ?? [],
+      effort: effective.reasoningEffort ?? null,
+      tier: effective.contextTier ?? null,
+    };
+    return {
+      ok: true,
+      markdown: true,
+      text: lines.join('\n\n'),
+      quickActions: buildModelQuickActions(updatedState, this.modelQuickActionOptions(updatedState)),
+    };
   }
 
-  /** `/model [id] [effort=...] [tier=...]`. Model, reasoning effort, and
+  /** `/model [id] [effort=...] [tier=...] [scope=global]`. Model, reasoning effort, and
    *  context tier are applied only to this conversation's live Copilot session;
-   *  bot-wide `main_agent_overrides` and per-chat/channel defaults are never
-   *  mutated so conversation-specific choices cannot leak across scopes. */
+   *  bot-wide `main_agent_overrides` is mutated ONLY when `scope=global` is explicitly
+   *  supplied (or via the "Apply to global default" card action). */
   private async runModelCommand(
     worker: ConversationWorker, input: string, scopeLabel: string,
   ): Promise<CommandReply> {
     const args = parseModelCommand(input);
     if ('error' in args) return { ok: false, markdown: true, text: args.error };
-    if (!args.modelId && !args.effort && !args.tier) return worker.modelSummary(scopeLabel);
+    if (!args.modelId && !args.effort && !args.tier && args.scope !== 'global') {
+      const summary = await worker.modelSummary(scopeLabel);
+      if (!summary.ok) return summary;
+      const state = await worker.modelState();
+      return state
+        ? { ...summary, quickActions: buildModelQuickActions(state, this.modelQuickActionOptions(state)) }
+        : summary;
+    }
 
     const lines: string[] = [];
     if (args.modelId) {
@@ -6545,15 +6751,105 @@ export class Orchestrator {
 
     const plan = planModelSettings(args, state);
     lines.push(...plan.lines);
-    if (!plan.changed) return { ok: true, markdown: true, text: lines.join('\n') };
-
-    const applied = await worker.applySessionSettings(plan.overrides);
-    if (!applied) {
-      lines.push('', 'Could not apply reasoning effort or context tier to this session. No defaults were changed.');
-      return { ok: false, markdown: true, text: lines.join('\n') };
+    let currentState = state;
+    if (plan.changed) {
+      const applied = await worker.applySessionSettings(plan.overrides);
+      if (!applied) {
+        lines.push('', 'Could not apply reasoning effort or context tier to this session. No defaults were changed.');
+        return {
+          ok: false,
+          markdown: true,
+          text: lines.join('\n'),
+          quickActions: buildModelQuickActions(state, this.modelQuickActionOptions(state)),
+        };
+      }
+      currentState = (await worker.modelState()) ?? state;
+      if (args.scope !== 'global') {
+        lines.push('', 'Applied to this session only. Bot and chat/channel defaults are unchanged.');
+      }
     }
-    lines.push('', 'Applied to this session only. Bot and chat/channel defaults are unchanged.');
-    return { ok: true, markdown: true, text: lines.join('\n') };
+
+    if (args.scope === 'global') {
+      const savedGlobal = await this.applyGlobalModelDefault({
+        modelId: currentState.currentModelId,
+        effort: currentState.effort,
+        tier: currentState.tier,
+      });
+      if (!savedGlobal.ok) {
+        return {
+          ok: false,
+          markdown: true,
+          text: [...lines, ...(lines.length ? [''] : []), savedGlobal.text].join('\n'),
+          quickActions: buildModelQuickActions(currentState, this.modelQuickActionOptions(currentState)),
+        };
+      }
+      lines.push(...(lines.length ? [''] : []), savedGlobal.text);
+    }
+
+    return {
+      ok: true,
+      markdown: true,
+      text: lines.join('\n'),
+      quickActions: buildModelQuickActions(currentState, this.modelQuickActionOptions(currentState)),
+    };
+  }
+
+  /**
+   * Share an owner-executed private command result into the current shared
+   * conversation as a normal visible bot message (without starting a new AI turn).
+   */
+  async shareCommandResultToConversation(
+    conversationId: string,
+    record: CommandRecord,
+    mode?: 'answer' | 'qa',
+  ): Promise<{ ok: true; messageId?: string; alreadyShared?: boolean } | { ok: false; code: string; message: string }> {
+    const route = resolveThreadRoute({ conversationId }, this.threadRouteStores);
+    const key = route.logicalThreadId;
+    const conv = this.opts.conversations.getEffective(key);
+    if (!conv?.enabled || (conv.kind !== 'channel' && conv.kind !== 'groupChat')) {
+      return { ok: false, code: 'INVALID_SCOPE', message: 'Sharing is available only in an enabled channel thread or group chat.' };
+    }
+    if (!record.result?.ok || record.status !== 'completed') {
+      return { ok: false, code: 'NOT_SHAREABLE', message: 'Only completed, successful command results can be shared.' };
+    }
+    const parsed = parseTeamsCommand(record.command, this.opts.botAppId);
+    const commandName = parsed?.name ?? record.command.replace(/^\//, '').split(/\s+/)[0]!.toLowerCase();
+    const commandInput = parsed?.input ?? '';
+    if (!isCommandShareable(commandName, commandInput, record.result)) {
+      return { ok: false, code: 'NOT_SHAREABLE', message: 'This command output cannot be shared to a public conversation.' };
+    }
+    if (record.result.shared) {
+      return { ok: true, messageId: record.result.shared.messageId, alreadyShared: true };
+    }
+    const sharedText = formatSharedCommandMessage({
+      commandName,
+      commandText: record.command,
+      reply: record.result,
+      mode,
+    });
+    const activity = this.buildActivity(conv.id, sharedText, false);
+    let postedMessageId: string | undefined;
+    let sendError: { code: string; message: string } | undefined;
+    await this.sendOneActivity(
+      conv,
+      activity,
+      sharedText,
+      `twin:cmd-share:${record.id}`,
+      undefined,
+      (_target, messageId, _eventId, error) => {
+        if (messageId) postedMessageId = messageId;
+        if (error) sendError = error;
+      },
+      false,
+    );
+    if (sendError || !postedMessageId) {
+      return {
+        ok: false,
+        code: sendError?.code ?? 'SEND_FAILED',
+        message: sendError?.message ?? 'Could not deliver the shared command result to Teams.',
+      };
+    }
+    return { ok: true, messageId: postedMessageId };
   }
 
 
@@ -7863,12 +8159,12 @@ export class Orchestrator {
     const peerV2Options = this.peerV2.workerOptions(conv, options?.managedCreation);
     const chatThreadToolEnabled = () => this.canCreateChatThread(conv.id);
     let ownerAuthorizationConfiguration: OwnerAuthorizationConfiguration | undefined;
-    const composeConversationPrompt = (includeSoftCustomPrompt: boolean) => {
+    const composeConversationPrompt = (includeSoftContext: boolean) => {
       const authRecording = authorizationRecordingEnabled();
-      const includeOwnerText = includeSoftCustomPrompt || authRecording;
+      const includeOwnerText = includeSoftContext || authRecording;
       const botPersona = includeOwnerText ? loadBotPersona(this.opts.botPersonaPath) : '';
       const customPrompt = includeOwnerText ? loadCustomMainPrompt(this.opts.customMainPromptPath) : '';
-      if (includeSoftCustomPrompt) {
+      if (includeSoftContext) {
         ownerAuthorizationConfiguration = authRecording
           ? captureOwnerAuthorizationConfiguration(this.opts.events, conv.id, this.opts.ownerAadId,
             [botPersona, customPrompt, conv.contextPrompt ?? ''].filter(text => text.length > 0).join('\n\n'))
@@ -7902,6 +8198,7 @@ export class Orchestrator {
       chatThreadsPart: chatThreadToolEnabled() ? loadPart('chat-threads') : undefined,
       botPersona: { text: botPersona },
       customPrompt: { text: customPrompt },
+      hardContextOnly: !includeSoftContext,
       conversationContext: { conversationId: conv.id, text: conv.contextPrompt },
       currentConversation: this.getConversationContext(conv.id),
       consoleSettingsPart: loadPart('console-settings'),
@@ -8331,6 +8628,7 @@ export class Orchestrator {
       sandbox: resolveSandboxPolicy(this.opts.sandboxOverride, {
         conversationId: conv.id,
         scopeId: this.opts.conversations.configScopeId(conv.id),
+        dataDir: this.opts.toolProvidersDataDir,
       }),
       systemPrompt,
       getSystemPrompt,
@@ -8473,6 +8771,8 @@ export class Orchestrator {
         this.handleBuiltinMcpFallback(conv, info);
       },
       disabledMcpServers: effectiveMcp.disabledMcpServers,
+      isOwnerPersonal: this.isOwnerPersonalChat(conv.id),
+      copilotConnectorsEnabled: conv.copilotConnectorsEnabled,
       skillDirectories: mergeSkillDirectories(BUILTIN_SKILLS_DIR, fm.skillDirectories),
       skillProvider: peerInput && this.opts.botAppId
         ? createPeerSkillProvider({ ...peerInput, selfBotId: this.opts.botAppId })
@@ -8613,11 +8913,11 @@ export class Orchestrator {
         } else {
           this.turnStallNotices?.endTurn(conv.id);
         }
-        const cardId = this.getMainAgentTrackerEnabled(conv.id)
-          && !isPeerTaskTurn
+        const cardId = !isPeerTaskTurn
           ? this.nativeCardTracker().startMainTurn(
               conv.id, this.opts.mentionCompose?.displayName ?? 'Twin', worker?.activeModelId?.() ?? modelConfig.model ?? '—',
               this.mainTurnTitle(conv.id, meta),
+              { armed: this.getMainAgentTrackerEnabled(conv.id) },
             )
           : undefined;
         mainCard = cardId ? { id: cardId, origin: meta?.originEventId } : undefined;
@@ -10022,7 +10322,7 @@ export class Orchestrator {
     const at = input.conversationId;
     const conv = this.opts.conversations.get(at);
     if (!conv || conv.kind !== 'channel') return at;
-    const occ = this.workers.get(at)?.worker.currentOccurrence();
+    const occ = this.workers.get(at)?.worker.currentOccurrence?.();
     const route = resolveThreadRoute({
       conversationId: at,
       occurrenceId: occ ?? undefined,

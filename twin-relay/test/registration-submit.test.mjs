@@ -109,11 +109,11 @@ test('register form hides Connect existing bot UI even when mode=manual is passe
   assert.equal(f.button.textContent, 'Create bot');
 });
 
-test('registration instructions use the configured provisioning resource group', () => {
+test('registration form omits internal Azure ops copy for owners while admin bot details keep the configured resource group', () => {
   const previous = process.env.TWIN_AZURE_RESOURCE_GROUP;
-  process.env.TWIN_AZURE_RESOURCE_GROUP = 'rg-twin-test-sg';
+  process.env.TWIN_AZURE_RESOURCE_GROUP = 'rg-contoso-ops';
   try {
-    assert.match(fixture().html, /all in <code>rg-twin-test-sg<\/code>/);
+    assert.doesNotMatch(fixture().html, /rg-contoso-ops|What gets created|managed identity/);
   } finally {
     if (previous === undefined) delete process.env.TWIN_AZURE_RESOURCE_GROUP;
     else process.env.TWIN_AZURE_RESOURCE_GROUP = previous;
@@ -146,7 +146,7 @@ test('register form and bot details render external deployment values without in
       azureResourceGroup: 'rg-contoso-twin',
       presets: [],
     });
-    assert.ok(registerHtml.includes('rg-contoso-twin'));
+    assert.doesNotMatch(registerHtml, /rg-contoso-twin/);
 
     const detailHtml = renderBotDetail({
       session,
@@ -162,7 +162,20 @@ test('register form and bot details render external deployment values without in
     assert.ok(detailHtml.includes('<code>https://contoso-twin-relay.azurewebsites.net</code>'));
     assert.ok(detailHtml.includes('node dist/index.js start'));
     assert.ok(!detailHtml.includes('/install.ps1'));
-    assert.ok(detailHtml.includes('rg-contoso-twin'));
+    assert.ok(!detailHtml.includes('rg-contoso-twin'));
+
+    const adminDetailHtml = renderBotDetail({
+      session,
+      bot,
+      isOwner: false,
+      canDeprovision: true,
+      isAdmin: true,
+      role: 'admin',
+      connection: null,
+      publicBaseUrl: 'https://contoso-twin-relay.azurewebsites.net',
+      azureResourceGroup: 'rg-contoso-twin',
+    });
+    assert.ok(adminDetailHtml.includes('rg-contoso-twin'));
 
     const fallbackDetailHtml = renderBotDetail({
       session,

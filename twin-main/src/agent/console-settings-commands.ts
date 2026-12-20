@@ -6,6 +6,7 @@ import {
 } from '../console-settings.js';
 import { getLogger } from '../log.js';
 import { CommandRequestError, type CommandReply } from '../teams-commands.js';
+import { buildSettingGetQuickActions } from './command-cards.js';
 
 const log = getLogger('console-settings-command');
 const ttlMs = 5 * 60_000;
@@ -109,13 +110,24 @@ export class ConsoleSettingsCommands {
     try {
       authorize();
       const { action, proposalId, setting, value, conversationId } = parse(input);
-      if (action === 'list') return { ok: true, markdown: true, text: this.settings.catalog()
-        .map(row => `- \`${row.setting}\`: \`${row.valueSyntax}\`${row.scope === 'bot' ? '' : row.scope === 'channel' ? ' (channel scope or `--scope ID` in 1:1)' : ' (local scope or `--scope ID` in 1:1)'}`).join('\n') };
+      if (action === 'list') return {
+        ok: true,
+        markdown: true,
+        text: this.settings.catalog()
+          .map(row => `- \`${row.setting}\`: \`${row.valueSyntax}\`${row.scope === 'bot' ? '' : row.scope === 'channel' ? ' (channel scope or `--scope ID` in 1:1)' : ' (local scope or `--scope ID` in 1:1)'}`).join('\n'),
+      };
       if (!setting) return invalid();
       if (action === 'get') {
         const state = await this.settings.read(this.settings.chatQuery({ setting, conversationId }, origin));
         authorize();
-        return { ok: true, preformatted: true, text: JSON.stringify(state, null, 2) };
+        const syntax = this.settings.catalog().find(row => row.setting === setting)?.valueSyntax ?? '';
+        const quickActions = buildSettingGetQuickActions(setting, syntax, state, conversationId);
+        return {
+          ok: true,
+          preformatted: true,
+          text: JSON.stringify(state, null, 2),
+          ...(quickActions.length ? { quickActions } : {}),
+        };
       }
 
       const request = this.settings.chatChange({ ...value, setting, ...(conversationId ? { conversationId } : {}) }, origin);
@@ -192,7 +204,10 @@ export class ConsoleSettingsCommands {
       }
       const result = await this.settings.update(request.change, beforeWrite);
       log.info('settings command saved', { action, setting: result.setting, scope: result.scope.kind, changed: result.changed });
-      return { ok: true, text: `Saved ${formatTarget(result.setting, result.scope)}: ${JSON.stringify(result.stored)}. ${result.activation.detail}` };
+      return {
+        ok: true,
+        text: `Saved ${formatTarget(result.setting, result.scope)}: ${JSON.stringify(result.stored)}. ${result.activation.detail}`,
+      };
     } catch (error) {
       const known = error instanceof ConsoleSettingsError || error instanceof CommandRequestError;
       log.warn('settings command failed', { reason: error instanceof ConsoleSettingsError

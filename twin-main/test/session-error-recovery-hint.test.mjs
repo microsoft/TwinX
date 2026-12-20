@@ -61,6 +61,100 @@ test('Entra credential authority failures suggest an idle Copilot restart before
   assert.doesNotMatch(sessionErrorRecoveryHint(error, null, 'no_account'), /Restart Copilot/);
 });
 
+test('Copilot 401 token auth failures suggest Restart Copilot before sign-in without matching generic 401s or custom providers', async t => {
+  const tokenError = 'Execution failed: Failed to get response from the AI model (Request-ID 0000:00000:000000:000000:00000000) Last error: 401 unauthorized: token authentication failed';
+  const f = createWorker(t);
+  await f.worker.warmUp();
+  await f.emit({ type: 'session.error', data: { message: tokenError, errorType: 'authentication', statusCode: 401 } });
+
+  assert.equal(f.replies.length, 1);
+  assert.ok(f.replies[0].startsWith(`Sorry — Copilot hit an error: ${tokenError}\n\nRecovery hint:`));
+  assert.match(f.replies[0], /idle.*Restart Copilot.*interrupts.*\/login/);
+
+  // Works when statusCode is omitted (e.g. wrapped runtime text) or 401, not non-401 status codes.
+  assert.match(sessionErrorRecoveryHint('unauthorized: token authentication failed', null), /Restart Copilot/);
+  assert.match(sessionErrorRecoveryHint('401 unauthorized: token authentication failed', null, undefined, 401), /Restart Copilot/);
+  assert.equal(sessionErrorRecoveryHint('unauthorized: token authentication failed', null, undefined, 403), '');
+  assert.equal(sessionErrorRecoveryHint('unauthorized: token authentication failed', null, undefined, 500), '');
+
+  // Preserves generic / API-key 401s verbatim and respects no_account precedence.
+  assert.equal(sessionErrorRecoveryHint('HTTP 401 authentication_failed: You do not have access to the organization tied to the API key.', null, undefined, 401), '');
+  assert.equal(sessionErrorRecoveryHint('Upstream 401 error', null, undefined, 401), '');
+  assert.doesNotMatch(sessionErrorRecoveryHint(tokenError, null, 'no_account', 401), /Restart Copilot/);
+  assert.match(sessionErrorRecoveryHint(tokenError, null, 'no_account', 401), /\/login/);
+
+  // Custom providers do not receive Copilot Restart/login hints.
+  assert.equal(sessionErrorRecoveryHint(tokenError, null, undefined, 401, { usesCustomProvider: true }), '');
+});
+
+test('Model capability discovery failures suggest /model, Restart Copilot, and /login on session.error and opener failure', async t => {
+  const discoveryError = "Execution failed: Unable to discover model capabilities for 'example-model'";
+  const f = createWorker(t);
+  await f.worker.warmUp();
+  await f.emit({ type: 'session.error', data: { message: discoveryError, errorType: 'query' } });
+
+  assert.equal(f.replies.length, 1);
+  assert.ok(f.replies[0].startsWith(`Sorry — Copilot hit an error: ${discoveryError}\n\nRecovery hint:`));
+  assert.match(f.replies[0], /\/model.*Restart Copilot.*interrupts.*\/login/);
+
+  // Precedence and negative cases.
+  assert.doesNotMatch(sessionErrorRecoveryHint(discoveryError, null, 'no_account'), /Restart Copilot/);
+  assert.match(sessionErrorRecoveryHint(discoveryError, null, 'no_account'), /\/login/);
+  assert.match(sessionErrorRecoveryHint(discoveryError, null, undefined, 413), /HTTP 413/);
+  assert.equal(sessionErrorRecoveryHint(discoveryError, null, undefined, undefined, { usesCustomProvider: true }), '');
+  assert.equal(sessionErrorRecoveryHint('Model catalog refresh skipped', null), '');
+
+  // Opener send/session-open failure path also appends recovery hints while keeping unrelated errors verbatim.
+  let nextSendError = new Error(discoveryError);
+  const openerReplies = [];
+  let onNextReply;
+  const waitNextReply = () => new Promise(resolve => { onNextReply = resolve; });
+  const openerSession = {
+    sessionId: 'sess-opener-discovery',
+    on: () => () => {},
+    getEvents: async () => [],
+    send: async () => { throw nextSendError; },
+    abort: async () => {},
+    disconnect: async () => {},
+    setModel: async () => {},
+    rpc: {},
+  };
+  const openerWorker = new ConversationWorker({
+    conversationId: 'conv-opener-discovery',
+    systemPrompt: 'system',
+    workspaceDir: process.cwd(),
+    sessionFactory: async () => openerSession,
+    onSessionId() {},
+    onReply: async text => {
+      openerReplies.push(text);
+      onNextReply?.();
+      onNextReply = undefined;
+    },
+  });
+  t.after(() => openerWorker.shutdownAndWait());
+
+  let replied = waitNextReply();
+  openerWorker.pushUserTurn('hello', { source: 'teams' });
+  await replied;
+  assert.equal(openerReplies.length, 1);
+  assert.ok(openerReplies[0].startsWith(`Sorry — Copilot couldn't take this turn. ${discoveryError}\n\nRecovery hint:`));
+  assert.match(openerReplies[0], /\/model.*Restart Copilot.*interrupts.*\/login/);
+
+  nextSendError = Object.assign(new Error('Account required'), { data: { errorCode: 'no_account' } });
+  replied = waitNextReply();
+  openerWorker.pushUserTurn('check account', { source: 'teams' });
+  await replied;
+  assert.equal(openerReplies.length, 2);
+  assert.match(openerReplies[1], /Sorry — Copilot couldn't take this turn\. Account required\n\nRecovery hint:.*\/login/);
+
+  nextSendError = new Error('transient socket error');
+  replied = waitNextReply();
+  openerWorker.pushUserTurn('retry', { source: 'teams' });
+  await replied;
+  assert.equal(openerReplies.length, 3);
+  assert.equal(openerReplies[2], "Sorry — Copilot couldn't take this turn. transient socket error");
+});
+
 test('sessionErrorRecoveryHint appends /compact and /model guidance only for high-token finishReason error', () => {
   const hint = sessionErrorRecoveryHint(NO_RESPONSE_ERROR, {
     finishReason: 'error',

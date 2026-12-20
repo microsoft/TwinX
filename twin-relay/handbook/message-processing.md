@@ -32,3 +32,7 @@ Example conversation (illustrative, not a real execution record):
 > Twin: Here's the draft. I left out internal ticket numbers.
 
 A follow-up message doesn't give Twin any new permissions.
+
+In Steering mode, saving the first message to local history won't delay an eligible correction. A change to the conversation's destination or permissions can still make it wait.
+
+To interrupt work, use **Stop** on the running owner-only progress card or the [stop command](./commands-and-controls.md). Typing `stop` as ordinary text sends a follow-up, not a command.

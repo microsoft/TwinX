@@ -13,6 +13,7 @@ export type {
   ChannelNameStatus,
   ChatThreadTarget,
   CommandPayload,
+  CommandQuickAction,
   CommandResultPayload,
   ConversationMember,
   CoreMainToRelayEvents,

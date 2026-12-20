@@ -2,7 +2,7 @@
 displayName: Default Twin
 model: gpt-6.1-sol
 contextTier: long_context
-workspaceDir: "~"
+workspaceDir: "~/TwinX"
 # Sub-agent allowlist now lives per-conversation in the database (see
 # conversations.allowed_sub_agents_json, migration v7). Edit it on the
 # chat detail page → Context tab. Net-new chats default to "all enabled".

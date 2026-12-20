@@ -65,9 +65,11 @@ import { ExternalToolGate, externalToolId, isHostBookkeepingTool, type ExternalT
 import { NATIVE_SCHEDULE_SCENARIO, NativeScheduleOrigins, type NativeScheduleOrigin, type NativeScheduleInputOrigin } from './native-schedule-origins.js';
 import { isNativeSessionToolOverride, SESSION_MESSAGE_INPUT_SOURCE } from './native-session-message.js';
 import { isDefaultConfigDirectory, isSameConfigDirectory } from './session-store-migration.js';
+import { getDiscoveredCliMcpServers } from './copilot-builtin-plugins.js';
 import { GeminiToolTurnReplayTracker } from './gemini-tool-turn-replay.js';
 import { parseAssistantMessages } from './response-envelope.js';
 import { listInuseLocks, summarizeLocks, toLogShape } from './sdk-session-locks.js';
+import { mkdirSync } from 'node:fs';
 import { getLogger, type Logger } from '../log.js';
 
 interface TaskCompletion {
@@ -141,6 +143,11 @@ import { stripVTControlCharacters } from 'node:util';
 import type { OutboundRetry, OutboundRetryCandidate } from './outbound-retry.js';
 import { PEER_CREATION_FAILURE_SCENARIO } from './peer-v2.js';
 import { teamsCommandHelp, type CommandReply } from '../teams-commands.js';
+import {
+  buildContextQuickActions,
+  buildModelQuickActions,
+  buildSessionQuickActions,
+} from './command-cards.js';
 
 /** Per-turn provenance handed back on `onReply` so the orchestrator can decide
  *  turn-source-dependent behavior (e.g. suppressing the visible `[silent…]`
@@ -248,12 +255,33 @@ export interface SessionErrorRecoveryContext {
   providerErrorCode?: string;
   sawRequestTooLargeRetry?: boolean;
   streamingErrorRetries?: number;
+  usesCustomProvider?: boolean;
 }
 
 const SAFE_MODEL_ID_RE = /^[A-Za-z0-9._:/-]+$/;
 const REQUEST_TOO_LARGE_RE = /\b(?:HTTP\s+413|(?:Request\s+Entity|Payload|Content)\s+Too\s+Large)\b/i;
 const MODEL_NOT_SUPPORTED_RE = /\b(?:requested\s+model\s+is\s+not\s+supported|model_not_supported)\b/i;
 const HTTP_400_MODEL_NOT_SUPPORTED_RE = /\b(?:HTTP\s+)?400\b[^\r\n]{0,80}\b(?:requested\s+model\s+is\s+not\s+supported|model_not_supported)\b/i;
+const TOKEN_AUTH_FAILED_RE = /\bunauthorized:\s*token authentication failed\b/i;
+const MODEL_CAPABILITIES_DISCOVERY_FAILED_RE = /\bUnable to discover model capabilities for\b/i;
+const RESTART_COPILOT_AUTH_HINT =
+  '\n\nRecovery hint: The bot owner should wait until the bot is idle, then select **Restart Copilot** in the Twin Console. This interrupts active work across chats. If the error persists, send `/login` in the Owner 1:1 chat or run `node dist/index.js login --web-flow` from the `twin-main` directory.';
+
+function extractSdkErrorMetadata(error: unknown): {
+  errorCode?: string;
+  statusCode?: number;
+  providerErrorCode?: string;
+} {
+  if (!error || typeof error !== 'object') return {};
+  const data = (error as { data?: unknown }).data;
+  if (!data || typeof data !== 'object') return {};
+  const fields = data as { errorCode?: unknown; statusCode?: unknown; providerErrorCode?: unknown };
+  return {
+    ...(typeof fields.errorCode === 'string' ? { errorCode: fields.errorCode } : {}),
+    ...(typeof fields.statusCode === 'number' && Number.isInteger(fields.statusCode) ? { statusCode: fields.statusCode } : {}),
+    ...(typeof fields.providerErrorCode === 'string' ? { providerErrorCode: fields.providerErrorCode } : {}),
+  };
+}
 
 function normalizeContextTier(value: unknown): ContextTierLevel | null | undefined {
   if (value === 'default' || value === 'long_context') return value;
@@ -276,10 +304,18 @@ export function sessionErrorRecoveryHint(
     return '\n\nRecovery hint: Copilot CLI is not signed in. Send `/login` in your Owner 1:1 chat or run `twin login` on this machine.';
   }
   if (/\bGitHub credential authority error:\s*Sign in to Microsoft Entra again\b/i.test(rawMessage)) {
-    return '\n\nRecovery hint: The bot owner should wait until the bot is idle, then select **Restart Copilot** in the Twin Console. This interrupts active work across chats. If the error persists, send `/login` in the Owner 1:1 chat or run `node dist/index.js login --web-flow` from the `twin-main` directory.';
+    return RESTART_COPILOT_AUTH_HINT;
+  }
+  if (!sessionContext?.usesCustomProvider
+    && (statusCode == null || statusCode === 401)
+    && TOKEN_AUTH_FAILED_RE.test(rawMessage)) {
+    return RESTART_COPILOT_AUTH_HINT;
   }
   if (statusCode === 413 || (statusCode == null && REQUEST_TOO_LARGE_RE.test(rawMessage))) {
     return '\n\nRecovery hint: The model request payload was too large (HTTP 413). Retrying immediately in the current session may keep failing — try `/restart` to reload the session from disk and drop in-memory bloat, `/compact` to shrink context, or send smaller attachments.';
+  }
+  if (!sessionContext?.usesCustomProvider && MODEL_CAPABILITIES_DISCOVERY_FAILED_RE.test(rawMessage)) {
+    return '\n\nRecovery hint: Copilot could not fetch model capabilities (this can happen after an expired CLI auth session or if the selected model is unavailable). Try `/model` to check available models, or as the bot owner wait until the bot is idle and select **Restart Copilot** in the Twin Console (this interrupts active work across chats). If the error persists, send `/login` in the Owner 1:1 chat or run `node dist/index.js login --web-flow` from the `twin-main` directory.';
   }
   if (sessionContext?.sawRequestTooLargeRetry && (statusCode == null || statusCode >= 500)) {
     return '\n\nRecovery hint: This turn hit a `request_too_large` retry before failing. The bot owner can try `/restart` to reload this conversation from disk, `/compact` to shrink its context, or send smaller attachments.';
@@ -510,6 +546,7 @@ export interface WorkerOptions {
   nativeSessionPeer?: boolean;
   captureRaiCreditIdentity?: () => boolean;
   conversationId: string;
+  isOwnerPersonal?: boolean;
   isTestChat?: boolean;
   nativePermissions?: NativePermissionManager;
   ownerAadId?: string;
@@ -569,12 +606,16 @@ export interface WorkerOptions {
   prepareWorkiq?: () => Promise<void>;
   /** Backoff delay (ms) before bounded retry on transient WorkIQ `timeout_initialize` (default 2000). */
   workiqTimeoutRetryDelayMs?: number;
+  /** Maximum wait (ms) for lazy Connector reconciliation before sending (default 60000). */
+  workiqPreparationTimeoutMs?: number;
   /** Grace delay (ms) before treating a post-connect WorkIQ `os_connection_closed` drop as a runtime disconnect (default 10000). */
   workiqDisconnectGraceMs?: number;
   /** Invoked once per server when a built-in MCP server fails to start and falls back to disabled. */
   onBuiltinMcpFallback?: (info: BuiltinMcpFallbackInfo) => void;
   /** Inherited profile disables, enforced by the SDK before servers start. */
   disabledMcpServers?: string[];
+  /** Per-conversation GitHub Copilot Connectors override: null/omitted = default (Owner 1:1 on, shared/non-owner off). */
+  copilotConnectorsEnabled?: boolean | null;
   /** Forwarded to CreateSessionOptions.skillDirectories (in addition to ambient). */
   skillDirectories?: string[];
   skillProvider?: SkillProvider;
@@ -989,6 +1030,10 @@ export class ConversationWorker {
   private readonly pendingQueueProbeCancels = new Set<() => void>();
   private readonly fallbackDisabledBuiltinMcp = new Set<string>();
   private readonly reportedMcpFallbacks = new Set<string>();
+  private connectorsEligible = false;
+  private connectorsPreparationCancelled = false;
+  private workiqSuppressionUnconfirmed = false;
+  private connectorsPreparation?: Promise<void>;
   private workiqTimeoutRetryAttempted = false;
   private workiqTimeoutRetryInFlight = false;
   private workiqTimeoutRetryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -2492,7 +2537,12 @@ export class ConversationWorker {
   async modelSummary(scopeLabel?: string): Promise<CommandReply> {
     const state = await this.modelState();
     if (!state) return { ok: false, text: 'No active Copilot session. Send a normal message first.' };
-    return { ok: true, markdown: true, text: renderModelSummary({ ...state, scopeLabel }) };
+    return {
+      ok: true,
+      markdown: true,
+      text: renderModelSummary({ ...state, scopeLabel }),
+      quickActions: buildModelQuickActions(state),
+    };
   }
 
   async forkSession(name: string): Promise<string> {
@@ -2590,15 +2640,21 @@ export class ConversationWorker {
       if (message.includes('Unknown slash command:')) return { ok: false, text: `/${name} is not supported by this Copilot runtime.` };
       throw error;
     }
+    const attachNativeQuickActions = (reply: CommandReply): CommandReply => {
+      if (!reply.ok) return reply;
+      if (name === 'session') return { ...reply, quickActions: buildSessionQuickActions(input) };
+      if (name === 'context') return { ...reply, quickActions: buildContextQuickActions() };
+      return reply;
+    };
     if (result.kind === 'text') {
       const text = stripVTControlCharacters(result.text);
-      if (result.markdown) return { ok: true, text, markdown: true };
-      return { ok: true, text, preformatted: true };
+      if (result.markdown) return attachNativeQuickActions({ ok: true, text, markdown: true });
+      return attachNativeQuickActions({ ok: true, text, preformatted: true });
     }
-    if (result.kind === 'completed') return { ok: true, text: result.message ?? 'Command completed.' };
-    if (result.kind === 'select-subcommand') return {
+    if (result.kind === 'completed') return attachNativeQuickActions({ ok: true, text: result.message ?? 'Command completed.' });
+    if (result.kind === 'select-subcommand') return attachNativeQuickActions({
       ok: true, text: [result.title, ...result.options.map(option => `${option.name} - ${option.description}`)].join('\n'),
-    };
+    });
     // SDK 1.0.21 added model-specific result kinds. Without these, `/model <id>`
     // (now `set-model`) and bare `/model` (now a `show-dialog` model picker)
     // fell through to the generic "unsupported interaction" reply.
@@ -3219,7 +3275,17 @@ export class ConversationWorker {
         return;
       }
       const remapped = remapToUserError(raw);
-      this.flog.error('session.send / createSession failed', { err: raw, remapped });
+      const { errorCode, statusCode, providerErrorCode } = extractSdkErrorMetadata(err);
+      const hint = sessionErrorRecoveryHint(raw, null, errorCode, statusCode, {
+        model: this.activeModelId(),
+        contextTier: this.effectiveContextTier(),
+        providerErrorCode,
+      });
+      this.flog.error('session.send / createSession failed', {
+        err: raw,
+        remapped,
+        ...(hint ? { recoveryHintAppended: true } : {}),
+      });
       if (turn.eventId) {
         try {
           this.opts.onMessageFailed?.(turn.eventId, err as Error, turn.meta);
@@ -3234,7 +3300,7 @@ export class ConversationWorker {
       // marks the dispatcher as finishing, then its reply-drain barrier awaits
       // this callback before clearing the turn.
       void this.reportTurnFailure(
-        `Sorry — Copilot couldn't take this turn. ${remapped}`,
+        `Sorry — Copilot couldn't take this turn. ${remapped}${hint}`,
         turn.meta,
         turn.eventId,
       );
@@ -3355,6 +3421,21 @@ export class ConversationWorker {
     }
   }
 
+  private retireContaminatedSession(session: CopilotSession): void {
+    if (this.session !== session) return;
+    this.unsubscribe?.();
+    this.unsubscribe = null;
+    this.turnRecovery = {};
+    this.session = null;
+    this.sessionReady = false;
+    this.superSourceAttached = false;
+    this.pendingSuperTurn = false;
+    this.sessionPromise = null;
+    this.toolOriginSession = undefined;
+    this.resetWorkiqTimeoutRetryState(true);
+    void session.disconnect().catch(() => undefined);
+  }
+
   private invalidateClosedSession(session: CopilotSession, error: unknown): void {
     if (this.session !== session || !isClosedConnectionError(error)) return;
     this.flog.warn('SDK session connection closed; next deliberate turn will reattach without replay', {
@@ -3383,10 +3464,32 @@ export class ConversationWorker {
 
   private async sendWithInputContext(session: CopilotSession, input: MessageOptions): Promise<string> {
     const preparation = this.opts.prepareInput?.();
-    if (preparation) {
+    const prepTimeoutMs = this.opts.workiqPreparationTimeoutMs ?? 60_000;
+    if (!this.connectorsPreparation && this.connectorsEligible) {
+      this.connectorsPreparationCancelled = false;
+      this.connectorsPreparation = this.withControlRpcTimeout(
+        this.prepareCopilotConnectors(session), 'Connectors startup', prepTimeoutMs,
+      ).catch(error => {
+        if (isRpcControlTimeoutError(error)) {
+          this.connectorsPreparationCancelled = true;
+        }
+        this.flog.warn('mcp.connectors.startup_check_incomplete', {
+          timedOut: isRpcControlTimeoutError(error),
+        });
+      });
+    }
+    if (preparation || this.connectorsPreparation) {
       const guard = this.publicationGuard({ boundToCurrentTurn: true });
       try {
-        await preparation;
+        await Promise.all([preparation, this.connectorsPreparation]);
+        if (this.workiqSuppressionUnconfirmed) {
+          const suppressionErr = new Error(
+            'Blocked prompt: local WorkIQ policy is active for this conversation, but the projected Work IQ Connector could not be suppressed before timeout or failure. Retry to open a clean session.',
+          );
+          this.flog.error('mcp.connectors.workiq_suppression_blocked_send', { err: suppressionErr.message });
+          this.retireContaminatedSession(session);
+          throw suppressionErr;
+        }
         if (this.session !== session || !guard.current())
           throw new Error('Input was canceled or its session changed while preparing history.');
       } finally { guard.dispose(); }
@@ -3553,9 +3656,17 @@ export class ConversationWorker {
     turn: DispatchedMessage<TurnMeta, TurnAttachment>,
     error: Error,
   ): Promise<void> {
+    const raw = error.message;
+    const remapped = remapToUserError(raw);
+    const { errorCode, statusCode, providerErrorCode } = extractSdkErrorMetadata(error);
+    const hint = sessionErrorRecoveryHint(raw, null, errorCode, statusCode, {
+      model: this.activeModelId(),
+      contextTier: this.effectiveContextTier(),
+      providerErrorCode,
+    });
     try {
       await this.deliverReply(
-        `Sorry — Copilot couldn't take your follow-up. ${remapToUserError(error.message)}`,
+        `Sorry — Copilot couldn't take your follow-up. ${remapped}${hint}`,
         turn.meta,
         { captureResult: false },
       );
@@ -4725,6 +4836,9 @@ export class ConversationWorker {
       contextTier: this.opts.contextTier,
     },
   ): CreateSessionOptions {
+    if (this.opts.workspaceDir) {
+      mkdirSync(this.opts.workspaceDir, { recursive: true });
+    }
     const cfg: CreateSessionOptions = {
       workingDirectory: this.opts.workspaceDir,
       clientName: 'twin-main',
@@ -4762,6 +4876,30 @@ export class ConversationWorker {
     ])];
     if (disabledMcpServers.length > 0) {
       cfg.mcp = { ...cfg.mcp, disabledServers: disabledMcpServers };
+    }
+    // SDK OAuth storage applies to the entire session, not just the plugin. Never opt shared chats in.
+    const discoverProfile = cfg.enableConfigDiscovery && isDefaultConfigDirectory(this.currentConfigDirectory());
+    // GitHub Copilot Connectors execute under the Owner's authenticated identity across
+    // connected services: default ON only for verified Owner 1:1 chats, opt-in per shared space.
+    const connectorsWanted = this.opts.copilotConnectorsEnabled === true
+      || (this.opts.copilotConnectorsEnabled == null && this.opts.isOwnerPersonal === true);
+    this.connectorsEligible = Boolean(
+      discoverProfile
+      && connectorsWanted
+      && !this.opts.isTestChat
+      && !this.opts.managedCreation,
+    );
+    if (this.connectorsEligible) {
+      cfg.experiments = {
+        ...cfg.experiments,
+        flags: { ...cfg.experiments?.flags, MANAGED_MCP_SERVERS: true },
+      };
+    }
+    if (discoverProfile && this.opts.isOwnerPersonal && !this.opts.isTestChat && !this.opts.managedCreation
+      && Object.entries(getDiscoveredCliMcpServers()).some(([id, server]) =>
+        server.source === 'plugin' && (server.transport === 'http' || server.transport === 'sse')
+        && !disabledMcpServers.includes(id) && !cfg.mcp?.servers?.[id])) {
+      cfg.mcp = { ...cfg.mcp, oauthTokenStorage: 'persistent' };
     }
     if (this.opts.model) cfg.model = this.opts.model;
     // Select after create/resume so agent frontmatter cannot overwrite the model
@@ -4925,11 +5063,124 @@ export class ConversationWorker {
     this.workiqTimeoutRetryInFlight = false;
     this.clearWorkiqDisconnectTimer();
     if (resetAttempted) {
+      this.connectorsPreparationCancelled = false;
+      this.workiqSuppressionUnconfirmed = false;
+      this.connectorsPreparation = undefined;
       this.workiqTimeoutRetryAttempted = false;
       this.workiqConnectedInSession = false;
       this.workiqSessionShuttingDown = false;
       this.eventBridgeAttached = false;
       this.earlyBuiltinMcpEvents.length = 0;
+    }
+  }
+
+  private async prepareCopilotConnectors(session: CopilotSession): Promise<void> {
+    const connectors = session.rpc?.connectors;
+    const mcp = session.rpc?.mcp;
+    if (typeof connectors?.getCapabilities !== 'function'
+      || typeof connectors.getAccount !== 'function'
+      || typeof connectors.reconcile !== 'function') {
+      return;
+    }
+    const epoch = this.sessionEpoch;
+    const current = () => !this.done && !this.workiqSessionShuttingDown && !this.connectorsPreparationCancelled
+      && this.session === session && this.sessionEpoch === epoch;
+    // In TwinX, WorkIQ is either disabled or strictly bounded by built-in SHA-512
+    // installation + per-conversation tool allowlist (or workspace override). Always
+    // suppress any projected cloud `workiqmcp` Connector fail-closed when WorkIQ is
+    // disabled or locally configured so Connectors cannot bypass TwinX's WorkIQ policy.
+    const workiqDisabled = Boolean(
+      this.opts.disabledMcpServers?.includes('workiq') || this.fallbackDisabledBuiltinMcp.has('workiq'),
+    );
+    const suppressWorkiqConnector = workiqDisabled || Boolean(this.opts.mcpServers?.workiq);
+    const clearSuppressionGuard = () => {
+      if (suppressWorkiqConnector && current()) this.workiqSuppressionUnconfirmed = false;
+    };
+    try {
+      const caps = await connectors.getCapabilities();
+      if (!current()) return;
+      if (caps?.availability !== 'enabled') return;
+      const account = await connectors.getAccount();
+      if (!current()) return;
+      if (!account?.accountId) return;
+
+      if (suppressWorkiqConnector) {
+        if (typeof mcp?.disable !== 'function') {
+          this.flog.warn('mcp.connectors.skipped_cannot_suppress_workiq');
+          return;
+        }
+        if (typeof connectors.list === 'function') {
+          const catalog = await connectors.list({ accountId: account.accountId });
+          if (!current()) return;
+          const hasOtherConnected = catalog.connectors?.some(
+            c => c.status === 'connected' && c.name !== 'workiqmcp',
+          );
+          if (!hasOtherConnected) return;
+        }
+      }
+
+      // Arm the fail-closed suppression guard immediately before reconcile() so pre-reconcile
+      // read-only check failures degrade gracefully on a clean session, while any reconcile()
+      // or disable/stop failure or timeout blocks sending and retires the session.
+      if (!current()) return;
+      if (suppressWorkiqConnector) this.workiqSuppressionUnconfirmed = true;
+      const reconciled = await connectors.reconcile({ accountId: account.accountId });
+      if (!current()) return;
+      const runtimeServers = Array.isArray(reconciled?.runtimeServers) ? reconciled.runtimeServers : [];
+      if (runtimeServers.length === 0) {
+        clearSuppressionGuard();
+        return;
+      }
+
+      const workiqServers = runtimeServers.filter(r => r.connectorName === 'workiqmcp');
+      if (workiqServers.length === 0) {
+        clearSuppressionGuard();
+        this.flog.info('mcp.connectors.reconciled', {
+          connectors: runtimeServers.map(r => r.connectorName),
+        });
+        return;
+      }
+
+      if (suppressWorkiqConnector) {
+        let suppressionFailed = false;
+        for (const r of workiqServers) {
+          try {
+            if (typeof mcp?.disable !== 'function') throw new Error('session.rpc.mcp.disable unavailable');
+            await mcp.disable({ serverName: r.runtimeServerId });
+          } catch (err) {
+            suppressionFailed = true;
+            this.flog.warn('mcp.connectors.workiq_suppress_failed', {
+              serverName: r.runtimeServerId,
+              err: err instanceof Error ? err.message : String(err),
+            });
+          }
+          await mcp?.stopServer?.({ serverName: r.runtimeServerId }).catch(err => {
+            suppressionFailed = true;
+            this.flog.warn('mcp.connectors.workiq_stop_failed', {
+              serverName: r.runtimeServerId,
+              err: err instanceof Error ? err.message : String(err),
+            });
+          });
+        }
+        if (!current()) return;
+        if (!suppressionFailed) {
+          clearSuppressionGuard();
+          this.flog.info('mcp.connectors.workiq_suppressed', {
+            reason: workiqDisabled ? 'disabled' : 'local-tool-policy',
+            connectors: runtimeServers.map(r => r.connectorName),
+          });
+        }
+        return;
+      }
+
+      this.flog.info('mcp.connectors.reconciled', {
+        connectors: runtimeServers.map(r => r.connectorName),
+      });
+    } catch (error) {
+      if (!current()) return;
+      this.flog.warn('mcp.connectors.reconcile_failed', {
+        err: error instanceof Error ? error.message : String(error),
+      });
     }
   }
 
@@ -5086,6 +5337,7 @@ export class ConversationWorker {
   }
 
   private observeBuiltinMcpEvent(event: SessionEvent, session: CopilotSession): void {
+    if (event.agentId) return;
     if (event.type === 'session.shutdown') {
       this.workiqSessionShuttingDown = true;
       this.resetWorkiqTimeoutRetryState(false);

@@ -14,7 +14,7 @@ import type { ContextTierLevel, EffectiveModelConfig, ReasoningEffortLevel } fro
 import type { PendingModelSelection } from '../repo/sessions.js';
 import type { CopilotModelCatalogEntry } from './copilot-client.js';
 
-export const MODEL_COMMAND_USAGE = '/model <id> [effort=...] [tier=default|long_context]';
+export const MODEL_COMMAND_USAGE = '/model <id> [effort=...] [tier=default|long_context] [scope=global]';
 
 /** Shape of one token a `/model` argument list may contain. Keys are validated
  *  by `parseModelCommand`, not here, so an unknown key gets a specific error
@@ -23,13 +23,14 @@ const TOKEN = /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}(?:=[a-zA-Z0-9][a-zA-Z0-9._-]{
 const MODEL_ID = /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$/;
 const EFFORT = /^[a-z][a-z0-9_-]{0,31}$/;
 const CONTEXT_TIERS: readonly ContextTierLevel[] = ['default', 'long_context'];
-type OptionKey = 'effort' | 'tier';
-const OPTION_KEYS: readonly OptionKey[] = ['effort', 'tier'];
+type OptionKey = 'effort' | 'tier' | 'scope';
+const OPTION_KEYS: readonly OptionKey[] = ['effort', 'tier', 'scope'];
 
 export interface ModelCommandArgs {
   modelId?: string;
   effort?: ReasoningEffortLevel;
   tier?: ContextTierLevel;
+  scope?: 'global';
 }
 
 /** True when the `/model` argument string is shape-valid (so the Teams command
@@ -38,7 +39,7 @@ export function isModelCommandInput(input: string): boolean {
   if (!input) return true;
   const tokens = input.split(/\s+/).filter(Boolean);
   // `effort=high` and the spelled-out `effort high` both reach the handler, so
-  // the limit covers an id plus two options in either form.
+  // the limit covers an id plus options (including `scope=global`).
   return tokens.length > 0 && tokens.length <= 5 && tokens.every(token => TOKEN.test(token));
 }
 
@@ -70,16 +71,20 @@ export function parseModelCommand(input: string): ModelCommandArgs | { error: st
       continue;
     }
     const key = pair.slice(0, equals).toLowerCase(), value = pair.slice(equals + 1);
-    if (key !== 'effort' && key !== 'tier')
-      return { error: `Unknown option ${key}=. Only effort= and tier= are accepted. Use ${MODEL_COMMAND_USAGE}.` };
+    if (key !== 'effort' && key !== 'tier' && key !== 'scope')
+      return { error: `Unknown option ${key}=. Only effort=, tier=, and scope=global are accepted. Use ${MODEL_COMMAND_USAGE}.` };
     if (args[key] !== undefined) return { error: `${key}= was given twice. Use ${MODEL_COMMAND_USAGE}.` };
     if (key === 'effort') {
       if (!EFFORT.test(value)) return { error: `Unsupported reasoning effort: ${value}.` };
       args.effort = value;
-    } else {
+    } else if (key === 'tier') {
       if (!CONTEXT_TIERS.includes(value as ContextTierLevel))
         return { error: `Unsupported context tier: ${value}. Use default or long_context.` };
       args.tier = value as ContextTierLevel;
+    } else {
+      if (value.toLowerCase() !== 'global')
+        return { error: `Unsupported scope: ${value}. Use scope=global.` };
+      args.scope = 'global';
     }
   }
   return args;
@@ -254,6 +259,6 @@ export function renderModelSummary(state: ModelState): string {
     '',
     `Tiers: ${list(state.supportedTiers, state.currentModelId === 'fusion' ? 'router-managed' : 'default')}`,
     '',
-    MODEL_COMMAND_USAGE,
+    `\`${MODEL_COMMAND_USAGE}\``,
   ].join('\n');
 }

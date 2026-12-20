@@ -4,7 +4,7 @@
 
 https://github.com/user-attachments/assets/268f0dbb-5f76-4c21-85f5-8c2b995a4e43
 
-[Scenarios](#everyday-scenarios) · [Quick Start](#quick-start) · [Make it yours](#make-it-yours) · [Deploy](docs/external-tenant-deployment.md) · [Handbook](docs/README.md) · [How to Contribute](#how-to-contribute)
+[Scenarios](#everyday-scenarios) · [Quick Start](#quick-start) · [Make it yours](#make-it-yours) · [Deploy](docs/deployment.md) · [Handbook](twin-relay/handbook/feature-guide.md) · [How to Contribute](#how-to-contribute)
 
 ## Summary
 
@@ -58,7 +58,7 @@ Alex gets a checklist without passing messages back and forth. [Twin Peer](twin-
 
 **Already connected your Twin to Teams?** Open its chat and try [Alex's agenda prompt](#1-give-your-twin-a-task-in-a-11-chat). You can skip installation.
 
-**No TwinX Portal yet?** Your admin needs to [deploy the service on Azure](docs/external-tenant-deployment.md) and allow custom apps in Teams. A personal Microsoft account alone won't work.
+**No TwinX Portal yet?** Your admin needs to [deploy the service on Azure](docs/deployment.md) and allow custom apps in Teams. A personal Microsoft account alone won't work.
 
 ### Set up your own Twin
 
@@ -122,6 +122,16 @@ You should get an agenda in the chat. Try “Make the intro one minute” to see
 
 </details>
 
+<details>
+<summary>Upgrade an existing client</summary>
+
+From `twin-main/`, choose the method that matches your installation:
+
+- **Git:** Run `git pull --ff-only`, then `npm run setup` and `node dist/index.js restart --all --if-idle`.
+- **Offline:** Use the [client ZIP](docs/deployment.md#part-b--end-user-setup-per-user) and SHA-256 hash from your organization, not the bot ZIP from step 1. Run `node dist/index.js upgrade --from <path-to-zip> --sha256 <hash>`.
+
+</details>
+
 ### Make it yours
 
 Alex wants her Twin to answer routine questions without promising changes to the team.
@@ -151,7 +161,7 @@ TwinX is open source and self-hosted. Your organization's **relay** carries mess
 - **Authentication:** The local client connects outbound over an authenticated WebSocket (`/twin`). Azure provisioning uses managed identities, workload identity federation and OAuth-only storage, without long-lived client secrets or storage keys.
 - **Fresh installs:** The Console listens only on loopback. Other users need allowlist access and start with Chat only. WorkIQ is off. Copilot command sandboxing is on by default on supported hosts.
 
-[Deployment and costs](docs/external-tenant-deployment.md) · [Operations runbook](twin-relay/RUNBOOK.md) · [Optional integrations](docs/optional-integrations.md)
+[Deployment and costs](docs/deployment.md#estimated-azure-cost) · [Admin operations](docs/deployment.md#day-2-admin-operations) · [Optional services](docs/deployment.md#optional-services)
 
 </details>
 
@@ -159,9 +169,9 @@ TwinX is open source and self-hosted. Your organization's **relay** carries mess
 
 | I want to… | Start here |
 | --- | --- |
-| Use a Twin with my team | [Handbook](docs/README.md) · [Collaboration](twin-relay/handbook/collaboration.md) · [Access and permissions](twin-relay/handbook/access-and-credits.md) |
+| Use a Twin with my team | [Handbook](twin-relay/handbook/feature-guide.md) · [Collaboration](twin-relay/handbook/collaboration.md) · [Access and permissions](twin-relay/handbook/access-and-credits.md) |
 | Extend my Twin | [Skills](twin-relay/handbook/skills.md) · [Connected tools](twin-relay/handbook/extend-your-twin.md) · [Twin-to-Twin collaboration](twin-relay/handbook/peer-collaboration.md) |
-| Build or operate TwinX | [Local development](docs/local-development.md) · [Deployment](docs/external-tenant-deployment.md) · [Troubleshooting](docs/troubleshooting.md) |
+| Build or operate TwinX | [Local development](CONTRIBUTING.md#development-setup) · [Deployment](docs/deployment.md) · [Troubleshooting](docs/troubleshooting.md) |
 
 ## Repository Structure
 
@@ -181,7 +191,7 @@ TwinX is open source and self-hosted. Your organization's **relay** carries mess
 | [protocol](protocol/README.md) | Shared TypeScript message definitions |
 | [twin-peer-service](twin-peer-service/README.md) | Optional discovery and messaging between Twins |
 | [twin-identity-provider](twin-identity-provider/README.md) | Optional managed identity token broker |
-| [docs](docs/README.md) · [scripts](scripts/) | Guides, deployment helpers and lockfile checks |
+| [docs](docs/deployment.md) · [scripts](scripts/) | Deployment, troubleshooting, setup helpers and lockfile checks |
 
 </details>
 
@@ -202,8 +212,8 @@ You don't need to write code to help. If a step in [Quick Start](#quick-start) t
 | --- | --- |
 | Report a bug | [Search existing issues](https://github.com/microsoft/TwinX/issues). If it's new, [share the steps to reproduce it](https://github.com/microsoft/TwinX/issues/new?template=bug_report.yml) and what you expected. |
 | Suggest a feature | [Describe the problem](https://github.com/microsoft/TwinX/issues/new?template=feature_request.yml), who faces it and what would help. |
-| Improve the docs | Pick a [guide](docs/README.md). Try the steps, then propose a correction or an example using fictional data. |
-| Change the code | Follow the [local development guide](docs/local-development.md). Add a focused test for the behavior you change. |
+| Improve the docs | Pick a [guide](#documentation). Try the steps, then propose a correction or an example using fictional data. |
+| Change the code | Follow the [development setup guide](CONTRIBUTING.md#development-setup). Add a focused test for the behavior you change. |
 
 For docs or code, open a [pull request against `main`](CONTRIBUTING.md#pull-requests). Explain what changed and how you checked it. Keep private chats, personal data and credentials out of examples and screenshots. [Report security issues privately](SECURITY.md).
 

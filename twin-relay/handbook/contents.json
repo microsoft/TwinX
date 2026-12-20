@@ -15,7 +15,7 @@
   {"slug":"commands-and-controls","title":"Commands and controls","summary":"Run commands from Teams or the Console, grouped by what they do.","section":"Replies and interaction"},
   {"slug":"editing-replies","title":"Edit earlier replies","summary":"Enable edits to this Twin's own earlier Teams replies.","section":"Replies and interaction"},
   {"slug":"suggested-replies","title":"Suggested replies","summary":"Prepare a next-message draft without sending it automatically.","section":"Replies and interaction"},
-  {"slug":"process-messages","title":"Progress messages","summary":"Choose whether plain-prose progress stays visible in Teams.","section":"Replies and interaction"},
+  {"slug":"progress-messages","title":"Progress messages","summary":"Choose whether plain-prose progress stays visible in Teams.","section":"Replies and interaction"},
   {"slug":"receipt-reactions","title":"Receipt reactions","summary":"Choose where and how Twin acknowledges an incoming message.","section":"Replies and interaction"},
   {"slug":"working-hours","title":"Working hours","summary":"Hold non-allowlisted requests outside response hours while keeping named people and bots reachable 24/7.","section":"Replies and interaction"},
   {"slug":"reply-review","title":"AI reply review","summary":"Configure a separate check for eligible outgoing replies.","section":"Replies and interaction"},

@@ -63,7 +63,7 @@ export function retirementForm(bot: BotRecord, session: PortalSession, step: 'ch
       <select name="${key}" id="${key}" aria-describedby="${key}-help">${Object.entries(outcomes).map(([value, text]) =>
         `<option value="${value}"${checks[key] === value ? ' selected' : ''}>${text}</option>`).join('')}</select>
       <p class="help" id="${key}-help">${help}</p></li>`).join('')}</ol>
-    <button name="step" value="review">Review results</button>` : `
+    <div class="form-actions" style="margin-top:18px"><button name="step" value="review">Review results</button><a class="btn btn-neutral" href="${url}">Back to bot</a></div>` : `
     ${results(checks, owner ? 'Owner' : 'Admin')}
     ${scopes.map(([key]) => `<input type="hidden" name="${key}" value="${checks[key]}">`).join('')}
     ${blocked ? `<p class="flash warn" role="alert">Cleanup is incomplete. Retry in Teams first.
@@ -76,7 +76,7 @@ export function retirementForm(bot: BotRecord, session: PortalSession, step: 'ch
       <label for="confirmName">Type <b style="white-space:pre-wrap">${esc(bot.displayName)}</b> exactly to confirm</label>
       <input type="text" id="confirmName" name="confirmName" required autocomplete="off" spellcheck="false">
       <p><button class="btn-danger" name="step" value="retire">Permanently deprovision</button></p>`}
-    <button class="btn-neutral" name="step" value="edit" formnovalidate>Retry or edit checks</button>`;
+    <div class="form-actions" style="margin-top:14px"><button class="btn-neutral" name="step" value="edit" formnovalidate>Retry or edit checks</button><a class="btn btn-neutral" href="${url}">Back to bot</a></div>`;
   return `<article class="card" style="overflow-wrap:anywhere">${target(bot, false)}
     ${bot.status === 'deprovisioning' ? '<p class="flash warn">Removal started earlier. Check the resource status before retrying.</p>' : ''}
     ${error ? `<p class="flash error" role="alert">${esc(error)}</p>` : ''}
@@ -84,7 +84,7 @@ export function retirementForm(bot: BotRecord, session: PortalSession, step: 'ch
       <input type="hidden" name="revision" value="${esc(bot.revision)}">
       <input type="hidden" name="botAppId" value="${esc(bot.botAppId)}">
       ${form}
-    </form><p><a href="${url}">Back to bot</a></p></article>`;
+    </form></article>`;
 }
 
 export function retirementSummary(bot: BotRecord, summary: string, session: PortalSession): string {

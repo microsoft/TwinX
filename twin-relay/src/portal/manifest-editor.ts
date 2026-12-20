@@ -10,6 +10,7 @@ import { applyRelayCsp } from '../http.js';
 
 export function registerManifestEditor(router: Router, store: AdminSettingsStore, options: {
   isAdmin: (session: PortalSession) => boolean; publicDir: string; origin: () => string;
+  showNetwork?: (session: PortalSession) => boolean;
   onActivated?: (templateVersion: string) => void | Promise<void>;
 }): void {
   const root = '/admin/manifest-templates';
@@ -28,7 +29,10 @@ export function registerManifestEditor(router: Router, store: AdminSettingsStore
     next();
   });
   router.use(`${root}/assets`, express.static(join(options.publicDir, 'manifest-editor'), { fallthrough: false }));
-  router.get(root, (req, res) => res.send(renderManifestEditor((req as typeof req & { session: PortalSession }).session)));
+  router.get(root, (req, res) => {
+    const session = (req as typeof req & { session: PortalSession }).session;
+    res.send(renderManifestEditor(session, options.showNetwork?.(session)));
+  });
   router.get(`${root}/api`, async (_req, res, next) => {
     try {
       const [head, versions] = await Promise.all([store.manifestVersions.head(), store.manifestVersions.list()]);
@@ -70,7 +74,7 @@ export function registerManifestEditor(router: Router, store: AdminSettingsStore
   });
 }
 
-export function renderManifestEditor(session: PortalSession): string {
+export function renderManifestEditor(session: PortalSession, showNetwork?: boolean): string {
   return shell('Manifest templates', session, `${renderAdminTabs('settings')}
     <link rel="stylesheet" href="/portal/admin/manifest-templates/assets/editor.css?v=2">
     <section class="manifest-studio" aria-label="Manifest template studio">
@@ -120,6 +124,6 @@ export function renderManifestEditor(session: PortalSession): string {
       </details>
     </section>
     <script src="/portal/admin/manifest-templates/assets/vs/loader.js"></script>
-    <script src="/portal/admin/manifest-templates/assets/editor.js?v=3"></script>`,
-  { isAdmin: true, role: 'admin' });
+    <script src="/portal/admin/manifest-templates/assets/editor.js?v=4"></script>`,
+  { isAdmin: true, role: 'admin', showNetwork });
 }

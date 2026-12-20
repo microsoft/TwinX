@@ -643,7 +643,7 @@ program
 
 program
   .command('update [version]')
-  .description('Install an exact bundle version (including staged versions), or the latest published bundle; does not restart')
+  .description('Disabled in source-only TwinX (use `upgrade --from <zip>` or upgrade from Git source)')
   .option('--version <version>', 'exact bundle version to install (alternative to the positional version)')
   .option('--relay <url>', 'relay base URL to fetch the installer from (default: from TWIN_RELAY or configured bot)')
   .option('-d, --data <dir>', 'explicit bot data dir (used to read the configured relay)')
@@ -652,6 +652,49 @@ program
   .option('--force', 'reinstall even if already on the published version (exact versions always reinstall)')
   .action(async () => {
     program.error(SELF_UPDATE_DISABLED_REASON);
+  });
+
+program
+  .command('upgrade')
+  .description('Upgrade twin-main offline from a local .zip produced by `npm run pack:client`')
+  .requiredOption('--from <zipPath>', 'local path to the twin-main-<version>.zip archive (remote URLs are rejected)')
+  .option('--sha256 <hex>', 'expected 64-character SHA-256 hex digest of the .zip archive')
+  .option('--install-root <dir>', 'directory holding versioned installs (default: ~/.twin)')
+  .option('-r, --data-root <dir>', 'root dir holding per-bot data dirs (passed to restart)')
+  .option('--force', 'reinstall even if already at the same version or target dir exists')
+  .option('--allow-downgrade', 'allow installing an older version than the currently running build')
+  .option('--no-restart', 'install into the versioned directory without restarting running instances')
+  .option('--no-idle-check', 'skip the --if-idle guard when restarting running instances')
+  .action(async (opts: {
+    from: string;
+    sha256?: string;
+    installRoot?: string;
+    dataRoot?: string;
+    force?: boolean;
+    allowDowngrade?: boolean;
+    restart?: boolean;
+    idleCheck?: boolean;
+  }) => {
+    const { upgradeFromLocalZip } = await import('./local-upgrade.js');
+    try {
+      const result = await upgradeFromLocalZip({
+        from: opts.from,
+        sha256: opts.sha256,
+        installRoot: opts.installRoot,
+        dataRoot: opts.dataRoot,
+        currentVersion: readPackageVersion(),
+        force: opts.force,
+        allowDowngrade: opts.allowDowngrade,
+        restart: opts.restart,
+        ifIdle: opts.idleCheck,
+      });
+      if (result.restartStatus === 'busy') {
+        process.exit(3);
+      }
+    } catch (err) {
+      console.error((err as Error).message);
+      process.exit(1);
+    }
   });
 
 /** A live Twin instance discovered under the data root. */
@@ -1101,7 +1144,7 @@ Examples:
   twin stop                  Stop the running agent (prompts when several run)
   twin stop --all            Stop every running agent under this data root
   twin restart               Restart the running agent (stop, then start the same bot)
-  twin update                Update to the latest published bundle, then re-run twin start
+  twin upgrade --from <zip>  Upgrade offline from a local .zip built with npm run pack:client
   twin status                Show config, runtime lock, and a relay health probe
 `,
 );

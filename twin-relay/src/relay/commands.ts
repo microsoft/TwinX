@@ -16,17 +16,49 @@ const quotedOrCode = /<(?:blockquote|pre|code|attachment)\b|schema\.skype\.com\/
 const validId = (id: unknown, max = 2048): id is string =>
   typeof id === 'string' && id.length > 0 && id.length <= max && !/[\s\x00-\x1f\x7f]/.test(id);
 
+const MAX_COMMAND_CARD_BYTES = 24_000;
+
+function isValidCommandCard(card: unknown): card is Record<string, unknown> {
+  if (!card || typeof card !== 'object' || Array.isArray(card)) return false;
+  if (!('type' in card) || card.type !== 'AdaptiveCard') return false;
+  if (!('body' in card) || !Array.isArray(card.body)) return false;
+  return Buffer.byteLength(JSON.stringify(card), 'utf8') <= MAX_COMMAND_CARD_BYTES;
+}
+
+function isValidCommandSuggestedActions(
+  value: unknown,
+): value is { to?: string[]; actions: Record<string, unknown>[] } {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const candidate = value as { to?: unknown; actions?: unknown };
+  if (candidate.to !== undefined && (!Array.isArray(candidate.to) || candidate.to.some(v => typeof v !== 'string'))) {
+    return false;
+  }
+  if (!Array.isArray(candidate.actions) || candidate.actions.length === 0 || candidate.actions.length > 3) {
+    return false;
+  }
+  for (const item of candidate.actions) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return false;
+    const action = item as { type?: unknown; title?: unknown };
+    if (action.type !== 'Action.Compose' || typeof action.title !== 'string' || !action.title.trim()) return false;
+  }
+  return Buffer.byteLength(JSON.stringify(value), 'utf8') <= MAX_COMMAND_CARD_BYTES;
+}
+
 async function postPersonalReplyChain(
   client: Pick<ConnectorClient['axiosInstance'], 'post'>,
   botAppId: string,
   chatId: string,
   rootMessageId: string,
-  text: string,
-  markdown: boolean,
+  payload: {
+    text?: string;
+    textFormat?: 'markdown' | 'plain';
+    attachments?: Record<string, unknown>[];
+    suggestedActions?: { to?: string[]; actions: Record<string, unknown>[] };
+  },
 ): Promise<string> {
   const response = await client.post(
     `v3/conversations/${encodeURIComponent(chatId)}/replyChains/${encodeURIComponent(rootMessageId)}`,
-    { type: 'message', text, textFormat: markdown ? 'markdown' : 'plain' },
+    { type: 'message', ...payload },
     { timeout: 10_000, maxRedirects: 0, maxContentLength: 16_384, validateStatus: () => true },
   );
   const id = response.data?.id;
@@ -68,7 +100,9 @@ export async function handleTeamsCommand(activity: Activity, targeted: unknown, 
   bot: BotRecord;
   tenantId: string;
   connector: ConnectorClient | undefined;
-  sendPersonal: (text: string, markdown: boolean) => Promise<unknown>;
+  sendPersonal: (text: string, markdown: boolean, suggestedActions?: { to?: string[]; actions: Record<string, unknown>[] }) => Promise<unknown>;
+  sendPersonalCard?: (card: Record<string, unknown>) => Promise<unknown>;
+  onOwnerCommand?: () => Promise<void>;
   currentBot: () => Promise<BotRecord | null>;
   enrich?: () => Promise<EnrichResult>;
 }): Promise<boolean> {
@@ -183,12 +217,19 @@ export async function handleTeamsCommand(activity: Activity, targeted: unknown, 
         if (!response || typeof response !== 'object' || !('ok' in response) || typeof response.ok !== 'boolean'
           || !('text' in response) || typeof response.text !== 'string' || !response.text.length || response.text.length > 160_000
           || ('markdown' in response && response.markdown !== undefined && typeof response.markdown !== 'boolean')
-          || ('preformatted' in response && response.preformatted !== undefined && typeof response.preformatted !== 'boolean'))
+          || ('preformatted' in response && response.preformatted !== undefined && typeof response.preformatted !== 'boolean')
+          || ('card' in response && response.card !== undefined && !isValidCommandCard(response.card))
+          || ('actionCard' in response && response.actionCard !== undefined && !isValidCommandCard(response.actionCard))
+          || ('suggestedActions' in response && response.suggestedActions !== undefined && !isValidCommandSuggestedActions(response.suggestedActions)))
           throw new Error('Unsupported command response shape');
         reply = {
           ok: response.ok, text: response.text,
           markdown: 'markdown' in response && response.markdown === true,
           preformatted: 'preformatted' in response && response.preformatted === true,
+          ...('card' in response && isValidCommandCard(response.card) ? { card: response.card } : {}),
+          ...('actionCard' in response && isValidCommandCard(response.actionCard) ? { actionCard: response.actionCard } : {}),
+          ...('suggestedActions' in response && isValidCommandSuggestedActions(response.suggestedActions)
+            ? { suggestedActions: response.suggestedActions } : {}),
         };
       } catch (error) {
         log.warn('[teams-command] client request failed', {
@@ -206,11 +247,9 @@ export async function handleTeamsCommand(activity: Activity, targeted: unknown, 
         log.warn('[teams-command] stale result discarded', { botAppId: deps.bot.botAppId, activityId: activity.id });
         return true;
       }
-      for (const chunk of splitCommandOutput(reply.text)) {
-        // Teams collapses plain newlines. Fence each terminal chunk independently, preserving native bytes.
-        const fence = '`'.repeat(Math.max(3, ...[...chunk.matchAll(/`+/g)].map(match => match[0].length + 1)));
-        const text = reply.preformatted ? `${fence}\n${chunk}\n${fence}` : chunk;
-        const markdown = !!(reply.markdown || reply.preformatted);
+      if (forwarded) await deps.onOwnerCommand?.();
+      const sendCard = async (card: Record<string, unknown>) => {
+        const attachmentsPayload = [{ contentType: 'application/vnd.microsoft.card.adaptive', content: card }];
         if (personalReplyThread) {
           if (!deps.connector) throw new Error('No authenticated Connector client');
           await postPersonalReplyChain(
@@ -218,21 +257,60 @@ export async function handleTeamsCommand(activity: Activity, targeted: unknown, 
             deps.bot.botAppId,
             personalReplyThread.chatId,
             personalReplyThread.rootMessageId,
-            text,
-            markdown,
+            { attachments: attachmentsPayload },
           );
-        } else if (!privateMessage && personal) {
-          await deps.sendPersonal(text, markdown);
+        } else if (!privateMessage && personal && deps.sendPersonalCard) {
+          await deps.sendPersonalCard(card);
         } else {
           if (!deps.connector) throw new Error('No authenticated Connector client');
           await postTargeted(deps.connector.axiosInstance, deps.bot.botAppId, conversationId, actorMri, {
-            text, textFormat: markdown ? 'markdown' : 'plain',
+            attachments: attachmentsPayload,
             ...(privateMessage ? { entities: [{ type: 'targetedMessageInfo', messageId: activity.id }] } : {}),
           });
         }
+      };
+      if (reply.card && (personalReplyThread || privateMessage || !personal || deps.sendPersonalCard)) {
+        await sendCard(reply.card);
+      } else {
+        const chunks = splitCommandOutput(reply.text);
+        for (let i = 0; i < chunks.length; i++) {
+          const chunk = chunks[i]!;
+          const isLast = i === chunks.length - 1;
+          const suggestedActions = isLast ? reply.suggestedActions : undefined;
+          // Teams collapses plain newlines. Fence each terminal chunk independently, preserving native bytes.
+          const fence = '`'.repeat(Math.max(3, ...[...chunk.matchAll(/`+/g)].map(match => match[0].length + 1)));
+          const chunkText = reply.preformatted ? `${fence}\n${chunk}\n${fence}` : chunk;
+          const markdown = !!(reply.markdown || reply.preformatted);
+          if (personalReplyThread) {
+            if (!deps.connector) throw new Error('No authenticated Connector client');
+            await postPersonalReplyChain(
+              deps.connector.axiosInstance,
+              deps.bot.botAppId,
+              personalReplyThread.chatId,
+              personalReplyThread.rootMessageId,
+              {
+                text: chunkText,
+                textFormat: markdown ? 'markdown' : 'plain',
+                ...(suggestedActions ? { suggestedActions } : {}),
+              },
+            );
+          } else if (!privateMessage && personal) {
+            await deps.sendPersonal(chunkText, markdown, suggestedActions);
+          } else {
+            if (!deps.connector) throw new Error('No authenticated Connector client');
+            await postTargeted(deps.connector.axiosInstance, deps.bot.botAppId, conversationId, actorMri, {
+              text: chunkText, textFormat: markdown ? 'markdown' : 'plain',
+              ...(suggestedActions ? { suggestedActions } : {}),
+              ...(privateMessage ? { entities: [{ type: 'targetedMessageInfo', messageId: activity.id }] } : {}),
+            });
+          }
+        }
+        if (reply.actionCard && (personalReplyThread || privateMessage || !personal || deps.sendPersonalCard)) {
+          await sendCard(reply.actionCard);
+        }
       }
       delivered.set(key, Date.now() + 600_000);
-      log.info('[teams-command] replied', { botAppId: deps.bot.botAppId, activityId: activity.id, ok: reply.ok });
+      log.info('[teams-command] replied', { botAppId: deps.bot.botAppId, activityId: activity.id, ok: reply.ok, hasCard: !!(reply.card || reply.actionCard) });
     } catch (error) {
       log.error('[teams-command] reply failed; no public fallback', {
         botAppId: deps.bot.botAppId, conversationId, activityId: activity.id,

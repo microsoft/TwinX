@@ -408,14 +408,13 @@ test('self-enrollment requires sign-in, same-origin consent, and only adds the s
     assert.match(html, /existing and future bots/);
     assert.match(html, /AI credits/);
     assert.match(html, /Accept Peer messages/);
-    assert.match(html, /class="active" href="\/portal\/peer\/join" aria-current="page">Peer Network/);
-    assert.match(html, /<a href="\/portal\?tab=bots">Bots<\/a>/);
-    assert.doesNotMatch(html, /<a href="\/">Home<\/a>/);
+    assert.match(html, /href="\/portal\?tab=network" aria-current="page">[\s\S]*?Network<\/a>/);
+    assert.match(html, /href="\/portal\?tab=bots">[\s\S]*?Bots<\/a>/);
+    assert.match(html, /<div id="portal-menu" popover>[\s\S]*?href="\/">Home<\/a>/);
     assert.match(html, /Stop receiving:/);
     assert.match(html, /Stop sending:/);
     assert.doesNotMatch(html, /disable Peer on that bot entirely/);
-    assert.match(html, /href="\/">home<span/);
-    assert.doesNotMatch(html, /my bots/i);
+    assert.doesNotMatch(html, /class="nav-new"/);
     const article = html.match(/<article class="card">([\s\S]*?)<\/article>/)[1];
     assert.doesNotMatch(article, /\bRelay\b|\bProduction\b|\bTest\b/);
     assert.match(article, /<a href="\/portal\?tab=network">Network<\/a>/);
@@ -489,7 +488,7 @@ test('self-enrollment requires sign-in, same-origin consent, and only adds the s
     assert.doesNotMatch(joinedHome, /href="\/portal\/peer\/join"/);
     assert.match(joinedHome, /href="\/portal\?tab=network"/);
     const network = await (await fetch(`${fixture.base}/portal?tab=network`, { headers: { cookie: cookie() } })).text();
-    assert.match(network, /href="\/">home<span/);
+    assert.match(network, /<div id="portal-menu" popover>[\s\S]*?href="\/">Home<\/a>/);
     assert.doesNotMatch(network, /my bots/i);
     assert.match(await (await fetch(`${fixture.base}/portal/peer/join`, { headers: { cookie: cookie() } })).text(), /Your account has joined/);
   } finally { await close(fixture); }
@@ -914,7 +913,7 @@ test('Network shows actual connection independently of ownership and declared av
         assert.match(elements.get('network-graph').innerHTML, new RegExp(`class="network-graph-presence ${connection}"`));
         assert.ok(elements.get('network-graph').innerHTML.includes(`aria-label="${bot.displayName.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')} · ${label}"`));
         const detail = elements.get('network-detail').innerHTML;
-        assert.match(detail, new RegExp(`</h2><span class="network-presence ${connection}"[^>]*>${label}</span>`));
+        assert.match(detail, new RegExp(`</h2><small>[^<]*</small></div></div><span class="network-presence ${connection}"[^>]*>${label}</span>`));
         assert.match(detail, /Declared unavailable/);
         assert.doesNotMatch(detail, /Online status unknown/);
       }
@@ -1171,9 +1170,8 @@ test('legacy directory route is removed and bot detail has no card or membership
     });
     const html = await detail.text();
     assert.equal(detail.status, 200);
-    assert.match(html, /Overview/);
-    assert.match(html, /Connection &amp; runtime/);
-    assert.match(html, /Console/);
+    assert.match(html, /Bot settings/);
+    assert.match(html, /Bot info/);
     assert.match(html, /id="connection-setup"/);
     assert.match(html, /Connection setup &amp; repair/);
     assert.match(html, /<details class="card" id="connection-setup"(?: open)?>/);

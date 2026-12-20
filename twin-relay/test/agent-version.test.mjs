@@ -72,8 +72,10 @@ test('Portal owner list renders Preview states server-side and never prompts a d
   });
   assert.ok(!page.includes('var previewRows ='), 'legacy client-side preview script removed');
 
+  const tbodyStart = page.indexOf('<tbody>');
+  assert.ok(tbodyStart > 0, 'list table body exists');
   const rowFor = (id) => {
-    const start = page.indexOf(`/portal/bots/${id}`);
+    const start = page.indexOf(`/portal/bots/${id}`, tbodyStart);
     assert.ok(start > 0, `row for ${id} exists`);
     const trStart = page.lastIndexOf('<tr', start);
     const trEnd = page.indexOf('</tr>', start);

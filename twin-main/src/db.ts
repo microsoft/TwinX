@@ -2410,6 +2410,17 @@ MIGRATIONS.push({
   },
 });
 
+MIGRATIONS.push({
+  version: 117,
+  description: 'conversations.copilot_connectors_enabled: nullable per-chat override for GitHub Copilot Connectors (NULL = default: Owner 1:1 on, shared/non-owner off; 1 = on; 0 = off)',
+  up: db => {
+    const columns = db.prepare('PRAGMA table_info(conversations)').all() as Array<{ name: string }>;
+    if (!columns.some(column => column.name === 'copilot_connectors_enabled')) {
+      db.exec('ALTER TABLE conversations ADD COLUMN copilot_connectors_enabled INTEGER;');
+    }
+  },
+});
+
 const migrationIdentities = new Map<number, { description: string; hash: string }>();
 const modulePath = fileURLToPath(import.meta.url);
 // Source-mode development and shipped JavaScript use identical TS-source hashes.

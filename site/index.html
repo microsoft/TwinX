@@ -1100,7 +1100,7 @@
         <p><svg aria-hidden="true"><use href="#i-cloud"/></svg><span><strong>Coming soon (not enabled in v1.0):</strong> The optional self-hosted <code>twin-peer-service</code> is already in the repository for early preview&mdash;secretless Entra RS256 JWKS auth, disabled by default until you opt in.</span></p>
         <div class="peer-foot-links">
           <a class="inline-link" href="https://github.com/microsoft/TwinX/blob/main/twin-relay/handbook/peer-collaboration.md">Twin-to-Twin Guide</a>
-          <a class="inline-link" href="https://github.com/microsoft/TwinX/blob/main/docs/optional-integrations.md">Core vs. Optional Components</a>
+          <a class="inline-link" href="https://github.com/microsoft/TwinX/blob/main/docs/deployment.md#optional-services">Core vs. Optional Components</a>
         </div>
       </div>
     </section>
@@ -1216,7 +1216,7 @@
               <li><span class="step-idx" aria-hidden="true">2</span><span>Preview offline with <code>--plan-only</code>, then omit that flag to provision.</span></li>
               <li><span class="step-idx" aria-hidden="true">3</span><span>Deploy <code>twin-relay</code> using the generated service plan and storage account.</span></li>
             </ol>
-            <p class="step-note">Needs Azure Owner (or Contributor + User Access Administrator), Entra Application Administrator, and Teams Administrator rights. Full walkthrough in the <a class="inline-link" href="https://github.com/microsoft/TwinX/blob/main/docs/external-tenant-deployment.md">Self-Hosted Deployment Guide</a>.</p>
+            <p class="step-note">Needs Azure Owner (or Contributor + User Access Administrator), Entra Application Administrator, and Teams Administrator rights. Full walkthrough in the <a class="inline-link" href="https://github.com/microsoft/TwinX/blob/main/docs/deployment.md">Self-Hosted Deployment Guide</a>.</p>
           </div>
           <div class="step-codes">
             <div class="code-block">
@@ -1277,7 +1277,7 @@ node dist/index.js start</code></pre>
       <div class="docs">
         <h3 id="docs-title" data-reveal>Documentation</h3>
         <ul class="docs-grid" role="list" aria-labelledby="docs-title">
-          <li data-reveal><a class="doc-card" href="https://github.com/microsoft/TwinX/blob/main/docs/external-tenant-deployment.md"><span class="tile"><svg aria-hidden="true"><use href="#i-cloud"/></svg></span><span><strong>Self-Hosted Deployment Guide</strong><small>Provision, deploy, and verify TwinX in your tenant.</small></span><svg aria-hidden="true"><use href="#i-arrow"/></svg></a></li>
+          <li data-reveal><a class="doc-card" href="https://github.com/microsoft/TwinX/blob/main/docs/deployment.md"><span class="tile"><svg aria-hidden="true"><use href="#i-cloud"/></svg></span><span><strong>Self-Hosted Deployment Guide</strong><small>Provision, deploy, and verify TwinX in your tenant.</small></span><svg aria-hidden="true"><use href="#i-arrow"/></svg></a></li>
           <li data-reveal><a class="doc-card" href="https://github.com/microsoft/TwinX/blob/main/twin-relay/handbook/peer-collaboration.md"><span class="tile mint"><svg aria-hidden="true"><use href="#i-agents"/></svg></span><span><strong>Twin-to-Twin Guide (Coming soon)</strong><small>Cross-owner Twin-to-Twin collaboration &amp; boundaries.</small></span><svg aria-hidden="true"><use href="#i-arrow"/></svg></a></li>
           <li data-reveal><a class="doc-card" href="https://github.com/microsoft/TwinX/tree/main/twin-relay/handbook"><span class="tile lilac"><svg aria-hidden="true"><use href="#i-book"/></svg></span><span><strong>User Handbook</strong><small>Everyday use, collaboration, and agent teams.</small></span><svg aria-hidden="true"><use href="#i-arrow"/></svg></a></li>
           <li data-reveal><a class="doc-card" href="https://github.com/microsoft/TwinX"><span class="tile rose"><svg aria-hidden="true"><use href="#i-github"/></svg></span><span><strong>GitHub Repository</strong><small>Source, optional services, and releases for microsoft/TwinX.</small></span><svg aria-hidden="true"><use href="#i-arrow"/></svg></a></li>
@@ -1288,7 +1288,7 @@ node dist/index.js start</code></pre>
   <footer class="wrap">
     <a class="brand" href="./" aria-label="TwinX home"><span class="mark"><svg aria-hidden="true"><use href="#i-twin"/></svg></span><svg class="wordmark" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 -2 366 104" width="366" height="104"><defs><linearGradient id="wm-g-d-foot" gradientUnits="userSpaceOnUse" x1="325" y1="0" x2="364.47" y2="50"><stop offset="0" stop-color="#2366d1"/><stop offset=".52" stop-color="#7039c7"/><stop offset="1" stop-color="#ba357a"/></linearGradient></defs><path fill="#181d38" d="M0 0 L70 0 L70 18 L0 18ZM25 0 L45 0 L45 100 L25 100ZM64.44 29 L84.1 29 L100.23 100 L86.07 100ZM109.5 29 L128.5 29 L99.99 100 L86.31 100ZM109.5 29 L128.5 29 L151.69 100 L138.01 100ZM153.9 29 L173.56 29 L151.93 100 L137.77 100ZM182 29 L202 29 L202 100 L182 100ZM181.5 11.5a10.5 10.5 0 1 1 21 0a10.5 10.5 0 1 1 -21 0ZM210 29 L230 29 L230 100 L210 100ZM210 61.5C210 42.72 225.22 27.5 244 27.5C262.78 27.5 278 42.72 278 61.5L258 61.5C258 52.66 251.73 45.5 244 45.5C236.27 45.5 230 52.66 230 61.5L210 61.5ZM258 61.49 L278 61.49 L278 100 L258 100ZM285.53 0 L308.98 0 L364.47 100 L341.02 100ZM336.72 50 L308.98 100 L285.53 100 L325 28.87Z"/><path fill="url(#wm-g-d-foot)" d="M341.02 0 L364.47 0 L336.72 50 L325 28.87Z"/></svg><span class="sr-only">TwinX</span></a>
     <p>More possibility. More momentum. More you. <span class="footer-license">Open source under the <a href="https://github.com/microsoft/TwinX/blob/main/LICENSE">MIT License</a>.</span></p>
-    <nav class="footer-links" aria-label="Footer navigation"><a href="https://github.com/microsoft/TwinX/blob/main/docs/external-tenant-deployment.md">Deployment Guide</a><a href="https://github.com/microsoft/TwinX/tree/main/twin-relay/handbook">User Handbook</a><a href="https://github.com/microsoft/TwinX/blob/main/SECURITY.md">Security</a><a href="https://github.com/microsoft/TwinX">GitHub <span aria-hidden="true">&nearr;</span></a></nav>
+    <nav class="footer-links" aria-label="Footer navigation"><a href="https://github.com/microsoft/TwinX/blob/main/docs/deployment.md">Deployment Guide</a><a href="https://github.com/microsoft/TwinX/tree/main/twin-relay/handbook">User Handbook</a><a href="https://github.com/microsoft/TwinX/blob/main/SECURITY.md">Security</a><a href="https://github.com/microsoft/TwinX">GitHub <span aria-hidden="true">&nearr;</span></a></nav>
   </footer>
   <script id="scenario-autoplay">
     (() => {

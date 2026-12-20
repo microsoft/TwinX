@@ -232,7 +232,7 @@ export function mountTwinNamespace(ns: Namespace, opts: MountWsOptions): void {
     const storeId = socket.handshake.auth?.activityStoreId;
     botState.activityStoreId = reportedCaps.includes('activity-ack-v1')
       && typeof storeId === 'string' && storeId.length > 0 && storeId.length <= 64 ? storeId : undefined;
-    socket.emit('relayCapabilities', ['chat-threads-v1', 'owner-targeted-cards-v1', 'owner-targeted-card-delete-v1', 'native-permission-cards-v1', 'guardrail-setup-cards-v1', 'peer-delivery-receipts-v1'] satisfies RelayCapabilitiesPayload);
+    socket.emit('relayCapabilities', ['chat-threads-v1', 'owner-targeted-cards-v1', 'owner-targeted-card-delete-v1', 'native-permission-cards-v1', 'guardrail-setup-cards-v1', 'peer-delivery-receipts-v1', 'teams-command-cards-v1', 'teams-command-suggested-actions-v1'] satisfies RelayCapabilitiesPayload);
     const readTemplate = (): Promise<string | undefined> => opts.readTeamsManifestTemplate
       ? opts.readTeamsManifestTemplate().catch(() => undefined)
       : Promise.resolve(undefined);

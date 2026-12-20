@@ -10,6 +10,7 @@ import {
   isPersonalChatScopeId,
   isPendingChannelThread,
   personalMessageThreadConversationId,
+  personalMessageThreadParentId,
   type ConversationRow,
   type ConversationsRepo,
 } from './repo/conversations.js';
@@ -22,6 +23,12 @@ import { SessionLifecycleError } from './agent/session-lifecycle.js';
 import { parseLoginCommand } from './agent/copilot-login.js';
 import { currentConversationContext } from './conversation-context.js';
 import { downloadInboundImages, type InboundImage } from './teams-attachments.js';
+import {
+  buildCommandCards,
+  buildCommandSuggestedActions,
+  isCommandShareable,
+  shouldRenderCommandCard,
+} from './agent/command-cards.js';
 
 export interface OwnerCommandContext {
   actorOid: string;
@@ -91,7 +98,7 @@ const Request = z.object({
 
 export const TEAMS_COMMANDS = [
   'usage', 'context', 'session', 'env', 'model', 'autopilot', 'plan', 'compact', 'mcp', 'skills',
-  'help', 'status', 'todos', 'stop', 'new-session', 'restart', 'restart-copilot', 'login',
+  'help', 'status', 'progress', 'todos', 'stop', 'new-session', 'restart', 'restart-copilot', 'login',
   'enable', 'disable', 'setting', 'diagnose', 'btw', 'ask',
 ] as const;
 
@@ -103,7 +110,7 @@ export function teamsCommandHelp(nativeCommands?: readonly string[]): CommandRep
     ['env', '`/env` - Environment'],
     ['autopilot', '`/autopilot` - Toggle agent mode'],
     ['plan', '`/plan` - Toggle Plan mode'],
-    ['model', '`/model [id] [effort=...] [tier=default|long_context]` - Model'],
+    ['model', '`/model [id] [effort=...] [tier=default|long_context] [scope=global]` - Model'],
     ['compact', '`/compact [focus]` - Compact context'],
     ['mcp', '`/mcp list` - MCP servers'],
     ['skills', '`/skills [list|info name]` - Skills'],
@@ -112,6 +119,7 @@ export function teamsCommandHelp(nativeCommands?: readonly string[]): CommandRep
     ...(native.length ? ['**Copilot**', ...native, ''] : []),
     '**Twin**',
     '- `/status` - Chat status',
+    '- `/progress` - Turn progress',
     '- `/todos` - Session todos',
     '- `/btw <question>` / `/ask <question>` - Side question',
     '- `/stop` - Stop current turn',
@@ -127,7 +135,7 @@ export function teamsCommandHelp(nativeCommands?: readonly string[]): CommandRep
 }
 
 const NO_ARG_COMMANDS = new Set([
-  'usage', 'context', 'env', 'autopilot', 'plan', 'help', 'status', 'todos', 'stop', 'restart',
+  'usage', 'context', 'env', 'autopilot', 'plan', 'help', 'status', 'progress', 'todos', 'stop', 'restart',
 ]);
 
 function extractCommandName(text: string, botAppId?: string): string | null {
@@ -155,7 +163,7 @@ export function unsupportedCommandReply(text: string, botAppId?: string): Comman
     session: 'Use `/session [info|files|plan|checkpoints [n]]`.',
     mcp: 'Use `/mcp list`.',
     skills: 'Use `/skills [list|info <name>]`.',
-    model: 'Use `/model [id] [effort=...] [tier=default|long_context]`.',
+    model: 'Use `/model [id] [effort=...] [tier=default|long_context] [scope=global]`.',
     login: 'Use `/login`, `/login github`, `/login <host.ghe.com>`, `/login switch <number|login>`, `/login logout`, or `/login cancel` in your Owner 1:1.',
     enable: 'Use `/enable` for the current chat or channel, or `/enable <target>` from your Owner 1:1 or Console.',
     disable: 'Use `/disable` for the current chat or channel, or `/disable <target>` from your Owner 1:1 or Console.',
@@ -254,7 +262,7 @@ export function resolveConversationToggleTarget(
   conversations: Pick<ConversationsRepo, 'get' | 'list' | 'listTopLevel' | 'configScopeId'>,
   rawTarget: string,
   expectedTenantId?: string | null,
-): { ok: true; scope: ConversationRow } | { ok: false; text: string; markdown?: boolean } {
+): { ok: true; scope: ConversationRow } | { ok: false; text: string; markdown?: boolean; candidates?: Array<{ id: string; label: string }> } {
   const sameTenant = (row: ConversationRow | null | undefined): row is ConversationRow =>
     !!row && !row.id.startsWith('test.')
     && (!expectedTenantId || (!!row.tenantId && row.tenantId.toLowerCase() === expectedTenantId.toLowerCase()));
@@ -290,9 +298,10 @@ export function resolveConversationToggleTarget(
   const byId = resolveById(trimmed);
   if (byId.ok) return byId;
   if (byId.ambiguous) {
-    const lines = byId.ambiguous.slice(0, 8).map(row => `- **${conversationScopeLabel(row)}** (\`${row.id}\`)`);
+    const candidates = byId.ambiguous.slice(0, 8).map(row => ({ id: row.id, label: conversationScopeLabel(row) }));
+    const lines = candidates.map(row => `- **${row.label}** (\`${row.id}\`)`);
     return {
-      ok: false, markdown: true,
+      ok: false, markdown: true, candidates,
       text: `Multiple conversations match \`${trimmed}\`. Re-run with an exact scope ID:\n${lines.join('\n')}`,
     };
   }
@@ -306,9 +315,10 @@ export function resolveConversationToggleTarget(
     const byUrl = resolveById(extracted);
     if (byUrl.ok) return byUrl;
     if (byUrl.ambiguous) {
-      const lines = byUrl.ambiguous.slice(0, 8).map(row => `- **${conversationScopeLabel(row)}** (\`${row.id}\`)`);
+      const candidates = byUrl.ambiguous.slice(0, 8).map(row => ({ id: row.id, label: conversationScopeLabel(row) }));
+      const lines = candidates.map(row => `- **${row.label}** (\`${row.id}\`)`);
       return {
-        ok: false, markdown: true,
+        ok: false, markdown: true, candidates,
         text: `Multiple conversations match that Teams link. Re-run with an exact scope ID:\n${lines.join('\n')}`,
       };
     }
@@ -328,10 +338,11 @@ export function resolveConversationToggleTarget(
   const matches = exact.length > 0 ? exact : partial;
   if (matches.length === 1) return { ok: true, scope: matches[0] };
   if (matches.length > 1) {
-    const lines = matches.slice(0, 8).map(row => `- **${conversationScopeLabel(row)}** (\`${row.id}\`)`);
+    const candidates = matches.slice(0, 8).map(row => ({ id: row.id, label: conversationScopeLabel(row) }));
+    const lines = candidates.map(row => `- **${row.label}** (\`${row.id}\`)`);
     const extra = matches.length > 8 ? `\n- …and ${matches.length - 8} more` : '';
     return {
-      ok: false, markdown: true,
+      ok: false, markdown: true, candidates,
       text: `Multiple chats or channels match "${trimmed}". Re-run with an exact ID:\n${lines.join('\n')}${extra}`,
     };
   }
@@ -356,13 +367,20 @@ export function formatConversationToggleReply(scope: ConversationRow, wantEnable
 
 export class TeamsCommands {
   private readonly pending = new Map<string, Promise<CommandReply>>();
+  private readonly sharesInFlight = new Map<string, Promise<
+    | { ok: true; messageId?: string; alreadyShared?: boolean; record?: CommandRecord }
+    | { ok: false; code: string; message: string }
+  >>();
   constructor(private readonly deps: {
     db: Database;
-    config: () => Pick<AgentConfig, 'botAppId' | 'aadTenantId' | 'ownerOid'>;
+    config: () => Pick<AgentConfig, 'botAppId' | 'aadTenantId' | 'ownerOid'> & Partial<Pick<AgentConfig, 'displayName'>>;
     conversations: Pick<ConversationsRepo, 'getEffective'> & Partial<Pick<ConversationsRepo, 'chatThreadByAddress'>>;
     users: Pick<GlobalUsersRepo, 'getByStableId'>;
     run: (conversationId: string, name: string, input: string, actor?: OwnerCommandContext) => Promise<CommandReply>;
     onChange?: (record: CommandRecord) => void;
+    supportsCommandCards?: () => boolean;
+    supportsCommandSuggestedActions?: () => boolean;
+    botDisplayName?: () => string;
   }) {}
 
   async handle(input: unknown, memoryCardId?: string): Promise<CommandReply> {
@@ -371,6 +389,109 @@ export class TeamsCommands {
       if (error instanceof CommandRequestError) return { ok: false, text: error.message };
       throw error;
     }
+  }
+
+  async handleWithRecord(input: unknown, memoryCardId?: string): Promise<{ id?: string; reply: CommandReply; record?: CommandRecord }> {
+    try {
+      const started = this.start(input, 'teams', memoryCardId);
+      const reply = await started.completion;
+      return { id: started.id, reply, record: this.record(started.id) };
+    } catch (error) {
+      if (error instanceof CommandRequestError) return { reply: { ok: false, text: error.message } };
+      throw error;
+    }
+  }
+
+  getRecord(id: string): CommandRecord | undefined {
+    const config = this.deps.config();
+    const row = this.deps.db.prepare(`SELECT ${HISTORY_COLUMNS} FROM conversation_commands
+      WHERE id = ? AND bot_id = ? AND actor_oid = ?`)
+      .get(id, config.botAppId.toLowerCase(), config.ownerOid.toLowerCase()) as
+      (Omit<CommandRecord, 'result'> & { resultJson: string | null }) | undefined;
+    return row ? this.decodeRecord(row) : undefined;
+  }
+
+  async shareOnce(
+    id: string,
+    performShare: (record: CommandRecord) => Promise<
+      | { ok: true; messageId?: string; alreadyShared?: boolean }
+      | { ok: false; code: string; message: string }
+    >,
+  ): Promise<
+    | { ok: true; messageId?: string; alreadyShared?: boolean; record?: CommandRecord }
+    | { ok: false; code: string; message: string }
+  > {
+    const existing = this.sharesInFlight.get(id);
+    if (existing) {
+      const result = await existing;
+      return result.ok ? { ...result, alreadyShared: true } : result;
+    }
+    const op = (async () => {
+      const fresh = this.getRecord(id);
+      if (!fresh?.result?.ok) {
+        return { ok: false as const, code: 'NOT_FOUND', message: 'Command record not found or not shareable.' };
+      }
+      if (fresh.result.shared) {
+        return {
+          ok: true as const,
+          messageId: fresh.result.shared.messageId,
+          alreadyShared: true,
+          record: fresh,
+        };
+      }
+      const res = await performShare(fresh);
+      if (!res.ok) return res;
+      const updated = res.alreadyShared ? fresh : (this.markShared(id, res.messageId) ?? fresh);
+      return {
+        ok: true as const,
+        messageId: res.messageId ?? updated.result?.shared?.messageId,
+        alreadyShared: !!res.alreadyShared,
+        record: updated,
+      };
+    })().finally(() => {
+      if (this.sharesInFlight.get(id) === op) this.sharesInFlight.delete(id);
+    });
+    this.sharesInFlight.set(id, op);
+    return op;
+  }
+
+  markShared(id: string, messageId?: string): CommandRecord | undefined {
+    const current = this.getRecord(id);
+    if (!current?.result) return current;
+    const nextResult: CommandReply = {
+      ...current.result,
+      shared: { ...(messageId ? { messageId } : {}), at: Date.now() },
+    };
+    const json = JSON.stringify(nextResult);
+    this.deps.db.transaction(() => {
+      this.deps.db.prepare('UPDATE conversation_commands SET result_json = ? WHERE id = ?').run(json, id);
+      this.deps.db.prepare('UPDATE teams_command_receipts SET result_json = ? WHERE id = ?').run(json, id);
+    })();
+    this.notify(id);
+    return this.getRecord(id);
+  }
+
+  isSharedConversation(conversationId: string): boolean {
+    const conv = this.deps.conversations.getEffective(conversationId);
+    if (conv) return conv.kind === 'channel' || conv.kind === 'groupChat';
+    if (conversationId.startsWith('a:') || personalMessageThreadParentId(conversationId)) return false;
+    return conversationId.includes('@thread.tacv2') || conversationId.includes('@thread.v2');
+  }
+
+  buildCardForRecord(record: CommandRecord, isSharedConversation?: boolean): {
+    card?: Record<string, unknown>;
+    actionCard?: Record<string, unknown>;
+  } {
+    if (!record.result) return {};
+    const parsed = parseTeamsCommand(record.command, this.deps.config().botAppId);
+    const commandName = parsed?.name ?? record.command.replace(/^\//, '').split(/\s+/)[0]!.toLowerCase();
+    return buildCommandCards({
+      commandId: record.id,
+      commandName,
+      commandDisplay: record.command,
+      reply: record.result,
+      isSharedConversation: isSharedConversation ?? this.isSharedConversation(record.conversationId),
+    });
   }
 
   diagnosticSource(conversationId: string): string | undefined {
@@ -556,9 +677,36 @@ export class TeamsCommands {
     const prior = (this.deps.db.prepare('SELECT fingerprint, result_json AS result FROM teams_command_receipts WHERE id = ?')
       .get(id) ?? this.deps.db.prepare('SELECT fingerprint, result_json AS result FROM conversation_commands WHERE id = ?')
       .get(id)) as { fingerprint: string; result: string | null } | undefined;
+    const commandDisplay = command?.name === 'setting' ? '/setting'
+      : command ? `/${command.name}${command.input ? ` ${command.input}` : ''}` : request.command;
+    const attachTeamsPresentation = (reply: CommandReply): CommandReply => {
+      if (source !== 'teams' || !command) return reply;
+      const isShared = this.isSharedConversation(request.conversationId);
+      if (shouldRenderCommandCard(command.name, reply, isShared)) {
+        if (!this.deps.supportsCommandCards?.()) return reply;
+        const cards = buildCommandCards({
+          commandId: id,
+          commandName: command.name,
+          commandDisplay,
+          reply,
+          isSharedConversation: isShared,
+        });
+        return cards.card || cards.actionCard ? { ...reply, ...cards } : reply;
+      }
+      if (reply.quickActions?.length && this.deps.supportsCommandSuggestedActions?.()) {
+        const displayName = (this.deps.botDisplayName?.() ?? config.displayName ?? 'Twin').trim() || 'Twin';
+        const suggestedActions = buildCommandSuggestedActions(
+          { botAppId: config.botAppId, displayName },
+          reply.quickActions,
+          isShared,
+        );
+        if (suggestedActions) return { ...reply, suggestedActions };
+      }
+      return reply;
+    };
     if (prior) {
       if (prior.fingerprint !== fingerprint) throw new CommandRequestError(409, 'Command activity changed; send a new command.');
-      if (prior.result) return { id, completion: Promise.resolve(JSON.parse(prior.result) as CommandReply) };
+      if (prior.result) return { id, completion: Promise.resolve(attachTeamsPresentation(JSON.parse(prior.result) as CommandReply)) };
       return { id, completion: this.pending.get(id) ?? Promise.resolve({
         ok: false, text: 'This command was already accepted, but its outcome is unknown after a restart. Check /status before retrying.',
       }) };
@@ -572,8 +720,7 @@ export class TeamsCommands {
         (id, fingerprint, bot_id, actor_oid, conversation_id, source, command, scope, status, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'running', ?)`)
         .run(id, fingerprint, config.botAppId.toLowerCase(), config.ownerOid.toLowerCase(), request.conversationId,
-          source, command?.name === 'setting' ? '/setting'
-            : command ? `/${command.name}${command.input ? ` ${command.input}` : ''}` : request.command,
+          source, commandDisplay,
           command?.name === 'restart-copilot' || command?.name === 'login' ? 'bot' : 'conversation', createdAt);
     })();
     const operation = Promise.resolve().then(async (): Promise<CommandReply> => {
@@ -614,13 +761,16 @@ export class TeamsCommands {
           && (error.code === 'CONVERSATION_BUSY' || error.code === 'NO_CONVERSATION_SESSION')
           ? 'failed' : 'unknown';
       }
+      const shareable = command ? isCommandShareable(command.name, command.input, result) : false;
+      const { card: _card, actionCard: _actionCard, suggestedActions: _sa, ...rest } = result;
+      const persisted: CommandReply = { ...rest, ...(shareable ? { shareable: true } : {}) };
       this.deps.db.transaction(() => {
-        this.deps.db.prepare('UPDATE teams_command_receipts SET result_json = ? WHERE id = ?').run(JSON.stringify(result), id);
+        this.deps.db.prepare('UPDATE teams_command_receipts SET result_json = ? WHERE id = ?').run(JSON.stringify(persisted), id);
         this.deps.db.prepare('UPDATE conversation_commands SET result_json = ?, status = ?, finished_at = ? WHERE id = ?')
-          .run(JSON.stringify(result), status, Date.now(), id);
+          .run(JSON.stringify(persisted), status, Date.now(), id);
       })();
       this.notify(id);
-      return result;
+      return attachTeamsPresentation(persisted);
     }).finally(() => this.pending.delete(id));
     this.pending.set(id, operation);
     this.notify(id);

@@ -1,6 +1,8 @@
 import type { CopilotClient, CopilotSession } from '@microsoft/copilot-sdk';
+import type { CommandQuickAction } from '../../../protocol/relay.js';
 import type { CommandReply } from '../teams-commands.js';
 import { getLogger } from '../log.js';
+import { buildConfirmationQuickActions } from './command-cards.js';
 
 const llog = getLogger('copilot-login');
 
@@ -44,55 +46,55 @@ export function parseLoginCommand(raw: string): LoginCommand | null {
   return null;
 }
 
-export interface LoginAccountEntry {
-  accountId?: string;
+export interface SdkAccountLike {
+  accountId: string;
   host: string;
   login: string;
   label?: string;
   kind: string;
+  supportsInference?: boolean;
   authSource?: string;
-  active: boolean;
-  selectionId?: string;
-  switchable?: boolean;
   health?: string;
   statusMessage?: string;
 }
 
-export interface LoginStepLike {
-  kind: string;
-  userCode?: string;
-  verificationUri?: string;
-  expiresIn?: number;
-  interval?: number;
-  prompt?: string;
-  message?: string;
-  result?: {
-    status: string;
-    host?: string;
-    login?: string;
-    accounts?: Array<{ selectionId: string; host: string; login: string; kind: string }>;
-  };
+export interface LoginAccountEntry extends SdkAccountLike {
+  active: boolean;
+  switchable: boolean;
 }
+
+export type LoginStepLike =
+  | { kind: 'open-url'; url: string }
+  | { kind: 'device-code'; userCode: string; verificationUri: string; expiresIn: number; interval: number }
+  | { kind: 'plaintext-consent-required' }
+  | { kind: 'completed'; account: SdkAccountLike }
+  | { kind: 'failed'; reason: string; message: string };
 
 export interface LoginSessionLike {
   disconnect(): Promise<void>;
   rpc: {
-    accounts: {
-      list(params: { refresh?: boolean }): Promise<LoginAccountEntry[]>;
-      getActive(): Promise<{ account: LoginAccountEntry | null }>;
-      switchActive(params: { selectionId: string }): Promise<unknown>;
-      logout(params: { selectionId?: string; accountId?: string }): Promise<{ hasMoreUsers?: boolean } | unknown>;
-      login: {
-        begin(params: { kind: 'gitHub' | 'gitHubEnterpriseCloud'; method: 'device-code' }): Promise<{ flowId: string; step: LoginStepLike }>;
-        advance(params: { flowId: string; input?: string }): Promise<LoginStepLike>;
-        cancel(params: { flowId: string }): Promise<unknown>;
-      };
+    account: {
+      getActive(): Promise<SdkAccountLike | null>;
+      setActive(params: { accountId: string }): Promise<void>;
+      logout(): Promise<void>;
     };
   };
 }
 
 export interface LoginClientLike {
   createSession(options: { workingDirectory: string; clientName?: string }): Promise<LoginSessionLike>;
+  rpc: {
+    account: {
+      list(): Promise<SdkAccountLike[]>;
+      authenticate: {
+        begin(params:
+          | { kind: 'gitHub'; method?: 'web' | 'device-code' }
+          | { kind: 'gitHubEnterpriseCloud'; host: string; method?: 'web' | 'device-code' }): Promise<{ flowId: string }>;
+        advance(params: { flowId: string; allowPlaintext?: boolean }): Promise<LoginStepLike>;
+        cancel(params: { flowId: string }): Promise<void>;
+      };
+    };
+  };
 }
 
 interface ActiveLoginFlow {
@@ -102,10 +104,9 @@ interface ActiveLoginFlow {
   userCode: string;
   verificationUri: string;
   expiresAt: number;
-  session: LoginSessionLike;
+  client: LoginClientLike;
   timer?: ReturnType<typeof setTimeout>;
   canceled: boolean;
-  pendingAccounts?: Array<{ selectionId: string; host: string; login: string; kind: string }>;
 }
 
 export interface CopilotLoginCoordinatorOptions {
@@ -120,6 +121,12 @@ export interface CopilotLoginCoordinatorOptions {
 
 const DEFAULT_MAX_FLOW_MS = 15 * 60_000;
 const LIST_CACHE_TTL_MS = 10 * 60_000;
+
+function isSwitchableAccount(account: SdkAccountLike): boolean {
+  return account.supportsInference !== false
+    && account.health !== 'unavailable'
+    && account.health !== 'error';
+}
 
 function formatAccountLine(account: LoginAccountEntry, index: number): string {
   const tags: string[] = [];
@@ -145,6 +152,7 @@ function formatUsageFooter(): string {
 
 export class CopilotLoginCoordinator {
   private activeFlow: ActiveLoginFlow | null = null;
+  private startingFlow: { host: string; canceled: boolean } | null = null;
   private listedCache: { at: number; accounts: LoginAccountEntry[] } | null = null;
   private readonly now: () => number;
   private readonly maxFlowMs: number;
@@ -154,8 +162,7 @@ export class CopilotLoginCoordinator {
     this.maxFlowMs = opts.maxFlowMs ?? DEFAULT_MAX_FLOW_MS;
   }
 
-  private async openTempSession(): Promise<LoginSessionLike> {
-    const client = await this.opts.getClient();
+  private async openTempSession(client: LoginClientLike): Promise<LoginSessionLike> {
     return client.createSession({
       workingDirectory: this.opts.workingDirectory(),
       clientName: 'twin-main-login',
@@ -170,21 +177,55 @@ export class CopilotLoginCoordinator {
     }
   }
 
+  private async fetchAccounts(client: LoginClientLike): Promise<LoginAccountEntry[]> {
+    const session = await this.openTempSession(client);
+    try {
+      const [saved, active] = await Promise.all([
+        client.rpc.account.list(),
+        session.rpc.account.getActive(),
+      ]);
+      const activeId = active?.accountId;
+      let matchedActive = false;
+      const entries: LoginAccountEntry[] = saved.map((a) => {
+        const isActive = activeId !== undefined && a.accountId === activeId;
+        if (isActive) matchedActive = true;
+        return {
+          ...a,
+          ...(isActive && !a.authSource && active?.authSource ? { authSource: active.authSource } : {}),
+          active: isActive,
+          switchable: isSwitchableAccount(a),
+        };
+      });
+      // `account.list()` omits external credentials (gh CLI, env tokens); surface the
+      // active session account so `/login` never falsely reports "Not signed in."
+      if (active && !matchedActive) {
+        entries.unshift({
+          ...active,
+          active: true,
+          switchable: false,
+        });
+      }
+      return entries;
+    } finally {
+      await this.closeSessionQuietly(session);
+    }
+  }
+
   private async releaseActiveFlow(flow: ActiveLoginFlow, cancelRemote: boolean): Promise<void> {
     if (flow.timer) clearTimeout(flow.timer);
     if (this.activeFlow === flow) this.activeFlow = null;
     if (cancelRemote && !flow.canceled) {
       flow.canceled = true;
       try {
-        await flow.session.rpc.accounts.login.cancel({ flowId: flow.flowId });
+        await flow.client.rpc.account.authenticate.cancel({ flowId: flow.flowId });
       } catch (err) {
         llog.warn('login cancel RPC failed', { flowId: flow.flowId, err: (err as Error).message });
       }
     }
-    await this.closeSessionQuietly(flow.session);
   }
 
   async shutdown(): Promise<void> {
+    if (this.startingFlow) this.startingFlow.canceled = true;
     const flow = this.activeFlow;
     if (flow) await this.releaseActiveFlow(flow, true);
   }
@@ -213,41 +254,50 @@ export class CopilotLoginCoordinator {
   }
 
   private async listAccounts(): Promise<CommandReply> {
-    const session = await this.openTempSession();
-    try {
-      const accounts = await session.rpc.accounts.list({ refresh: true });
-      this.listedCache = { at: this.now(), accounts };
-      const active = accounts.find(a => a.active);
-      const lines: string[] = [];
-      if (active) {
-        lines.push(`**Copilot active account:** ${active.label || `${active.login} (${active.host})`}`);
-      } else {
-        lines.push('**Copilot status:** Not signed in.');
-      }
-      if (accounts.length) {
-        lines.push('', ...accounts.map((a, i) => formatAccountLine(a, i + 1)));
-      }
-      const flow = this.activeFlow;
-      if (flow) {
-        if (flow.pendingAccounts?.length) {
-          lines.push('', '**Pending sign-in:** Select an account using `/login switch <number>` or run `/login cancel`.');
-          lines.push(...flow.pendingAccounts.map((a, i) => `${i + 1}. **${a.login}** (${a.host})`));
-        } else {
-          const remainingMin = Math.max(1, Math.ceil((flow.expiresAt - this.now()) / 60_000));
-          lines.push(
-            '',
-            `**Sign-in in progress (${flow.host}):** Open ${flow.verificationUri} and enter \`${flow.userCode}\` (~${remainingMin}m left). Send \`/login cancel\` to stop.`,
-          );
+    const client = await this.opts.getClient();
+    const accounts = await this.fetchAccounts(client);
+    this.listedCache = { at: this.now(), accounts };
+    const active = accounts.find(a => a.active);
+    const lines: string[] = [];
+    if (active) {
+      lines.push(`**Copilot active account:** ${active.label || `${active.login} (${active.host})`}`);
+    } else {
+      lines.push('**Copilot status:** Not signed in.');
+    }
+    if (accounts.length) {
+      lines.push('', ...accounts.map((a, i) => formatAccountLine(a, i + 1)));
+    }
+    const flow = this.activeFlow;
+    const quickActions: CommandQuickAction[] = [];
+    if (flow) {
+      const remainingMin = Math.max(1, Math.ceil((flow.expiresAt - this.now()) / 60_000));
+      lines.push(
+        '',
+        `**Sign-in in progress (${flow.host}):** Open ${flow.verificationUri} and enter \`${flow.userCode}\` (~${remainingMin}m left). Send \`/login cancel\` to stop.`,
+      );
+      quickActions.push({ label: '/login cancel', command: '/login cancel', group: 'Pending sign-in' });
+    } else {
+      for (const a of accounts) {
+        if (!a.active && a.switchable && quickActions.length < 2) {
+          const host = a.host.replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+          quickActions.push({ label: `/login switch ${a.login}`, command: `/login switch ${a.login}@${host}`, group: 'Accounts' });
         }
       }
-      lines.push('', formatUsageFooter());
-      return { ok: true, markdown: true, text: lines.join('\n') };
-    } finally {
-      await this.closeSessionQuietly(session);
+      quickActions.push({ label: '/login github', command: '/login github', group: 'Actions' });
+      if (active && quickActions.length < 3) {
+        quickActions.push({ label: '/login logout', command: '/login logout', style: 'destructive', group: 'Actions' });
+      }
     }
+    lines.push('', formatUsageFooter());
+    return { ok: true, markdown: true, text: lines.join('\n'), ...(quickActions.length ? { quickActions } : {}) };
   }
 
   private async cancelPending(): Promise<CommandReply> {
+    if (this.startingFlow) {
+      const host = this.startingFlow.host;
+      this.startingFlow.canceled = true;
+      return { ok: true, markdown: true, text: `Canceled the pending Copilot sign-in for \`${host}\`.` };
+    }
     const flow = this.activeFlow;
     if (!flow) {
       return { ok: true, markdown: true, text: 'No Copilot sign-in is currently in progress.' };
@@ -257,9 +307,10 @@ export class CopilotLoginCoordinator {
   }
 
   private async logoutActive(confirmed: boolean): Promise<CommandReply> {
-    const session = await this.openTempSession();
+    const client = await this.opts.getClient();
+    const session = await this.openTempSession(client);
     try {
-      const { account } = await session.rpc.accounts.getActive();
+      const account = await session.rpc.account.getActive();
       if (!account) {
         return { ok: false, markdown: true, text: 'No active Copilot CLI account to sign out.' };
       }
@@ -270,12 +321,15 @@ export class CopilotLoginCoordinator {
           markdown: true,
           confirmationRequired: true,
           text: `**Send \`/login logout confirm\`**\n\nSigns out the active Copilot CLI account on this machine: **${desc}**.`,
+          quickActions: buildConfirmationQuickActions('/login logout confirm'),
         };
       }
-      const res = await session.rpc.accounts.logout({}) as { hasMoreUsers?: boolean } | undefined;
+      await session.rpc.account.logout();
       this.listedCache = null;
       this.opts.onAuthChanged?.();
-      const extra = res?.hasMoreUsers
+      const remaining = await client.rpc.account.list().catch(() => []);
+      const hasMoreUsers = remaining.some(a => a.accountId !== account.accountId && isSwitchableAccount(a));
+      const extra = hasMoreUsers
         ? ' Other signed-in accounts remain; send `/login` to view or switch.'
         : ' Send `/login github` or `/login <host.ghe.com>` to sign in again.';
       return {
@@ -289,102 +343,79 @@ export class CopilotLoginCoordinator {
   }
 
   private async switchAccount(target: string): Promise<CommandReply> {
-    const flow = this.activeFlow;
-    if (flow?.pendingAccounts?.length) {
-      const idx = /^\d+$/.test(target) ? Number.parseInt(target, 10) : -1;
-      const chosen = idx >= 1 && idx <= flow.pendingAccounts.length
-        ? flow.pendingAccounts[idx - 1]
-        : flow.pendingAccounts.find(a => a.login.toLowerCase() === target.toLowerCase());
-      if (!chosen) {
-        return { ok: false, markdown: true, text: `Choose a pending account number between 1 and ${flow.pendingAccounts.length}, or send \`/login cancel\`.` };
-      }
-      try {
-        const step = await flow.session.rpc.accounts.login.advance({ flowId: flow.flowId, input: chosen.selectionId });
-        await this.releaseActiveFlow(flow, false);
-        if (step.kind === 'completed' && step.result?.status === 'completed') {
-          this.listedCache = null;
-          this.opts.onAuthChanged?.();
-          return {
-            ok: true,
-            markdown: true,
-            text: `Signed in as **${step.result.login ?? chosen.login}** (${step.result.host ?? chosen.host}).\n\nNew sessions use this account immediately. Existing open chats can run \`/restart\` or \`/restart-copilot confirm\` if needed.`,
-          };
-        }
-        return {
-          ok: false,
-          markdown: true,
-          text: `Could not complete account selection (${step.message ?? step.result?.status ?? step.kind}).`,
-        };
-      } catch (err) {
-        await this.releaseActiveFlow(flow, true);
-        return { ok: false, markdown: true, text: `Account selection failed: ${(err as Error).message}` };
-      }
+    if (target.toLowerCase().startsWith('pending:')) {
+      return {
+        ok: false,
+        markdown: true,
+        text: 'That pending sign-in selection has expired or is no longer active. Run `/login` to see current accounts.',
+      };
     }
 
-    const session = await this.openTempSession();
-    try {
-      const useCache = this.listedCache && (this.now() - this.listedCache.at) <= LIST_CACHE_TTL_MS;
-      const accounts = useCache ? this.listedCache!.accounts : await session.rpc.accounts.list({ refresh: true });
-      this.listedCache = { at: this.now(), accounts };
-      if (!accounts.length) {
-        return { ok: false, markdown: true, text: 'No signed-in Copilot accounts found. Send `/login github` or `/login <host.ghe.com>` to sign in.' };
-      }
+    const client = await this.opts.getClient();
+    const useCache = this.listedCache && (this.now() - this.listedCache.at) <= LIST_CACHE_TTL_MS;
+    const accounts = useCache ? this.listedCache!.accounts : await this.fetchAccounts(client);
+    this.listedCache = { at: this.now(), accounts };
+    if (!accounts.length) {
+      return { ok: false, markdown: true, text: 'No signed-in Copilot accounts found. Send `/login github` or `/login <host.ghe.com>` to sign in.' };
+    }
 
-      let selected: LoginAccountEntry | undefined;
-      if (/^\d+$/.test(target)) {
-        const idx = Number.parseInt(target, 10);
-        if (idx < 1 || idx > accounts.length) {
-          return {
-            ok: false,
-            markdown: true,
-            text: `Account \`${target}\` is out of range (1–${accounts.length}). Send \`/login\` to see the current list.`,
-          };
-        }
-        selected = accounts[idx - 1];
-      } else {
-        const needle = target.toLowerCase();
-        const matches = accounts.filter(a =>
-          a.login.toLowerCase() === needle
-          || `${a.login}@${a.host.replace(/^https?:\/\//, '')}`.toLowerCase() === needle,
-        );
-        if (matches.length === 0) {
-          return {
-            ok: false,
-            markdown: true,
-            text: `No Copilot account matches \`${target}\`. Send \`/login\` to see numbered accounts.`,
-          };
-        }
-        if (matches.length > 1) {
-          return {
-            ok: false,
-            markdown: true,
-            text: `Multiple accounts match \`${target}\`. Use a number from \`/login\`:\n\n${accounts.map((a, i) => formatAccountLine(a, i + 1)).join('\n')}`,
-          };
-        }
-        selected = matches[0];
-      }
-
-      if (!selected!.switchable || !selected!.selectionId) {
-        const reason = selected!.statusMessage ? ` (${selected!.statusMessage})` : '';
-        const localHint = selected!.kind === 'entra' || selected!.kind === 'microsoft365Copilot'
-          ? ' Microsoft Entra / M365 accounts require signing in directly on this machine with `twin login`.'
-          : '';
+    let selected: LoginAccountEntry | undefined;
+    if (/^\d+$/.test(target)) {
+      const idx = Number.parseInt(target, 10);
+      if (idx < 1 || idx > accounts.length) {
         return {
           ok: false,
           markdown: true,
-          text: `**${selected!.label || selected!.login}** cannot be selected right now${reason}.${localHint}`,
+          text: `Account \`${target}\` is out of range (1–${accounts.length}). Send \`/login\` to see the current list.`,
         };
       }
-
-      if (selected!.active) {
+      selected = accounts[idx - 1];
+    } else {
+      const needle = target.toLowerCase();
+      const matches = accounts.filter(a =>
+        a.login.toLowerCase() === needle
+        || `${a.login}@${a.host.replace(/^https?:\/\//, '')}`.toLowerCase() === needle,
+      );
+      if (matches.length === 0) {
         return {
-          ok: true,
+          ok: false,
           markdown: true,
-          text: `Already using **${selected!.label || `${selected!.login} (${selected!.host})`}**.`,
+          text: `No Copilot account matches \`${target}\`. Send \`/login\` to see numbered accounts.`,
         };
       }
+      if (matches.length > 1) {
+        return {
+          ok: false,
+          markdown: true,
+          text: `Multiple accounts match \`${target}\`. Use a number from \`/login\`:\n\n${accounts.map((a, i) => formatAccountLine(a, i + 1)).join('\n')}`,
+        };
+      }
+      selected = matches[0];
+    }
 
-      await session.rpc.accounts.switchActive({ selectionId: selected!.selectionId });
+    if (!selected!.switchable || !selected!.accountId) {
+      const reason = selected!.statusMessage ? ` (${selected!.statusMessage})` : '';
+      const localHint = selected!.kind === 'entra' || selected!.kind === 'microsoft365Copilot'
+        ? ' Microsoft Entra / M365 accounts require signing in directly on this machine with `twin login`.'
+        : '';
+      return {
+        ok: false,
+        markdown: true,
+        text: `**${selected!.label || selected!.login}** cannot be selected right now${reason}.${localHint}`,
+      };
+    }
+
+    if (selected!.active) {
+      return {
+        ok: true,
+        markdown: true,
+        text: `Already using **${selected!.label || `${selected!.login} (${selected!.host})`}**.`,
+      };
+    }
+
+    const session = await this.openTempSession(client);
+    try {
+      await session.rpc.account.setActive({ accountId: selected!.accountId });
       this.listedCache = null;
       this.opts.onAuthChanged?.();
       return {
@@ -402,6 +433,13 @@ export class CopilotLoginCoordinator {
     kind: 'gitHub' | 'gitHubEnterpriseCloud',
     host: string,
   ): Promise<CommandReply> {
+    if (this.startingFlow) {
+      return {
+        ok: false,
+        markdown: true,
+        text: `A Copilot sign-in for \`${this.startingFlow.host}\` is already starting. Wait a moment or send \`/login cancel\` first.`,
+      };
+    }
     if (this.activeFlow) {
       const f = this.activeFlow;
       const remainingMin = Math.max(1, Math.ceil((f.expiresAt - this.now()) / 60_000));
@@ -412,19 +450,33 @@ export class CopilotLoginCoordinator {
       };
     }
 
-    const session = await this.openTempSession();
+    const starting = { host, canceled: false };
+    this.startingFlow = starting;
+    let client: LoginClientLike | undefined;
     let flowId: string | undefined;
     try {
-      const begun = await session.rpc.accounts.login.begin({ kind, method: 'device-code' });
+      client = await this.opts.getClient();
+      if (starting.canceled) {
+        return { ok: true, markdown: true, text: `Canceled the pending Copilot sign-in for \`${host}\`.` };
+      }
+      const begun = await client.rpc.account.authenticate.begin(
+        kind === 'gitHubEnterpriseCloud'
+          ? { kind, host, method: 'device-code' }
+          : { kind, method: 'device-code' },
+      );
       flowId = begun.flowId;
-      let step = begun.step;
-      if (step.kind === 'input-required') {
-        step = await session.rpc.accounts.login.advance({ flowId, input: host });
+      if (starting.canceled) {
+        await client.rpc.account.authenticate.cancel({ flowId }).catch(() => {});
+        return { ok: true, markdown: true, text: `Canceled the pending Copilot sign-in for \`${host}\`.` };
+      }
+      const step = await client.rpc.account.authenticate.advance({ flowId });
+      if (starting.canceled) {
+        await client.rpc.account.authenticate.cancel({ flowId }).catch(() => {});
+        return { ok: true, markdown: true, text: `Canceled the pending Copilot sign-in for \`${host}\`.` };
       }
       if (step.kind !== 'device-code' || !step.userCode || !step.verificationUri) {
-        const detail = step.message ?? step.kind;
-        await session.rpc.accounts.login.cancel({ flowId }).catch(() => {});
-        await this.closeSessionQuietly(session);
+        const detail = step.kind === 'failed' ? step.message : step.kind;
+        await client.rpc.account.authenticate.cancel({ flowId }).catch(() => {});
         return {
           ok: false,
           markdown: true,
@@ -443,7 +495,7 @@ export class CopilotLoginCoordinator {
         userCode: step.userCode,
         verificationUri: step.verificationUri,
         expiresAt: this.now() + ttlMs,
-        session,
+        client,
         canceled: false,
       };
       flow.timer = setTimeout(() => {
@@ -471,62 +523,82 @@ export class CopilotLoginCoordinator {
           '',
           `Expires in ~${minutes} min. ${notifyNote} Send \`/login cancel\` to stop.`,
         ].join('\n'),
+        quickActions: [
+          { label: '/login cancel', command: '/login cancel', group: 'Sign-in' },
+        ],
       };
     } catch (err) {
-      if (flowId) {
-        await session.rpc.accounts.login.cancel({ flowId }).catch(() => {});
+      if (flowId && client) {
+        await client.rpc.account.authenticate.cancel({ flowId }).catch(() => {});
       }
-      await this.closeSessionQuietly(session);
       return {
         ok: false,
         markdown: true,
         text: `Failed to start Copilot sign-in for \`${host}\`: ${(err as Error).message}`,
       };
+    } finally {
+      if (this.startingFlow === starting) this.startingFlow = null;
     }
   }
 
   private async awaitDeviceAuthorization(flow: ActiveLoginFlow): Promise<void> {
     try {
-      const step = await flow.session.rpc.accounts.login.advance({ flowId: flow.flowId });
+      const step = await flow.client.rpc.account.authenticate.advance({ flowId: flow.flowId });
       if (flow.canceled || this.activeFlow !== flow) return;
 
-      if (step.kind === 'completed' && step.result) {
-        if (step.result.status === 'completed') {
-          this.listedCache = null;
-          this.opts.onAuthChanged?.();
-          const who = step.result.login ?? 'authenticated user';
-          const where = step.result.host ?? flow.host;
-          await this.releaseActiveFlow(flow, false);
-          await this.notify(
-            flow.conversationId,
-            `Copilot sign-in completed: **${who}** (${where}).\n\nNew sessions use this account immediately. Existing open chats can run \`/restart\` or \`/restart-copilot confirm\` if needed.`,
-          );
-          return;
-        }
-        if (step.result.status === 'needs-account-selection' && step.result.accounts?.length) {
-          flow.pendingAccounts = step.result.accounts;
-          const choices = step.result.accounts.map((a, i) => `${i + 1}. **${a.login}** (${a.host})`).join('\n');
-          await this.notify(
-            flow.conversationId,
-            `Authorization succeeded. Choose an account with \`/login switch <number>\`:\n\n${choices}`,
-          );
-          return;
-        }
-        if (step.result.status === 'needs-plaintext-consent') {
-          await this.releaseActiveFlow(flow, true);
-          await this.notify(
-            flow.conversationId,
-            'Authorization succeeded, but the OS credential store is unavailable on this machine. Run `twin login` directly on this machine to confirm plaintext token storage.',
-          );
-          return;
+      if (step.kind === 'completed') {
+        const rawLogin = step.account.login?.trim();
+        const who = rawLogin || 'authenticated user';
+        const where = step.account.host || flow.host;
+        if (flow.timer) clearTimeout(flow.timer);
+        this.listedCache = null;
+        // SDK 2.0.12 authenticate saves the account without activating it; activate best-effort
+        // before releasing activeFlow so a concurrent `/login switch` cannot race on stale cache.
+        let activated = false;
+        if (step.account.accountId) {
+          const session = await this.openTempSession(flow.client).catch(() => null);
+          if (session) {
+            try {
+              await session.rpc.account.setActive({ accountId: step.account.accountId });
+              activated = true;
+            } catch (err) {
+              llog.warn('post-login account activation failed', {
+                accountId: step.account.accountId,
+                err: (err as Error).message,
+              });
+            } finally {
+              await this.closeSessionQuietly(session);
+            }
+          }
         }
         await this.releaseActiveFlow(flow, false);
-        await this.notify(flow.conversationId, `Copilot sign-in ended with status: ${step.result.status}.`);
+        this.listedCache = null;
+        this.opts.onAuthChanged?.();
+        const hostSlug = where.replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+        const switchCmd = rawLogin && TARGET_PATTERN.test(`${rawLogin}@${hostSlug}`)
+          ? `/login switch ${rawLogin}@${hostSlug}`
+          : '/login';
+        const activationHint = activated
+          ? 'New sessions use this account immediately. Existing open chats can run `/restart` or `/restart-copilot confirm` if needed.'
+          : `Account was saved; run \`${switchCmd}\` to activate it.`;
+        await this.notify(
+          flow.conversationId,
+          `Copilot sign-in completed: **${who}** (${where}).\n\n${activationHint}`,
+        );
         return;
       }
 
-      const message = step.kind === 'error' ? (step.message ?? 'Unknown sign-in error') : `Unexpected login step: ${step.kind}`;
-      await this.releaseActiveFlow(flow, false);
+      if (step.kind === 'plaintext-consent-required') {
+        await this.releaseActiveFlow(flow, true);
+        await this.notify(
+          flow.conversationId,
+          'Authorization succeeded, but the OS credential store is unavailable on this machine. Run `twin login` directly on this machine to confirm plaintext token storage.',
+        );
+        return;
+      }
+
+      const message = step.kind === 'failed' ? (step.message || step.reason || 'Unknown sign-in error') : `Unexpected login step: ${step.kind}`;
+      await this.releaseActiveFlow(flow, step.kind !== 'failed');
       await this.notify(flow.conversationId, `Copilot sign-in failed: ${message}`);
     } catch (err) {
       if (flow.canceled || this.activeFlow !== flow) return;
@@ -547,6 +619,7 @@ export class CopilotLoginCoordinator {
 
 export function asLoginClient(client: CopilotClient): LoginClientLike {
   return {
-    createSession: (options) => client.createSession(options) as unknown as Promise<LoginSessionLike>,
+    createSession: (options) => client.createSession(options),
+    rpc: client.rpc,
   };
 }

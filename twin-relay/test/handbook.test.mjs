@@ -117,13 +117,13 @@ test('feature overview links to focused chapters instead of owning their setup i
   assert.ok(prose.trim().split(/\s+/).length <= 470, 'overview stays short');
   assert.doesNotMatch(prose, /^1\. |^> You:/m, 'setup procedures and dialogues belong in the feature chapters');
   for (const slug of ['context-and-control', 'recurring-work', 'extend-your-twin', 'skills',
-    'peer-collaboration', 'message-processing', 'editing-replies', 'suggested-replies', 'process-messages',
+    'peer-collaboration', 'message-processing', 'editing-replies', 'suggested-replies', 'progress-messages',
     'receipt-reactions', 'working-hours', 'reply-review', 'test-chats', 'execution-record', 'chat-threads',
     'diagnosis', 'commands-and-controls', 'models-and-runtime', 'access-and-credits', 'updates-and-maintenance']) {
     assert.ok(prose.includes(`](./${slug}.md)`), `${slug}: linked from the overview`);
   }
   for (const slug of ['recurring-work', 'extend-your-twin', 'skills', 'message-processing',
-    'editing-replies', 'suggested-replies', 'process-messages', 'receipt-reactions', 'working-hours', 'reply-review', 'test-chats', 'execution-record']) {
+    'editing-replies', 'suggested-replies', 'progress-messages', 'receipt-reactions', 'working-hours', 'reply-review', 'test-chats', 'execution-record']) {
     const detail = readFileSync(new URL(`../handbook/${slug}.md`, import.meta.url), 'utf8');
     assert.ok(detail.includes('Console'), `${slug}: owns its action or configuration location`);
     assert.ok(detail.trim().split(/\s+/).length <= 700, `${slug}: focused detail budget`);
@@ -285,8 +285,8 @@ test('architecture explains the real message path and guide layouts fit their pu
 
 test('handbook retains key TSG recovery and privacy information without links to the retired page', () => {
   const tsg = book.chapters.find(c => c.slug === 'troubleshooting').html;
-  for (const text of ['SHA256', 'twin start --onboard', 'gh auth login --web', 'az login',
-    'NOT_OWNER', 'BOT_DISABLED', 'git pull --ff-only', 'cd twin-main', 'npm ci', 'npm run build', 'node dist/index.js restart', '/logs/']) {
+  for (const text of ['SHA256', 'twin start --onboard', 'az login',
+    'NOT_OWNER', 'BOT_DISABLED', '/portal/guides/updates-and-maintenance', '/logs/']) {
     assert.ok(tsg.includes(text), `${text} migrated from TSG`);
   }
   assert.doesNotMatch(tsg, /\btwin update\b/);

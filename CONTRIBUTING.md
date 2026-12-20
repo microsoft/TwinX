@@ -20,25 +20,27 @@ contact [opencode@microsoft.com](mailto:opencode@microsoft.com) with any additio
 
 ## Development Setup
 
-Prerequisites:
-- Node.js 24+ (see `.node-version` — used for local development, `twin-main`, `twin-peer-service`, and CI; deployed `twin-relay` runs on Azure App Service `NODE:22-lts`)
-- npm (public registry `https://registry.npmjs.org/` only — verified by `node scripts/public-lockfiles.mjs`)
+Every package can be built and unit-tested locally without Azure credentials, an Entra tenant, or Teams.
 
-See [Local Development Guide](docs/local-development.md) for watch-mode development and contract test commands. From the repository root, run `npm run install:all && npm run build:all && npm run test:all`, or build and test individual packages without any cloud credentials:
+| Environment | Required Node.js | Notes |
+|---|---|---|
+| Local dev, CI, `twin-main`, `twin-peer-service` | **Node.js 24+** (`.node-version`) | Required for `node --test` and root/client tooling |
+| Deployed `twin-relay` (Azure App Service) | **`NODE:22-lts`** (`>=22.0.0`) | Configured by `provision-external.mjs` |
+| `twin-identity-provider` | **Node.js 22+** | Express + `jose` token broker |
+
+From the repository root (public registry `https://registry.npmjs.org/` only):
 
 ```bash
-# Local agent
-cd twin-main && npm ci && npm run build && npm test
-
-# Azure Relay & Portal
-cd twin-relay && npm ci && npm run build && npm test
-
-# Optional Peer Service
-cd twin-peer-service && npm ci && npm run build && npm test
-
-# Optional Identity Provider
-cd twin-identity-provider && npm ci && npm test
+npm run install:all      # Clean-install all 4 packages from public lockfiles
+npm run build:all        # Build all 4 packages
+npm run test:all         # Lockfile check + all 4 package suites + root/smoke tests
+npm run check:lockfiles  # Verify lockfiles resolve exclusively from registry.npmjs.org
 ```
+
+Component-level dev loops:
+- **`twin-main`:** `npm run dev` (frontend + `tsx` watch), `node dist/index.js local --data ./tmp-local-run` (offline turn test), or Console **Test Chats** (`http://127.0.0.1:7321`).
+- **`twin-relay`:** `npm run dev`, `npm run handbook` (rebuild the handbook content pack), `npm run bundle` (single-file esbuild artifact).
+- **`protocol`:** After editing `protocol/*.d.ts`, rebuild and run `node --test test/relay-handshake.test.mjs` in `twin-main` and `node --test test/protocol-core-contract.test.mjs` in `twin-relay`.
 
 ## Pull Requests
 

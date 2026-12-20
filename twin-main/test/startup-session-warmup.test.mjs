@@ -19,6 +19,9 @@ import { EventsRepo } from '../dist/repo/events.js';
 import { PendingEventsRepo } from '../dist/repo/pending-events.js';
 import { BotMessagesRepo } from '../dist/repo/bot-messages.js';
 import { ConversationMembersRepo } from '../dist/repo/conversation-members.js';
+import { LocalHistoryRepo } from '../dist/repo/local-history.js';
+import { TestChatEventsRepo } from '../dist/repo/test-chat-events.js';
+import { TestChatsRepo } from '../dist/repo/test-chats.js';
 import { SchedulesRepo } from '../dist/schedule/repo.js';
 
 function createFixture() {
@@ -164,6 +167,104 @@ test('running workers refresh persona on the next turn and only record changes f
   assert.notEqual(second, first);
   main.getSystemPrompt();
   assert.equal(revision(), second);
+});
+
+test('first recorded history message does not delay Owner steering in main or test-chat workers', async t => {
+  const h = createFixture();
+  const localHistory = new LocalHistoryRepo(h.db, h.dir);
+  t.after(async () => { await localHistory.close(); h.close(); });
+  const thread = '19:history@thread.tacv2;messageid=1700000000000';
+  h.conversations.upsertOnActivity({ id: thread, kind: 'channel', serviceUrl: 'https://example.test', tenantId: 'tenant' });
+  h.conversations.setEnabled(h.conversations.configScopeId(thread), true);
+  const listeners = new Set();
+  const sends = [];
+  let mode = 'interactive';
+  const session = {
+    sessionId: 'sdk-history-steer',
+    rpc: {
+      agent: { getCurrent: async () => ({ agent: undefined }), deselect: async () => {}, select: async () => {} },
+      mode: { get: async () => mode, set: async value => { mode = value.mode; return { status: 'changed', modeApplied: true }; } },
+      permissions: { getMode: async () => ({ mode: 'manual' }) },
+    },
+    on: handler => { listeners.add(handler); return () => listeners.delete(handler); },
+    emit: event => { for (const listener of [...listeners]) listener({ id: `evt-${sends.length}`, ...event }); },
+    send: async input => { sends.push(input); return `input-${sends.length}`; },
+    setModel: async () => {},
+    getEvents: async () => [], abort: async () => {}, disconnect: async () => {},
+  };
+  let worker;
+  let workerOptions;
+  const host = new Orchestrator({
+    ...h, ownerAadId: 'owner-oid', ownerUpn: 'owner@example.test', localHistory,
+    localHistoryEnabled: true, globalMessageProcessingMode: 'steering-open',
+    guardrailSetupPromptEnabled: false,
+    schedules: new SchedulesRepo(h.db), botMessages: new BotMessagesRepo(h.db),
+    members: new ConversationMembersRepo(h.db),
+    relay: {
+      async sendActivity() { return { messageId: 'reply-1' }; },
+      async updateActivity() { return {}; },
+      async deleteActivity() { return {}; },
+      async sendTyping() { return {}; },
+    },
+    createWorker: opts => {
+      workerOptions = opts;
+      worker = new ConversationWorker({ ...opts, sessionFactory: async () => session });
+      return worker;
+    },
+    log() {},
+  });
+  t.after(() => host.shutdown());
+  const waitFor = async fn => {
+    for (let i = 0; i < 100; i++) {
+      if (fn()) return;
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    assert.fail('timed out waiting for steering condition');
+  };
+  await host.handle({
+    conversationId: thread, kind: 'channel', serviceUrl: 'https://example.test', tenantId: 'tenant',
+    text: 'Peer request', activityId: 'peer-1', provenanceSource: 'bot', eventSource: 'bot',
+    actorBotId: '22222222-2222-4222-8222-222222222222', actorName: 'Peer', botMentioned: true,
+  });
+  await waitFor(() => sends.length === 1);
+  assert.equal(host.getConversationContext(thread).localHistory.startTimeSource, 'first observed');
+  const hard = workerOptions.getHardSystemPrompt();
+  session.emit({ type: 'assistant.message', data: { content: '<reply>Working on it</reply>' } });
+  await waitFor(() => host.getConversationContext(thread).localHistory.startTimeSource === 'first recorded message');
+  const after = host.getConversationContext(thread).localHistory;
+  assert.ok(workerOptions.getSystemPrompt().includes(JSON.stringify(after.threadFile)));
+  worker.pushUserTurn('Change direction', { source: 'teams', actorAadId: 'owner-oid' }, undefined,
+    { mode: 'steering', classification: 'normal', steeringProfile: 'open' });
+  await waitFor(() => sends.length === 2);
+  assert.equal(sends[1]?.mode, 'immediate');
+  assert.equal(workerOptions.getHardSystemPrompt(), hard);
+  session.emit({ type: 'user.message', data: { messageId: 'input-2', delivery: 'steering', content: 'Change direction' } });
+  session.emit({ type: 'session.task_complete', id: 'peer-done', data: {} });
+  session.emit({ type: 'session.idle', data: {} });
+  await waitFor(() => !worker.isBusy());
+  host.setLocalHistoryEnabled(false);
+  assert.notEqual(workerOptions.getHardSystemPrompt(), hard);
+
+  const testChats = new TestChatsRepo(h.db);
+  const testChatEvents = new TestChatEventsRepo(h.db);
+  const tc = testChats.insert({ baseConversationId: thread, displayName: 'Sandbox' });
+  let tcHistoryEnabled = true;
+  const registry = new TestChatRegistry({
+    ...h, ownerAadId: 'owner-oid', ownerUpn: 'owner@example.test', localHistory, testChats,
+    getLocalHistoryEnabled: () => tcHistoryEnabled,
+    schedules: new SchedulesRepo(h.db), createWorker: opts => opts, log() {},
+  });
+  const sandbox = registry.getOrSpawnWorker(tc.id);
+  const sandboxHard = sandbox.getHardSystemPrompt();
+  testChatEvents.append({
+    testChatId: tc.id, ts: Date.parse('2026-11-02T03:04:05Z'), source: 'user',
+    actorKind: 'user', actorName: 'Owner', kind: 'message', text: 'First sandbox message',
+  });
+  assert.equal(localHistory.context(`test.${tc.id}`).startTimeSource, 'first recorded message');
+  assert.ok(sandbox.getSystemPrompt().includes(JSON.stringify(localHistory.context(`test.${tc.id}`).threadFile)));
+  assert.equal(sandbox.getHardSystemPrompt(), sandboxHard);
+  tcHistoryEnabled = false;
+  assert.notEqual(sandbox.getHardSystemPrompt(), sandboxHard);
 });
 
 test('startup warmup triggers best-effort native schedule observation without blocking or failing warmup', async () => {

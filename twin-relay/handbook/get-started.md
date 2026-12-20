@@ -4,14 +4,21 @@
 - Choose **Display name** and an icon. Read the consent notice, then select **Create bot**.
 - Select **Download zip** and save the bot package.
 
+Search **Your bots** by name or machine. **Enabled** doesn't mean online.
+**Set up** and **Setup guide** open instructions, not an automatic repair.
+
+- Switch bots in the sidebar (expand **Your bots** on phones). Choose **+** to register and **More icons** to search presets.
+- Expand **Bot info** for IDs and versions or **Manage bot** for availability and history. In **Admin → Bots**, expand **Identity & auth** for creation date and identity refresh.
+- **Light** (default) or **Dark** applies across the signed-in Portal in this browser. Open your account menu for navigation and sign-out.
+
 ## 2. On your own computer
 
-Clone and build the source-only TwinX client (requires Node.js 24+):
+Clone and build the source-only TwinX client (requires Node.js 24+; `npm run setup` runs `npm ci`, `npm run build`, and checks Copilot CLI sign-in):
 
 ```text
 git clone https://github.com/microsoft/TwinX.git
 cd TwinX/twin-main
-npm ci && npm run build
+npm run setup
 node dist/index.js start
 ```
 

@@ -109,8 +109,9 @@ test('editor exposes independent save/enable, native Monaco diff, local assets a
   assert.doesNotMatch(page, /action="\/portal\/admin\/settings"/);
   const script = await readFile(new URL('../public/manifest-editor/editor.js', import.meta.url), 'utf8');
   assert.match(script, /createDiffEditor/);
-  assert.match(script, /theme: 'vs'/);
-  assert.doesNotMatch(script, /vs-dark|defineTheme|Template \/ Teams app version/);
+  assert.match(script, /theme: editorTheme\(\)/);
+  assert.match(script, /monaco\.editor\.setTheme\(editorTheme\(\)\)/);
+  assert.doesNotMatch(script, /defineTheme|Template \/ Teams app version/);
   assert.match(script, /Saved\. Not enabled\./);
   assert.match(script, /enableSchemaRequest: false/);
   assert.match(script, /beforeunload/);

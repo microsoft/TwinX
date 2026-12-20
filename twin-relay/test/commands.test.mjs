@@ -1078,3 +1078,134 @@ test('personal 1:1 thread command fallback, targeted, groupChat and failure boun
   }
 });
 
+test('targeted command replies deliver Adaptive Cards and follow-up actionCards privately', async () => {
+  const card = {
+    type: 'AdaptiveCard',
+    version: '1.4',
+    body: [{ type: 'TextBlock', text: 'Model: gemini-4-neon', wrap: true }],
+  };
+  const f = fixture({ text: '/model' });
+  f.socket.emitWithAck = async (event, request) => {
+    f.requests.push({ event, request });
+    return { ok: true, text: 'Model: gemini-4-neon', markdown: true, card };
+  };
+  assert.equal(await handleTeamsCommand(f.activity, true, f.deps), true);
+  assert.equal(f.posts.length, 1);
+  assert.equal(f.posts[0].body.recipient.isTargeted, true);
+  assert.deepEqual(f.posts[0].body.entities, [{ type: 'targetedMessageInfo', messageId: f.activity.id }]);
+  assert.deepEqual(f.posts[0].body.attachments, [{
+    contentType: 'application/vnd.microsoft.card.adaptive',
+    content: card,
+  }]);
+
+  // Long output with follow-up actionCard delivers text chunks then one targeted card.
+  const f2 = fixture({ text: '/btw explain' });
+  f2.socket.emitWithAck = async (event, request) => {
+    f2.requests.push({ event, request });
+    return { ok: true, text: 'A'.repeat(4500), markdown: true, actionCard: card };
+  };
+  assert.equal(await handleTeamsCommand(f2.activity, true, f2.deps), true);
+  assert.equal(f2.posts.length, 3);
+  assert.equal(f2.posts[0].body.text.length, 4000);
+  assert.equal(f2.posts[1].body.text.length, 500);
+  assert.deepEqual(f2.posts[2].body.attachments, [{
+    contentType: 'application/vnd.microsoft.card.adaptive',
+    content: card,
+  }]);
+  assert.ok(f2.posts.every(p => p.body.recipient.isTargeted === true));
+});
+
+test('commandCard submits forward only authenticated owner actions and reject non-owner or invalid clicks', async (t) => {
+  const observations = [];
+  t.mock.method(log, 'info', (message, fields) => {
+    if (message === '[command-card] action evaluated') observations.push(fields);
+  });
+  const payload = {
+    action: 'commandCard',
+    op: 'run',
+    command: '/model gemini-4-neon',
+    sourceCommandId: 'cmd-123',
+  };
+  for (const condition of ['channel-owner', 'group-owner', 'personal-owner', 'non-owner', 'missing-reply', 'oversized']) {
+    const convOverrides = condition === 'group-owner'
+      ? { conversation: { id: '19:group-chat@thread.v2', conversationType: 'groupChat', tenantId: TENANT } }
+      : condition === 'personal-owner'
+        ? { conversation: { id: 'a:personal-chat', conversationType: 'personal', tenantId: TENANT },
+            channelData: { tenant: { id: TENANT } } }
+        : {};
+    const f = fixture({
+      replyToId: condition === 'missing-reply' ? undefined : 'cmd-card-msg-1',
+      value: condition === 'oversized' ? { ...payload, pad: 'x'.repeat(5_000) } : payload,
+      ...convOverrides,
+      ...(condition === 'non-owner' ? { from: { id: '29:other', aadObjectId: OTHER } } : {}),
+    });
+    const receipts = [];
+    f.socket.emit = (event, data) => receipts.push([event, data]);
+    await inboundCommand(f, { reload: async () => {}, getByBotAppId: () => f.deps.bot })();
+    const allowed = condition === 'channel-owner' || condition === 'group-owner' || condition === 'personal-owner';
+    assert.equal(receipts.length, allowed ? 1 : 0, condition);
+    if (allowed) {
+      assert.equal(receipts[0][0], 'ownerTargetedCardAction');
+      assert.equal(receipts[0][1].activity.replyToId, 'cmd-card-msg-1');
+    }
+    assert.deepEqual([...f.posts, ...f.personal, ...f.requests, ...f.invokes], []);
+    assert.equal(observations.at(-1).outcome, allowed ? 'forwarded' : 'rejected', condition);
+  }
+});
+
+test('command replies forward Action.Compose suggestedActions on last chunk for targeted, personal, and replyChain routes', async () => {
+  const suggestedActions = {
+    to: [],
+    actions: [
+      { type: 'Action.Compose', title: '/compact', value: { type: 'Teams.chatMessage', data: { body: { contentType: 'html', content: '/compact' } } } },
+    ],
+  };
+
+  // 1. Targeted channel multi-chunk reply attaches suggestedActions ONLY to the final chunk
+  const channel = fixture({ text: '/context' });
+  channel.socket.emitWithAck = async (event, request) => {
+    channel.requests.push({ event, request });
+    return { ok: true, text: 'X'.repeat(4500), markdown: true, suggestedActions };
+  };
+  assert.equal(await handleTeamsCommand(channel.activity, true, channel.deps), true);
+  assert.equal(channel.posts.length, 2);
+  assert.equal(channel.posts[0].body.suggestedActions, undefined);
+  assert.deepEqual(channel.posts[1].body.suggestedActions, suggestedActions);
+
+  // 2. Personal 1:1 main chat forwards suggestedActions via sendPersonal
+  const personalMain = fixture({
+    text: '/context',
+    conversation: { id: 'a:owner-1on1', tenantId: TENANT, conversationType: 'personal' },
+  });
+  let personalSuggested;
+  personalMain.deps.sendPersonal = async (text, markdown, sa) => {
+    personalMain.personal.push({ text, markdown });
+    personalSuggested = sa;
+  };
+  personalMain.socket.emitWithAck = async () => ({ ok: true, text: 'Context ok', markdown: true, suggestedActions });
+  assert.equal(await handleTeamsCommand(personalMain.activity, false, personalMain.deps), true);
+  assert.deepEqual(personalSuggested, suggestedActions);
+
+  // 3. Personal 1:1 replyChain forwards suggestedActions in replyChains payload
+  const personalThread = fixture({
+    id: '1796707789846',
+    text: '/context',
+    conversation: { id: 'a:owner-1on1', tenantId: TENANT, conversationType: 'personal' },
+    channelData: { tenant: { id: TENANT }, chat: { id: '19:owner@unq.gbl.spaces' }, replyChain: { id: '1796700000000' } },
+  });
+  personalThread.socket.emitWithAck = async () => ({ ok: true, text: 'Context ok', markdown: true, suggestedActions });
+  assert.equal(await handleTeamsCommand(personalThread.activity, false, personalThread.deps), true);
+  assert.deepEqual(personalThread.posts[0].body.suggestedActions, suggestedActions);
+
+  // 4. Rejects >3 suggestedActions or non-Action.Compose actions
+  for (const invalid of [
+    { to: [], actions: Array.from({ length: 4 }, (_, i) => ({ type: 'Action.Compose', title: `c${i}` })) },
+    { to: [], actions: [{ type: 'Action.Submit', title: 'bad' }] },
+  ]) {
+    const bad = fixture({ text: '/context' });
+    bad.socket.emitWithAck = async () => ({ ok: true, text: 'Context ok', suggestedActions: invalid });
+    assert.equal(await handleTeamsCommand(bad.activity, true, bad.deps), true);
+    assert.match(bad.posts[0].body.text, /Command result unavailable/);
+    assert.equal(bad.posts[0].body.suggestedActions, undefined);
+  }
+});

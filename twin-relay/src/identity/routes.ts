@@ -36,7 +36,7 @@ const IDENTITY_CSS = `<style>
   .idp-error{background:#fff1f0;border:1px solid #ffb4ab;padding:12px;border-radius:6px;margin:12px 0}
   @media(max-width:640px){.idp-grid{grid-template-columns:1fr}.idp-editor{margin:12px 0}}
 </style>`;
-function editor(session: PortalSession, revision: string, raw: Record<string, unknown>, editing = false, bound = false, error?: string) {
+function editor(session: PortalSession, revision: string, raw: Record<string, unknown>, showNetwork: boolean, editing = false, bound = false, error?: string) {
   const text = (key: string) => typeof raw[key] === 'string' || typeof raw[key] === 'number' ? String(raw[key]) : '';
   const enabled = raw.enabled === true || raw.enabled === 'on';
   return shell(editing ? 'Edit provider' : 'Add provider', session, `${IDENTITY_CSS}${renderAdminTabs('identity')}
@@ -74,14 +74,14 @@ function editor(session: PortalSession, revision: string, raw: Record<string, un
       }
       resource.addEventListener('input',update); update();
     })();
-    </script>`, { isAdmin: true });
+    </script>`, { isAdmin: true, showNetwork });
 }
 function respond(req: Request, res: Response, result: unknown) {
   if (req.body?.format === 'html') res.redirect(303, '/portal/admin/identity');
   else res.json(result);
 }
 
-export function identityRouter(manager: IdentityManager): Router {
+export function identityRouter(manager: IdentityManager, showNetwork: (session: PortalSession) => boolean = () => false): Router {
   const router = Router();
   router.use(json({ limit: '64kb' }), identityFormBody);
   router.use((req, _res, next) => {
@@ -90,7 +90,8 @@ export function identityRouter(manager: IdentityManager): Router {
   });
   router.get('/providers/new', async (req, res) => {
     const state = await manager.snapshot();
-    res.send(editor((req as { session?: PortalSession }).session!, state.revision, { enabled: true }));
+    const session = (req as { session?: PortalSession }).session!;
+    res.send(editor(session, state.revision, { enabled: true }, showNetwork(session)));
   });
   router.get('/providers/:id/edit', async (req, res) => {
     const state = await manager.snapshot();
@@ -98,7 +99,8 @@ export function identityRouter(manager: IdentityManager): Router {
     if (!p) throw new IdentityError('Provider configuration not found', 404);
     const bound = state.bindings.some(b => b.providerId === p.id || b.migration?.source === p.id || b.migration?.target === p.id) ||
       (state.creations ?? []).some(c => !c.botAppId && c.providerId === p.id);
-    res.send(editor((req as { session?: PortalSession }).session!, state.revision, { ...p }, true, bound));
+    const session = (req as { session?: PortalSession }).session!;
+    res.send(editor(session, state.revision, { ...p }, showNetwork(session), true, bound));
   });
   router.get('/', async (req, res) => {
     const state = await manager.snapshot();
@@ -165,7 +167,7 @@ export function identityRouter(manager: IdentityManager): Router {
       <h3>Assignments and migration checkpoints</h3>
       <p><a href="/portal/admin/identity">Refresh status</a>. Retiring an unused group clears completed rollback checkpoints; it does not delete Azure resources.</p>
       <div style="overflow-x:auto"><table><thead><tr><th>Bot</th><th>Current provider</th><th>Creation RG</th><th>Phase</th><th>Last error</th></tr></thead><tbody>${rows || '<tr><td colspan="5">No assignments yet.</td></tr>'}</tbody></table></div></details>`,
-    { isAdmin: true }));
+    { isAdmin: true, showNetwork: showNetwork(session) }));
   });
   router.post('/providers', async (req, res) => {
     const p = req.body;
@@ -210,13 +212,14 @@ export function identityRouter(manager: IdentityManager): Router {
     const message = error instanceof IdentityError ? error.message : 'Identity service unavailable; inspect correlated server logs';
     res.status(error instanceof IdentityError ? error.status : 503);
     if (req.body?.format === 'html') {
+      const session = (req as { session?: PortalSession }).session!;
       if (req.path === '/providers') {
-        res.send(editor((req as { session?: PortalSession }).session!, String(req.body.revision ?? ''), req.body,
+        res.send(editor(session, String(req.body.revision ?? ''), req.body, showNetwork(session),
           req.body.editing === '1', req.body.bound === '1', message));
         return;
       }
-      res.send(shell('Identity configuration error', (req as { session?: PortalSession }).session!,
-        `<h2>Configuration not saved</h2><p>${esc(message)}</p><a href="/portal/admin/identity">Return to provider management</a>`, { isAdmin: true }));
+      res.send(shell('Identity configuration error', session,
+        `<h2>Configuration not saved</h2><p>${esc(message)}</p><a href="/portal/admin/identity">Return to provider management</a>`, { isAdmin: true, showNetwork: showNetwork(session) }));
     } else res.json({ error: message });
   });
   return router;

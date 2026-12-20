@@ -271,8 +271,8 @@ test('migration v118 backfills pre-existing Owner 1:1 conversations as not_requi
   }
 });
 
-test('when both WorkIQ and Connectors are already enabled, Owner 1:1 enable stays completely silent', async () => {
-  const f = makeFixture({ defaultConnectorsEnabled: true, autoEnableWorkiq: true });
+test('when WorkIQ, Connectors, and Autopilot are already enabled, Owner 1:1 enable stays completely silent', async () => {
+  const f = makeFixture({ defaultConnectorsEnabled: true, autoEnableWorkiq: true, agentMode: 'autopilot' });
   try {
     await handleActivity(
       makeBotAddedActivity({ conversationId: OWNER_PERSONAL_CONV, fromOid: OWNER_OID }),
@@ -288,7 +288,7 @@ test('when both WorkIQ and Connectors are already enabled, Owner 1:1 enable stay
   }
 });
 
-test('OSS secure-by-default Owner 1:1 sends one strict unchecked opt-in card with Config Discovery dependency hint and interactive->autopilot tip, never mutates bot-wide settings', async () => {
+test('OSS secure-by-default Owner 1:1 sends one strict unchecked opt-in card with WorkIQ, Connectors, and Autopilot (Recommended, benefit + risk), never mutates bot-wide settings', async () => {
   const f = makeFixture({ defaultConnectorsEnabled: false, enableConfigDiscovery: false, agentMode: 'interactive' });
   try {
     // Emulate OSS WorkIQ default OFF before bot-added triggers.
@@ -310,17 +310,21 @@ test('OSS secure-by-default Owner 1:1 sends one strict unchecked opt-in card wit
     assert.equal(sent.notifyOwner, false);
 
     const toggles = collectInputToggles(sent.card);
-    assert.deepEqual(toggles.map(t => t.id), ['enableWorkiq', 'enableCopilotConnectors']);
+    assert.deepEqual(toggles.map(t => t.id), ['enableWorkiq', 'enableCopilotConnectors', 'enableAutopilot']);
     for (const toggle of toggles) {
       assert.equal(toggle.value, 'false', `toggle ${toggle.id} must default unchecked`);
     }
+    const autopilotToggle = toggles.find(t => t.id === 'enableAutopilot');
+    assert.match(autopilotToggle.title, /Recommended/i, 'Autopilot toggle must be labeled Recommended');
 
     const cardJson = JSON.stringify(sent.card);
     assert.match(cardJson, /Local Config Discovery/i, 'must display inline Config Discovery dependency hint');
-    assert.match(cardJson, /Agent mode is currently \*\*interactive\*\*.*Switching it to \*\*autopilot\*\*/i, 'must display interactive -> autopilot Console tip when agentMode is interactive');
-    assert.match(cardJson, /bot-wide\*\* setting applying across all chats & channels/i, 'tip must disclose bot-wide scope');
+    assert.match(cardJson, /Benefit:.*smoother multi-step/i, 'must clearly state Autopilot benefit');
+    assert.match(cardJson, /Risk:.*autonomously without pausing/i, 'must clearly state Autopilot risk');
+    assert.match(cardJson, /shared group chats & channels are unaffected.*existing guardrails still apply/i, 'must disclose 1:1 scope and guardrails');
+    assert.doesNotMatch(cardJson, /Agent mode is a \*\*bot-wide\*\* setting/i, 'must not claim Agent mode is bot-wide only');
     assert.match(cardJson, /#\/agents\/main\/default/, 'must include local Console Agents link');
-    assert.doesNotMatch(cardJson, /agentMode|enableConfigDiscovery/, 'must not expose bot-wide toggle inputs');
+    assert.doesNotMatch(cardJson, /enableConfigDiscovery/, 'must not expose bot-wide toggle inputs');
     assert.doesNotMatch(cardJson, /Twin Fleet|Channel Memory|Dream Organizer/i, 'must not contain excluded feature references');
 
     // Second trigger is a no-op (one-time card).
@@ -343,6 +347,7 @@ test('OSS secure-by-default Owner 1:1 sends one strict unchecked opt-in card wit
           botAppId: SELF_BOT_ID,
           enableWorkiq: 'false',
           enableCopilotConnectors: 'true',
+          enableAutopilot: 'false',
         },
       }),
       f.bundle,
@@ -354,6 +359,7 @@ test('OSS secure-by-default Owner 1:1 sends one strict unchecked opt-in card wit
     assert.equal(after.ownerPersonalSetupState, 'applied');
     assert.deepEqual(after.enabledBuiltinMcp, [], 'WorkIQ was unchecked and must remain OFF');
     assert.equal(after.copilotConnectorsEnabled, true, 'Copilot Connectors was checked and must be enabled');
+    assert.equal(after.agentMode, null, 'Autopilot was unchecked and must remain inherited');
     // Bot-wide main_agent_overrides MUST remain untouched (never mutated by the 1:1 card).
     assert.deepEqual(f.mainOverrides.getAll('default'), { enableConfigDiscovery: false, agentMode: 'interactive' });
 
@@ -731,20 +737,22 @@ test('card builders omit invalid non-http console URLs and stay well under Adapt
     scopeId: 'twin.personal.abc',
     deliveryConversationId: OWNER_PERSONAL_CONV,
     botAppId: SELF_BOT_ID,
-    shownOptions: ['workiq', 'copilotConnectors'],
+    shownOptions: ['workiq', 'copilotConnectors', 'autopilot'],
     configDiscoveryEnabled: false,
     agentMode: 'interactive',
     consoleBaseUrl: 'javascript:alert(1)',
   });
   const json = JSON.stringify(card);
   assert.doesNotMatch(json, /javascript:/i);
-  assert.match(json, /Agent mode is currently \*\*interactive\*\*/i);
+  assert.match(json, /Enable Autopilot mode \(this 1:1 chat · Recommended\)/);
+  assert.match(json, /Benefit:/);
+  assert.match(json, /Risk:/);
   assert.ok(Buffer.byteLength(json) < 24_000);
 
   const resolved = buildOwnerPersonalSetupResolvedCard({
     scopeId: 'twin.personal.abc',
     decision: 'applied',
-    appliedSummary: ['WorkIQ MCP: enabled for this 1:1 chat'],
+    appliedSummary: ['WorkIQ MCP: enabled for this 1:1 chat', 'Autopilot mode: enabled for this 1:1 chat'],
     consoleBaseUrl: 'http://127.0.0.1:7321',
   });
   assert.match(JSON.stringify(resolved), /http:\/\/127\.0\.0\.1:7321/);
@@ -898,6 +906,265 @@ test('resolved { error } from updateOwnerTargetedCard keeps state persisted and 
     assert.equal(second.alreadyDecided, true);
     assert.equal(f.targetedUpdates.length, 2);
     assert.match(JSON.stringify(f.targetedUpdates[1].card), /1:1 chat settings updated/i);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test('Apply selected enabling Autopilot persists strictly to Owner 1:1, skips stale mode snapshot on busy-deferred reload, and never alters bot-wide default', async () => {
+  const f = makeFixture({ defaultConnectorsEnabled: true, autoEnableWorkiq: true, enableConfigDiscovery: true, agentMode: 'interactive' });
+  try {
+    f.conversations.upsertOnActivity({ id: GROUP_CONV, kind: 'groupChat', serviceUrl: SERVICE_URL, tenantId: TENANT_ID });
+
+    await handleActivity(
+      makeBotAddedActivity({ conversationId: OWNER_PERSONAL_CONV, fromOid: OWNER_OID }),
+      f.bundle,
+      OWNER_OID,
+      { relay: f.bundle.orchestrator.opts.relay },
+    );
+    assert.equal(f.targetedSends.length, 1);
+    const toggles = collectInputToggles(f.targetedSends[0].card);
+    assert.deepEqual(toggles.map(t => t.id), ['enableAutopilot']);
+    const scopeId = f.conversations.configScopeId(OWNER_PERSONAL_CONV);
+
+    let shutdownCalls = 0;
+    let workerBusy = true;
+    const staleSnapshot = { agentMode: 'plan', initialAgentMode: 'interactive', modeBeforePlan: 'interactive' };
+    const overriddenWorker = {
+      isBusy: () => workerBusy,
+      syncEvictionBlockReason: () => (workerBusy ? 'busy' : 'agent-mode-overridden'),
+      currentAgentModeOverride: () => staleSnapshot,
+      hasPendingSessionInitialization: () => false,
+      hasIsolatedSessionInitialization: () => false,
+      currentSessionId: () => 'sess-plan-race',
+      currentOccurrence: () => null,
+      lastActivityTimestamp: () => Date.now(),
+      shutdown: () => { shutdownCalls += 1; },
+      shutdownAndWait: async () => { shutdownCalls += 1; },
+      pushUserTurn: (text) => { f.pushedTurns.push({ conversationId: OWNER_PERSONAL_CONV, text }); },
+      clearPendingQueue: () => [],
+    };
+    f.orchestrator.workers.set(OWNER_PERSONAL_CONV, { worker: overriddenWorker, lastTurnAt: Date.now() });
+
+    const applyRes = await f.orchestrator.handleOwnerPersonalSetupCardAction({
+      conversationId: OWNER_PERSONAL_CONV,
+      conversationType: 'personal',
+      tenantId: TENANT_ID,
+      personalIdentity: { tenantId: TENANT_ID, botAppId: SELF_BOT_ID, userId: OWNER_OID },
+      actorAadId: OWNER_OID,
+      actorMri: `29:${OWNER_OID}`,
+      botAppId: SELF_BOT_ID,
+      replyToId: 'personal-setup-card-1',
+      value: {
+        action: OWNER_PERSONAL_SETUP_ACTION,
+        operation: 'apply',
+        scopeId,
+        conversationId: OWNER_PERSONAL_CONV,
+        botAppId: SELF_BOT_ID,
+        enableAutopilot: 'true',
+      },
+    });
+    assert.equal(applyRes.ok, true);
+    assert.equal(applyRes.workerReload, 'deferred_busy');
+    assert.deepEqual(applyRes.applied, ['Autopilot mode: enabled for this 1:1 chat']);
+    assert.equal(f.conversations.getEffective(OWNER_PERSONAL_CONV).agentMode, 'autopilot');
+    assert.equal(f.conversations.getEffective(GROUP_CONV).agentMode, null, 'shared group chat remains untouched');
+    assert.deepEqual(f.mainOverrides.getAll('default'), { enableConfigDiscovery: true, agentMode: 'interactive' });
+
+    workerBusy = false;
+    await f.orchestrator.handle({
+      conversationId: OWNER_PERSONAL_CONV,
+      personalIdentity: { tenantId: TENANT_ID, botAppId: SELF_BOT_ID, userId: OWNER_OID },
+      kind: 'personal',
+      serviceUrl: SERVICE_URL,
+      tenantId: TENANT_ID,
+      text: 'Next turn after enabling autopilot',
+      provenanceSource: 'teams',
+      eventSource: 'user',
+      activityId: 'owner-msg-autopilot-after-idle',
+      actorAadId: OWNER_OID,
+      actorName: 'Owner',
+    });
+    assert.equal(shutdownCalls, 1);
+    assert.equal(f.createdWorkerOpts.length, 1);
+    assert.equal(f.createdWorkerOpts[0].agentMode, 'autopilot');
+    assert.equal(f.createdWorkerOpts[0].preservedAgentModeOverride, undefined, 'old /plan snapshot must NOT overwrite newly persisted autopilot');
+  } finally {
+    f.cleanup();
+  }
+});
+
+test('Owner 1:1 already overridden to autopilot or plan does not offer enableAutopilot on the setup card', async () => {
+  const f = makeFixture({ defaultConnectorsEnabled: true, autoEnableWorkiq: true, enableConfigDiscovery: true, agentMode: 'interactive' });
+  try {
+    f.conversations.upsertOnActivity({
+      id: OWNER_PERSONAL_CONV,
+      kind: 'personal',
+      serviceUrl: SERVICE_URL,
+      tenantId: TENANT_ID,
+      personalIdentity: { tenantId: TENANT_ID, botAppId: SELF_BOT_ID, userId: OWNER_OID },
+    });
+    f.conversations.setAgentMode(OWNER_PERSONAL_CONV, 'plan');
+
+    const res = await f.orchestrator.notifyOwnerPersonalSetupOnEnabled(OWNER_PERSONAL_CONV, 'console_enable');
+    assert.equal(res.status, 'skipped');
+    assert.equal(res.reason, 'all-options-enabled');
+    assert.equal(f.targetedSends.length, 0);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test('shutdownWorkerDetailed clears preservedPersonalSetupModeOverrides and deferred reload even when no worker is loaded', async () => {
+  const f = makeFixture({ defaultConnectorsEnabled: false, autoEnableWorkiq: true, enableConfigDiscovery: true, agentMode: 'interactive' });
+  try {
+    await handleActivity(
+      makeBotAddedActivity({ conversationId: OWNER_PERSONAL_CONV, fromOid: OWNER_OID }),
+      f.bundle,
+      OWNER_OID,
+      { relay: f.bundle.orchestrator.opts.relay },
+    );
+    const scopeId = f.conversations.configScopeId(OWNER_PERSONAL_CONV);
+
+    const modeSnapshot = { agentMode: 'plan', initialAgentMode: 'interactive', modeBeforePlan: 'interactive' };
+    f.orchestrator.workers.set(OWNER_PERSONAL_CONV, {
+      worker: {
+        isBusy: () => false,
+        syncEvictionBlockReason: () => 'agent-mode-overridden',
+        currentAgentModeOverride: () => modeSnapshot,
+        hasPendingSessionInitialization: () => false,
+        hasIsolatedSessionInitialization: () => false,
+        currentSessionId: () => 'sess-1',
+        currentOccurrence: () => null,
+        lastActivityTimestamp: () => Date.now(),
+        shutdown: () => {},
+        shutdownAndWait: async () => {},
+      },
+      lastTurnAt: Date.now(),
+    });
+    const applied = await f.orchestrator.handleOwnerPersonalSetupCardAction({
+      conversationId: OWNER_PERSONAL_CONV,
+      conversationType: 'personal',
+      tenantId: TENANT_ID,
+      personalIdentity: { tenantId: TENANT_ID, botAppId: SELF_BOT_ID, userId: OWNER_OID },
+      actorAadId: OWNER_OID,
+      actorMri: `29:${OWNER_OID}`,
+      botAppId: SELF_BOT_ID,
+      replyToId: 'personal-setup-card-1',
+      value: {
+        action: OWNER_PERSONAL_SETUP_ACTION,
+        operation: 'apply',
+        scopeId,
+        conversationId: OWNER_PERSONAL_CONV,
+        botAppId: SELF_BOT_ID,
+        enableCopilotConnectors: 'true',
+      },
+    });
+    assert.equal(applied.workerReload, 'reloaded');
+    assert.equal(f.orchestrator.workers.has(OWNER_PERSONAL_CONV), false);
+
+    f.conversations.setAgentMode(OWNER_PERSONAL_CONV, 'autopilot');
+    const restartRes = await f.orchestrator.shutdownWorkerDetailed(OWNER_PERSONAL_CONV);
+    assert.equal(restartRes.hadRunningWorker, false);
+
+    await f.orchestrator.handle({
+      conversationId: OWNER_PERSONAL_CONV,
+      personalIdentity: { tenantId: TENANT_ID, botAppId: SELF_BOT_ID, userId: OWNER_OID },
+      kind: 'personal',
+      serviceUrl: SERVICE_URL,
+      tenantId: TENANT_ID,
+      text: 'Hello after Console Save & Restart',
+      provenanceSource: 'teams',
+      eventSource: 'user',
+      activityId: 'owner-msg-console-restart',
+      actorAadId: OWNER_OID,
+      actorName: 'Owner',
+    });
+    assert.equal(f.createdWorkerOpts.length, 1);
+    assert.equal(f.createdWorkerOpts[0].agentMode, 'autopilot');
+    assert.equal(f.createdWorkerOpts[0].preservedAgentModeOverride, undefined);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test('slash-command path (runTeamsCommand) flushes deferred reload without preserving stale mode when Autopilot was applied', async () => {
+  const f = makeFixture({ defaultConnectorsEnabled: true, autoEnableWorkiq: true, enableConfigDiscovery: true, agentMode: 'interactive' });
+  try {
+    await handleActivity(
+      makeBotAddedActivity({ conversationId: OWNER_PERSONAL_CONV, fromOid: OWNER_OID }),
+      f.bundle,
+      OWNER_OID,
+      { relay: f.bundle.orchestrator.opts.relay },
+    );
+    f.bundle.sessions.upsert(OWNER_PERSONAL_CONV, 'sess-cmd-1');
+    const scopeId = f.conversations.configScopeId(OWNER_PERSONAL_CONV);
+
+    let workerBusy = true;
+    let shutdownCalls = 0;
+    const staleSnapshot = { agentMode: 'plan', initialAgentMode: 'interactive', modeBeforePlan: 'interactive' };
+    f.orchestrator.workers.set(OWNER_PERSONAL_CONV, {
+      worker: {
+        isBusy: () => workerBusy,
+        syncEvictionBlockReason: () => (workerBusy ? 'busy' : 'agent-mode-overridden'),
+        currentAgentModeOverride: () => staleSnapshot,
+        hasPendingSessionInitialization: () => false,
+        hasIsolatedSessionInitialization: () => false,
+        currentSessionId: () => 'sess-cmd-1',
+        currentOccurrence: () => null,
+        lastActivityTimestamp: () => Date.now(),
+        shutdown: () => { shutdownCalls += 1; },
+        shutdownAndWait: async () => { shutdownCalls += 1; },
+      },
+      lastTurnAt: Date.now(),
+    });
+
+    const applyRes = await f.orchestrator.handleOwnerPersonalSetupCardAction({
+      conversationId: OWNER_PERSONAL_CONV,
+      conversationType: 'personal',
+      tenantId: TENANT_ID,
+      personalIdentity: { tenantId: TENANT_ID, botAppId: SELF_BOT_ID, userId: OWNER_OID },
+      actorAadId: OWNER_OID,
+      actorMri: `29:${OWNER_OID}`,
+      botAppId: SELF_BOT_ID,
+      replyToId: 'personal-setup-card-1',
+      value: {
+        action: OWNER_PERSONAL_SETUP_ACTION,
+        operation: 'apply',
+        scopeId,
+        conversationId: OWNER_PERSONAL_CONV,
+        botAppId: SELF_BOT_ID,
+        enableAutopilot: 'true',
+      },
+    });
+    assert.equal(applyRes.workerReload, 'deferred_busy');
+
+    const spawned = [];
+    f.orchestrator.opts.createWorker = (workerOpts) => {
+      spawned.push(workerOpts);
+      return {
+        warmUp: async () => {},
+        runCommand: async () => ({ ok: true, text: 'ok' }),
+        isBusy: () => false,
+        hasLiveSession: () => true,
+        currentSessionId: () => 'sess-cmd-1',
+        shutdown: () => {},
+        shutdownAndWait: async () => {},
+      };
+    };
+
+    workerBusy = false;
+    const cmdRes = await f.orchestrator.runTeamsCommand(
+      OWNER_PERSONAL_CONV,
+      'context',
+      '',
+      { actorOid: OWNER_OID, source: 'teams' },
+    );
+    assert.equal(cmdRes.ok, true);
+    assert.equal(shutdownCalls, 1);
+    assert.equal(spawned.length, 1);
+    assert.equal(spawned[0].agentMode, 'autopilot');
+    assert.equal(spawned[0].preservedAgentModeOverride, undefined);
   } finally {
     f.cleanup();
   }

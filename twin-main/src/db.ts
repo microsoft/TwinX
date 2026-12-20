@@ -2441,6 +2441,24 @@ MIGRATIONS.push({
   },
 });
 
+// Migration v119: per-chat / per-channel persistent agent_mode override.
+// NULL inherits the bot-wide main agent default; explicit values are restricted
+// to 'interactive', 'autopilot', or 'plan' (never 'shell').
+MIGRATIONS.push({
+  version: 119,
+  description: 'per-chat/channel persistent agent_mode override on conversations',
+  up: (db) => {
+    const columns = db.pragma('table_info(conversations)') as Array<{ name: string }>;
+    if (!columns.some(column => column.name === 'agent_mode')) {
+      db.exec(`
+        ALTER TABLE conversations
+          ADD COLUMN agent_mode TEXT
+          CHECK (agent_mode IS NULL OR agent_mode IN ('interactive', 'autopilot', 'plan'));
+      `);
+    }
+  },
+});
+
 const migrationIdentities = new Map<number, { description: string; hash: string }>();
 const modulePath = fileURLToPath(import.meta.url);
 // Source-mode development and shipped JavaScript use identical TS-source hashes.

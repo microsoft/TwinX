@@ -1785,7 +1785,7 @@ export class Orchestrator {
   private _nativeCardTracker?: NativeSubAgentCardTracker;
   private readonly turnStallNotices: TurnStallNoticeTracker;
   private readonly ownerPersonalSetup: OwnerPersonalSetupCoordinator;
-  private readonly deferredPersonalSetupReloadWorkers = new Set<string>();
+  private readonly deferredPersonalSetupReloadWorkers = new Map<string, { preserveMode: boolean }>();
   private readonly preservedPersonalSetupModeOverrides = new Map<string, PreservedSessionModeOverride>();
   private _nativePermissions?: NativePermissionManager;
   private legacyDiagnosticSource?: (conversationId: string) => string | undefined;
@@ -3355,7 +3355,7 @@ export class Orchestrator {
       isConfigDiscoveryEnabled: () => this.isDefaultMainConfigDiscoveryEnabled(),
       getDefaultAgentMode: () => this.getDefaultMainAgentMode(),
       resolveConsoleBaseUrl: () => this.opts.runtimeUrls?.localConsoleUrl?.trim() || this.resolveGuardrailConsoleBaseUrl(),
-      reloadIdlePersonalWorker: (scopeId) => this.reloadIdlePersonalWorker(scopeId),
+      reloadIdlePersonalWorker: (scopeId, _deliveryId, reloadOpts) => this.reloadIdlePersonalWorker(scopeId, reloadOpts),
       nowMs: () => this.opts.ownerPersonalSetupNow?.() ?? Date.now(),
     });
   }
@@ -3411,18 +3411,42 @@ export class Orchestrator {
     return false;
   }
 
-  private async detachPersonalSetupWorkerPreservingMode(conversationId: string, entry: WorkerEntry): Promise<void> {
-    const modeOverride = entry.worker.currentAgentModeOverride?.();
+  private async detachPersonalSetupWorker(
+    conversationId: string,
+    entry: WorkerEntry,
+    preserveMode: boolean,
+  ): Promise<void> {
+    const modeOverride = preserveMode ? entry.worker.currentAgentModeOverride?.() : undefined;
     await this.drainAndDetachWorker(conversationId, entry);
-    if (modeOverride) {
+    if (preserveMode && modeOverride) {
       this.preservedPersonalSetupModeOverrides.set(conversationId, modeOverride);
+    } else {
+      this.preservedPersonalSetupModeOverrides.delete(conversationId);
     }
   }
 
-  private async reloadIdlePersonalWorker(scopeId: string): Promise<'reloaded' | 'deferred_busy' | 'not_loaded'> {
+  private queueDeferredPersonalSetupReload(conversationId: string, preserveMode: boolean): void {
+    const existing = this.deferredPersonalSetupReloadWorkers.get(conversationId);
+    this.deferredPersonalSetupReloadWorkers.set(conversationId, {
+      preserveMode: (existing?.preserveMode ?? true) && preserveMode,
+    });
+  }
+
+  private async reloadIdlePersonalWorker(
+    scopeId: string,
+    opts?: { preserveMode?: boolean },
+  ): Promise<'reloaded' | 'deferred_busy' | 'not_loaded'> {
+    const preserveMode = opts?.preserveMode !== false;
+    if (!preserveMode) {
+      for (const convId of this.preservedPersonalSetupModeOverrides.keys()) {
+        if (!isPersonalTaskConversationId(convId) && this.opts.conversations.configScopeId(convId) === scopeId) {
+          this.preservedPersonalSetupModeOverrides.delete(convId);
+        }
+      }
+    }
     const matchingIds: string[] = [];
     for (const [convId] of this.workers.entries()) {
-      if (this.opts.conversations.configScopeId(convId) === scopeId) {
+      if (!isPersonalTaskConversationId(convId) && this.opts.conversations.configScopeId(convId) === scopeId) {
         matchingIds.push(convId);
       }
     }
@@ -3434,7 +3458,7 @@ export class Orchestrator {
       const initialEntry = this.workers.get(convId);
       if (!initialEntry) continue;
       if (this.lifecycle.isLocked(convId) || this.isWorkerBusyForPersonalSetupReload(convId, initialEntry)) {
-        this.deferredPersonalSetupReloadWorkers.add(convId);
+        this.queueDeferredPersonalSetupReload(convId, preserveMode);
         deferredCount += 1;
         continue;
       }
@@ -3443,18 +3467,19 @@ export class Orchestrator {
           const entry = this.workers.get(convId);
           if (!entry) return 'not_loaded' as const;
           if (this.isWorkerBusyForPersonalSetupReload(convId, entry)) {
-            this.deferredPersonalSetupReloadWorkers.add(convId);
+            this.queueDeferredPersonalSetupReload(convId, preserveMode);
             return 'deferred_busy' as const;
           }
-          await this.detachPersonalSetupWorkerPreservingMode(convId, entry);
+          const effectivePreserve = (this.deferredPersonalSetupReloadWorkers.get(convId)?.preserveMode ?? true) && preserveMode;
           this.deferredPersonalSetupReloadWorkers.delete(convId);
+          await this.detachPersonalSetupWorker(convId, entry, effectivePreserve);
           return 'reloaded' as const;
         });
         if (outcome === 'reloaded') reloadedCount += 1;
         else if (outcome === 'deferred_busy') deferredCount += 1;
       } catch (err) {
         if (err instanceof ConversationLifecycleError && err.code === 'CONVERSATION_BUSY') {
-          this.deferredPersonalSetupReloadWorkers.add(convId);
+          this.queueDeferredPersonalSetupReload(convId, preserveMode);
           deferredCount += 1;
         } else {
           throw err;
@@ -3477,6 +3502,8 @@ export class Orchestrator {
     }
     try {
       await this.lifecycle.runExclusive(conversationId, () => this.busyError(), async () => {
+        const deferred = this.deferredPersonalSetupReloadWorkers.get(conversationId);
+        if (!deferred) return;
         const entry = this.workers.get(conversationId);
         if (!entry) {
           this.deferredPersonalSetupReloadWorkers.delete(conversationId);
@@ -3484,7 +3511,7 @@ export class Orchestrator {
         }
         if (this.isWorkerBusyForPersonalSetupReload(conversationId, entry)) return;
         this.deferredPersonalSetupReloadWorkers.delete(conversationId);
-        await this.detachPersonalSetupWorkerPreservingMode(conversationId, entry);
+        await this.detachPersonalSetupWorker(conversationId, entry, deferred.preserveMode);
       });
     } catch (err) {
       if (!(err instanceof ConversationLifecycleError && err.code === 'CONVERSATION_BUSY')) {
@@ -5581,6 +5608,12 @@ export class Orchestrator {
       async () => {
         const entry = this.workers.get(workerKey);
         if (!entry) {
+          this.deferredPersonalSetupReloadWorkers?.delete(workerKey);
+          this.preservedPersonalSetupModeOverrides?.delete(workerKey);
+          if (conversationId !== workerKey) {
+            this.deferredPersonalSetupReloadWorkers?.delete(conversationId);
+            this.preservedPersonalSetupModeOverrides?.delete(conversationId);
+          }
           return { hadRunningWorker: false, conversationId: workerKey, interrupted: null };
         }
         if (entry.worker.hasIsolatedSessionInitialization?.()) {
@@ -5610,6 +5643,12 @@ export class Orchestrator {
             );
           }
           throw err;
+        }
+        this.deferredPersonalSetupReloadWorkers?.delete(workerKey);
+        this.preservedPersonalSetupModeOverrides?.delete(workerKey);
+        if (conversationId !== workerKey) {
+          this.deferredPersonalSetupReloadWorkers?.delete(conversationId);
+          this.preservedPersonalSetupModeOverrides?.delete(conversationId);
         }
         return { hadRunningWorker: true, conversationId: workerKey, interrupted };
       },
@@ -6358,13 +6397,14 @@ export class Orchestrator {
         : { ok: false, text: 'No Copilot session for this conversation. Send a normal message first.' };
       if (['compact', 'autopilot', 'plan'].includes(name) && this.opts.pendingEvents.depth(key) > 0)
         return { ok: false, text: 'Conversation has pending messages. Wait for delivery to become idle.' };
-      if (this.deferredPersonalSetupReloadWorkers?.has(key)) {
+      const deferredReload = this.deferredPersonalSetupReloadWorkers?.get(key);
+      if (deferredReload) {
         const deferredEntry = this.workers.get(key);
         if (!deferredEntry) {
           this.deferredPersonalSetupReloadWorkers.delete(key);
         } else if (!this.isWorkerBusyForPersonalSetupReload(key, deferredEntry)) {
           this.deferredPersonalSetupReloadWorkers.delete(key);
-          await this.detachPersonalSetupWorkerPreservingMode(key, deferredEntry);
+          await this.detachPersonalSetupWorker(key, deferredEntry, deferredReload.preserveMode);
         }
       }
       const worker = this.getOrCreateWorker(current, { lifecycleLockHeld: true });
@@ -9008,7 +9048,7 @@ export class Orchestrator {
       enableSessionTelemetry: fm.enableSessionTelemetry,
       configDir,
       manageScheduleEnabled: fm.manageScheduleEnabled,
-      agentMode: fm.agentMode,
+      agentMode: conv.agentMode ?? fm.agentMode,
       ...(preservedAgentModeOverride ? { preservedAgentModeOverride } : {}),
       getMessageEditingEnabled: () => this.getMessageEditingEnabled(),
       resumeSessionId: prior?.mainSessionId,

@@ -14,6 +14,8 @@ import { toolExecutionSource } from '../agent/external-tool-gate.js';
 import { assertScheduledScriptAuthorization, ScheduleAuthorizationError, type ScheduledAuthorizationStores } from './authorization.js';
 
 const SCAN_INTERVAL_MS = 30_000;
+const DEFAULT_POST_WAKE_DEFER_MS = 15_000;
+const DEFAULT_POST_RECONNECT_SETTLE_MS = 5_000;
 
 // Per-process fire counter — disambiguates same-millisecond occurrence keys.
 let fireSeq = 0;
@@ -39,6 +41,18 @@ export interface ScheduleScannerOptions {
   /** Required to support firing a schedule into a test branch (sandbox).
    *  Production-only deployments may pass null. */
   testChatRegistry?: TestChatRegistry | null;
+  /** Live Relay connection predicate. When supplied and false, automatic ticks
+   *  defer due schedules until Relay reconnects (manual `fireNow` is unaffected). */
+  isRelayConnected?: () => boolean;
+  /** Optional hook run at the start of each automatic tick (e.g. checking a
+   *  wake detector so timer-ordering races after OS resume cannot bypass deferral). */
+  onBeforeTick?: () => void;
+  /** Post-wake deferral window in ms before automatic catch-up ticks fire. */
+  postWakeDeferMs?: number;
+  /** Brief post-wake settle delay in ms after Relay reconnects. */
+  postReconnectSettleMs?: number;
+  /** Clock override for deterministic tests. */
+  now?: () => number;
   log?: (line: string) => void;
 }
 
@@ -53,11 +67,26 @@ export class ScheduleScanner {
   lastUpdateActivityAt = Date.now();
   private activeFires = 0;
   private timer: NodeJS.Timeout | null = null;
+  private resumeTimer: NodeJS.Timeout | null = null;
   private running = false;
+  private wakeDeferUntil = 0;
+  // Stays true from onSystemWake() until an automatic tick actually observes
+  // Relay connected at or past wakeDeferUntil, so flapping reconnects during
+  // the settle window each restart a full postReconnectSettleMs countdown.
+  private postWakeRecoveryPending = false;
+  private deferredDueWhileDisconnected = false;
+  private readonly isRelayConnected: () => boolean;
+  private readonly postWakeDeferMs: number;
+  private readonly postReconnectSettleMs: number;
+  private readonly now: () => number;
   private readonly log: (line: string) => void;
   private readonly flog: Logger;
 
   constructor(private readonly opts: ScheduleScannerOptions) {
+    this.isRelayConnected = opts.isRelayConnected ?? (() => true);
+    this.postWakeDeferMs = Math.max(0, opts.postWakeDeferMs ?? DEFAULT_POST_WAKE_DEFER_MS);
+    this.postReconnectSettleMs = Math.max(0, opts.postReconnectSettleMs ?? DEFAULT_POST_RECONNECT_SETTLE_MS);
+    this.now = opts.now ?? Date.now;
     this.log = opts.log ?? ((line) => console.log(line));
     this.flog = getLogger('scheduler', { pid: process.pid });
   }
@@ -75,6 +104,72 @@ export class ScheduleScanner {
   stop(): void {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
+    if (this.resumeTimer) clearTimeout(this.resumeTimer);
+    this.resumeTimer = null;
+  }
+
+  private clampWakeDefer(now: number): void {
+    // Clamp wakeDeferUntil if wall clock stepped backward after wake so
+    // schedules can never be deferred past the bounded settle window.
+    const maxDeferMs = Math.max(this.postWakeDeferMs, this.postReconnectSettleMs);
+    if (this.wakeDeferUntil > now + maxDeferMs) {
+      this.wakeDeferUntil = now + maxDeferMs;
+    }
+  }
+
+  /**
+   * Defer automatic overdue catch-up ticks briefly after OS sleep/hibernation
+   * wake so Relay can reconnect and settle before due schedules fire.
+   *
+   * Note: this fixed window is a bounded settle delay, not a Relay `pong`
+   * liveness proof (Engine.IO heartbeat timeout can still drop a half-open
+   * socket later) and not a Copilot CLI credential health check.
+   */
+  onSystemWake(jumpMs?: number): void {
+    const now = this.now();
+    this.clampWakeDefer(now);
+    this.wakeDeferUntil = Math.max(this.wakeDeferUntil, now + this.postWakeDeferMs);
+    this.postWakeRecoveryPending = true;
+    const deferMs = Math.max(0, this.wakeDeferUntil - now);
+    this.flog.info('wake: deferring automatic schedule ticks', {
+      ...(jumpMs === undefined ? {} : { jumpMs: Math.round(jumpMs) }),
+      deferMs,
+      relayConnected: this.isRelayConnected(),
+    });
+    this.scheduleResumeTick(deferMs);
+  }
+
+  /**
+   * Notify the scanner that Relay connected. While post-wake recovery is still
+   * pending, every reconnect enforces a full `postReconnectSettleMs` window
+   * from that reconnect until a tick observes the connection still up after
+   * the deadline. After an ordinary disconnect that deferred due schedules,
+   * trigger a catch-up tick promptly.
+   */
+  onRelayConnected(): void {
+    const now = this.now();
+    this.clampWakeDefer(now);
+    if (this.postWakeRecoveryPending) {
+      this.wakeDeferUntil = Math.max(this.wakeDeferUntil, now + this.postReconnectSettleMs);
+      const settleMs = Math.max(0, this.wakeDeferUntil - now);
+      this.flog.info('wake: relay reconnected; settling before catching up schedules', { settleMs });
+      this.scheduleResumeTick(settleMs);
+      return;
+    }
+    if (this.deferredDueWhileDisconnected) {
+      this.deferredDueWhileDisconnected = false;
+      this.scheduleResumeTick(Math.max(0, this.wakeDeferUntil - now));
+    }
+  }
+
+  private scheduleResumeTick(delayMs: number): void {
+    if (!this.timer) return;
+    if (this.resumeTimer) clearTimeout(this.resumeTimer);
+    this.resumeTimer = setTimeout(() => {
+      this.resumeTimer = null;
+      void this.tick();
+    }, Math.max(0, Math.round(delayMs)));
+    this.resumeTimer.unref();
   }
 
   isBusy(): boolean { return this.running || this.activeFires > 0; }
@@ -120,14 +215,67 @@ export class ScheduleScanner {
     this.running = true;
     let firedWork = false;
     try {
-      const now = Date.now();
+      this.opts.onBeforeTick?.();
+      const now = this.now();
+      this.clampWakeDefer(now);
+      const relayConnected = this.isRelayConnected();
+      if (relayConnected && now >= this.wakeDeferUntil) {
+        this.postWakeRecoveryPending = false;
+      }
       const due = this.opts.schedules.due(now);
-      if (due.length === 0) return;
+      if (due.length === 0) {
+        this.deferredDueWhileDisconnected = false;
+        return;
+      }
+      if (!relayConnected) {
+        this.deferredDueWhileDisconnected = true;
+        this.flog.info('tick: deferring due schedules while relay is disconnected', {
+          count: due.length,
+          now: new Date(now).toISOString(),
+        });
+        return;
+      }
+      if (now < this.wakeDeferUntil) {
+        const remainingMs = this.wakeDeferUntil - now;
+        this.flog.info('tick: deferring due schedules during post-wake settle window', {
+          count: due.length,
+          remainingMs,
+          now: new Date(now).toISOString(),
+        });
+        this.scheduleResumeTick(remainingMs);
+        return;
+      }
+      this.deferredDueWhileDisconnected = false;
+      this.postWakeRecoveryPending = false;
       firedWork = true;
       this.lastUpdateActivityAt = now;
       this.log(`[schedule] ${due.length} schedule(s) due`);
       this.flog.info('tick: due rows', { count: due.length, now: new Date(now).toISOString() });
-      for (const row of due) {
+      for (let i = 0; i < due.length; i++) {
+        const row = due[i];
+        let rowNow = now;
+        if (i > 0) {
+          this.opts.onBeforeTick?.();
+          rowNow = this.now();
+          this.clampWakeDefer(rowNow);
+          if (!this.isRelayConnected()) {
+            this.deferredDueWhileDisconnected = true;
+            this.flog.info('tick: pausing remaining due schedules after relay disconnect', {
+              nextScheduleId: row.id,
+            });
+            break;
+          }
+          if (rowNow < this.wakeDeferUntil) {
+            const remainingMs = this.wakeDeferUntil - rowNow;
+            this.flog.info('tick: pausing remaining due schedules during post-wake settle window', {
+              nextScheduleId: row.id,
+              remainingMs,
+            });
+            this.scheduleResumeTick(remainingMs);
+            break;
+          }
+          this.postWakeRecoveryPending = false;
+        }
         // Observation: how recently did this row last fire? Pure diagnostic
         // for the 2026-05-29 dual-process race where two twin instances
         // independently fired the same scheduleId within ~15-20s. The
@@ -138,7 +286,7 @@ export class ScheduleScanner {
         // guard prevents reentrant ticks). If we see this row's
         // last_fired_at jump forward AFTER our SELECT but BEFORE our
         // own recordFire, another writer raced us.
-        const sinceLastFireMs = row.lastFiredAt !== null ? now - row.lastFiredAt : null;
+        const sinceLastFireMs = row.lastFiredAt !== null ? rowNow - row.lastFiredAt : null;
         this.flog.info('tick: about to fire', {
           scheduleId: row.id,
           displayName: row.displayName,

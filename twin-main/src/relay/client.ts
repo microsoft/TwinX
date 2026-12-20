@@ -63,6 +63,8 @@ import { resolveHostingMachineName } from '../hosting-machine.js';
 import { InteractiveSignInRequired, type TokenSource } from '../auth/az-cli-source.js';
 
 const MAX_RETRY_WINDOW_MS = 3 * 24 * 60 * 60 * 1000;
+const PROACTIVE_TOKEN_REFRESH_BUFFER_MS = 2 * 60_000;
+const WAKE_DISCONNECT_WINDOW_MS = 30_000;
 
 export interface RelayClientOptions {
   activityStoreId?: string;
@@ -191,6 +193,8 @@ export class RelayClient extends EventEmitter {
   private authRetryTimer: ReturnType<typeof setTimeout> | null = null;
   private authRetryDelayMs = 2000;
   private refreshingSocket: Socket | null = null;
+  private tokenExpiresAt: number | null = null;
+  private lastWakeAt: number | null = null;
   private pingInterval: ReturnType<typeof setInterval> | null = null;
   private pendingSends = new Map<string, (r: SendResult) => void>();
   private pendingMemberReads = new Map<string, (r: MembersResult) => void>();
@@ -207,13 +211,17 @@ export class RelayClient extends EventEmitter {
 
   isConnected(): boolean { return this.connected; }
 
+  private currentTime(): number {
+    return (this.opts.now ?? Date.now)();
+  }
+
   /** True while a background connection or automatic retry loop is active. */
   isReconnecting(): boolean {
     return !this.connected
       && !this.intentionalShutdown
       && this.socket !== null
       && this.retryDeadline !== null
-      && Date.now() < this.retryDeadline;
+      && this.currentTime() < this.retryDeadline;
   }
 
   readHandbook(slug?: string): Promise<{ data: unknown; sourceUrl: string }> {
@@ -359,6 +367,7 @@ export class RelayClient extends EventEmitter {
       const t = await this.opts.pkce.ensureToken();
       token = t.accessToken;
       tokenType = t.tokenType;
+      this.tokenExpiresAt = typeof t.expiresAt === 'number' && Number.isFinite(t.expiresAt) ? t.expiresAt : null;
     } catch (err) {
       if (err instanceof InteractiveSignInRequired) {
         log.warn('[relay] sign-in required before connect', { reason: err.message });
@@ -398,18 +407,38 @@ export class RelayClient extends EventEmitter {
       if (this.authRetryTimer) clearTimeout(this.authRetryTimer);
       this.authRetryTimer = null;
       this.authRetryDelayMs = 2000;
+      this.lastWakeAt = null;
       log.info('[relay] connected', { socketId: this.socket?.id });
       this.emit('connected');
     });
 
-    this.socket.on('disconnect', (reason) => {
+    const socket = this.socket;
+    socket.on('disconnect', (reason) => {
       this.connected = false;
       this.relayCapabilities.clear();
       this.failMemberReads();
       log.warn('[relay] disconnected', { reason, intentional: this.intentionalShutdown });
       this.emit('disconnected', reason);
       if (reason === 'io server disconnect') this.shutdown();
-      else this.startRetryWindow();
+      else {
+        this.startRetryWindow();
+        const now = this.currentTime();
+        if (this.lastWakeAt !== null) {
+          const sinceWakeMs = now - this.lastWakeAt;
+          this.lastWakeAt = null;
+          if (sinceWakeMs >= 0 && sinceWakeMs <= WAKE_DISCONNECT_WINDOW_MS) {
+            // Defer out of socket.io-client's Manager.onclose() so resetSocketBackoff()
+            // + socket.connect() cannot run before Manager.onclose()'s trailing
+            // `if (this._reconnection && !this.skipReconnect) this.reconnect()`, which
+            // would otherwise leave manager._reconnecting stuck true.
+            queueMicrotask(() => {
+              if (this.socket === socket && !this.connected && !this.intentionalShutdown) {
+                this.recoverAfterWake(this.currentTime());
+              }
+            });
+          }
+        }
+      }
     });
 
     this.socket.on('connect_error', (err) => {
@@ -725,13 +754,13 @@ export class RelayClient extends EventEmitter {
 
   private startRetryWindow(): void {
     if (!this.socket || this.intentionalShutdown || this.retryDeadline !== null) return;
-    this.retryDeadline = Date.now() + MAX_RETRY_WINDOW_MS;
+    this.retryDeadline = this.currentTime() + MAX_RETRY_WINDOW_MS;
     this.retryWindowTimer = setTimeout(() => this.expireRetryWindow(), MAX_RETRY_WINDOW_MS);
     this.retryWindowTimer.unref();
   }
 
   private stopIfRetryWindowExpired(): boolean {
-    if (this.retryDeadline === null || Date.now() < this.retryDeadline) return false;
+    if (this.retryDeadline === null || this.currentTime() < this.retryDeadline) return false;
     this.expireRetryWindow();
     return true;
   }
@@ -741,6 +770,69 @@ export class RelayClient extends EventEmitter {
     log.error('[relay] retry window expired', { reason });
     this.shutdown();
     this.emit('disconnected', reason);
+  }
+
+  /**
+   * React to an OS sleep/hibernation wake jump: reset reconnect backoff and
+   * proactively refresh an expired or near-expiry Relay token so reconnect does
+   * not stall on Socket.IO's exponential backoff or eat an `INVALID_TOKEN` kick.
+   * When still appearing connected (possible half-open socket), probe liveness
+   * without tearing down a healthy connection and arm fast recovery if the
+   * socket drops shortly after wake.
+   */
+  handleSystemWake(jumpMs?: number): void {
+    if (this.intentionalShutdown || !this.socket) return;
+    if (this.stopIfRetryWindowExpired()) return;
+    const now = this.currentTime();
+    this.lastWakeAt = now;
+    if (this.connected) {
+      log.info('[relay] system wake observed while connected; probing liveness', {
+        ...(jumpMs === undefined ? {} : { jumpMs: Math.round(jumpMs) }),
+      });
+      if (this.socket.connected) {
+        this.socket.emit('ping', { type: 'ping', ts: now } satisfies PingPayload);
+      }
+      return;
+    }
+    this.recoverAfterWake(now, jumpMs);
+  }
+
+  private isTokenExpiredOrNearExpiry(now: number): boolean {
+    return this.tokenExpiresAt === null || now >= this.tokenExpiresAt - PROACTIVE_TOKEN_REFRESH_BUFFER_MS;
+  }
+
+  private resetSocketBackoff(socket: Socket): void {
+    // Calling disconnect() on a non-connected socket cancels pending Socket.IO
+    // reconnect/opening timers, resets Manager.backoff, and clears _reconnecting
+    // without emitting 'disconnect' or removing listeners.
+    if (!socket.connected && typeof socket.disconnect === 'function') {
+      socket.disconnect();
+    }
+  }
+
+  private recoverAfterWake(now: number, jumpMs?: number): void {
+    this.lastWakeAt = null;
+    if (this.intentionalShutdown || !this.socket || this.connected || this.stopIfRetryWindowExpired()) return;
+    const socket = this.socket;
+    this.authRetryDelayMs = 2000;
+    if (this.authRetryTimer) {
+      clearTimeout(this.authRetryTimer);
+      this.authRetryTimer = null;
+    }
+    const needsTokenRefresh = this.isTokenExpiredOrNearExpiry(now);
+    log.info('[relay] system wake recovery', {
+      ...(jumpMs === undefined ? {} : { jumpMs: Math.round(jumpMs) }),
+      needsTokenRefresh,
+      refreshing: this.refreshingSocket === socket,
+    });
+    this.resetSocketBackoff(socket);
+    if (this.refreshingSocket === socket) return;
+    if (needsTokenRefresh) {
+      this.opts.pkce.invalidateRejectedToken?.();
+      void this.refreshTokenForNextAttempt();
+      return;
+    }
+    socket.connect();
   }
 
   private scheduleAuthRefresh(): void {
@@ -769,6 +861,7 @@ export class RelayClient extends EventEmitter {
       const t = await this.opts.pkce.ensureToken();
       const machineName = await this.machineName;
       if (this.socket === socket && !this.intentionalShutdown && !this.connected && !this.stopIfRetryWindowExpired()) {
+        this.tokenExpiresAt = typeof t.expiresAt === 'number' && Number.isFinite(t.expiresAt) ? t.expiresAt : null;
         // Rebuild via buildHandshakeAuth so `caps` (and `version`) are ALWAYS
         // re-sent — omitting them here is exactly what silently dropped the
         // agent's Update capability after a relay restart.
@@ -788,6 +881,9 @@ export class RelayClient extends EventEmitter {
         // the socket object), then sits idle forever because nothing kicks
         // the next attempt. Symptom: after a relay restart, both local agents
         // stayed offline until /api/reconnect was POSTed.
+        if ((socket.io as { _reconnecting?: boolean } | undefined)?._reconnecting) {
+          this.resetSocketBackoff(socket);
+        }
         log.info('[relay] auth refreshed; forcing reconnect', {
           tokenLen: t.accessToken.length,
         });
@@ -819,6 +915,8 @@ export class RelayClient extends EventEmitter {
     this.retryDeadline = null;
     if (this.authRetryTimer) clearTimeout(this.authRetryTimer);
     this.authRetryTimer = null;
+    this.tokenExpiresAt = null;
+    this.lastWakeAt = null;
     if (this.pingInterval) clearInterval(this.pingInterval);
     this.pingInterval = null;
     this.failMemberReads();

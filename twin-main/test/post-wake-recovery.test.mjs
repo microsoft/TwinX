@@ -298,6 +298,88 @@ test('real loopback WebSocket: wake proactively refreshes expired token and reco
   assert.equal(client.isConnected(), true);
 });
 
+test('real loopback WebSocket: post-wake half-open disconnect with fresh token does not deadlock Socket.IO auto-reconnect', { timeout: 25_000 }, async (t) => {
+  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  await once(server, 'listening');
+
+  let peer = null;
+  let connectionCount = 0;
+  let failNextUpgrade = false;
+  const seenTokens = [];
+
+  server.on('connection', (ws) => {
+    connectionCount++;
+    if (failNextUpgrade) {
+      failNextUpgrade = false;
+      ws.terminate();
+      return;
+    }
+    peer = ws;
+    ws.send('0' + JSON.stringify({ sid: `fresh-sid-${connectionCount}`, upgrades: [], pingInterval: 60_000, pingTimeout: 60_000 }));
+    ws.on('message', (data) => {
+      const msg = data.toString();
+      if (!msg.startsWith('40/twin,')) return;
+      const auth = JSON.parse(msg.slice('40/twin,'.length));
+      seenTokens.push(auth.token);
+      ws.send('40/twin,{"sid":"fresh-socket"}');
+    });
+  });
+
+  let virtualNow = Date.parse('2026-12-19T22:00:00.000Z');
+  let tokenCalls = 0;
+  const client = new RelayClient({
+    relayUrl: `http://127.0.0.1:${server.address().port}`,
+    botAppId: 'wake-fresh-ws-bot',
+    now: () => virtualNow,
+    pkce: {
+      invalidateRejectedToken() {},
+      async ensureToken() {
+        tokenCalls++;
+        return {
+          accessToken: 'still-fresh-token',
+          expiresAt: virtualNow + 60 * 60_000,
+        };
+      },
+    },
+  });
+  client.machineName = Promise.resolve('devbox-loopback');
+  t.after(async () => {
+    const closes = [...server.clients].map((ws) => once(ws, 'close'));
+    client.shutdown();
+    await Promise.race([Promise.all(closes), new Promise((resolve) => setTimeout(resolve, 1000).unref())]);
+    for (const ws of server.clients) ws.terminate();
+    await new Promise((resolve) => server.close(() => resolve()));
+  });
+
+  const firstConnect = once(client, 'connected');
+  await client.connect();
+  await firstConnect;
+  assert.equal(tokenCalls, 1);
+
+  // Wake 10 minutes later (token still has 50m remaining -> needsTokenRefresh === false),
+  // then simulate half-open socket dropping within the 30s post-wake window while the
+  // immediate post-wake reconnect fails once before the network is ready.
+  virtualNow += 10 * 60_000;
+  client.handleSystemWake(10 * 60_000);
+  failNextUpgrade = true;
+  const recovered = once(client, 'connected');
+  peer.terminate();
+  await recovered;
+
+  assert.equal(client.isConnected(), true);
+  assert.equal(tokenCalls, 1, 'fresh token must not trigger redundant token refresh');
+  assert.equal(client.socket.io._reconnecting, false, 'Manager._reconnecting must not be stuck true after post-wake recovery');
+
+  // Verify a subsequent ordinary disconnect (no wake) still auto-reconnects cleanly.
+  const secondRecovery = once(client, 'connected');
+  peer.terminate();
+  await secondRecovery;
+
+  assert.equal(client.isConnected(), true);
+  assert.equal(client.socket.io._reconnecting, false);
+  assert.deepEqual(seenTokens, ['still-fresh-token', 'still-fresh-token', 'still-fresh-token']);
+});
+
 // ---------------------------------------------------------------------------
 // 3. ScheduleScanner wake + Relay-disconnect gating
 // ---------------------------------------------------------------------------

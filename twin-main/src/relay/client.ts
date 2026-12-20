@@ -412,7 +412,8 @@ export class RelayClient extends EventEmitter {
       this.emit('connected');
     });
 
-    this.socket.on('disconnect', (reason) => {
+    const socket = this.socket;
+    socket.on('disconnect', (reason) => {
       this.connected = false;
       this.relayCapabilities.clear();
       this.failMemberReads();
@@ -424,10 +425,17 @@ export class RelayClient extends EventEmitter {
         const now = this.currentTime();
         if (this.lastWakeAt !== null) {
           const sinceWakeMs = now - this.lastWakeAt;
+          this.lastWakeAt = null;
           if (sinceWakeMs >= 0 && sinceWakeMs <= WAKE_DISCONNECT_WINDOW_MS) {
-            this.recoverAfterWake(now);
-          } else {
-            this.lastWakeAt = null;
+            // Defer out of socket.io-client's Manager.onclose() so resetSocketBackoff()
+            // + socket.connect() cannot run before Manager.onclose()'s trailing
+            // `if (this._reconnection && !this.skipReconnect) this.reconnect()`, which
+            // would otherwise leave manager._reconnecting stuck true.
+            queueMicrotask(() => {
+              if (this.socket === socket && !this.connected && !this.intentionalShutdown) {
+                this.recoverAfterWake(this.currentTime());
+              }
+            });
           }
         }
       }

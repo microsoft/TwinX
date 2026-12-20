@@ -327,6 +327,10 @@ export class RelayClient implements MessageOutput, ReactionOutput, PeerTransport
     return !this.stopped && this.inner.isReconnecting();
   }
 
+  onSystemWake(jumpMs?: number): void {
+    if (!this.stopped) this.inner.handleSystemWake(jumpMs);
+  }
+
   readMembers(request: ReadMembersOpts): Promise<MembersResult> {
     requireDeliveryConversation(request.conversationId);
     return this.inner.readMembers(request);

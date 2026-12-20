@@ -282,7 +282,7 @@ export interface ConversationRow {
   enabledBuiltinMcpTools: Record<string, string[]> | null;
   enabledPlugins: string[] | null;
   /** Per-conversation override for GitHub Copilot Connectors (since v117).
-   *  NULL = default (Owner 1:1 on, shared/non-owner off); true = on; false = off. */
+   *  NULL = default off across all conversations (including Owner 1:1); true = on; false = off. */
   copilotConnectorsEnabled: boolean | null;
   /** Real AAD object id of whoever added the bot to this chat (since v18),
    *  captured from `conversationUpdate.from`. Compared to cfg.ownerOid to pick

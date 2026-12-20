@@ -7200,7 +7200,7 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
   let mcpSaving = false;
 
   const isOwnerPersonalConv = !!mcpSource?.isOwnerPersonal;
-  const connectorsDefaultOn = isOwnerPersonalConv;
+  const connectorsDefaultOn = false;
   let connectorsInitial = mcpSource?.copilotConnectorsEnabled ?? null;
   let connectorsDraft = connectorsInitial;
   const effectiveConnectors = (val) => val === null ? connectorsDefaultOn : Boolean(val);
@@ -7225,12 +7225,22 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
 
   const connectorsNotice = h('div', { class: 'workiq-conv-notice' });
   function refreshConnectorsNotice() {
-    if (!isOwnerPersonalConv && effectiveConnectors(connectorsDraft)) {
-      connectorsNotice.replaceChildren(h('p', { class: 'tool-permission-warning small' },
-        'Owner identity notice: GitHub Copilot Connectors run under your authenticated GitHub and connected service accounts. Only enable them in shared spaces you trust, and review non-owner tool permissions in Access.'));
-    } else {
-      connectorsNotice.replaceChildren();
+    const notices = [];
+    if (botMainDefaults?.enableConfigDiscovery === false) {
+      notices.push(h('p', {
+        class: effectiveConnectors(connectorsDraft) ? 'tool-permission-warning small' : 'small muted',
+      },
+        'Config discovery is off: GitHub Copilot Connectors require ',
+        h('code', {}, 'enableConfigDiscovery'),
+        ' in ',
+        h('a', { href: '#/agents/main/default' }, 'System Prompt › Default Twin › Session config'),
+        ' (then restart Copilot), or Connectors stay inactive in this conversation.'));
     }
+    if (!isOwnerPersonalConv && effectiveConnectors(connectorsDraft)) {
+      notices.push(h('p', { class: 'tool-permission-warning small' },
+        'Owner identity notice: GitHub Copilot Connectors run under your authenticated GitHub and connected service accounts. Only enable them in shared spaces you trust, and review non-owner tool permissions in Access.'));
+    }
+    connectorsNotice.replaceChildren(...notices);
   }
   const connectorsCbId = `mcp-copilot-connectors-${isTest ? 't' : 'p'}`;
   const connectorsCb = h('input', {
@@ -7253,11 +7263,10 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
     connectorsCb,
     h('span', { class: 'allowlist-slug mcp-name' }, 'GitHub Copilot Connectors'),
     h('span', { class: 'small muted mcp-desc' },
-      connectorsDefaultOn
-        ? 'Reuse Connectors connected in GitHub Copilot App (default: on in Owner 1:1).'
-        : 'Opt in to reuse Connectors connected in GitHub Copilot App (default: off in shared spaces).'),
+      'Opt in to reuse Connectors connected in GitHub Copilot App (default: off; requires Config discovery).'),
   );
   refreshConnectorsNotice();
+  void botMainDefaultsPromise.then(() => refreshConnectorsNotice());
 
   function renderMcpCheckboxes() {
     mcpBody.innerHTML = '';

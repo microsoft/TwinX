@@ -238,7 +238,7 @@ import {
 import { replySuggestedActions, SUGGESTED_ACTIONS_FOLLOWUP_TEXT, renderMentions, mentionDisplayText, type RenderMentionsOptions } from './mention-render.js';
 import { buildImageAttachmentActivity, resolveImageSource, toPublicLocalImageError, type ImageSource } from './image-attachment.js';
 import { buildMixedCard, imageMarkerText, MAX_MIXED_CARD_BYTES, planMarkdownDelivery, sanitizeRestrictedMarkdown } from './markdown-images.js';
-import { normalizeTeamsMarkdown } from './markdown-teams.js';
+import { prepareTeamsMarkdown } from './markdown-teams.js';
 import {
   MonologueBuffer,
   SUBSTANTIAL_INTERIM_CHARS,
@@ -3471,10 +3471,10 @@ export class Orchestrator {
   private mentionPreflightTexts(content: Content): string[] {
     if (isCardContent(content)) return [content.fallbackText];
     const plan = planMarkdownDelivery(content);
-    if (plan.mode === 'inline') return [normalizeTeamsMarkdown(plan.md!)];
+    if (plan.mode === 'inline') return [prepareTeamsMarkdown(plan.md!).text];
     return plan.parts.flatMap((part) => (
       part.kind === 'text'
-        ? [plan.mode === 'card' ? part.text : normalizeTeamsMarkdown(part.text)]
+        ? [plan.mode === 'card' ? part.text : prepareTeamsMarkdown(part.text).text]
         : []
     ));
   }
@@ -10011,10 +10011,10 @@ export class Orchestrator {
     // send, so they promote once too.
     const plan = planMarkdownDelivery(content);
     const mentionTexts = plan.mode === 'inline'
-      ? [normalizeTeamsMarkdown(plan.md!)]
+      ? [prepareTeamsMarkdown(plan.md!).text]
       : plan.parts.flatMap((part) => (
           part.kind === 'text'
-            ? [plan.mode === 'card' ? part.text : normalizeTeamsMarkdown(part.text)]
+            ? [plan.mode === 'card' ? part.text : prepareTeamsMarkdown(part.text).text]
             : []
         ));
     if (!await this.preparePeerMentions(conv, this.deliveryConversation(conv), mentionTexts, ref)) return;
@@ -10663,7 +10663,7 @@ export class Orchestrator {
       return;
     }
     const delivery = this.deliveryConversation(on);
-    const editText = isCardContent(content) ? content.fallbackText : normalizeTeamsMarkdown(content);
+    const editText = isCardContent(content) ? content.fallbackText : prepareTeamsMarkdown(content).text;
     const cardPeerIds = isCardContent(content) ? this.cardPeerEntityIds(content.card) : [];
     if (!await this.preparePeerMentions(on, delivery, [editText], ref, cardPeerIds)) return;
     const activity = this.buildActivity(delivery.id, content);
@@ -10689,7 +10689,7 @@ export class Orchestrator {
     }
     const newText = target.text.replace(find, () => replace);
     const delivery = this.deliveryConversation(on);
-    if (!await this.preparePeerMentions(on, delivery, [normalizeTeamsMarkdown(newText)], ref)) return;
+    if (!await this.preparePeerMentions(on, delivery, [prepareTeamsMarkdown(newText).text], ref)) return;
     const activity = this.buildActivity(delivery.id, newText);
     if (this.holdWorkingHoursEdit(on, delivery, conv, target.messageId, activity, newText, ref, meta)) return;
     const res = await this.editViaRelay(delivery, target.messageId, activity, conv.id, meta?.outputModelId, meta?.creditIdentityId);
@@ -10837,8 +10837,13 @@ export class Orchestrator {
   ): Record<string, unknown> {
     const renderOptions = { ...mentionOptions, globalUsers: this.opts.users };
     if (typeof content === 'string') {
-      const rendered = renderMentions(normalizeTeamsMarkdown(content), conversationId, this.opts.members, renderOptions);
-      const activity: Record<string, unknown> = { type: 'message', text: rendered.text };
+      const prepared = prepareTeamsMarkdown(content);
+      const rendered = renderMentions(prepared.text, conversationId, this.opts.members, renderOptions);
+      const activity: Record<string, unknown> = {
+        type: 'message',
+        text: rendered.text,
+        ...(prepared.textFormat ? { textFormat: prepared.textFormat } : {}),
+      };
       const kind = this.opts.mentionCompose
         ? this.opts.conversations.get(conversationId)?.kind
         : undefined;

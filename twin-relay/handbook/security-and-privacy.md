@@ -35,6 +35,15 @@ When a managed Copilot permission rule requires confirmation before a tool runs,
 - **Choices**: **Allow once** (single displayed operation) or **Deny**. Deciding in either Teams or Console updates the other surface immediately.
 - **Requirements & safe failure**: Active automatically for main and local test chats. Requires Copilot SDK `2.0.2` / CLI `1.0.115`+; Teams cards require a Relay advertising `native-permission-cards-v1` (older Relays fall back to Console). Restarting, disconnecting, or cancelling clears pending requests without approving them.
 
+## Owner 1:1 quick setup card
+
+When your verified **Owner 1:1** chat is enabled and at least one eligible 1:1 integration is off, Twin sends a one-time, **non-blocking** opt-in card (never in non-owner 1:1s, group chats, channels, or test chats; pre-upgrade chats are backfilled as handled):
+
+- **Trigger & fallback**: Sent on Owner 1:1 enable (bot added, Console enable, or `/on`). On `NO_THREAD_REF`, Twin retries once asynchronously on your first enabled Owner 1:1 message without delaying the turn.
+- **Opt-in choices**: All toggles start **unchecked** and show only currently off 1:1 options—**WorkIQ MCP** and **GitHub Copilot Connectors**. **Apply selected** enables checked items and updates the card in place; **Keep defaults** makes no changes and suppresses future prompts.
+- **Console tips**: Bot-wide settings (**Agent mode** / **Autopilot** and **Local Config Discovery**) are never changed from the card. When `enableConfigDiscovery` is off, the card and post-Apply summary note that Connectors require it and link to local Console (`#/agents/main/default`); when Agent mode is `interactive`, the card also notes that switching to `autopilot` makes multi-step tasks smoother (bot-wide).
+- **Activation & Relay requirement**: **Apply selected** refreshes an idle 1:1 worker immediately (preserving active session mode overrides such as `/plan` or `/autopilot`), or defers refresh until idle if a turn is running. Requires a Relay advertising `owner-targeted-cards-v1` and `owner-personal-setup-cards-v1`.
+
 ## New group chat and channel guardrail setup
 
 If any guardrail is off or unset when Twin joins a group chat or standard/shared channel, only the **bot owner** receives the setup card.

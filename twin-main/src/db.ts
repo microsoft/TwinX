@@ -2421,6 +2421,26 @@ MIGRATIONS.push({
   },
 });
 
+MIGRATIONS.push({
+  version: 118,
+  description: 'conversations: one-time Owner 1:1 opt-in setup card state, backfilling existing conversations as not_required',
+  up: db => {
+    const columns = db.prepare('PRAGMA table_info(conversations)').all() as Array<{ name: string }>;
+    if (!columns.some(column => column.name === 'owner_personal_setup_state')) {
+      db.exec(`
+        ALTER TABLE conversations
+          ADD COLUMN owner_personal_setup_state TEXT NOT NULL DEFAULT 'pending'
+          CHECK (owner_personal_setup_state IN ('pending', 'applied', 'ignored', 'not_required'));
+      `);
+      // Backfill all pre-upgrade rows so upgrading never prompts existing Owner 1:1 chats.
+      db.exec(`UPDATE conversations SET owner_personal_setup_state = 'not_required';`);
+    }
+    if (!columns.some(column => column.name === 'owner_personal_setup_card_json')) {
+      db.exec('ALTER TABLE conversations ADD COLUMN owner_personal_setup_card_json TEXT;');
+    }
+  },
+});
+
 const migrationIdentities = new Map<number, { description: string; hash: string }>();
 const modulePath = fileURLToPath(import.meta.url);
 // Source-mode development and shipped JavaScript use identical TS-source hashes.

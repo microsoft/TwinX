@@ -352,6 +352,52 @@ test('guardrailSetup card clicks forward only for connected owner in channel thr
   }
 });
 
+test('ownerPersonalSetup card clicks forward only for connected owner in personal 1:1 and reject shared spaces, non-owner, or invalid scope', async t => {
+  const observations = [];
+  t.mock.method(log, 'info', (message, fields) => {
+    if (message === '[owner-personal-setup-card] action evaluated') observations.push(fields);
+  });
+  for (const condition of [
+    'personal-owner',
+    'group-owner', 'channel-owner', 'other', 'offline', 'disabled', 'wrong-tenant', 'missing-reply', 'oversized',
+  ]) {
+    const convOverrides = condition === 'group-owner'
+      ? { conversation: { id: '19:group-chat@thread.v2', conversationType: 'groupChat', tenantId: TENANT } }
+      : condition === 'channel-owner'
+        ? { conversation: { id: '19:chan@thread.tacv2;messageid=123', conversationType: 'channel', tenantId: TENANT } }
+        : { conversation: { id: 'a:personal-chat', conversationType: 'personal', tenantId: TENANT } };
+    const f = fixture({
+      replyToId: condition === 'missing-reply' ? undefined : 'personal-setup-card-1',
+      value: condition === 'oversized'
+        ? { action: 'ownerPersonalSetup', operation: 'apply', pad: 'x'.repeat(5_000) }
+        : { action: 'ownerPersonalSetup', operation: 'apply', scopeId: 'twin.personal.abc' },
+      ...convOverrides,
+      ...(condition === 'other' ? { from: { id: '29:other', aadObjectId: OTHER } } : {}),
+      ...(condition === 'wrong-tenant' ? { channelData: { tenant: { id: OTHER } } } : {}),
+    });
+    const receipts = [];
+    f.socket.emit = (event, payload) => receipts.push([event, payload]);
+    if (condition === 'offline') f.socket.connected = false;
+    if (condition === 'disabled') f.deps.bot.status = 'disabled';
+    await inboundCommand(f, { reload: async () => {}, getByBotAppId: () => f.deps.bot })();
+    const allowed = condition === 'personal-owner';
+    assert.deepEqual(
+      receipts.map(([event, payload]) => [event, payload.id, payload.activity.value, payload.activity.replyToId]),
+      allowed ? [['ownerTargetedCardAction', f.activity.id, f.activity.value, 'personal-setup-card-1']] : [],
+    );
+    assert.deepEqual([...f.posts, ...f.personal, ...f.requests, ...f.invokes], []);
+    const observed = observations.at(-1);
+    assert.equal(observed.outcome, allowed ? 'forwarded' : 'rejected');
+    assert.deepEqual(observed.failedChecks, {
+      'personal-owner': [],
+      'group-owner': ['scope'], 'channel-owner': ['scope'],
+      other: ['owner'], offline: ['connected'], disabled: ['enabled'],
+      'wrong-tenant': ['channelTenant'], 'missing-reply': ['replyToId'],
+      oversized: ['size'],
+    }[condition]);
+  }
+});
+
 test('authenticated targeted command forwards to capable client and renders native output privately', async () => {
   const f = fixture();
   assert.equal(f.activity.recipient.isTargeted, undefined);

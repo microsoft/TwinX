@@ -1472,6 +1472,9 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
       // Per-chat on/off switch (v18). Read fresh by the orchestrator each turn,
       // so it takes effect on the next message with no worker restart.
       opts.conversations.setEnabled(conv.id, body.enabled);
+      if (body.enabled && conv.kind === 'personal') {
+        void opts.orchestrator?.notifyOwnerPersonalSetupOnEnabled?.(conv.id, 'console_enable').catch(() => {});
+      }
     }
     if (body.messageProcessingMode !== undefined) {
       opts.conversations.setMessageProcessingMode(conv.id, body.messageProcessingMode);

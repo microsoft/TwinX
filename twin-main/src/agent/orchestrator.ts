@@ -90,6 +90,7 @@ import {
   isRpcControlTimeoutError,
   type ActiveTurnInterruptionSnapshot,
   type BuiltinMcpFallbackInfo,
+  type PreservedSessionModeOverride,
   type SessionInitTimeoutInfo,
   type StalledTurnSnapshot,
   type TurnMeta,
@@ -128,6 +129,13 @@ import {
   publicTrackerRelay,
 } from './native-subagent-card.js';
 import { TurnStallNoticeTracker, type TurnStallNoticeEvent } from './turn-stall-notice.js';
+import {
+  OwnerPersonalSetupCoordinator,
+  type OwnerPersonalSetupActionInput,
+  type OwnerPersonalSetupActionResult,
+  type OwnerPersonalSetupPromptResult,
+  type OwnerPersonalSetupTrigger,
+} from './owner-personal-setup-card.js';
 import {
   NATIVE_PERMISSION_RELAY_CAP,
   NativePermissionManager,
@@ -458,6 +466,10 @@ export interface OrchestratorOptions {
   saveWorkingHoursConfig?: (config: WorkingHoursConfig) => Promise<WorkingHoursConfig>;
   guardrailSetupPingThrottleMs?: number;
   guardrailSetupNow?: () => number;
+  /** Default effective GitHub Copilot Connectors state in Owner 1:1 when unset (NULL).
+   *  TwinX OSS defaults to false (strict opt-in). */
+  ownerPersonalSetupDefaultConnectorsEnabled?: boolean;
+  ownerPersonalSetupNow?: () => number;
   /** Automatic idle-worker eviction config (#1807). Defaults to enabled (max 20 loaded). */
   idleWorkerEviction?: Partial<IdleWorkerEvictionConfig>;
   /** Optional upper bound (ms) for idle-worker eviction disconnect teardown. Defaults to 10s. */
@@ -1772,6 +1784,9 @@ export class Orchestrator {
 
   private _nativeCardTracker?: NativeSubAgentCardTracker;
   private readonly turnStallNotices: TurnStallNoticeTracker;
+  private readonly ownerPersonalSetup: OwnerPersonalSetupCoordinator;
+  private readonly deferredPersonalSetupReloadWorkers = new Set<string>();
+  private readonly preservedPersonalSetupModeOverrides = new Map<string, PreservedSessionModeOverride>();
   private _nativePermissions?: NativePermissionManager;
   private legacyDiagnosticSource?: (conversationId: string) => string | undefined;
   private _idleWorkerEviction?: IdleWorkerEvictionConfig;
@@ -3329,6 +3344,156 @@ export class Orchestrator {
         await worker.shutdownAndWait();
       },
     });
+    const orchestrator = this;
+    this.ownerPersonalSetup = new OwnerPersonalSetupCoordinator({
+      get ownerAadId() { return orchestrator.opts.ownerAadId; },
+      get botAppId() { return orchestrator.opts.botAppId; },
+      get tenantId() { return orchestrator.opts.tenantId; },
+      get defaultCopilotConnectorsEnabled() { return orchestrator.opts.ownerPersonalSetupDefaultConnectorsEnabled; },
+      get conversations() { return orchestrator.opts.conversations; },
+      get relay() { return orchestrator.opts.relay; },
+      isConfigDiscoveryEnabled: () => this.isDefaultMainConfigDiscoveryEnabled(),
+      getDefaultAgentMode: () => this.getDefaultMainAgentMode(),
+      resolveConsoleBaseUrl: () => this.opts.runtimeUrls?.localConsoleUrl?.trim() || this.resolveGuardrailConsoleBaseUrl(),
+      reloadIdlePersonalWorker: (scopeId) => this.reloadIdlePersonalWorker(scopeId),
+      nowMs: () => this.opts.ownerPersonalSetupNow?.() ?? Date.now(),
+    });
+  }
+
+  notifyOwnerPersonalSetupOnEnabled(
+    conversationId: string,
+    trigger: OwnerPersonalSetupTrigger = 'bot_added',
+  ): Promise<OwnerPersonalSetupPromptResult> {
+    return this.ownerPersonalSetup.maybePrompt(conversationId, trigger);
+  }
+
+  handleOwnerPersonalSetupCardAction(input: OwnerPersonalSetupActionInput): Promise<OwnerPersonalSetupActionResult> {
+    return this.ownerPersonalSetup.handleAction(input);
+  }
+
+  waitForOwnerPersonalSetupIdle(conversationId: string): Promise<void> {
+    const scopeId = this.opts.conversations.configScopeId(conversationId);
+    return this.ownerPersonalSetup.waitForScopeIdle(scopeId);
+  }
+
+  private isDefaultMainConfigDiscoveryEnabled(): boolean {
+    try {
+      const def = loadEffectiveMainAgent('default', this.opts.mainOverrides?.getEffective('default'));
+      return def.frontmatter.enableConfigDiscovery === true;
+    } catch {
+      return false;
+    }
+  }
+
+  private getDefaultMainAgentMode(): string | undefined {
+    try {
+      const def = loadEffectiveMainAgent('default', this.opts.mainOverrides?.getEffective('default'));
+      return def.frontmatter.agentMode ?? 'interactive';
+    } catch {
+      return 'interactive';
+    }
+  }
+
+  private isWorkerBusyForPersonalSetupReload(conversationId: string, entry: WorkerEntry): boolean {
+    if (this.opts.pendingEvents.depth(conversationId) > 0) return true;
+    if (this.typingPulsers.has(conversationId)) return true;
+    if (entry.worker.isBusy()) return true;
+    if (entry.worker.hasPendingSessionInitialization?.()) return true;
+    if (entry.worker.hasIsolatedSessionInitialization?.()) return true;
+    // `agent-mode-overridden` persists across idle after `/autopilot` or `/plan`;
+    // treat it as refreshable at a safe idle boundary while preserving the mode.
+    const syncBlock = typeof entry.worker.syncEvictionBlockReason === 'function'
+      ? entry.worker.syncEvictionBlockReason()
+      : null;
+    if (syncBlock !== null && syncBlock !== 'agent-mode-overridden') {
+      return true;
+    }
+    return false;
+  }
+
+  private async detachPersonalSetupWorkerPreservingMode(conversationId: string, entry: WorkerEntry): Promise<void> {
+    const modeOverride = entry.worker.currentAgentModeOverride?.();
+    await this.drainAndDetachWorker(conversationId, entry);
+    if (modeOverride) {
+      this.preservedPersonalSetupModeOverrides.set(conversationId, modeOverride);
+    }
+  }
+
+  private async reloadIdlePersonalWorker(scopeId: string): Promise<'reloaded' | 'deferred_busy' | 'not_loaded'> {
+    const matchingIds: string[] = [];
+    for (const [convId] of this.workers.entries()) {
+      if (this.opts.conversations.configScopeId(convId) === scopeId) {
+        matchingIds.push(convId);
+      }
+    }
+    if (matchingIds.length === 0) return 'not_loaded';
+
+    let reloadedCount = 0;
+    let deferredCount = 0;
+    for (const convId of matchingIds) {
+      const initialEntry = this.workers.get(convId);
+      if (!initialEntry) continue;
+      if (this.lifecycle.isLocked(convId) || this.isWorkerBusyForPersonalSetupReload(convId, initialEntry)) {
+        this.deferredPersonalSetupReloadWorkers.add(convId);
+        deferredCount += 1;
+        continue;
+      }
+      try {
+        const outcome = await this.lifecycle.runExclusive(convId, () => this.busyError(), async () => {
+          const entry = this.workers.get(convId);
+          if (!entry) return 'not_loaded' as const;
+          if (this.isWorkerBusyForPersonalSetupReload(convId, entry)) {
+            this.deferredPersonalSetupReloadWorkers.add(convId);
+            return 'deferred_busy' as const;
+          }
+          await this.detachPersonalSetupWorkerPreservingMode(convId, entry);
+          this.deferredPersonalSetupReloadWorkers.delete(convId);
+          return 'reloaded' as const;
+        });
+        if (outcome === 'reloaded') reloadedCount += 1;
+        else if (outcome === 'deferred_busy') deferredCount += 1;
+      } catch (err) {
+        if (err instanceof ConversationLifecycleError && err.code === 'CONVERSATION_BUSY') {
+          this.deferredPersonalSetupReloadWorkers.add(convId);
+          deferredCount += 1;
+        } else {
+          throw err;
+        }
+      }
+    }
+    if (deferredCount > 0) return 'deferred_busy';
+    return reloadedCount > 0 ? 'reloaded' : 'not_loaded';
+  }
+
+  private async flushDeferredPersonalSetupReload(conversationId: string): Promise<void> {
+    if (!this.deferredPersonalSetupReloadWorkers?.has(conversationId)) return;
+    const initialEntry = this.workers.get(conversationId);
+    if (!initialEntry) {
+      this.deferredPersonalSetupReloadWorkers.delete(conversationId);
+      return;
+    }
+    if (this.lifecycle.isLocked(conversationId) || this.isWorkerBusyForPersonalSetupReload(conversationId, initialEntry)) {
+      return;
+    }
+    try {
+      await this.lifecycle.runExclusive(conversationId, () => this.busyError(), async () => {
+        const entry = this.workers.get(conversationId);
+        if (!entry) {
+          this.deferredPersonalSetupReloadWorkers.delete(conversationId);
+          return;
+        }
+        if (this.isWorkerBusyForPersonalSetupReload(conversationId, entry)) return;
+        this.deferredPersonalSetupReloadWorkers.delete(conversationId);
+        await this.detachPersonalSetupWorkerPreservingMode(conversationId, entry);
+      });
+    } catch (err) {
+      if (!(err instanceof ConversationLifecycleError && err.code === 'CONVERSATION_BUSY')) {
+        olog.warn('deferred owner 1:1 setup worker reload failed', {
+          conversationId,
+          err: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
   }
 
   getRiskProtectionConfig(): RiskProtectionConfig {
@@ -4726,6 +4891,27 @@ export class Orchestrator {
       return false;
     }
 
+    // Non-blocking fallback for Owner 1:1 opt-in setup card: if the card could not
+    // be sent at enable time (e.g. Relay returned NO_THREAD_REF before the first
+    // live activity), deliver it asynchronously without delaying the turn.
+    if (
+      conv.kind === 'personal'
+      && conv.ownerPersonalSetupState === 'pending'
+      && event.provenanceSource === 'teams'
+      && !isObserveOnly
+      && !conv.id.startsWith('test.')
+      && !isPersonalTaskConversationId(conv.id)
+      && this.isHumanOwnerActor(event, conv.tenantId)
+    ) {
+      const personalConvId = conv.id;
+      void this.notifyOwnerPersonalSetupOnEnabled(personalConvId, 'owner_message').catch(err => {
+        olog.warn('owner 1:1 setup card fallback failed', {
+          conversationId: personalConvId,
+          err: err instanceof Error ? err.message : String(err),
+        });
+      });
+    }
+
     if (event.blockedCredential) {
       if (!isObserveOnly) {
         const result = await this.sendViaRelay(conv, { type: 'message', text: credentialWarning(event.blockedCredential) });
@@ -4925,6 +5111,8 @@ export class Orchestrator {
             route,
           })
         : undefined);
+
+    await this.flushDeferredPersonalSetupReload(conv.id);
 
     this.opts.pendingEvents.enqueue(eventRow.id, event.conversationId, {
       admissionState: 'queued',
@@ -5517,6 +5705,8 @@ export class Orchestrator {
         if (entry) {
           await this.drainAndDetachWorker(conversationId, entry);
         }
+        this.deferredPersonalSetupReloadWorkers?.delete(conversationId);
+        this.preservedPersonalSetupModeOverrides?.delete(conversationId);
 
         const reset = this.opts.sessions.resetWithNewSessionBoundary(
           conversationId,
@@ -5962,6 +6152,14 @@ export class Orchestrator {
         }
         const wasEnabled = Number(scope.enabled) === 1;
         if (wasEnabled !== wantEnabled) this.opts.conversations.setEnabled(scope.id, wantEnabled);
+        if (wantEnabled && scope.kind === 'personal') {
+          void this.notifyOwnerPersonalSetupOnEnabled?.(scope.id, 'command_enable').catch(err => {
+            olog.warn('owner 1:1 setup card on /on failed', {
+              conversationId: scope.id,
+              err: err instanceof Error ? err.message : String(err),
+            });
+          });
+        }
         return formatConversationToggleReply(scope, wantEnabled, wasEnabled);
       }
       if (actor.source !== 'console' && conv.kind !== 'personal') {
@@ -5982,6 +6180,14 @@ export class Orchestrator {
       const scope = resolved.scope;
       const wasEnabled = Number(scope.enabled) === 1;
       if (wasEnabled !== wantEnabled) this.opts.conversations.setEnabled(scope.id, wantEnabled);
+      if (wantEnabled && scope.kind === 'personal') {
+        void this.notifyOwnerPersonalSetupOnEnabled?.(scope.id, 'command_enable').catch(err => {
+          olog.warn('owner 1:1 setup card on /on <target> failed', {
+            conversationId: scope.id,
+            err: err instanceof Error ? err.message : String(err),
+          });
+        });
+      }
       return formatConversationToggleReply(scope, wantEnabled, wasEnabled);
     }
     if (name === 'model') {
@@ -6152,6 +6358,15 @@ export class Orchestrator {
         : { ok: false, text: 'No Copilot session for this conversation. Send a normal message first.' };
       if (['compact', 'autopilot', 'plan'].includes(name) && this.opts.pendingEvents.depth(key) > 0)
         return { ok: false, text: 'Conversation has pending messages. Wait for delivery to become idle.' };
+      if (this.deferredPersonalSetupReloadWorkers?.has(key)) {
+        const deferredEntry = this.workers.get(key);
+        if (!deferredEntry) {
+          this.deferredPersonalSetupReloadWorkers.delete(key);
+        } else if (!this.isWorkerBusyForPersonalSetupReload(key, deferredEntry)) {
+          this.deferredPersonalSetupReloadWorkers.delete(key);
+          await this.detachPersonalSetupWorkerPreservingMode(key, deferredEntry);
+        }
+      }
       const worker = this.getOrCreateWorker(current, { lifecycleLockHeld: true });
       await worker.warmUp(currentSessionId);
       if (!this.opts.conversations.getEffective(key)?.enabled)
@@ -6882,6 +7097,7 @@ export class Orchestrator {
     if (this.workers.get(conversationId) === entry) {
       this.workers.delete(conversationId);
     }
+    this.deferredPersonalSetupReloadWorkers?.delete(conversationId);
     this.lifecycle.invalidate(conversationId);
     this.clearWorkerRuntime(conversationId);
   }
@@ -6999,6 +7215,8 @@ export class Orchestrator {
       if (interrupted) void this.notifyInterruptedTurn(interrupted);
     }
     this.workers.clear();
+    this.deferredPersonalSetupReloadWorkers?.clear();
+    this.preservedPersonalSetupModeOverrides?.clear();
     if (n > 0) this.log(`[orchestrator] shutdownAllWorkers count=${n}`);
     return n;
   }
@@ -8138,6 +8356,9 @@ export class Orchestrator {
       return existing.worker;
     }
 
+    const preservedAgentModeOverride = this.preservedPersonalSetupModeOverrides?.get(conv.id);
+    this.preservedPersonalSetupModeOverrides?.delete(conv.id);
+
     const mainDef = loadEffectiveMainAgent('default', this.opts.mainOverrides?.getEffective('default'));
 
     const twinCtxPart = loadPart('twin-ctx');
@@ -8788,6 +9009,7 @@ export class Orchestrator {
       configDir,
       manageScheduleEnabled: fm.manageScheduleEnabled,
       agentMode: fm.agentMode,
+      ...(preservedAgentModeOverride ? { preservedAgentModeOverride } : {}),
       getMessageEditingEnabled: () => this.getMessageEditingEnabled(),
       resumeSessionId: prior?.mainSessionId,
       preserveSdkModel: this.opts.sessions.hasConfiguredModelChange(conv.id)

@@ -82,13 +82,17 @@ test('Tier 1 OSS process smoke E2E: handshake, security defaults, loopback guard
     assert.equal(badToken.connected, false, 'WS with invalid token must be rejected');
     assert.match(badToken.message, /INVALID_TOKEN|UNAUTHORIZED/i);
 
-    // 3. Five OSS secure runtime defaults
+    // 3. Six OSS secure runtime defaults
     const users = await consoleApi(bot, '/api/twin/users');
     assert.equal(users.accessMode, 'allowlist', 'OSS default accessMode must be allowlist');
 
     const extTools = await consoleApi(bot, '/api/twin/external-tools');
     assert.equal(extTools.enabled, true, 'OSS default ExternalToolPolicy must be enabled');
     assert.equal(extTools.mode, 'none', 'OSS default ExternalToolPolicy mode must be none');
+
+    const messageChecks = await consoleApi(bot, '/api/twin/message-checks/status');
+    assert.equal(messageChecks.config?.mode, 'on', 'OSS default AI reply review must be on');
+    assert.equal(messageChecks.config?.retryRejectedOutput, true, 'OSS default AI reply review retry must be enabled');
 
     const workiq = await consoleApi(bot, '/api/twin/workiq/config');
     assert.equal(workiq.enabled, false, 'OSS default WorkIQ MCP must be OFF');
@@ -116,11 +120,20 @@ test('Tier 1 OSS process smoke E2E: handshake, security defaults, loopback guard
     await sleep(300);
     await waitForRelayConnected(bot, 15_000);
 
-    // 7. Fresh ZIP onboarding persisted config across client restart
+    // 7. Fresh ZIP onboarding persisted config and explicit MessageChecks override across client restart
+    const disabledChecks = await consoleApi(bot, '/api/twin/message-checks/config', 'PUT', {
+      config: { mode: 'off' },
+      acknowledgeProcessingAndCost: false,
+    });
+    assert.equal(disabledChecks.config?.mode, 'off', 'Owner must be able to disable AI reply review');
+
     const restarted = await restartClient(0);
     const restartedStatus = await consoleApi(restarted, '/api/status');
     assert.equal(restartedStatus.cfgLoaded, true);
     assert.equal(restartedStatus.relayConnected, true);
     assert.equal(restartedStatus.botAppId, bot.botAppId);
+
+    const restartedChecks = await consoleApi(restarted, '/api/twin/message-checks/status');
+    assert.equal(restartedChecks.config?.mode, 'off', 'Explicit AI reply review Off override must persist across restart');
   });
 });

@@ -516,9 +516,9 @@ export async function mountMessageChecks(container, { get, put, post, onStatus, 
     consent.addEventListener('change', () => { newlyAcknowledged = consent.checked; update(); });
     container.replaceChildren(
       h('p', {}, 'Eligible sessions follow the current review policy, including sessions already running. Sessions started without review are not checked or retried, even when review is On; start a new session with review on to use it. Turning review off stops checking and recording.'),
-      h('p', {}, 'Sends and edits to this bot’s verified Owner 1:1 skip the optional Reviewer, including with On, per-chat On or Preview defaults. Other people’s private chats, groups and channels still follow the configured checks. Owner requests or private card views do not exempt a shared destination. Access, tool and risk controls are unchanged.'),
+      h('p', {}, 'Sends and edits to this bot’s verified Owner 1:1 skip the Reviewer, including when review is On by default, explicitly On, or per-chat On. Other people’s private chats, groups and channels still follow the configured checks. Owner requests or private card views do not exempt a shared destination. Access, tool and risk controls are unchanged.'),
       ...(config.defaultedFromDogfood ? [h('p', { role: 'status' },
-        'Preview defaults enable independent review and one retry, including full-history fork processing and additional Copilot costs. This is not a saved processing/cost approval. Choose Off and save to keep this disabled across restarts and channel changes.')] : []),
+        'Default settings enable independent review and one retry, including full-history fork processing and additional Copilot costs. This is not a saved processing/cost approval. Choose Off and save to keep this disabled across restarts.')] : []),
       h('p', {}, h('label', { for: mode.id }, 'Mode ', mode)),
       h('p', {}, h('label', { for: reviewerModel.id }, 'Reviewer model ', reviewerModel)),
       modelStatus,

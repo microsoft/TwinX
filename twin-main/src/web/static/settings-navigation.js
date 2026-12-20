@@ -30,6 +30,8 @@ export const SETTINGS_GROUPS = [
       ['Experimental', ['peer-v2']]] },
   { id: 'connection', title: 'Connection & identity', description: 'Check sign-in and manage this bot in Portal.',
     blocks: [[null, ['status', 'bot']]] },
+  { id: 'machine', title: 'This machine', description: 'Manage bots on this computer and check machine health.',
+    blocks: [[null, ['machine-bots', 'machine-health']]] },
   { id: 'maintenance', title: 'Updates & maintenance', description: 'Manage updates, release channels and cleanup.',
     blocks: [['Updates', ['updates']], ['Cleanup', ['inactivity', 'idle-workers']]] },
 ];
@@ -55,6 +57,8 @@ const SETTING_PRESENTATION = {
   access: ['Access, tools & credits', 'Choose callers to manage their permissions and usage.'],
   bot: ['Bot identity & Portal', 'Edit this bot’s name, persona or avatar, or open its Portal management pages.'],
   status: ['Connection and sign-in', 'Check relay, sign-in, quota and readiness information.', 'primary'],
+  'machine-bots': ['Bots on this machine', 'See every bot in this folder, open its Console, or start, stop and restart it.', 'primary'],
+  'machine-health': ['Machine health', 'Check the local daemon, runtime version, and data folder diagnostics.'],
   updates: ['Updates', 'Choose a release channel, check versions and manage installation.', 'primary'],
   inactivity: ['Inactive conversations', 'Disable conversations after a period of inactivity.', 'careful'],
   'idle-workers': ['Idle conversation workers', 'Automatically unload idle workers from RAM while keeping session history resumable.'],
@@ -69,7 +73,7 @@ const COMMON_TASKS = [
   ['updates', 'Check for updates'],
 ];
 const SECTION_ICONS = { overview: 'overview', runtime: 'chip', appearance: 'sun', messages: 'chat', tools: 'wrench',
-  connection: 'plug', maintenance: 'refresh' };
+  connection: 'plug', machine: 'layers', maintenance: 'refresh' };
 const SETTING_ICONS = {
   theme: 'sun',
   model: 'chip', 'agent-mode': 'route',
@@ -78,6 +82,7 @@ const SETTING_ICONS = {
   'conversation-tools': 'wrench', access: 'key', workiq: 'briefcase', 'local-history': 'chat', trackers: 'list-check',
   peer: 'network', 'peer-v2': 'network',
   status: 'signal', bot: 'bot',
+  'machine-bots': 'bot', 'machine-health': 'signal',
   updates: 'download', inactivity: 'clock', 'idle-workers': 'activity',
 };
 const ICON_PATHS = {
@@ -106,6 +111,7 @@ const ICON_PATHS = {
   refresh: '<path d="M20 11a8 8 0 0 0-14.3-4.9L4 8M4 4v4h4M4 13a8 8 0 0 0 14.3 4.9L20 16M20 20v-4h-4"/>',
   download: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  layers: '<path d="M12 3l9 4.5-9 4.5-9-4.5L12 3z"/><path d="M3 12l9 4.5 9-4.5"/><path d="M3 16.5L12 21l9-4.5"/>',
   workdir: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M8 13h7M12.5 10.5L15 13l-2.5 2.5"/>',
 };
 
@@ -113,7 +119,7 @@ export const SETTINGS_ENTRIES = {
   theme: { group: 'appearance', title: 'Theme', aliases: 'appearance colors accent dark light 主题 颜色 配色 深色 浅色', scope: 'bot', applies: { when: ['live'], detail: 'Applies immediately to this bot’s Console across browsers.' }, stateful: false },
   model: { group: 'runtime', title: 'Model & runtime', aliases: 'model context tier reasoning effort workspace 模型 上下文 思考 工作目录', scope: 'bot', applies: { when: ['new-worker', 'restart-copilot'], detail: 'Main sessions only. Interrupted work is not replayed.' } },
   'agent-mode': { group: 'runtime', title: 'Agent mode', aliases: 'autopilot interactive 自主 交互', scope: 'bot', applies: { when: ['new-worker', 'restart-copilot'], detail: 'Main sessions only; existing workers retain their loaded mode until reloaded.' } },
-  'message-checks': { group: 'messages', title: SETTING_LABELS.review, aliases: 'AI outbound check outgoing text message checks reviewer RAI ledger fork daily activity summary audit post-hoc experimental 审核 审查 模型 活动 摘要 事后 审计 实验', scope: 'bot', previewDefault: true, applies: { when: ['live', 'new-worker'], detail: 'Review policy is read for eligible checks, including existing marked sessions. Old unmarked sessions and verified owner 1:1 delivery remain exempt. See processing/cost approval below.' } },
+  'message-checks': { group: 'messages', title: SETTING_LABELS.review, aliases: 'AI outbound check outgoing text message checks reviewer RAI ledger fork daily activity summary audit post-hoc experimental 审核 审查 模型 活动 摘要 事后 审计 实验', scope: 'bot', applies: { when: ['live', 'new-worker'], detail: 'Review policy is read for eligible checks, including existing marked sessions. Old unmarked sessions and verified owner 1:1 delivery remain exempt. See processing/cost approval below.' } },
   processing: { group: 'messages', title: SETTING_LABELS.processing, aliases: 'steering sequential queue 消息 顺序 队列', scope: 'bot', applies: { when: ['next-message'], detail: 'Per chat / channel delegates to each conversation; other modes override them. An active turn is not restarted.' } },
   editing: { group: 'messages', title: 'Editing earlier replies', aliases: 'message editing 编辑 修改', scope: 'bot', applies: { when: ['new-worker', 'reload-worker'], detail: 'Editing guidance is captured when the worker is created. Saving does not update existing workers or edit earlier messages.' } },
   suggestions: { group: 'messages', title: 'Suggested replies', aliases: 'suggested actions 推荐 建议 回复', scope: 'bot', applies: { when: ['next-turn'], detail: 'New replies in this bot’s conversations.' } },
@@ -129,6 +135,8 @@ export const SETTINGS_ENTRIES = {
   'conversation-tools': { group: 'tools', title: 'Tools for a conversation', aliases: 'MCP built-in skills agents plugins tools 工具 技能 会话', scope: 'conversation', applies: { when: ['external-action'], detail: 'Choose a chat/channel to configure its Copilot agent and MCP tools; existing workers may need scoped reloading. Inspect loaded sources in advanced diagnostics.' }, stateful: false },
   bot: { group: 'connection', title: 'Bot identity & Portal', aliases: 'identity persona introduction tone portal capability card teams zip package manifest sideload avatar icon display name emoji onboard new bot add second bot 人设 自我介绍 名称 身份 头像 图标 改名 能力卡 上传 更新包 新增 绑定', scope: 'bot', applies: { when: ['live'], detail: 'Persona is local and applies on the next turn. Name and avatar changes apply immediately to Console, Azure Bot Service and Relay. Upload the updated Teams zip to show changes in Teams; capability cards stay in Portal.' } },
   status: { group: 'connection', title: 'Connection & sign-in status', aliases: 'relay login diagnostics 登录 连接 诊断' },
+  'machine-bots': { group: 'machine', title: 'Bots on this machine', aliases: 'machine bots local instances start stop restart switch 本机 机器人 启动 停止 重启 切换', scope: 'machine', applies: { when: ['live'], detail: 'Controls bots stored in this machine folder for the same signed-in owner.' } },
+  'machine-health': { group: 'machine', title: 'Machine health', aliases: 'daemon diagnostics machine folder 本机 体检 诊断', scope: 'machine', applies: { when: ['live'], detail: 'Local daemon and runtime health for this machine folder.' } },
   updates: { group: 'maintenance', title: 'Updates & maintenance', aliases: 'actions update stable preview restart reset teams zip package manifest sideload 更新 渠道 预览 重启 上传 更新包', scope: 'bot', applies: { when: ['scheduled'], detail: 'Save choices before use. The installed launcher is shared: other bots use an installed update on their next launch, without being restarted now.' } },
   inactivity: { group: 'maintenance', title: 'Inactive conversations', aliases: 'auto disable idle 停用 闲置', scope: 'bot', applies: { when: ['scheduled'], detail: 'Inactive chats/channels are checked at startup and hourly. Disabling the policy does not re-enable conversations.' } },
   'idle-workers': { group: 'maintenance', title: 'Idle conversation workers', aliases: 'evict unload ram worker idle thread 回收 卸载 内存 闲置', scope: 'bot', applies: { when: ['live', 'scheduled'], detail: 'Checked every 5 minutes. Unloads idle workers to free RAM without disabling channels or losing session history; turning this off stops future evictions immediately.' } },

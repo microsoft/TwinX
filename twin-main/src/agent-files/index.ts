@@ -84,12 +84,13 @@ const MainFmSchema = z.object({
   // are the Copilot-CLI tool ids.
   availableTools: z.array(z.string()).optional(),
   excludedTools: z.array(z.string()).optional(),
-  // Default true: pick up project-scope `.mcp.json`, `.vscode/mcp.json`,
-  // and skill dirs from the working directory.
-  enableConfigDiscovery: z.boolean().default(true),
-  // Selects between the built-in agent loops. Default `autopilot` for the
-  // owner-side main agent (no interactive prompts).
-  agentMode: AgentModeSchema.default('autopilot'),
+  // Default false (matches @microsoft/copilot-sdk): require explicit owner
+  // opt-in before discovering ambient ~/.copilot/ MCPs/plugins or workspace
+  // .mcp.json / .vscode/mcp.json / .github/ configs.
+  enableConfigDiscovery: z.boolean().default(false),
+  // Selects between the built-in agent loops. Default `interactive` in TwinX;
+  // owners can override to `autopilot`, `plan`, or `shell` via Console or frontmatter.
+  agentMode: AgentModeSchema.default('interactive'),
   // Forwarded to CreateSessionOptions.skills.directories / disabledSkills.
   skillDirectories: z.array(z.string()).optional(),
   disabledSkills: z.array(z.string()).optional(),

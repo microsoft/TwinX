@@ -18,7 +18,6 @@ In **Console > Settings > Updates & maintenance**, choose **Stable** (the defaul
 A **Preview** badge means the setting defaults to On in Preview and Off in Stable. It does not show the current value. Saved choices, including Off, take precedence.
 
 - **Local chat history** and **Task progress > Main agent** use the new default on the next turn. The badge does not apply to other trackers.
-- **AI reply review** uses the new default after you restart this bot. The Preview default includes one retry and can use extra Copilot credits.
 
 ## Update your Teams app package (.zip)
 

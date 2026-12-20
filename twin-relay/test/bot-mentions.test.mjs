@@ -124,6 +124,28 @@ test('a plain-text activity gets a bare marker, since Teams escapes markup there
   assert.doesNotMatch(teams.text, /<span|<u>|&amp;|@/);
 });
 
+test('an extendedmarkdown activity gets a bare bot marker while keeping human <at> mentions and textFormat', () => {
+  for (const textFormat of ['extendedmarkdown', 'ExtendedMarkdown']) {
+    const activity = {
+      type: 'message',
+      textFormat,
+      text: '<at>Twin &amp; Helper</at> cc <at>Alice Example</at>\n\n| A | B |\n|---|---|\n| 1 | 2 |',
+      entities: [
+        { type: 'mention', text: '<at>Twin &amp; Helper</at>', mentioned: { id: BOT_A, name: 'Twin & Helper' } },
+        mention(HUMAN, 'Alice Example'),
+      ],
+    };
+    const original = structuredClone(activity);
+    const { activity: teams, strippedBotIds } = stripBotMentionsForTeams(activity);
+    assert.deepEqual(strippedBotIds, [BOT_A]);
+    assert.equal(teams.textFormat, textFormat);
+    assert.equal(teams.text, 'Twin & Helper cc <at>Alice Example</at>\n\n| A | B |\n|---|---|\n| 1 | 2 |');
+    assert.doesNotMatch(teams.text, /<span|<u>/);
+    assert.deepEqual(teams.entities, [mention(HUMAN, 'Alice Example')]);
+    assert.deepEqual(activity, original);
+  }
+});
+
 // A person and a bot can share a display name, which makes their `<at>` markup
 // identical. Rewriting both occurrences would leave the surviving human entity with
 // no markup to bind to, and Teams fails the whole send with 400.

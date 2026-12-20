@@ -45,11 +45,13 @@ interface MentionLike {
  * imitation.
  *
  * `textFormat: 'plain'` escapes markup instead of rendering it — verified in a live
- * channel, where a styled marker arrived as literal `&lt;span …&gt;` text — so a plain
- * activity carries the bare name.
+ * channel, where a styled marker arrived as literal `&lt;span …&gt;` text — and
+ * `textFormat: 'extendedmarkdown'` does not support arbitrary HTML (`<span>`/`<u>`),
+ * so both formats carry the bare unescaped display name.
  */
 export function botMentionMarker(escapedDisplayName: string, textFormat?: unknown): string {
-  return textFormat === 'plain'
+  const format = typeof textFormat === 'string' ? textFormat.trim().toLowerCase() : '';
+  return format === 'plain' || format === 'extendedmarkdown'
     ? unescapeMentionText(escapedDisplayName)
     : `<span style="${MARKER_STYLE}"><u>${escapedDisplayName}</u></span>`;
 }

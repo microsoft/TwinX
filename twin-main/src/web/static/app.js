@@ -7200,7 +7200,7 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
   let mcpSaving = false;
 
   const isOwnerPersonalConv = !!mcpSource?.isOwnerPersonal;
-  const connectorsDefaultOn = isOwnerPersonalConv;
+  const connectorsDefaultOn = false;
   let connectorsInitial = mcpSource?.copilotConnectorsEnabled ?? null;
   let connectorsDraft = connectorsInitial;
   const effectiveConnectors = (val) => val === null ? connectorsDefaultOn : Boolean(val);
@@ -7225,12 +7225,22 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
 
   const connectorsNotice = h('div', { class: 'workiq-conv-notice' });
   function refreshConnectorsNotice() {
-    if (!isOwnerPersonalConv && effectiveConnectors(connectorsDraft)) {
-      connectorsNotice.replaceChildren(h('p', { class: 'tool-permission-warning small' },
-        'Owner identity notice: GitHub Copilot Connectors run under your authenticated GitHub and connected service accounts. Only enable them in shared spaces you trust, and review non-owner tool permissions in Access.'));
-    } else {
-      connectorsNotice.replaceChildren();
+    const notices = [];
+    if (botMainDefaults?.enableConfigDiscovery === false) {
+      notices.push(h('p', {
+        class: effectiveConnectors(connectorsDraft) ? 'tool-permission-warning small' : 'small muted',
+      },
+        'Config discovery is off: GitHub Copilot Connectors require ',
+        h('code', {}, 'enableConfigDiscovery'),
+        ' in ',
+        h('a', { href: '#/agents/main/default' }, 'System Prompt › Default Twin › Session config'),
+        ' (using the default Copilot config directory, then restart Copilot), or Connectors stay inactive in this conversation.'));
     }
+    if (!isOwnerPersonalConv && effectiveConnectors(connectorsDraft)) {
+      notices.push(h('p', { class: 'tool-permission-warning small' },
+        'Owner identity notice: GitHub Copilot Connectors run under your authenticated GitHub and connected service accounts. Only enable them in shared spaces you trust, and review non-owner tool permissions in Access.'));
+    }
+    connectorsNotice.replaceChildren(...notices);
   }
   const connectorsCbId = `mcp-copilot-connectors-${isTest ? 't' : 'p'}`;
   const connectorsCb = h('input', {
@@ -7248,16 +7258,15 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
   const connectorsRow = h('label', {
     class: 'allowlist-row mcp-row',
     for: connectorsCbId,
-    title: 'Project cloud Connectors already connected in GitHub Copilot App into this conversation.',
+    title: 'Project cloud Connectors already connected in GitHub Copilot App into this conversation (requires Config discovery in the default Copilot config directory).',
   },
     connectorsCb,
     h('span', { class: 'allowlist-slug mcp-name' }, 'GitHub Copilot Connectors'),
     h('span', { class: 'small muted mcp-desc' },
-      connectorsDefaultOn
-        ? 'Reuse Connectors connected in GitHub Copilot App (default: on in Owner 1:1).'
-        : 'Opt in to reuse Connectors connected in GitHub Copilot App (default: off in shared spaces).'),
+      'Opt in to reuse Connectors connected in GitHub Copilot App (default: off; requires Config discovery in the default Copilot config directory).'),
   );
   refreshConnectorsNotice();
+  void botMainDefaultsPromise.then(() => refreshConnectorsNotice());
 
   function renderMcpCheckboxes() {
     mcpBody.innerHTML = '';
@@ -9265,15 +9274,15 @@ function buildAgentsShell(monaco, renderSourceMarkdown) {
       h('div', { class: 'fm-note muted' }, 'Open Main session settings → ⓘ models for the live Copilot CLI model list, context tiers, and reasoning-effort values. Twin also accepts a manually entered model id.'),
       h('div', { class: 'fm-section-title' }, 'agentMode'),
       h('table', { class: 'fm-enum' },
-        h('tr', {}, h('td', { class: 'mono' }, 'autopilot'),   h('td', { class: 'muted' }, 'non-interactive, full owner authority (default — worker auto-approves)')),
-        h('tr', {}, h('td', { class: 'mono' }, 'interactive'), h('td', { class: 'muted' }, 'would prompt a human — hangs unattended')),
+        h('tr', {}, h('td', { class: 'mono' }, 'interactive'), h('td', { class: 'muted' }, 'step-by-step agent loop (default)')),
+        h('tr', {}, h('td', { class: 'mono' }, 'autopilot'),   h('td', { class: 'muted' }, 'autonomous execution loop (owner opt-in)')),
         h('tr', {}, h('td', { class: 'mono' }, 'plan'),        h('td', { class: 'muted' }, 'plan mode — no writes')),
         h('tr', {}, h('td', { class: 'mono' }, 'shell'),       h('td', { class: 'muted' }, 'shell loop')),
       ),
-      h('div', { class: 'fm-note muted' }, 'The worker always auto-approves permission requests (server-side, no UI). The owner-vs-others access-control prompt is the protective layer — there is no permissionMode knob.'),
+      h('div', { class: 'fm-note muted' }, 'Neither interactive nor autopilot expands tool permissions or skips required approvals; permissions stay governed by ExternalToolPolicy and the worker permission handler.'),
       h('div', { class: 'fm-section-title' }, 'session config'),
       h('table', { class: 'fm-enum' },
-        h('tr', {}, h('td', { class: 'mono' }, 'enableConfigDiscovery'), h('td', { class: 'muted' }, 'bool — pick up project .mcp.json / .vscode/mcp.json / skill dirs')),
+        h('tr', {}, h('td', { class: 'mono' }, 'enableConfigDiscovery'), h('td', { class: 'muted' }, 'bool (default false) — opt in to inherit ambient ~/.copilot/ MCPs, plugins, skills, and workspace .mcp.json / .vscode/mcp.json / .github/ configs (required for GitHub Copilot Connectors; avoid on untrusted workspaces)')),
         h('tr', {}, h('td', { class: 'mono' }, 'reasoningEffort'),       h('td', { class: 'muted' }, 'model-dependent — live values shown in Main session settings')),
         h('tr', {}, h('td', { class: 'mono' }, 'contextTier'),          h('td', { class: 'muted' }, 'model-dependent — live tiers and prompt limits shown in Main session settings')),
         h('tr', {}, h('td', { class: 'mono' }, 'configDir'),            h('td', { class: 'muted' }, 'advanced — relocates Copilot config/state dir')),
@@ -12305,10 +12314,10 @@ async function renderSettings() {
     void mountMessageChecks(body, { get, put, post, onStatus: value => setSettingsValue(card, value), onConfig: config => {
       const label = { off: 'Off', on: 'On', 'per-conv': SETTING_LABELS.perChat }[config.mode];
       setSettingsValue(card, label, {
-        saved: config.defaultedFromDogfood ? { kind: 'inherited', detail: 'Preview default; no explicit override' }
+        saved: config.defaultedFromDogfood ? { kind: 'inherited', detail: 'Default policy; no explicit override' }
           : { kind: 'unknown', detail: config.requiresAuthorizationConsent ? 'Previous saved choice is not reported; approval is required' : 'Explicit saved provenance is not reported' },
         effective: { kind: 'resolved', value: label, detail: 'Current policy for eligible review checks, including existing marked sessions; old unmarked sessions and verified owner 1:1 delivery stay exempt' },
-        source: config.defaultedFromDogfood ? { kind: 'release-default', detail: 'Preview' }
+        source: config.defaultedFromDogfood ? { kind: 'product-default', detail: 'Default' }
           : config.mode === 'per-conv' ? { kind: 'conversation', detail: 'Each selected chat/channel’s review choice' } : { kind: 'unknown' },
         running: { kind: 'not-checked', detail: 'Review eligibility and loaded state were not queried for a specific session' },
       });
@@ -12896,7 +12905,165 @@ async function renderSettings() {
     })();
   }
 
-  // --- STALE LOCAL DEV-AGENT WINDOW REAPER CARD -----------------------
+  // --- THIS MACHINE: BOTS & MACHINE HEALTH ----------------------------
+  if (status.cfgLoaded) {
+    const botsCard = settingsCard('Bots on this machine', 'Loading...', false, 'machine-bots');
+    const botsBody = h('div', {}, h('p', { class: 'muted' }, 'Checking bots on this machine…'));
+    botsCard.appendChild(botsBody);
+    page.appendChild(botsCard);
+
+    const healthCard = settingsCard('Machine health', 'Loading...', false, 'machine-health');
+    const healthBody = h('div', {}, h('p', { class: 'muted' }, 'Checking machine health…'));
+    healthCard.appendChild(healthBody);
+    page.appendChild(healthCard);
+
+    const isLocalOrigin = ['127.0.0.1', 'localhost', '::1'].includes(window.location.hostname);
+
+    const renderMachineSummary = (summary) => {
+      const bots = Array.isArray(summary.bots) ? summary.bots : [];
+      const runningCount = bots.filter((b) => b.running).length;
+      setSettingsValue(botsCard, `${runningCount}/${bots.length} running`);
+      botsBody.innerHTML = '';
+
+      if (bots.length === 0) {
+        botsBody.appendChild(h('p', { class: 'muted' }, 'No bots found yet.'));
+      } else {
+        const list = h('div', { style: 'display:flex;flex-direction:column;gap:8px' });
+        for (const bot of bots) {
+          const isCurrent = summary.currentBotAppId
+            && bot.botAppId.toLowerCase() === summary.currentBotAppId.toLowerCase();
+          const consoleUrl = isLocalOrigin && bot.port ? `http://127.0.0.1:${bot.port}/` : null;
+
+          const actions = h('div', { style: 'display:flex;flex-wrap:wrap;gap:6px;margin-top:6px' });
+          if (bot.running && consoleUrl && !isCurrent) {
+            actions.appendChild(h('a', {
+              class: 'btn small',
+              href: consoleUrl,
+              target: '_blank',
+              rel: 'noopener',
+            }, 'Open Console'));
+          }
+          if (!bot.running) {
+            const startBtn = h('button', { type: 'button', class: 'btn small' }, 'Start');
+            startBtn.addEventListener('click', async () => {
+              startBtn.disabled = true;
+              try {
+                await post(`/api/machine/bots/${encodeURIComponent(bot.botAppId)}/start`, {});
+                showToast(`Starting ${bot.displayName}…`);
+                setTimeout(() => void refreshMachine(), 1200);
+              } catch (err) {
+                showToast(`Start failed: ${err.message}`, { error: true });
+                startBtn.disabled = false;
+              }
+            });
+            actions.appendChild(startBtn);
+          } else {
+            const restartBtn = h('button', { type: 'button', class: 'btn small' }, 'Restart');
+            restartBtn.addEventListener('click', async () => {
+              if (!await confirmDialog(`Restart ${bot.displayName}? Active replies on this bot will stop.`)) return;
+              restartBtn.disabled = true;
+              try {
+                const resp = await post(`/api/machine/bots/${encodeURIComponent(bot.botAppId)}/restart`, {});
+                if (isCurrent || resp?.self) {
+                  showToast(`Restarting ${bot.displayName}… Waiting for Console to reconnect.`);
+                  const deadline = Date.now() + 25_000;
+                  const waitReconnect = async () => {
+                    await new Promise((r) => setTimeout(r, 1500));
+                    while (Date.now() < deadline) {
+                      try {
+                        const r = await fetch('/api/healthz', { cache: 'no-store' });
+                        if (r.ok) {
+                          await refreshMachine();
+                          return;
+                        }
+                      } catch { /* restarting */ }
+                      await new Promise((r) => setTimeout(r, 800));
+                    }
+                  };
+                  void waitReconnect();
+                } else {
+                  showToast(`Restarting ${bot.displayName}…`);
+                  setTimeout(() => void refreshMachine(), 1500);
+                }
+              } catch (err) {
+                showToast(`Restart failed: ${err.message}`, { error: true });
+                restartBtn.disabled = false;
+              }
+            });
+            const stopBtn = h('button', { type: 'button', class: 'btn small' }, 'Stop');
+            stopBtn.addEventListener('click', async () => {
+              if (!await confirmDialog(`Stop ${bot.displayName}? It will go offline in Teams until started again.`)) return;
+              stopBtn.disabled = true;
+              try {
+                const resp = await post(`/api/machine/bots/${encodeURIComponent(bot.botAppId)}/stop`, {});
+                if (isCurrent || resp?.self) {
+                  showToast(`Stopping ${bot.displayName}… This Console will disconnect shortly.`);
+                } else {
+                  showToast(`Stopped ${bot.displayName}`);
+                  await refreshMachine();
+                }
+              } catch (err) {
+                showToast(`Stop failed: ${err.message}`, { error: true });
+                stopBtn.disabled = false;
+              }
+            });
+            actions.appendChild(restartBtn);
+            actions.appendChild(stopBtn);
+          }
+
+          const badges = h('div', { style: 'display:flex;flex-wrap:wrap;align-items:center;gap:6px' },
+            h('strong', {}, bot.displayName || bot.botAppId.slice(0, 8)),
+            isCurrent ? h('span', { class: 'status-pill ok' }, 'current') : null,
+            h('span', { class: `status-pill ${bot.running ? (bot.busy ? 'warn' : 'ok') : ''}` },
+              bot.running ? (bot.busy ? 'busy' : 'running') : 'stopped'),
+            bot.version ? h('span', { class: 'small muted mono' }, `v${bot.version}`) : null,
+            bot.port ? h('span', { class: 'small muted mono' }, `:${bot.port}`) : null);
+
+          list.appendChild(h('div', {
+            style: 'padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--bg-elev1,transparent)',
+          }, badges, actions));
+        }
+        botsBody.appendChild(list);
+      }
+
+      const refreshBotsBtn = h('button', { type: 'button', class: 'btn small', style: 'margin-top:10px' }, '↻ Refresh');
+      refreshBotsBtn.addEventListener('click', () => void refreshMachine());
+      botsBody.appendChild(refreshBotsBtn);
+
+      setSettingsValue(healthCard, summary.daemon?.version ? `Daemon v${summary.daemon.version}` : 'Running');
+      healthBody.innerHTML = '';
+
+      const dl = h('dl', { class: 'kv' });
+      const addRow = (k, v) => { dl.appendChild(h('dt', {}, k)); dl.appendChild(h('dd', {}, v ?? '—')); };
+      addRow('Host', summary.runtime?.hostname || '—');
+      addRow('Node.js', summary.runtime?.nodeVersion || '—');
+      if (summary.daemon?.version) addRow('Daemon', `v${summary.daemon.version} (PID ${summary.daemon.pid})`);
+      addRow('Data folder', h('code', { class: 'mono' }, summary.dataRoot || '—'));
+      healthBody.appendChild(dl);
+
+      const healthActions = h('div', { style: 'display:flex;flex-wrap:wrap;gap:8px;margin-top:10px' });
+      const refreshHealthBtn = h('button', { type: 'button', class: 'btn small' }, '↻ Refresh');
+      refreshHealthBtn.addEventListener('click', () => void refreshMachine());
+      healthActions.appendChild(refreshHealthBtn);
+      healthBody.appendChild(healthActions);
+    };
+
+    const refreshMachine = async () => {
+      try {
+        renderMachineSummary(await get('/api/machine/summary'));
+      } catch (err) {
+        setSettingsValue(botsCard, 'Unavailable');
+        setSettingsValue(healthCard, 'Unavailable');
+        botsBody.innerHTML = '';
+        botsBody.appendChild(h('p', { class: 'muted' }, `Could not load machine bots: ${err.message}`));
+        healthBody.innerHTML = '';
+        healthBody.appendChild(h('p', { class: 'muted' }, `Could not load machine health: ${err.message}`));
+      }
+    };
+
+    void refreshMachine();
+  }
+
   // --- ACTIONS CARD ----------------------------------------------------
   if (status.cfgLoaded) {
     const ac = settingsCard('Updates & maintenance', '', false, 'updates');
@@ -12939,7 +13106,7 @@ async function renderSettings() {
     ac.appendChild(h('p', { class: 'small muted' },
       'A Preview badge marks a setting that defaults to On in Preview and Off in Stable. Saved choices, including Off, take precedence. Changing the channel does not enable automatic installation.'));
     ac.appendChild(h('p', { class: 'small muted' },
-      'Local chat history and Main agent task progress use the new default on the next turn. Restart this bot to apply the AI reply review default. In Preview, review includes one retry and can read the full session history and use extra Copilot credits.'));
+      'Local chat history and Main agent task progress use the new default on the next turn.'));
     updateDiagnostics.appendChild(autoUpdateNote);
     updateDiagnostics.appendChild(idleBlockersBox);
     updateDiagnostics.appendChild(updateTimes);

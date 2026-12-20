@@ -297,3 +297,77 @@ test('multiple image attachments get one trailing actions message; plain text st
   assert.equal(sent.length, 1);
   assert.equal(sent[0].activity.suggestedActions.actions[0].title, 'Next');
 });
+
+test('buildActivity sets extendedmarkdown only for text messages with GFM tables and keeps mentions/actions intact', () => {
+  const peerBot = { mri: '28:11111111-2222-4333-8444-555555555555', displayName: 'Peer Twin' };
+  const human = { mri: '29:1AdaLovelaceConversationMri', aadOid: '0a1b2c3d-4e5f-6a7b-8c9d-ef0123456789', displayName: 'Ada Lovelace' };
+  const { orchestrator } = fixture(IDENTITY, 'channel', [peerBot, human]);
+
+  const plain = orchestrator.buildActivity('19:channel@thread.tacv2', 'Plain reply with <br> tag', ['Next']);
+  assert.equal(plain.textFormat, undefined);
+  assert.equal(plain.text, 'Plain reply with <br> tag');
+
+  const tableReply = orchestrator.buildActivity(
+    '19:channel@thread.tacv2',
+    `@[Peer Twin](${peerBot.mri}) 抄送 @[Ada Lovelace](${human.aadOid})\n| Col | Note |\n|---|---|\n| A | line1<br>line2 |`,
+    ['Show details'],
+  );
+  assert.equal(tableReply.textFormat, 'extendedmarkdown');
+  assert.equal(
+    tableReply.text,
+    '<at>Peer Twin</at> 抄送 <at>Ada Lovelace</at>\n\n| Col | Note |\n|---|---|\n| A | line1; line2 |',
+  );
+  assert.deepEqual(tableReply.entities, [
+    { type: 'mention', text: '<at>Peer Twin</at>', mentioned: { id: peerBot.mri, name: 'Peer Twin' } },
+    { type: 'mention', text: '<at>Ada Lovelace</at>', mentioned: { id: human.mri, name: 'Ada Lovelace' } },
+  ]);
+  assert.deepEqual(tableReply.suggestedActions.actions.map((a) => a.title), ['Show details', `@ ${NAME}`]);
+
+  const cardWithTableFallback = orchestrator.buildActivity('19:channel@thread.tacv2', {
+    card: { type: 'AdaptiveCard', body: [] },
+    fallbackText: '| A | B |\n|---|---|\n| 1 | 2 |',
+  });
+  assert.equal(cardWithTableFallback.textFormat, undefined);
+});
+
+test('opEditFull and opEditPatch propagate extendedmarkdown when edited content contains a GFM table', async () => {
+  const edits = [];
+  let storedText = 'Initial text';
+  const orchestrator = new Orchestrator({
+    mentionCompose: null,
+    ownerUpn: 'owner@example.com',
+    ownerAadId: 'owner-oid',
+    members: { listForConversation: () => [], getByMri: () => null },
+    conversations: { get: (id) => ({ id, kind: 'channel' }) },
+    events: {
+      lastUserActor: () => ({ id: '29:requester', name: 'Requester' }),
+      append: (row) => ({ id: 'event-id', ...row }),
+    },
+    botMessages: {
+      record() {},
+      findByRef: (_convId, ref) => (ref === 'r1' ? { messageId: 'm1', replyEventId: 'e1', text: storedText } : null),
+      recordEdit: (_id, text) => { storedText = text; },
+    },
+    relay: {
+      async sendActivity() { return { messageId: 'm1' }; },
+      async updateActivity(req) { edits.push(req); return { messageId: req.messageId }; },
+    },
+    log() {},
+  });
+  const conv = { id: '19:channel@thread.tacv2;messageid=root', kind: 'channel', serviceUrl: 'https://example.invalid/' };
+
+  await orchestrator.opEditFull(conv, 'r1', '| A | B |\n|---|---|\n| x<br>y | z |');
+  assert.equal(edits.length, 1);
+  assert.equal(edits[0].activity.textFormat, 'extendedmarkdown');
+  assert.equal(edits[0].activity.text, '| A | B |\n|---|---|\n| x; y | z |');
+
+  await orchestrator.opEditPatch(conv, 'r1', 'x<br>y', 'updated<br>cell');
+  assert.equal(edits.length, 2);
+  assert.equal(edits[1].activity.textFormat, 'extendedmarkdown');
+  assert.equal(edits[1].activity.text, '| A | B |\n|---|---|\n| updated; cell | z |');
+
+  await orchestrator.opEditFull(conv, 'r1', 'Back to plain prose');
+  assert.equal(edits.length, 3);
+  assert.equal(edits[2].activity.textFormat, undefined);
+  assert.equal(edits[2].activity.text, 'Back to plain prose');
+});

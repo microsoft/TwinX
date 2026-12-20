@@ -65,7 +65,6 @@ import { ExternalToolGate, externalToolId, isHostBookkeepingTool, type ExternalT
 import { NATIVE_SCHEDULE_SCENARIO, NativeScheduleOrigins, type NativeScheduleOrigin, type NativeScheduleInputOrigin } from './native-schedule-origins.js';
 import { isNativeSessionToolOverride, SESSION_MESSAGE_INPUT_SOURCE } from './native-session-message.js';
 import { isDefaultConfigDirectory, isSameConfigDirectory } from './session-store-migration.js';
-import { getDiscoveredCliMcpServers } from './copilot-builtin-plugins.js';
 import { GeminiToolTurnReplayTracker } from './gemini-tool-turn-replay.js';
 import { parseAssistantMessages } from './response-envelope.js';
 import { listInuseLocks, summarizeLocks, toLogShape } from './sdk-session-locks.js';
@@ -614,7 +613,7 @@ export interface WorkerOptions {
   onBuiltinMcpFallback?: (info: BuiltinMcpFallbackInfo) => void;
   /** Inherited profile disables, enforced by the SDK before servers start. */
   disabledMcpServers?: string[];
-  /** Per-conversation GitHub Copilot Connectors override: null/omitted = default (Owner 1:1 on, shared/non-owner off). */
+  /** Per-conversation GitHub Copilot Connectors override: null/omitted = default off across all conversations (including Owner 1:1); true = opt in; false = off. */
   copilotConnectorsEnabled?: boolean | null;
   /** Forwarded to CreateSessionOptions.skillDirectories (in addition to ambient). */
   skillDirectories?: string[];
@@ -4857,9 +4856,9 @@ export class ConversationWorker {
         })(),
         ...(this.resolvedSandbox ? { sandbox: this.resolvedSandbox } : {}),
       },
-      // Discover project-scope MCP / skills from the working directory.
-      // ~/.copilot/settings.json is always loaded by the CLI itself.
-      enableConfigDiscovery: this.opts.enableConfigDiscovery ?? true,
+      // Default false (matches @microsoft/copilot-sdk): opt in explicitly
+      // before discovering ambient ~/.copilot/ or workspace configs.
+      enableConfigDiscovery: this.opts.enableConfigDiscovery ?? false,
       // Enables explicit Fusion selection on an already-open ordinary session.
       experiments: { flags: { DYNAMIC_AUTO_TIERS: true } },
     };
@@ -4877,12 +4876,11 @@ export class ConversationWorker {
     if (disabledMcpServers.length > 0) {
       cfg.mcp = { ...cfg.mcp, disabledServers: disabledMcpServers };
     }
-    // SDK OAuth storage applies to the entire session, not just the plugin. Never opt shared chats in.
     const discoverProfile = cfg.enableConfigDiscovery && isDefaultConfigDirectory(this.currentConfigDirectory());
     // GitHub Copilot Connectors execute under the Owner's authenticated identity across
-    // connected services: default ON only for verified Owner 1:1 chats, opt-in per shared space.
-    const connectorsWanted = this.opts.copilotConnectorsEnabled === true
-      || (this.opts.copilotConnectorsEnabled == null && this.opts.isOwnerPersonal === true);
+    // connected services: strictly opt-in per conversation (default OFF everywhere, including Owner 1:1).
+    // Keep SDK default in-memory MCP OAuth token storage rather than auto-enabling persistent storage.
+    const connectorsWanted = this.opts.copilotConnectorsEnabled === true;
     this.connectorsEligible = Boolean(
       discoverProfile
       && connectorsWanted
@@ -4894,12 +4892,6 @@ export class ConversationWorker {
         ...cfg.experiments,
         flags: { ...cfg.experiments?.flags, MANAGED_MCP_SERVERS: true },
       };
-    }
-    if (discoverProfile && this.opts.isOwnerPersonal && !this.opts.isTestChat && !this.opts.managedCreation
-      && Object.entries(getDiscoveredCliMcpServers()).some(([id, server]) =>
-        server.source === 'plugin' && (server.transport === 'http' || server.transport === 'sse')
-        && !disabledMcpServers.includes(id) && !cfg.mcp?.servers?.[id])) {
-      cfg.mcp = { ...cfg.mcp, oauthTokenStorage: 'persistent' };
     }
     if (this.opts.model) cfg.model = this.opts.model;
     // Select after create/resume so agent frontmatter cannot overwrite the model

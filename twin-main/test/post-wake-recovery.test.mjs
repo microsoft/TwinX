@@ -299,21 +299,27 @@ test('real loopback WebSocket: wake proactively refreshes expired token and reco
 });
 
 test('real loopback WebSocket: post-wake half-open disconnect with fresh token does not deadlock Socket.IO auto-reconnect', { timeout: 25_000 }, async (t) => {
-  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  let failNextUpgrade = false;
+  const server = new WebSocketServer({
+    host: '127.0.0.1',
+    port: 0,
+    verifyClient: (_info, cb) => {
+      if (failNextUpgrade) {
+        failNextUpgrade = false;
+        cb(false, 503, 'Service Unavailable');
+        return;
+      }
+      cb(true);
+    },
+  });
   await once(server, 'listening');
 
   let peer = null;
   let connectionCount = 0;
-  let failNextUpgrade = false;
   const seenTokens = [];
 
   server.on('connection', (ws) => {
     connectionCount++;
-    if (failNextUpgrade) {
-      failNextUpgrade = false;
-      ws.terminate();
-      return;
-    }
     peer = ws;
     ws.send('0' + JSON.stringify({ sid: `fresh-sid-${connectionCount}`, upgrades: [], pingInterval: 60_000, pingTimeout: 60_000 }));
     ws.on('message', (data) => {

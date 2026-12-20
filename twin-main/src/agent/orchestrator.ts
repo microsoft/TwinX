@@ -8471,7 +8471,7 @@ export class Orchestrator {
       ?? conversationSessionConfigDirectory(this.opts.botAppId, conv, this.opts.conversations, fm.configDir);
     const configDir = rawConfigDir && !isDefaultConfigDirectory(rawConfigDir) ? rawConfigDir : fm.configDir;
     const globalMcp = conv.sessionConfigDirectory && configDir && !isSameConfigDirectory(configDir, fm.configDir)
-      && (fm.enableConfigDiscovery ?? true)
+      && (fm.enableConfigDiscovery ?? false)
       ? loadGlobalMcpConfig(fm.configDir)
       : undefined;
     if (globalMcp) olog.info('mcp.inherited', {

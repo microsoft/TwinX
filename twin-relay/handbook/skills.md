@@ -4,7 +4,7 @@ A skill is a reusable Copilot workflow, written in a SKILL.md file. For example,
 
 Twin uses the skills available to its current Copilot session:
 
-- Machine-global Copilot setup and the starting folder, when enableConfigDiscovery is on in Console > System Prompt > main agent(Default Twin) > Session config.
+- Machine-global Copilot setup and the starting folder, when `enableConfigDiscovery` (off by default) is explicitly turned on in Console > System Prompt > main agent(Default Twin) > Session config.
 - Extra directories listed in Session config > skillDirectories. Each directory contains SKILL.md workflows.
 - A channel's shared skills folder.
 

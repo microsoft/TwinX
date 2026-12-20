@@ -58,6 +58,14 @@ WorkIQ is off by default. Enabling it exposes only selected tools for that chat 
 
 The client installs WorkIQ only on demand under the bot's `mcp-workiq` directory. `npm ci --ignore-scripts` verifies the package against the SHA-512 integrity in `twin-main/config/workiq-mcp/package-lock.json` before local execution. Dependabot and the repository-wide Trivy scan cover this separate lockfile. `TWIN_NPM_REGISTRY` can select a registry without changing the expected integrity.
 
+### Ambient configuration discovery
+
+Ambient Copilot configuration discovery (`enableConfigDiscovery`) defaults to **`false`** (matching `@microsoft/copilot-sdk`). Fresh sessions do not automatically load user-global `~/.copilot/` MCP servers, plugins, or skills, nor workspace-scoped `.mcp.json`, `.vscode/mcp.json`, or `.github/` instructions, skills, agents, or hooks.
+
+TwinX built-in tools, bundled and explicitly configured `skillDirectories` / `instructionDirectories`, and per-conversation opted-in built-in MCP servers (such as WorkIQ) continue to work with `enableConfigDiscovery: false`.
+
+Owners who intentionally want to inherit `~/.copilot/` MCPs/plugins, workspace configs, or GitHub Copilot Connectors can explicitly opt in by setting **Config discovery** (`enableConfigDiscovery: true`) under **Console > System Prompt > main agent (Default Twin) > Main session settings > Scope & discovery** (or in `twin-main/agents/main/default.md`) and restarting Copilot. Avoid enabling `enableConfigDiscovery` when `workspaceDir` points to an untrusted or cloned repository, or when privileged personal MCP servers in `~/.copilot/` should not be exposed to shared Teams conversations.
+
 ### Optional GitHub Copilot Connectors and MCP OAuth storage
 
 GitHub Copilot Connectors (`MANAGED_MCP_SERVERS`) are **off by default across all conversations, including verified Owner 1:1 chats**. Enabling Connectors requires explicit per-conversation opt-in (`copilotConnectorsEnabled: true` via Console or `PATCH /api/twin/conversations/:id`) and **Config discovery** (`enableConfigDiscovery: true`) in the default Copilot profile. When WorkIQ is disabled or locally configured, any projected cloud `workiqmcp` Connector remains suppressed fail-closed.

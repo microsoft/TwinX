@@ -168,7 +168,7 @@ TwinX is open source and self-hosted. Your organization's **relay** carries mess
 
 - **Single tenant:** Your organization operates the Relay and Portal in its own Azure subscription and Microsoft Entra tenant. Microsoft doesn't run a shared TwinX service.
 - **Authentication:** The local client connects outbound over an authenticated WebSocket (`/twin`). Azure provisioning uses managed identities, workload identity federation and OAuth-only storage, without long-lived client secrets or storage keys.
-- **Fresh installs:** The Console listens only on loopback. Other users need allowlist access and start with Chat only. WorkIQ is off. Copilot command sandboxing is on by default on supported hosts.
+- **Fresh installs:** The Console listens only on loopback. Other users need allowlist access and start with Chat only. WorkIQ and ambient config discovery (`enableConfigDiscovery`) are off by default. Copilot command sandboxing is on by default on supported hosts.
 
 [Deployment and costs](docs/deployment.md#estimated-azure-cost) · [Admin operations](docs/deployment.md#day-2-admin-operations) · [Optional services](docs/deployment.md#optional-services)
 

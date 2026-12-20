@@ -464,6 +464,7 @@ test('sessions never auto-enable persistent MCP OAuth storage even for HTTP/SSE 
     const worker = new ConversationWorker({
       conversationId: 'conv-oauth-test',
       isOwnerPersonal: true,
+      enableConfigDiscovery: true,
       systemPrompt: 'test',
       workspaceDir: tmpdir(),
       ...extra,
@@ -474,6 +475,7 @@ test('sessions never auto-enable persistent MCP OAuth storage even for HTTP/SSE 
 
   setDiscoveredCliMcpServers({ calendar: { source: 'plugin', transport: 'http', sourcePlugin: 'calendar' } });
   assert.equal(makeCfg().mcp?.oauthTokenStorage, undefined);
+  assert.equal(makeCfg({ enableConfigDiscovery: undefined }).mcp?.oauthTokenStorage, undefined);
   assert.equal(makeCfg({ copilotConnectorsEnabled: true }).mcp?.oauthTokenStorage, undefined);
 
   setDiscoveredCliMcpServers({ notes: { source: 'plugin', transport: 'sse', sourcePlugin: 'notes' } });
@@ -550,6 +552,7 @@ test('GitHub Copilot Connectors opt-in/default eligibility, WorkIQ policy suppre
     const worker = new ConversationWorker({
       conversationId: 'conv-connectors-cfg',
       isOwnerPersonal: true,
+      enableConfigDiscovery: true,
       systemPrompt: 'test',
       workspaceDir: tmpdir(),
       ...extra,
@@ -557,6 +560,8 @@ test('GitHub Copilot Connectors opt-in/default eligibility, WorkIQ policy suppre
     t.after(() => worker.shutdown());
     return worker.buildSessionConfig();
   };
+  assert.equal(makeCfg({ enableConfigDiscovery: undefined }).enableConfigDiscovery, false);
+  assert.equal(makeCfg({ enableConfigDiscovery: undefined, copilotConnectorsEnabled: true }).experiments?.flags?.MANAGED_MCP_SERVERS, undefined);
   assert.equal(makeCfg().experiments?.flags?.MANAGED_MCP_SERVERS, undefined);
   assert.equal(makeCfg({ copilotConnectorsEnabled: null }).experiments?.flags?.MANAGED_MCP_SERVERS, undefined);
   assert.equal(makeCfg({ copilotConnectorsEnabled: false }).experiments?.flags?.MANAGED_MCP_SERVERS, undefined);
@@ -626,6 +631,7 @@ test('GitHub Copilot Connectors opt-in/default eligibility, WorkIQ policy suppre
     const worker = new ConversationWorker({
       conversationId: 'conv-connectors-run',
       isOwnerPersonal: true,
+      enableConfigDiscovery: true,
       copilotConnectorsEnabled,
       systemPrompt: 'test',
       workspaceDir: tmpdir(),

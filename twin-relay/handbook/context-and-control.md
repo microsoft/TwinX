@@ -40,7 +40,7 @@ Schedule controls are briefly disabled during Save to prevent duplicate creation
 
 ## Starting folder
 
-In Console > System Prompt > main agent(Default Twin) > Session config, set workspaceDir. With enableConfigDiscovery on, Copilot also reads that folder's and the machine's global settings. Changes save automatically; restart the affected worker when safe. For model, agent mode and launch choices, see [Models and runtime](./models-and-runtime.md).
+In Console > System Prompt > main agent(Default Twin) > Session config, set workspaceDir. `enableConfigDiscovery` is off by default; turn it on explicitly only if you want Copilot to inherit that folder's and the machine's global `~/.copilot/` settings (avoid enabling it on untrusted repositories). Changes save automatically; restart the affected worker when safe. For model, agent mode and launch choices, see [Models and runtime](./models-and-runtime.md).
 
 {{ui}}
 

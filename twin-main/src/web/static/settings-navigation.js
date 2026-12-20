@@ -2,6 +2,7 @@ import { h } from './presentation.js';
 
 export const SETTING_LABELS = Object.freeze({
   model: 'Model',
+  agentMode: 'Agent mode',
   review: 'AI reply review',
   processing: 'Message processing',
   perChat: 'Per chat / channel',
@@ -285,6 +286,18 @@ export function conversationSettingState(key, config) {
       ? STATE_DEFAULTS.effective
       : resolved(config.effectiveModel ?? config.model ?? 'Copilot default');
     if (known && !explicitParts.length) state.source = { kind: 'bot', detail: 'Main model default' };
+  } else if (key === 'agent-mode') {
+    const modeLabel = v => v === 'autopilot' ? 'Autopilot'
+      : v === 'interactive' ? 'Interactive'
+        : v === 'plan' ? 'Plan'
+          : v === 'shell' ? 'Shell' : v;
+    state.saved = config.agentMode === undefined ? STATE_DEFAULTS.saved
+      : config.agentMode === null ? { kind: 'inherited', detail: 'Bot default' }
+        : explicit(modeLabel(config.agentMode));
+    state.effective = config.effectiveAgentMode === undefined && config.agentMode === undefined
+      ? STATE_DEFAULTS.effective
+      : resolved(modeLabel(config.effectiveAgentMode ?? config.agentMode));
+    if (config.agentMode === null) state.source = { kind: 'bot', detail: 'Bot default' };
   } else if (key === 'mcp') {
     state.saved = config.enabledBuiltinMcp === undefined ? STATE_DEFAULTS.saved : explicit(list(config.enabledBuiltinMcp));
     state.effective = config.enabledBuiltinMcp === undefined ? STATE_DEFAULTS.effective

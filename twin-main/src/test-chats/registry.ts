@@ -754,7 +754,7 @@ export class TestChatRegistry {
       enableSessionTelemetry: mainFm.enableSessionTelemetry,
       configDir: mainFm.configDir,
       manageScheduleEnabled: mainFm.manageScheduleEnabled,
-      agentMode: mainFm.agentMode,
+      agentMode: baseConv.agentMode ?? mainFm.agentMode,
       getMessageEditingEnabled: this.opts.getMessageEditingEnabled,
       resumeSessionId: tcRow.sdkSessionId ?? undefined,
       preserveSdkModel: options?.preserveSdkModel,

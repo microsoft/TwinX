@@ -5,7 +5,7 @@ These settings choose the model Twin's main sessions use, how much Twin does on 
 | Scope | Where |
 | --- | --- |
 | This bot's main sessions | Console > Settings > Model & agent |
-| One chat or channel | Console > Conversations > select it > Capabilities & behavior > Model |
+| One chat or channel | Console > Conversations > select it > Capabilities & behavior > Model / Agent mode |
 | One conversation (current session only) | `/model` and `/autopilot` commands |
 | One chat or channel's background and tools | See [Context and control](./context-and-control.md) |
 
@@ -41,9 +41,11 @@ Omitted options inherit the configured settings for the same model. A different 
 
 ## Agent mode
 
-In Model & agent > Agent mode, choose Interactive (step by step), Autopilot (autonomous execution) or the agent default. New or reloaded main sessions use it; existing workers keep their mode until reloaded.
+In Model & agent > Agent mode, choose Interactive (step by step), Autopilot (autonomous execution), Plan or the agent default. New or reloaded main sessions use it; existing workers keep their mode until reloaded.
 
-To switch only the current conversation, send `/autopilot` while it's idle. It doesn't start a new session or change the bot default. Neither mode expands permissions or skips required approvals.
+You can also override **Agent mode** (`Interactive`, `Autopilot`, `Plan`, or inherit the bot default) for a single chat or channel in **Console > Conversations > select it > Capabilities & behavior > Agent mode** (use **Channel settings** for channels or **Chat settings** for grouped 1:1 chats), and apply with **Save** or **Save & Restart**. Channel threads, chat threads, [test chats](./test-chats.md), and scheduled runs (including `new_post` schedules) inherit their scope's Agent mode.
+
+To switch only the current conversation temporarily, send `/autopilot` or `/plan` while it's idle. It doesn't start a new session or change the bot or chat/channel default. Neither mode expands permissions or skips required approvals.
 
 ## Starting folder
 

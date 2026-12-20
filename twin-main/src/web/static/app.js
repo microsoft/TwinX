@@ -6521,10 +6521,10 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
       : scope === 'channel' ? [scopeConv.channelMetadata?.teamName, scopeConv.channelMetadata?.channelName].filter(Boolean).join(' / ') || scopeConv.displayName || scopeConv.id
         : scopeConv.displayName || scopeConv.id;
     const applies = key === 'message-processing' ? { when: ['next-message'], detail: 'Global admission policies take priority; see the effective-mode controls below.' }
-      : key === 'model' || key === 'mcp' || key === 'agent'
+      : key === 'model' || key === 'agent-mode' || key === 'mcp' || key === 'agent'
         ? { when: ['new-worker', 'reload-worker'], detail: 'Shared settings are inherited by their threads/sessions. Use only the scoped reload described below; this form does not inspect loaded worker tools.' }
         : { when: ['next-turn'], detail: 'Follow the control’s rules below. Loaded session tools are not checked here.' };
-    const botSetting = { model: 'model', 'message-processing': 'processing', 'reply-review': 'message-checks',
+    const botSetting = { model: 'model', 'agent-mode': 'agent-mode', 'message-processing': 'processing', 'reply-review': 'message-checks',
       'main-task-card': 'trackers' }[key];
     const botEntry = botSetting ? SETTINGS_ENTRIES[botSetting] : null;
     const sharedSettingsHref = '#/conversations/' + encodeURIComponent(channelRootId || chatParentId || scopeConv.id);
@@ -6976,6 +6976,108 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
   registerUnsavedForm(agentBlock, () => (agentConfigLoaded && agentDirty())
     || (sessionAgentSelect && !sessionAgentSelect.disabled && sessionAgentSelect.value !== sessionValue()));
   void refreshAgentCatalog();
+
+  // ----- Per-chat / per-channel Agent mode override
+  const agentModeBase = isTest ? (tc.base ?? {}) : conv;
+  let savedAgentMode = agentModeBase.agentMode ?? null;
+  let draftAgentMode = savedAgentMode;
+  let agentModeSaving = false;
+  const convAgentModeSelect = h('select', {
+    id: `conv-agent-mode-${isTest ? 't' : 'p'}`,
+    'aria-label': 'Agent mode override for this chat or channel',
+    ...(settingsLocked ? { disabled: '' } : {}),
+  });
+  const convAgentModeHint = h('div', { class: 'small muted', style: 'margin-top:6px;line-height:1.5' });
+  const agentModeDirtyDot = h('span', { class: 'small muted' }, '');
+  const agentModeSaveBtn = h('button', { class: 'ghost small', disabled: '' }, 'Save');
+  const agentModeSaveRestartBtn = h('button', { class: 'primary small', disabled: '' }, saveRestartLabel());
+  const isAgentModeDirty = () => !settingsLocked && draftAgentMode !== savedAgentMode;
+  const agentModeDisplayName = (mode) => mode === 'autopilot' ? 'Autopilot'
+    : mode === 'interactive' ? 'Interactive'
+      : mode === 'plan' ? 'Plan'
+        : mode === 'shell' ? 'Shell' : (mode ?? 'default');
+  function renderAgentModeControls() {
+    const botDefaultMode = botMainDefaults?.agentMode ?? (!savedAgentMode ? agentModeBase.effectiveAgentMode : null) ?? null;
+    const inheritLabel = botDefaultMode
+      ? `Inherit bot default (${botDefaultMode})`
+      : 'Inherit bot default';
+    const options = [
+      ['', inheritLabel],
+      ['interactive', 'Interactive — pause for confirmation between steps'],
+      ['autopilot', 'Autopilot — autonomous multi-step execution'],
+      ['plan', 'Plan — plan before making changes'],
+    ];
+    convAgentModeSelect.replaceChildren(...options.map(([value, label]) => {
+      const opt = document.createElement('option');
+      opt.value = value;
+      opt.textContent = label;
+      return opt;
+    }));
+    convAgentModeSelect.value = draftAgentMode ?? '';
+    convAgentModeSelect.disabled = settingsLocked || agentModeSaving;
+    agentModeDirtyDot.textContent = isAgentModeDirty() ? '● unsaved' : '';
+    agentModeSaveBtn.disabled = !isAgentModeDirty() || agentModeSaving;
+    agentModeSaveRestartBtn.disabled = settingsLocked || agentModeSaving;
+    const effectiveMode = savedAgentMode ?? botMainDefaults?.agentMode ?? agentModeBase.effectiveAgentMode ?? null;
+    const scopeNote = isChannelSettings || isChannelThread
+      ? 'Channel threads and scheduled runs in this channel inherit this mode. /autopilot and /plan remain temporary for the current session.'
+      : 'Sessions and scheduled runs in this chat inherit this mode. /autopilot and /plan remain temporary for the current session.';
+    convAgentModeHint.textContent = draftAgentMode
+      ? `Using ${agentModeDisplayName(draftAgentMode)} for this ${isChannelSettings || isChannelThread ? 'channel' : 'chat'}. ${scopeNote}`
+      : `Inheriting bot default${botDefaultMode ? ` (${agentModeDisplayName(botDefaultMode)})` : ''}. ${scopeNote}`;
+    if (effectiveMode) {
+      configExtraStates.set('agent-mode', {
+        effective: { kind: 'resolved', value: agentModeDisplayName(effectiveMode) },
+      });
+    }
+    refreshConfigNotes();
+  }
+  convAgentModeSelect.addEventListener('change', () => {
+    draftAgentMode = convAgentModeSelect.value || null;
+    renderAgentModeControls();
+  });
+  async function saveAgentModeSelection(restart) {
+    if (agentModeSaving || (!isAgentModeDirty() && !restart)) return;
+    agentModeSaving = true;
+    renderAgentModeControls();
+    try {
+      if (isAgentModeDirty()) {
+        const updated = await patch(`/api/twin/conversations/${encodeURIComponent(conv.id)}`, {
+          agentMode: draftAgentMode,
+        });
+        conv.agentMode = updated.agentMode ?? null;
+        conv.effectiveAgentMode = updated.effectiveAgentMode ?? null;
+        savedAgentMode = conv.agentMode;
+        draftAgentMode = savedAgentMode;
+      }
+      renderAgentModeControls();
+      showToast(restart
+        ? `Agent mode saved; ${restartOutcome(await restartActiveBranch(true))}`
+        : 'Agent mode saved. Restart existing sessions to switch.');
+    } catch (err) {
+      showToast(err.message, { error: true });
+    } finally {
+      agentModeSaving = false;
+      renderAgentModeControls();
+    }
+  }
+  agentModeSaveBtn.onclick = () => void saveAgentModeSelection(false);
+  agentModeSaveRestartBtn.onclick = () => void saveAgentModeSelection(true);
+  const agentModeBlock = makeConfigSection({
+    key: 'agent-mode',
+    title: SETTING_LABELS.agentMode,
+    dirtyDot: agentModeDirtyDot,
+    children: [
+      h('p', { class: 'small muted' }, 'Override how autonomously Twin executes multi-step tasks in this chat or channel. Leave on Inherit bot default to follow Settings › Model & agent.'),
+      h('label', { class: 'allowlist-use-all', for: convAgentModeSelect.id }, h('span', {}, 'Agent mode'), convAgentModeSelect),
+      convAgentModeHint,
+    ],
+    footer: settingsLocked ? null : h('div', { class: 'config-section-footer' },
+      agentModeSaveBtn, agentModeSaveRestartBtn),
+  });
+  registerUnsavedForm(agentModeBlock, isAgentModeDirty);
+  renderAgentModeControls();
+  void botMainDefaultsPromise.then(() => renderAgentModeControls());
 
   // Message admission is read fresh for each inbound message. Changing it does
   // not reset the Copilot session and does not require a worker restart.
@@ -7685,6 +7787,7 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
   const configSections = h('div', { class: 'config-sections' },
     modelBlock,
     agentBlock,
+    agentModeBlock,
     processingModeBlock,
     replyReviewBlock,
     mainTaskCardBlock,

@@ -92,13 +92,14 @@ import type { InterruptedTurnOutcome, Orchestrator, WorkerRestartContext } from 
 import { ConversationLifecycleError } from '../agent/session-lifecycle.js';
 import { listBuiltinMcpServers, builtinMcpIds, builtinMcpToolsSchema, WORKIQ_MCP_ID } from '../agent/builtin-mcp.js';
 import { getDiscoveredCliMcpServer } from '../agent/copilot-builtin-plugins.js';
-import type { ConversationsRepo } from '../repo/conversations.js';
+import type { ConversationAgentMode, ConversationsRepo } from '../repo/conversations.js';
 import type { SessionsRepo } from '../repo/sessions.js';
 import {
   channelScopeId,
   memberConversationId,
   isChannelScopeId,
   isChannelThread,
+  isConversationAgentMode,
   isPersonalChatScopeId,
   isPersonalTaskConversationId,
   isPendingChannelThread,
@@ -829,6 +830,7 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
       { botAppId: opts.botAppId, ...(teamsThreadId ? { teamsThreadId } : {}) },
     );
     const effectiveModelConfig = resolveConversationModelConfig(botMainFrontmatter(), conv);
+    const effectiveAgentMode = conv.agentMode ?? botMainFrontmatter().agentMode;
     const ownerPersonalChat = opts.conversations.isOwnerPersonalChat?.(conv.id, {
       tenantId: conv.tenantId ?? undefined,
       botAppId: opts.botAppId,
@@ -839,6 +841,7 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
       effectiveModel: effectiveModelConfig.model ?? null,
       effectiveReasoningEffort: effectiveModelConfig.reasoningEffort ?? null,
       effectiveContextTier: effectiveModelConfig.contextTier ?? null,
+      effectiveAgentMode,
       isOwnerPersonal: ownerPersonalChat,
       botMainAgentTrackerEnabled: opts.orchestrator?.getMainAgentTrackerEnabled?.() ?? false,
       botMainAgentTrackerVisibility: opts.orchestrator?.getProgressVisibility?.('main-agent-tracker') ?? 'owner',
@@ -1131,6 +1134,7 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
       model?: unknown;
       reasoningEffort?: unknown;
       contextTier?: unknown;
+      agentMode?: unknown;
       agentName?: unknown;
       allowedSubAgents?: string[] | null;
       enabledBuiltinMcp?: string[] | null;
@@ -1352,6 +1356,23 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
         }
       }
     }
+    if (body.agentMode !== undefined) {
+      if (isChannelThread(conv.id)) {
+        res.status(409).json({
+          error: 'INHERITED_CHANNEL_SETTINGS',
+          configScopeId: opts.conversations.configScopeId(conv.id),
+          message: 'Edit Channel settings, not an individual thread.',
+        });
+        return;
+      }
+      if (body.agentMode !== null && !isConversationAgentMode(body.agentMode)) {
+        res.status(400).json({
+          error: 'INVALID_AGENT_MODE',
+          message: "agentMode must be 'interactive', 'autopilot', 'plan', or null",
+        });
+        return;
+      }
+    }
     if (body.agentName !== undefined && body.agentName !== null
         && (typeof body.agentName !== 'string' || !body.agentName.trim())) {
       res.status(400).json({ error: 'INVALID_AGENT_NAME', message: 'agentName must be a listed agent name or null' });
@@ -1459,6 +1480,9 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
         markScopeConfiguredModelChanged(conv.id);
       }
     }
+    if (body.agentMode !== undefined) {
+      opts.conversations.setAgentMode(conv.id, body.agentMode as ConversationAgentMode | null);
+    }
     if (body.agentName !== undefined) {
       opts.conversations.setAgentName(conv.id, body.agentName as string | null);
     }
@@ -1493,6 +1517,7 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
     }
     const updated = opts.conversations.getEffective(conv.id);
     const updatedModelConfig = resolveConversationModelConfig(botMainFrontmatter(), updated);
+    const updatedEffectiveAgentMode = updated?.agentMode ?? botMainFrontmatter().agentMode;
     const guildWebhookUrl: string | null = null;
     const updatedOwnerPersonal = updated ? opts.conversations.isOwnerPersonalChat?.(updated.id, {
       tenantId: updated.tenantId ?? undefined,
@@ -1504,6 +1529,7 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
       effectiveModel: updatedModelConfig.model ?? null,
       effectiveReasoningEffort: updatedModelConfig.reasoningEffort ?? null,
       effectiveContextTier: updatedModelConfig.contextTier ?? null,
+      effectiveAgentMode: updatedEffectiveAgentMode,
       isOwnerPersonal: updatedOwnerPersonal,
       botMainAgentTrackerEnabled: opts.orchestrator?.getMainAgentTrackerEnabled?.() ?? false,
       botMainAgentTrackerVisibility: opts.orchestrator?.getProgressVisibility?.('main-agent-tracker') ?? 'owner',
@@ -3186,9 +3212,11 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
         model: base.model,
         reasoningEffort: base.reasoningEffort,
         contextTier: base.contextTier,
+        agentMode: base.agentMode,
         effectiveModel: baseModelConfig?.model ?? null,
         effectiveReasoningEffort: baseModelConfig?.reasoningEffort ?? null,
         effectiveContextTier: baseModelConfig?.contextTier ?? null,
+        effectiveAgentMode: base.agentMode ?? botMainFrontmatter().agentMode,
         agentName: base.agentName,
         allowedSubAgents: base.allowedSubAgents,
         enabledBuiltinMcp: base.enabledBuiltinMcp,

@@ -4,6 +4,7 @@ import { AAD_OBJECT_ID_PATTERN } from '../repo/global-users.js';
 import {
   isPersonalChatScopeId,
   isPersonalTaskConversationId,
+  type ConversationAgentMode,
   type ConversationRow,
   type OwnerPersonalSetupState,
   type PersonalChatIdentity,
@@ -16,7 +17,7 @@ export const OWNER_PERSONAL_SETUP_ACTION = 'ownerPersonalSetup';
 export const OWNER_PERSONAL_SETUP_RELAY_CAP = 'owner-personal-setup-cards-v1';
 const MAX_TRACKED_CARDS = 5;
 
-export type OwnerPersonalSetupOptionKey = 'workiq' | 'copilotConnectors';
+export type OwnerPersonalSetupOptionKey = 'workiq' | 'copilotConnectors' | 'autopilot';
 export type OwnerPersonalSetupTrigger = 'bot_added' | 'console_enable' | 'command_enable' | 'owner_message';
 export type OwnerPersonalSetupWorkerReload = 'reloaded' | 'deferred_busy' | 'not_loaded' | 'not_needed';
 
@@ -39,7 +40,7 @@ export interface OwnerPersonalSetupCardState {
 const cardEntrySchema = z.object({
   deliveryConversationId: z.string().min(1).max(2048),
   cardMessageId: z.string().min(1).max(512),
-  shownOptions: z.array(z.enum(['workiq', 'copilotConnectors'])),
+  shownOptions: z.array(z.enum(['workiq', 'copilotConnectors', 'autopilot'])),
   lang: z.enum(['en', 'zh-CN']).default('en'),
 });
 
@@ -83,6 +84,7 @@ const ownerPersonalSetupActionSchema = z.object({
   botAppId: z.string().regex(AAD_OBJECT_ID_PATTERN),
   enableWorkiq: z.union([z.literal('true'), z.literal('false'), z.boolean()]).optional(),
   enableCopilotConnectors: z.union([z.literal('true'), z.literal('false'), z.boolean()]).optional(),
+  enableAutopilot: z.union([z.literal('true'), z.literal('false'), z.boolean()]).optional(),
 }).passthrough();
 
 export type ParsedOwnerPersonalSetupAction = z.infer<typeof ownerPersonalSetupActionSchema>;
@@ -96,10 +98,12 @@ export function parseOwnerPersonalSetupCardAction(value: unknown): ParsedOwnerPe
 export function listEligibleOwnerPersonalSetupOptions(input: {
   workiqEnabled: boolean;
   copilotConnectorsEnabled: boolean;
+  effectiveAgentMode?: string;
 }): OwnerPersonalSetupOptionKey[] {
   const eligible: OwnerPersonalSetupOptionKey[] = [];
   if (!input.workiqEnabled) eligible.push('workiq');
   if (!input.copilotConnectorsEnabled) eligible.push('copilotConnectors');
+  if (input.effectiveAgentMode === 'interactive') eligible.push('autopilot');
   return eligible;
 }
 
@@ -146,7 +150,7 @@ export function buildOwnerPersonalSetupCard(input: BuildOwnerPersonalSetupCardIn
         },
         {
           type: 'TextBlock',
-          text: 'Optional 1:1 integrations · All switches start off · Your messages are never blocked',
+          text: 'Optional 1:1 settings · All switches start off · Your messages are never blocked',
           size: 'Small',
           isSubtle: true,
           wrap: true,
@@ -156,7 +160,7 @@ export function buildOwnerPersonalSetupCard(input: BuildOwnerPersonalSetupCardIn
     },
     {
       type: 'TextBlock',
-      text: 'Choose any optional integrations to enable for **this 1:1 chat only**. Clicking **Keep defaults** leaves your current settings unchanged.',
+      text: 'Choose any optional settings to enable for **this 1:1 chat only**. Clicking **Keep defaults** leaves your current settings unchanged.',
       wrap: true,
       spacing: 'Medium',
     },
@@ -218,6 +222,28 @@ export function buildOwnerPersonalSetupCard(input: BuildOwnerPersonalSetupCardIn
     }
   }
 
+  if (shown.has('autopilot')) {
+    optionItems.push(
+      {
+        type: 'Input.Toggle',
+        id: 'enableAutopilot',
+        title: 'Enable Autopilot mode (this 1:1 chat · Recommended)',
+        value: 'false',
+        valueOn: 'true',
+        valueOff: 'false',
+        ...(optionItems.length > 0 ? { spacing: 'Medium' } : {}),
+      },
+      {
+        type: 'TextBlock',
+        text: 'Benefit: smoother multi-step execution with fewer interruptions and confirmation pauses. Risk: Twin executes multi-step tool and action sequences more autonomously without pausing for step-by-step confirmation. Applies strictly to this Owner 1:1 chat only (shared group chats & channels are unaffected, and existing guardrails still apply).',
+        size: 'Small',
+        isSubtle: true,
+        wrap: true,
+        spacing: 'None',
+      },
+    );
+  }
+
   if (optionItems.length > 0) {
     body.push({
       type: 'Container',
@@ -237,29 +263,16 @@ export function buildOwnerPersonalSetupCard(input: BuildOwnerPersonalSetupCardIn
     });
   }
 
-  const isInteractiveMode = input.agentMode === 'interactive';
-  if (isInteractiveMode) {
-    body.push({
-      type: 'TextBlock',
-      text: agentsUrl
-        ? `💡 Tip: Agent mode is currently **interactive**. Switching it to **autopilot** in your local Console ([Agents settings](${agentsUrl})) makes Twin much smoother to use with fewer interruptions on multi-step tasks. Note: Agent mode is a **bot-wide** setting applying across all chats & channels.`
-        : '💡 Tip: Agent mode is currently **interactive**. Switching it to **autopilot** in your local Console makes Twin much smoother to use with fewer interruptions on multi-step tasks. Note: Agent mode is a **bot-wide** setting applying across all chats & channels.',
-      size: 'Small',
-      wrap: true,
-      separator: true,
-      spacing: 'Medium',
-    });
-  }
-
   body.push({
     type: 'TextBlock',
     text: convUrl && agentsUrl
-      ? `Bot-wide runtime settings (such as Agent mode / Autopilot and Config discovery) apply across all chats & channels — manage them in your local Console: [Agents settings](${agentsUrl}) · [This 1:1 chat](${convUrl})`
-      : 'Bot-wide runtime settings (such as Agent mode / Autopilot and Config discovery) apply across all chats & channels — manage them in your local Console.',
+      ? `All toggles above apply to this 1:1 chat only. Manage per-chat settings ([This 1:1 chat](${convUrl})) or bot-wide defaults such as Local Config Discovery ([Agents settings](${agentsUrl})) in your local Console.`
+      : 'All toggles above apply to this 1:1 chat only. Manage per-chat settings or bot-wide defaults (such as Local Config Discovery) in your local Console.',
     size: 'Small',
     isSubtle: true,
     wrap: true,
-    ...(isInteractiveMode ? { spacing: 'Small' } : { separator: true, spacing: 'Medium' }),
+    separator: true,
+    spacing: 'Medium',
   });
 
   const baseData = {
@@ -323,7 +336,7 @@ export function buildOwnerPersonalSetupResolvedCard(input: BuildOwnerPersonalSet
     : '✅ Defaults kept for your 1:1 chat';
   const detail = hasApplied
     ? `Applied:\n${input.appliedSummary.map(item => `- ${item}`).join('\n')}`
-    : 'No settings were changed. You can adjust integrations for this 1:1 chat anytime in your local Console.';
+    : 'No settings were changed. You can adjust settings for this 1:1 chat anytime in your local Console.';
 
   const body: Record<string, unknown>[] = [
     { type: 'TextBlock', text: heading, weight: 'Bolder', size: 'Medium', wrap: true },
@@ -421,6 +434,7 @@ export interface OwnerPersonalSetupHost {
     latestPersonalSession(identity: PersonalChatIdentity): ConversationRow | null | undefined;
     setConversationWorkiqEnabled(conversationId: string, enabled: boolean): string[];
     setCopilotConnectorsEnabled(conversationId: string, enabled: boolean | null): void;
+    setAgentMode(conversationId: string, mode: ConversationAgentMode | null): void;
     setOwnerPersonalSetupState(id: string, state: OwnerPersonalSetupState, cardJson?: string | null): void;
     updateOwnerPersonalSetupCard(id: string, cardJson: string | null): void;
   };
@@ -441,7 +455,11 @@ export interface OwnerPersonalSetupHost {
   isConfigDiscoveryEnabled: () => boolean;
   getDefaultAgentMode?: () => string | undefined;
   resolveConsoleBaseUrl: () => string | undefined;
-  reloadIdlePersonalWorker: (scopeId: string, deliveryConversationId: string) => Promise<Exclude<OwnerPersonalSetupWorkerReload, 'not_needed'>>;
+  reloadIdlePersonalWorker: (
+    scopeId: string,
+    deliveryConversationId: string,
+    opts?: { preserveMode?: boolean },
+  ) => Promise<Exclude<OwnerPersonalSetupWorkerReload, 'not_needed'>>;
   nowMs?: () => number;
 }
 
@@ -547,9 +565,11 @@ export class OwnerPersonalSetupCoordinator {
         return { status: 'skipped', reason: 'already-sent' };
       }
 
+      const effectiveAgentMode = latestConv.agentMode ?? this.host.getDefaultAgentMode?.();
       const shownOptions = listEligibleOwnerPersonalSetupOptions({
         workiqEnabled: (latestConv.enabledBuiltinMcp ?? []).includes('workiq'),
         copilotConnectorsEnabled: this.isConnectorsEffectivelyEnabled(latestConv),
+        effectiveAgentMode,
       });
       if (shownOptions.length === 0) {
         this.host.conversations.setOwnerPersonalSetupState(scopeId, 'not_required');
@@ -572,7 +592,7 @@ export class OwnerPersonalSetupCoordinator {
         botAppId: ownerIdentity.botAppId,
         shownOptions,
         configDiscoveryEnabled: this.host.isConfigDiscoveryEnabled(),
-        agentMode: this.host.getDefaultAgentMode?.(),
+        agentMode: effectiveAgentMode,
         consoleBaseUrl: this.host.resolveConsoleBaseUrl(),
         lang: 'en',
       });
@@ -767,6 +787,7 @@ export class OwnerPersonalSetupCoordinator {
       const shown = new Set<OwnerPersonalSetupOptionKey>(matchedCard.shownOptions);
       const applied: string[] = [];
       let connectorsApplied = false;
+      let agentModeApplied = false;
 
       if (shown.has('workiq') && isToggleChecked(parsed.enableWorkiq)) {
         this.host.conversations.setConversationWorkiqEnabled(actualScopeId, true);
@@ -776,6 +797,11 @@ export class OwnerPersonalSetupCoordinator {
         this.host.conversations.setCopilotConnectorsEnabled(actualScopeId, true);
         applied.push('GitHub Copilot Connectors: enabled for this 1:1 chat');
         connectorsApplied = true;
+      }
+      if (shown.has('autopilot') && isToggleChecked(parsed.enableAutopilot)) {
+        this.host.conversations.setAgentMode(actualScopeId, 'autopilot');
+        applied.push('Autopilot mode: enabled for this 1:1 chat');
+        agentModeApplied = true;
       }
 
       if (applied.length === 0) {
@@ -806,7 +832,11 @@ export class OwnerPersonalSetupCoordinator {
       const connectorsNeedsConfigDiscovery = connectorsApplied && !this.host.isConfigDiscoveryEnabled();
       let workerReload: OwnerPersonalSetupWorkerReload = 'not_loaded';
       try {
-        workerReload = await this.host.reloadIdlePersonalWorker(actualScopeId, matchedCard.deliveryConversationId);
+        workerReload = await this.host.reloadIdlePersonalWorker(
+          actualScopeId,
+          matchedCard.deliveryConversationId,
+          { preserveMode: !agentModeApplied },
+        );
       } catch (err) {
         log.warn('idle personal worker reload failed after applying 1:1 setup', {
           scopeId: actualScopeId,

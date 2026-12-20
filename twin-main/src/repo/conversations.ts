@@ -53,12 +53,20 @@ export class PersonalChatIdentityConflict extends Error {}
 
 const SHARED_CONFIG_COLUMNS = [
   'enabled', 'enable_initialized', 'agent_id', 'context_prompt', 'model', 'reasoning_effort', 'context_tier',
+  'agent_mode',
   'allowed_sub_agents_json',
   'enabled_builtin_mcp_json', 'enabled_builtin_mcp_tools_json', 'enabled_plugins_json', 'copilot_connectors_enabled', 'subagent_tracker_enabled',
   'main_agent_tracker_enabled', 'main_agent_tracker_visibility',
   'message_processing_mode', 'steering_profile', 'channel_workspace_enabled', 'channel_workspace_override', 'channel_memory_enabled', 'channel_memory_override',
   'owner_personal_setup_state', 'owner_personal_setup_card_json',
 ] as const;
+
+export const CONVERSATION_AGENT_MODES = ['interactive', 'autopilot', 'plan'] as const;
+export type ConversationAgentMode = (typeof CONVERSATION_AGENT_MODES)[number];
+
+export function isConversationAgentMode(value: unknown): value is ConversationAgentMode {
+  return value === 'interactive' || value === 'autopilot' || value === 'plan';
+}
 
 export const channelMetadataSchema = z.object({
   teamId: z.string().regex(AAD_OBJECT_ID_PATTERN),
@@ -230,6 +238,8 @@ export interface ConversationRow {
   reasoningEffort: ReasoningEffortLevel | null;
   /** Per-chat/channel context tier override; null inherits the bot's main-agent default. */
   contextTier: ContextTierLevel | null;
+  /** Per-chat/channel persistent agentMode override; null inherits the bot default. */
+  agentMode: ConversationAgentMode | null;
   /** Pre-defined Copilot agent for this chat; channel null uses its local default, then the SDK default. */
   agentName: string | null;
   /** Channel thread only: null inherits the channel, '' selects no custom agent. */
@@ -364,6 +374,7 @@ interface RawConversationRow {
   model: string | null;
   reasoningEffort: ReasoningEffortLevel | null;
   contextTier: ContextTierLevel | null;
+  agentMode: string | null;
   agentName: string | null;
   sessionAgentName: string | null;
   allowedSubAgentsJson: string | null;
@@ -451,6 +462,7 @@ function hydrateConversation(row: RawConversationRow): ConversationRow {
     model: row.model,
     reasoningEffort: row.reasoningEffort,
     contextTier: row.contextTier,
+    agentMode: isConversationAgentMode(row.agentMode) ? row.agentMode : null,
     agentName: row.agentName,
     sessionAgentName: row.sessionAgentName,
     allowedSubAgents,
@@ -493,6 +505,7 @@ const SELECT_COLUMNS = `id, chat_parent_id as chatParentId, teams_chat_id as tea
        model,
        reasoning_effort as reasoningEffort,
        context_tier as contextTier,
+       agent_mode as agentMode,
        agent_name as agentName,
        session_agent_name as sessionAgentName,
        collaboration_peer_id as collaborationPeerId,
@@ -1391,6 +1404,7 @@ export class ConversationsRepo {
       model: scope.model,
       reasoningEffort: scope.reasoningEffort,
       contextTier: scope.contextTier,
+      agentMode: scope.agentMode,
       agentName: isChannelScopeId(scopeId, scope.kind) && scope.agentName === null
         ? this.channelAgentDefaults[scopeId] ?? null : scope.agentName,
       allowedSubAgents: scope.allowedSubAgents,
@@ -1553,6 +1567,11 @@ export class ConversationsRepo {
     if (sets.length === 0) return;
     params.push(this.configScopeId(conversationId));
     this.db.prepare(`UPDATE conversations SET ${sets.join(', ')} WHERE id = ?`).run(...params);
+  }
+
+  setAgentMode(conversationId: string, mode: ConversationAgentMode | null): void {
+    this.db.prepare('UPDATE conversations SET agent_mode = ? WHERE id = ?')
+      .run(mode, this.configScopeId(conversationId));
   }
 
   setAgentName(conversationId: string, agentName: string | null): void {

@@ -43,7 +43,7 @@ Omitted options inherit the configured settings for the same model. A different 
 
 In Model & agent > Agent mode, choose Interactive (step by step), Autopilot (autonomous execution), Plan or the agent default. New or reloaded main sessions use it; existing workers keep their mode until reloaded.
 
-You can also override **Agent mode** (`Interactive`, `Autopilot`, `Plan`, or inherit the bot default) for a single chat or channel in **Console > Conversations > select it > Capabilities & behavior > Agent mode** (use **Channel settings** for channels or **Chat settings** for grouped 1:1 chats), and apply it with **Save** or **Save & Restart**. Channel threads, chat threads, [test chats](./test-chats.md), and scheduled runs (including `new_post` schedules) inherit their scope's Agent mode.
+You can also override **Agent mode** (`Interactive`, `Autopilot`, or inherit the bot default) for a single chat or channel in **Console > Conversations > select it > Capabilities & behavior > Agent mode** (use **Channel settings** for channels or **Chat settings** for grouped 1:1 chats) or under **Advanced: Agent mode (optional)** on a new group chat or channel's guardrail setup card, and apply Console edits with **Save** or **Save & Restart**. Channel threads, chat threads, [test chats](./test-chats.md), and scheduled runs (including `new_post` schedules) inherit their scope's Agent mode.
 
 To switch only the current conversation temporarily, send `/autopilot` or `/plan` while it's idle. It doesn't start a new session or change the bot or chat/channel default. Neither mode expands permissions or skips required approvals.
 

@@ -61,11 +61,11 @@ const SHARED_CONFIG_COLUMNS = [
   'owner_personal_setup_state', 'owner_personal_setup_card_json',
 ] as const;
 
-export const CONVERSATION_AGENT_MODES = ['interactive', 'autopilot', 'plan'] as const;
+export const CONVERSATION_AGENT_MODES = ['interactive', 'autopilot'] as const;
 export type ConversationAgentMode = (typeof CONVERSATION_AGENT_MODES)[number];
 
 export function isConversationAgentMode(value: unknown): value is ConversationAgentMode {
-  return value === 'interactive' || value === 'autopilot' || value === 'plan';
+  return value === 'interactive' || value === 'autopilot';
 }
 
 export const channelMetadataSchema = z.object({
@@ -1570,6 +1570,9 @@ export class ConversationsRepo {
   }
 
   setAgentMode(conversationId: string, mode: ConversationAgentMode | null): void {
+    if (mode !== null && !isConversationAgentMode(mode)) {
+      throw new Error('Invalid agent mode');
+    }
     this.db.prepare('UPDATE conversations SET agent_mode = ? WHERE id = ?')
       .run(mode, this.configScopeId(conversationId));
   }

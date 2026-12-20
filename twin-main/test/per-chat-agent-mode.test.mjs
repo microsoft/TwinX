@@ -70,9 +70,9 @@ test('migration v119 adds conversations.agent_mode with CHECK constraint and sco
     assert.equal(conversations.getEffective(groupChat).agentMode, null);
 
     // Channel root override propagates to threads.
-    conversations.setAgentMode(channelRoot, 'plan');
-    assert.equal(conversations.getEffective(channelRoot).agentMode, 'plan');
-    assert.equal(conversations.getEffective(channelThread).agentMode, 'plan');
+    conversations.setAgentMode(channelRoot, 'interactive');
+    assert.equal(conversations.getEffective(channelRoot).agentMode, 'interactive');
+    assert.equal(conversations.getEffective(channelThread).agentMode, 'interactive');
 
     // Personal scope shares agent_mode across grouped sessions.
     conversations.setAgentMode(personalA, 'autopilot');
@@ -83,6 +83,14 @@ test('migration v119 adds conversations.agent_mode with CHECK constraint and sco
     conversations.setAgentMode(personalA, null);
     assert.equal(conversations.getEffective(personalA).agentMode, null);
     assert.equal(conversations.getEffective(personalB).agentMode, null);
+
+    // Persisting 'plan' or 'shell' is rejected by ConversationsRepo.setAgentMode.
+    assert.throws(() => conversations.setAgentMode(groupChat, 'plan'), /Invalid agent mode/);
+    assert.throws(() => conversations.setAgentMode(groupChat, 'shell'), /Invalid agent mode/);
+
+    // Historical SQLite rows containing 'plan' smoothly degrade to null (inherit bot default) on read.
+    db.prepare('UPDATE conversations SET agent_mode = ? WHERE id = ?').run('plan', groupChat);
+    assert.equal(conversations.getEffective(groupChat).agentMode, null);
 
     // SQL CHECK constraint rejects 'shell' and arbitrary invalid values.
     assert.throws(
@@ -168,27 +176,33 @@ test('Console API GET/PATCH /api/twin/conversations/:id and GET /api/twin/test-c
     assert.equal(personalChildReject.status, 409);
     assert.equal((await personalChildReject.json()).error, 'INHERITED_CHAT_SETTINGS');
 
-    // Invalid values including 'shell' are rejected with 400 INVALID_AGENT_MODE.
-    for (const bad of ['shell', '', 'auto', 123, true]) {
+    // Invalid values including 'plan' and 'shell' are rejected with 400 INVALID_AGENT_MODE.
+    for (const bad of ['plan', 'shell', '', 'auto', 123, true]) {
       const res = await patchConv(ch, { agentMode: bad });
       assert.equal(res.status, 400, `expected 400 for ${JSON.stringify(bad)}`);
       assert.equal((await res.json()).error, 'INVALID_AGENT_MODE');
     }
 
+    // Legacy 'plan' value in DB reads back as null (inheriting bot default 'interactive').
+    db.prepare('UPDATE conversations SET agent_mode = ? WHERE id = ?').run('plan', groupChat);
+    const legacyPlanGroup = await (await fetch(`${base}/conversations/${encodeURIComponent(groupChat)}`)).json();
+    assert.equal(legacyPlanGroup.agentMode, null);
+    assert.equal(legacyPlanGroup.effectiveAgentMode, 'interactive');
+
     // Valid channel root override persists and surfaces on thread and test-chat base.
-    const saveCh = await patchConv(ch, { agentMode: 'plan' });
+    const saveCh = await patchConv(ch, { agentMode: 'autopilot' });
     assert.equal(saveCh.status, 200);
     const chDto = await saveCh.json();
-    assert.equal(chDto.agentMode, 'plan');
-    assert.equal(chDto.effectiveAgentMode, 'plan');
+    assert.equal(chDto.agentMode, 'autopilot');
+    assert.equal(chDto.effectiveAgentMode, 'autopilot');
 
     const threadDto = await (await fetch(`${base}/conversations/${encodeURIComponent(thread)}`)).json();
-    assert.equal(threadDto.agentMode, 'plan');
-    assert.equal(threadDto.effectiveAgentMode, 'plan');
+    assert.equal(threadDto.agentMode, 'autopilot');
+    assert.equal(threadDto.effectiveAgentMode, 'autopilot');
 
     const tcDto = await (await fetch(`${base}/test-chats/${encodeURIComponent(tc.id)}`)).json();
-    assert.equal(tcDto.base.agentMode, 'plan');
-    assert.equal(tcDto.base.effectiveAgentMode, 'plan');
+    assert.equal(tcDto.base.agentMode, 'autopilot');
+    assert.equal(tcDto.base.effectiveAgentMode, 'autopilot');
 
     // Personal scope override works cleanly without touching group chat.
     const savePersonal = await patchConv(personalScopeId, { agentMode: 'autopilot' });
@@ -299,14 +313,15 @@ test('Orchestrator and TestChatRegistry resolve conv.agentMode ?? fm.agentMode o
     assert.equal(orchWorkers.find(w => w.conversationId === thread)?.agentMode, 'autopilot');
     assert.equal(orchWorkers.find(w => w.conversationId === chatDefault)?.agentMode, 'interactive');
 
-    // Scheduled run on a channel thread with 'plan' override inherits 'plan'.
-    const planCh = '19:chan-sched-plan@thread.tacv2';
-    const planThread = `${planCh};messageid=1700000000300`;
-    conversations.upsertOnActivity({ id: planThread, kind: 'channel', serviceUrl: SERVICE_URL, tenantId: TENANT_ID });
-    conversations.setEnabled(planCh, true);
-    conversations.setAgentMode(planCh, 'plan');
+    // Scheduled run on a channel thread with 'autopilot' override inherits 'autopilot',
+    // while a legacy DB row containing 'plan' degrades to bot default ('interactive').
+    const schedCh = '19:chan-sched-auto@thread.tacv2';
+    const schedThread = `${schedCh};messageid=1700000000300`;
+    conversations.upsertOnActivity({ id: schedThread, kind: 'channel', serviceUrl: SERVICE_URL, tenantId: TENANT_ID });
+    conversations.setEnabled(schedCh, true);
+    conversations.setAgentMode(schedCh, 'autopilot');
     await orchestrator.handle({
-      conversationId: planThread,
+      conversationId: schedThread,
       kind: 'channel',
       serviceUrl: SERVICE_URL,
       tenantId: TENANT_ID,
@@ -317,7 +332,26 @@ test('Orchestrator and TestChatRegistry resolve conv.agentMode ?? fm.agentMode o
       activityId: 'msg-sched-1',
       actorName: 'Schedule',
     });
-    assert.equal(orchWorkers.find(w => w.conversationId === planThread)?.agentMode, 'plan');
+    assert.equal(orchWorkers.find(w => w.conversationId === schedThread)?.agentMode, 'autopilot');
+
+    const legacyPlanCh = '19:chan-legacy-plan@thread.tacv2';
+    const legacyPlanThread = `${legacyPlanCh};messageid=1700000000301`;
+    conversations.upsertOnActivity({ id: legacyPlanThread, kind: 'channel', serviceUrl: SERVICE_URL, tenantId: TENANT_ID });
+    conversations.setEnabled(legacyPlanCh, true);
+    db.prepare('UPDATE conversations SET agent_mode = ? WHERE id = ?').run('plan', legacyPlanCh);
+    await orchestrator.handle({
+      conversationId: legacyPlanThread,
+      kind: 'channel',
+      serviceUrl: SERVICE_URL,
+      tenantId: TENANT_ID,
+      text: 'Legacy plan check',
+      provenanceSource: 'schedule',
+      eventSource: 'schedule',
+      scheduleId: 'sched-2',
+      activityId: 'msg-sched-2',
+      actorName: 'Schedule',
+    });
+    assert.equal(orchWorkers.find(w => w.conversationId === legacyPlanThread)?.agentMode, 'interactive');
 
     // TestChat inherits base conversation's agentMode override ('autopilot').
     const tc = testChats.insert({ baseConversationId: ch, displayName: 'Channel sandbox' });
@@ -362,4 +396,5 @@ test('Console settings state and chat Config UI expose per-chat/channel agentMod
   assert.match(app, /key: 'agent-mode',\s*title: SETTING_LABELS\.agentMode/);
   assert.match(app, /registerUnsavedForm\(agentModeBlock, isAgentModeDirty\)/);
   assert.match(app, /modelBlock,\s*agentBlock,\s*agentModeBlock,/);
+  assert.doesNotMatch(app, /\['plan',\s*'Plan — plan before making changes'\]/);
 });

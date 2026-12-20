@@ -7005,7 +7005,6 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
       ['', inheritLabel],
       ['interactive', 'Interactive — pause for confirmation between steps'],
       ['autopilot', 'Autopilot — autonomous multi-step execution'],
-      ['plan', 'Plan — plan before making changes'],
     ];
     convAgentModeSelect.replaceChildren(...options.map(([value, label]) => {
       const opt = document.createElement('option');

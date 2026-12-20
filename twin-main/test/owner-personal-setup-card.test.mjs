@@ -994,7 +994,7 @@ test('Apply selected enabling Autopilot persists strictly to Owner 1:1, skips st
   }
 });
 
-test('Owner 1:1 already overridden to autopilot or plan does not offer enableAutopilot on the setup card', async () => {
+test('Owner 1:1 already overridden to autopilot does not offer enableAutopilot on the setup card', async () => {
   const f = makeFixture({ defaultConnectorsEnabled: true, autoEnableWorkiq: true, enableConfigDiscovery: true, agentMode: 'interactive' });
   try {
     f.conversations.upsertOnActivity({
@@ -1004,7 +1004,7 @@ test('Owner 1:1 already overridden to autopilot or plan does not offer enableAut
       tenantId: TENANT_ID,
       personalIdentity: { tenantId: TENANT_ID, botAppId: SELF_BOT_ID, userId: OWNER_OID },
     });
-    f.conversations.setAgentMode(OWNER_PERSONAL_CONV, 'plan');
+    f.conversations.setAgentMode(OWNER_PERSONAL_CONV, 'autopilot');
 
     const res = await f.orchestrator.notifyOwnerPersonalSetupOnEnabled(OWNER_PERSONAL_CONV, 'console_enable');
     assert.equal(res.status, 'skipped');

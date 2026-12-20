@@ -68,6 +68,7 @@ import {
   peerDirectoryConversationId,
   pendingThreadOccurrenceId,
   threadTopicSnippet,
+  type ConversationAgentMode,
   type ConversationRow,
 } from '../repo/conversations.js';
 import {
@@ -1377,6 +1378,8 @@ export class Orchestrator {
       channelWorkspace: isChannel ? { available: channelWorkspaceAvailable, enabled: conv.channelWorkspaceEnabled } : undefined,
       channelMemory: isChannel ? { available: channelMemoryAvailable, enabled: conv.channelMemoryEnabled } : undefined,
       userAccessMode,
+      defaultAgentMode: this.getDefaultMainAgentMode(),
+      currentAgentMode: conv.agentMode,
       consoleBaseUrl: this.resolveGuardrailConsoleBaseUrl(),
     };
   }
@@ -2805,6 +2808,38 @@ export class Orchestrator {
         applied.push('Caller Access Mode: switched to Allow list (bot-wide)');
       }
 
+      // 9. Per-space Agent mode override (optional collapsed Advanced section; never mutates bot-wide default)
+      if (parsed.agentModeChoice !== undefined) {
+        const wantAgentMode: ConversationAgentMode | null = parsed.agentModeChoice === 'inherit'
+          ? null
+          : parsed.agentModeChoice;
+        if (wantAgentMode !== latestConv.agentMode) {
+          this.opts.conversations.setAgentMode(actualScopeId, wantAgentMode);
+          let workerReload: 'reloaded' | 'deferred_busy' | 'not_loaded' | 'failed' = 'not_loaded';
+          try {
+            workerReload = await this.reloadIdlePersonalWorker(actualScopeId, { preserveMode: false });
+          } catch (err) {
+            olog.warn('[guardrail-setup] idle scope worker reload failed after applying agentMode', {
+              scopeId: actualScopeId,
+              err: err instanceof Error ? err.message : String(err),
+            });
+            workerReload = 'failed';
+          }
+          const spaceDesc = conversationKind === 'channel' ? 'this channel' : 'this group chat';
+          const modeLabel = wantAgentMode === 'autopilot'
+            ? 'Autopilot'
+            : wantAgentMode === 'interactive'
+              ? 'Interactive'
+              : 'Inherit bot default';
+          const reloadNote = workerReload === 'deferred_busy'
+            ? '; reload queued for next idle turn'
+            : workerReload === 'failed'
+              ? '; reload failed — restart in Console to apply'
+              : '';
+          applied.push(`Agent mode: ${modeLabel} (${spaceDesc}${reloadNote})`);
+        }
+      }
+
       const nextState: GuardrailReviewCardState = {
         ...cardState,
         decidedAt: nowMs,
@@ -3471,8 +3506,8 @@ export class Orchestrator {
             return 'deferred_busy' as const;
           }
           const effectivePreserve = (this.deferredPersonalSetupReloadWorkers.get(convId)?.preserveMode ?? true) && preserveMode;
-          this.deferredPersonalSetupReloadWorkers.delete(convId);
           await this.detachPersonalSetupWorker(convId, entry, effectivePreserve);
+          this.deferredPersonalSetupReloadWorkers.delete(convId);
           return 'reloaded' as const;
         });
         if (outcome === 'reloaded') reloadedCount += 1;
@@ -3482,7 +3517,18 @@ export class Orchestrator {
           this.queueDeferredPersonalSetupReload(convId, preserveMode);
           deferredCount += 1;
         } else {
-          throw err;
+          olog.warn('idle setup worker reload failed; queuing deferred reload if still attached', {
+            scopeId,
+            conversationId: convId,
+            err: err instanceof Error ? err.message : String(err),
+          });
+          if (this.workers.has(convId)) {
+            this.queueDeferredPersonalSetupReload(convId, preserveMode);
+            deferredCount += 1;
+          } else {
+            this.deferredPersonalSetupReloadWorkers.delete(convId);
+            reloadedCount += 1;
+          }
         }
       }
     }
@@ -3510,12 +3556,12 @@ export class Orchestrator {
           return;
         }
         if (this.isWorkerBusyForPersonalSetupReload(conversationId, entry)) return;
-        this.deferredPersonalSetupReloadWorkers.delete(conversationId);
         await this.detachPersonalSetupWorker(conversationId, entry, deferred.preserveMode);
+        this.deferredPersonalSetupReloadWorkers.delete(conversationId);
       });
     } catch (err) {
       if (!(err instanceof ConversationLifecycleError && err.code === 'CONVERSATION_BUSY')) {
-        olog.warn('deferred owner 1:1 setup worker reload failed', {
+        olog.warn('deferred setup worker reload failed', {
           conversationId,
           err: err instanceof Error ? err.message : String(err),
         });
@@ -6403,8 +6449,8 @@ export class Orchestrator {
         if (!deferredEntry) {
           this.deferredPersonalSetupReloadWorkers.delete(key);
         } else if (!this.isWorkerBusyForPersonalSetupReload(key, deferredEntry)) {
-          this.deferredPersonalSetupReloadWorkers.delete(key);
           await this.detachPersonalSetupWorker(key, deferredEntry, deferredReload.preserveMode);
+          this.deferredPersonalSetupReloadWorkers.delete(key);
         }
       }
       const worker = this.getOrCreateWorker(current, { lifecycleLockHeld: true });

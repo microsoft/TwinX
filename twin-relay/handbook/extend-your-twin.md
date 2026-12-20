@@ -4,13 +4,13 @@ Connected tools let Twin work with Teams messages, documents and other services 
 
 Twin inherits Copilot's machine-global setup and starting-folder config (`Console > System Prompt > main agent(Default Twin) > Session config > workspaceDir`, when `enableConfigDiscovery` is on). See [Context and control](./context-and-control.md).
 
-Marketplace plugins enabled in the same Copilot CLI profile (`copilot plugin list`, `copilot mcp list`) work in Twin after **Restart Copilot** when idle; App-only plugins aren't imported. When an enabled HTTP/SSE plugin server isn't overridden by a built-in server, **Owner 1:1** sessions in the default profile can reuse Copilot's OS keychain for MCP sign-in (shared chats, test chats, managed child sessions and separate profiles don't opt in).
+Marketplace plugins enabled in the same Copilot CLI profile (`copilot plugin list`, `copilot mcp list`) work in Twin after **Restart Copilot** when idle; App-only plugins aren't imported. Twin does not auto-enable persistent MCP OAuth token storage (`oauthTokenStorage: 'persistent'`), keeping Copilot SDK's default in-memory token storage across sessions.
 
 ### GitHub Copilot Connectors
 
-Cloud MCP services already connected in **GitHub Copilot App** (such as Azure DevOps, Atlassian Rovo, Figma or Slack) reconcile into default-profile sessions on the first turn without extra sign-in.
+Cloud MCP services already connected in **GitHub Copilot App** (such as Azure DevOps, Atlassian Rovo, Figma or Slack) can reconcile into default-profile sessions on the first turn without extra sign-in once explicitly opted in.
 
-- **Defaults & toggle:** On by default in verified **Owner 1:1** chats; off in group chats, channels and non-owner 1:1s. Change per space in **Console > Conversations > Capabilities & behavior > MCP tools** (**GitHub Copilot Connectors**), then **Save & Restart** (or `/restart` after changing Connections in Copilot App).
+- **Defaults & toggle:** Off by default across all conversations, including verified **Owner 1:1** chats (existing Owner 1:1 chats without an explicit setting also default to off after upgrading). Requires **Config discovery** (`enableConfigDiscovery`) in the default Copilot profile. Opt in per space in **Console > Conversations > Capabilities & behavior > MCP tools** (**GitHub Copilot Connectors**), then **Save & Restart** (or `/restart` after changing Connections in Copilot App).
 - **WorkIQ & isolation:** Twin suppresses any projected cloud Work IQ Connector fail-closed so per-chat WorkIQ disables, built-in SHA-512 WorkIQ, and tool allowlists always apply. Connectors use your GitHub/service identity—enable them only in trusted shared spaces and check non-owner permissions in **Access**. Test chats, managed children and custom profiles don't project Connectors.
 
 ## Choose tools for a conversation

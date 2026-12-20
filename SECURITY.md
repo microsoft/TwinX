@@ -58,6 +58,12 @@ WorkIQ is off by default. Enabling it exposes only selected tools for that chat 
 
 The client installs WorkIQ only on demand under the bot's `mcp-workiq` directory. `npm ci --ignore-scripts` verifies the package against the SHA-512 integrity in `twin-main/config/workiq-mcp/package-lock.json` before local execution. Dependabot and the repository-wide Trivy scan cover this separate lockfile. `TWIN_NPM_REGISTRY` can select a registry without changing the expected integrity.
 
+### Optional GitHub Copilot Connectors and MCP OAuth storage
+
+GitHub Copilot Connectors (`MANAGED_MCP_SERVERS`) are **off by default across all conversations, including verified Owner 1:1 chats**. Enabling Connectors requires explicit per-conversation opt-in (`copilotConnectorsEnabled: true` via Console or `PATCH /api/twin/conversations/:id`) and **Config discovery** (`enableConfigDiscovery: true`) in the default Copilot profile. When WorkIQ is disabled or locally configured, any projected cloud `workiqmcp` Connector remains suppressed fail-closed.
+
+TwinX never auto-enables persistent MCP OAuth token storage (`oauthTokenStorage: 'persistent'`); sessions keep the Copilot SDK's default `'in-memory'` token storage.
+
 ### Local Execution Scope
 
 The TwinX local client (`twin-main`) executes AI-assisted tools inside the bot owner's local workstation environment and enables GitHub Copilot SDK native OS-level command and local stdio MCP sandboxing **by default** on supported hosts (`twin-main/src/agent/sandbox.ts`: `enabled: true`, `sandboxMcpServers: true`, `addCurrentWorkingDirectory: true`, `allowTempStorage: true`, `allowBypass: false`):

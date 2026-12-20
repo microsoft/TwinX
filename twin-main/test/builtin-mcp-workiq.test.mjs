@@ -458,7 +458,7 @@ test('ConversationWorker buffers early cfg.events.onEvent WorkIQ status events u
   }
 });
 
-test('Owner 1:1 sessions opt into persistent MCP OAuth storage only for unoverridden HTTP/SSE Copilot plugins in the default profile', async (t) => {
+test('sessions never auto-enable persistent MCP OAuth storage even for HTTP/SSE Copilot plugins in Owner 1:1', async (t) => {
   t.after(resetDiscoveredCliMcpServers);
   const makeCfg = (extra = {}) => {
     const worker = new ConversationWorker({
@@ -473,12 +473,14 @@ test('Owner 1:1 sessions opt into persistent MCP OAuth storage only for unoverri
   };
 
   setDiscoveredCliMcpServers({ calendar: { source: 'plugin', transport: 'http', sourcePlugin: 'calendar' } });
-  assert.equal(makeCfg().mcp?.oauthTokenStorage, 'persistent');
+  assert.equal(makeCfg().mcp?.oauthTokenStorage, undefined);
+  assert.equal(makeCfg({ copilotConnectorsEnabled: true }).mcp?.oauthTokenStorage, undefined);
 
   setDiscoveredCliMcpServers({ notes: { source: 'plugin', transport: 'sse', sourcePlugin: 'notes' } });
-  assert.equal(makeCfg().mcp?.oauthTokenStorage, 'persistent');
+  assert.equal(makeCfg().mcp?.oauthTokenStorage, undefined);
+  assert.equal(makeCfg({ copilotConnectorsEnabled: true }).mcp?.oauthTokenStorage, undefined);
 
-  // Shared chats, test chats, separate profiles, discovery off, managed children, disabled or overridden servers never opt in.
+  // Shared chats, test chats, separate profiles, discovery off, managed children, disabled or overridden servers also keep SDK default in-memory storage.
   for (const extra of [
     { isOwnerPersonal: false },
     { isTestChat: true },
@@ -491,14 +493,14 @@ test('Owner 1:1 sessions opt into persistent MCP OAuth storage only for unoverri
     assert.equal(makeCfg(extra).mcp?.oauthTokenStorage, undefined);
   }
 
-  // Non-plugin user servers or stdio plugins do not trigger persistent OAuth storage.
+  // Non-plugin user servers or stdio plugins never opt into persistent OAuth storage.
   setDiscoveredCliMcpServers({
     custom: { source: 'user', transport: 'http' },
     localPlugin: { source: 'plugin', transport: 'stdio', sourcePlugin: 'local' },
   });
   assert.equal(makeCfg().mcp?.oauthTokenStorage, undefined);
 
-  // Built-in WorkIQ overrides same-name plugin servers so WorkIQ alone does not opt into persistent storage.
+  // Built-in WorkIQ overrides same-name plugin servers and never opts into persistent storage.
   setDiscoveredCliMcpServers({ workiq: { source: 'plugin', transport: 'http', sourcePlugin: 'workiq' } });
   assert.equal(makeCfg({ mcpServers: { workiq: WORKIQ_STDIO }, builtinMcpIds: ['workiq'] }).mcp?.oauthTokenStorage, undefined);
   assert.equal(makeCfg({ disabledMcpServers: ['workiq'] }).mcp?.oauthTokenStorage, undefined);
@@ -555,8 +557,10 @@ test('GitHub Copilot Connectors opt-in/default eligibility, WorkIQ policy suppre
     t.after(() => worker.shutdown());
     return worker.buildSessionConfig();
   };
-  assert.equal(makeCfg().experiments?.flags?.MANAGED_MCP_SERVERS, true);
+  assert.equal(makeCfg().experiments?.flags?.MANAGED_MCP_SERVERS, undefined);
+  assert.equal(makeCfg({ copilotConnectorsEnabled: null }).experiments?.flags?.MANAGED_MCP_SERVERS, undefined);
   assert.equal(makeCfg({ copilotConnectorsEnabled: false }).experiments?.flags?.MANAGED_MCP_SERVERS, undefined);
+  assert.equal(makeCfg({ copilotConnectorsEnabled: true }).experiments?.flags?.MANAGED_MCP_SERVERS, true);
   assert.equal(makeCfg({ isOwnerPersonal: false }).experiments?.flags?.MANAGED_MCP_SERVERS, undefined);
   assert.equal(makeCfg({ isOwnerPersonal: false, copilotConnectorsEnabled: true }).experiments?.flags?.MANAGED_MCP_SERVERS, true);
   for (const blocked of [
@@ -570,6 +574,7 @@ test('GitHub Copilot Connectors opt-in/default eligibility, WorkIQ policy suppre
 
   // 2. Reconcile non-WorkIQ Connectors while suppressing workiqmcp fail-closed under WorkIQ-off and local tool policy
   const runConnectorTurn = async ({
+    copilotConnectorsEnabled = true,
     disabledMcpServers,
     mcpServers,
     catalog,
@@ -621,6 +626,7 @@ test('GitHub Copilot Connectors opt-in/default eligibility, WorkIQ policy suppre
     const worker = new ConversationWorker({
       conversationId: 'conv-connectors-run',
       isOwnerPersonal: true,
+      copilotConnectorsEnabled,
       systemPrompt: 'test',
       workspaceDir: tmpdir(),
       disabledMcpServers,
@@ -637,6 +643,16 @@ test('GitHub Copilot Connectors opt-in/default eligibility, WorkIQ policy suppre
     await sent.promise;
     return { calls, disconnected, failedErr };
   };
+
+  // Unconfigured Owner 1:1 defaults to Connectors OFF and skips reconciliation completely
+  const unconfiguredOwner = await runConnectorTurn({
+    copilotConnectorsEnabled: null,
+    catalog: [{ name: 'figma', status: 'connected' }],
+    runtimeServers: [{ connectorName: 'figma', runtimeServerId: 'conn:figma' }],
+  });
+  assert.deepEqual(unconfiguredOwner.calls, ['send']);
+  assert.equal(unconfiguredOwner.disconnected, false);
+  assert.equal(unconfiguredOwner.failedErr, null);
 
   // Pre-reconcile read-only RPC failure or timeout skips reconciliation and sends cleanly without retiring session
   for (const preflightFailure of [

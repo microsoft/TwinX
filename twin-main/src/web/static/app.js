@@ -12896,7 +12896,165 @@ async function renderSettings() {
     })();
   }
 
-  // --- STALE LOCAL DEV-AGENT WINDOW REAPER CARD -----------------------
+  // --- THIS MACHINE: BOTS & MACHINE HEALTH ----------------------------
+  if (status.cfgLoaded) {
+    const botsCard = settingsCard('Bots on this machine', 'Loading...', false, 'machine-bots');
+    const botsBody = h('div', {}, h('p', { class: 'muted' }, 'Checking bots on this machine…'));
+    botsCard.appendChild(botsBody);
+    page.appendChild(botsCard);
+
+    const healthCard = settingsCard('Machine health', 'Loading...', false, 'machine-health');
+    const healthBody = h('div', {}, h('p', { class: 'muted' }, 'Checking machine health…'));
+    healthCard.appendChild(healthBody);
+    page.appendChild(healthCard);
+
+    const isLocalOrigin = ['127.0.0.1', 'localhost', '::1'].includes(window.location.hostname);
+
+    const renderMachineSummary = (summary) => {
+      const bots = Array.isArray(summary.bots) ? summary.bots : [];
+      const runningCount = bots.filter((b) => b.running).length;
+      setSettingsValue(botsCard, `${runningCount}/${bots.length} running`);
+      botsBody.innerHTML = '';
+
+      if (bots.length === 0) {
+        botsBody.appendChild(h('p', { class: 'muted' }, 'No bots found yet.'));
+      } else {
+        const list = h('div', { style: 'display:flex;flex-direction:column;gap:8px' });
+        for (const bot of bots) {
+          const isCurrent = summary.currentBotAppId
+            && bot.botAppId.toLowerCase() === summary.currentBotAppId.toLowerCase();
+          const consoleUrl = isLocalOrigin && bot.port ? `http://127.0.0.1:${bot.port}/` : null;
+
+          const actions = h('div', { style: 'display:flex;flex-wrap:wrap;gap:6px;margin-top:6px' });
+          if (bot.running && consoleUrl && !isCurrent) {
+            actions.appendChild(h('a', {
+              class: 'btn small',
+              href: consoleUrl,
+              target: '_blank',
+              rel: 'noopener',
+            }, 'Open Console'));
+          }
+          if (!bot.running) {
+            const startBtn = h('button', { type: 'button', class: 'btn small' }, 'Start');
+            startBtn.addEventListener('click', async () => {
+              startBtn.disabled = true;
+              try {
+                await post(`/api/machine/bots/${encodeURIComponent(bot.botAppId)}/start`, {});
+                showToast(`Starting ${bot.displayName}…`);
+                setTimeout(() => void refreshMachine(), 1200);
+              } catch (err) {
+                showToast(`Start failed: ${err.message}`, { error: true });
+                startBtn.disabled = false;
+              }
+            });
+            actions.appendChild(startBtn);
+          } else {
+            const restartBtn = h('button', { type: 'button', class: 'btn small' }, 'Restart');
+            restartBtn.addEventListener('click', async () => {
+              if (!await confirmDialog(`Restart ${bot.displayName}? Active replies on this bot will stop.`)) return;
+              restartBtn.disabled = true;
+              try {
+                const resp = await post(`/api/machine/bots/${encodeURIComponent(bot.botAppId)}/restart`, {});
+                if (isCurrent || resp?.self) {
+                  showToast(`Restarting ${bot.displayName}… Waiting for Console to reconnect.`);
+                  const deadline = Date.now() + 25_000;
+                  const waitReconnect = async () => {
+                    await new Promise((r) => setTimeout(r, 1500));
+                    while (Date.now() < deadline) {
+                      try {
+                        const r = await fetch('/api/healthz', { cache: 'no-store' });
+                        if (r.ok) {
+                          await refreshMachine();
+                          return;
+                        }
+                      } catch { /* restarting */ }
+                      await new Promise((r) => setTimeout(r, 800));
+                    }
+                  };
+                  void waitReconnect();
+                } else {
+                  showToast(`Restarting ${bot.displayName}…`);
+                  setTimeout(() => void refreshMachine(), 1500);
+                }
+              } catch (err) {
+                showToast(`Restart failed: ${err.message}`, { error: true });
+                restartBtn.disabled = false;
+              }
+            });
+            const stopBtn = h('button', { type: 'button', class: 'btn small' }, 'Stop');
+            stopBtn.addEventListener('click', async () => {
+              if (!await confirmDialog(`Stop ${bot.displayName}? It will go offline in Teams until started again.`)) return;
+              stopBtn.disabled = true;
+              try {
+                const resp = await post(`/api/machine/bots/${encodeURIComponent(bot.botAppId)}/stop`, {});
+                if (isCurrent || resp?.self) {
+                  showToast(`Stopping ${bot.displayName}… This Console will disconnect shortly.`);
+                } else {
+                  showToast(`Stopped ${bot.displayName}`);
+                  await refreshMachine();
+                }
+              } catch (err) {
+                showToast(`Stop failed: ${err.message}`, { error: true });
+                stopBtn.disabled = false;
+              }
+            });
+            actions.appendChild(restartBtn);
+            actions.appendChild(stopBtn);
+          }
+
+          const badges = h('div', { style: 'display:flex;flex-wrap:wrap;align-items:center;gap:6px' },
+            h('strong', {}, bot.displayName || bot.botAppId.slice(0, 8)),
+            isCurrent ? h('span', { class: 'status-pill ok' }, 'current') : null,
+            h('span', { class: `status-pill ${bot.running ? (bot.busy ? 'warn' : 'ok') : ''}` },
+              bot.running ? (bot.busy ? 'busy' : 'running') : 'stopped'),
+            bot.version ? h('span', { class: 'small muted mono' }, `v${bot.version}`) : null,
+            bot.port ? h('span', { class: 'small muted mono' }, `:${bot.port}`) : null);
+
+          list.appendChild(h('div', {
+            style: 'padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--bg-elev1,transparent)',
+          }, badges, actions));
+        }
+        botsBody.appendChild(list);
+      }
+
+      const refreshBotsBtn = h('button', { type: 'button', class: 'btn small', style: 'margin-top:10px' }, '↻ Refresh');
+      refreshBotsBtn.addEventListener('click', () => void refreshMachine());
+      botsBody.appendChild(refreshBotsBtn);
+
+      setSettingsValue(healthCard, summary.daemon?.version ? `Daemon v${summary.daemon.version}` : 'Running');
+      healthBody.innerHTML = '';
+
+      const dl = h('dl', { class: 'kv' });
+      const addRow = (k, v) => { dl.appendChild(h('dt', {}, k)); dl.appendChild(h('dd', {}, v ?? '—')); };
+      addRow('Host', summary.runtime?.hostname || '—');
+      addRow('Node.js', summary.runtime?.nodeVersion || '—');
+      if (summary.daemon?.version) addRow('Daemon', `v${summary.daemon.version} (PID ${summary.daemon.pid})`);
+      addRow('Data folder', h('code', { class: 'mono' }, summary.dataRoot || '—'));
+      healthBody.appendChild(dl);
+
+      const healthActions = h('div', { style: 'display:flex;flex-wrap:wrap;gap:8px;margin-top:10px' });
+      const refreshHealthBtn = h('button', { type: 'button', class: 'btn small' }, '↻ Refresh');
+      refreshHealthBtn.addEventListener('click', () => void refreshMachine());
+      healthActions.appendChild(refreshHealthBtn);
+      healthBody.appendChild(healthActions);
+    };
+
+    const refreshMachine = async () => {
+      try {
+        renderMachineSummary(await get('/api/machine/summary'));
+      } catch (err) {
+        setSettingsValue(botsCard, 'Unavailable');
+        setSettingsValue(healthCard, 'Unavailable');
+        botsBody.innerHTML = '';
+        botsBody.appendChild(h('p', { class: 'muted' }, `Could not load machine bots: ${err.message}`));
+        healthBody.innerHTML = '';
+        healthBody.appendChild(h('p', { class: 'muted' }, `Could not load machine health: ${err.message}`));
+      }
+    };
+
+    void refreshMachine();
+  }
+
   // --- ACTIONS CARD ----------------------------------------------------
   if (status.cfgLoaded) {
     const ac = settingsCard('Updates & maintenance', '', false, 'updates');

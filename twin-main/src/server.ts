@@ -93,6 +93,12 @@ import { checkEnvReadiness } from './env/readiness.js';
 import { getCopilotQuota } from './env/copilot-quota.js';
 import { registerBotIconRoute } from './bot-icon-route.js';
 import { registerBotIdentityRoutes } from './bot-identity-routes.js';
+import {
+  attachBotToDaemon,
+  ensureDaemonRunning,
+  type DaemonBotSession,
+  type DaemonClient,
+} from './daemon/client.js';
 import { openDb, openDbReadonly, migrate as migrateDb } from './db.js';
 import { ConversationsRepo, personalMessageThreadConversationId } from './repo/conversations.js';
 import { InactiveConversations } from './inactive-conversations.js';
@@ -259,6 +265,9 @@ interface RuntimeState {
   connectAttempt?: number;
   /** True once closeRuntime() has started tearing down this server instance. */
   closing?: boolean;
+  /** Per-dataRoot twin-daemon client and active bot registration session. */
+  daemonClient?: DaemonClient | null;
+  daemonSession?: DaemonBotSession | null;
   /** Lightweight sleep/hibernation wake detector for Relay + ScheduleScanner recovery. */
   wakeDetector?: SystemWakeDetector;
 }
@@ -279,6 +288,8 @@ export interface ServerOptions {
   force?: boolean;
   /** In-process dependency injection for loopback integration hosts, never exposed by the CLI. */
   tokenSourceFactory?: (config: AgentConfig) => TokenSource;
+  /** Test-only injection for the per-dataRoot daemon client (bypasses auto-spawn). */
+  daemonClient?: DaemonClient | null;
   /** Test-only injection for new-bot onboarding launch. */
   launchOnboardNewBot?: (opts: { dataRoot: string }) => Promise<{ pid: number | null }>;
   /** Local integration hosts own process replacement and isolated installation. */
@@ -476,6 +487,42 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
     const quiet = idle && updateActivity.isQuiet(lastWork);
     if (quiet) idleReason = 'No active work; 30-second quiet window satisfied';
     return quiet;
+  };
+  /**
+   * Positive update-idle check for machine-wide daemon health probes: enforces all
+   * active/queued work checks and the 30-second quiet window without letting a
+   * disconnected/unauthenticated idle bot starve other bots on the machine.
+   */
+  const daemonUpdateIdle = (): { idle: boolean; reason: string } => {
+    const bundle = state.bundle;
+    const workIdle = state.inboundActivities === 0 && (
+      !bundle || (
+        bundle.orchestrator.isIdleForUpdate()
+        && !bundle.testChatRegistry.hasRunningTurns()
+        && !bundle.scheduleScanner.isBusy()
+        && !bundle.workingHoursScanner?.isBusy()
+      )
+    );
+    if (!workIdle) {
+      updateActivity.touch();
+      const reason = state.inboundActivities > 0 ? 'An inbound request is still being handled'
+        : bundle && !bundle.orchestrator.isIdleForUpdate() ? 'Main work is active, queued or undergoing maintenance'
+        : bundle && bundle.testChatRegistry.hasRunningTurns() ? 'A test-chat operation is running'
+        : bundle && bundle.scheduleScanner.isBusy() ? 'A scheduled operation is running'
+        : 'Working-hours queue drain is running';
+      return { idle: false, reason };
+    }
+    const lastWork = bundle ? Math.max(
+      bundle.conversations.maxLastEventAt() ?? 0,
+      bundle.orchestrator.lastUpdateActivityAt,
+      bundle.testChatRegistry.lastUpdateActivityAt,
+      bundle.scheduleScanner.lastUpdateActivityAt,
+      bundle.workingHoursScanner?.lastUpdateActivityAt ?? 0,
+    ) : 0;
+    if (!updateActivity.isQuiet(lastWork)) {
+      return { idle: false, reason: 'Waiting for 30 seconds quiet after completed work or an HTTP operation' };
+    }
+    return { idle: true, reason: 'No active work; 30-second quiet window satisfied' };
   };
   const collectIdleBlockers = () => {
     const bundle = state.bundle;
@@ -812,6 +859,16 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
     const relayStarting = currentRelayStarting(state);
     const uiMounted = state.uiMounted;
     const ready = !!state.cfg && relayConnected && uiMounted && !restartError && !state.lastConnectError;
+    let isUpdateIdle = false;
+    let isUpdateIdleReason: string | null = null;
+    try {
+      const check = daemonUpdateIdle();
+      isUpdateIdle = check.idle;
+      isUpdateIdleReason = check.reason;
+    } catch {
+      isUpdateIdle = false;
+      isUpdateIdleReason = 'Update idle check failed';
+    }
     res.json({
       ok: true,
       ready,
@@ -828,6 +885,8 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
       lastConnectError: state.lastConnectError,
       restartError,
       busy,
+      updateIdle: isUpdateIdle,
+      updateIdleReason: isUpdateIdleReason,
       idleMs,
     });
   });
@@ -858,15 +917,187 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
     res.json(await getCopilotQuota());
   });
 
-  // Import bots from an existing data dir (e.g. migrating dev → installed mode).
-  // Copies each discovered bot's config/db/etc into <root>/<botAppId>. When the
-  // import yields exactly one bot during onboarding, re-homes + runs it.
   const adminActionRateLimit = rateLimit({
     windowMs: 60_000,
     limit: 60,
     standardHeaders: true,
     legacyHeaders: false,
   });
+
+  // ---- machine-level daemon proxy (/api/machine/*) -------------------
+  // Proxies owner-scoped machine operations to this dataRoot's twin-daemon
+  // over local Named Pipe / UDS. Enforces state.cfg.ownerOid so one bot's
+  // Console can never inspect or control another owner's bots.
+  const resolveDaemonDataRoot = (): string => resolveDaemonDataRootForBot(opts, state.cfg?.botAppId);
+  const getMachineDaemonClient = async (): Promise<DaemonClient | null> => {
+    if (opts.daemonClient !== undefined) return opts.daemonClient;
+    if (state.daemonClient && await state.daemonClient.isAlive()) return state.daemonClient;
+    const client = await ensureDaemonRunning(resolveDaemonDataRoot());
+    if (client) state.daemonClient = client;
+    return client;
+  };
+  const requireConfiguredOwner = (res: Response): string | null => {
+    const ownerOid = state.cfg?.ownerOid?.trim();
+    if (!ownerOid) {
+      res.status(409).json({ ok: false, error: 'Bot is not configured yet' });
+      return null;
+    }
+    return ownerOid;
+  };
+  const requireSameOriginConsole = (req: Request, res: Response): boolean => {
+    const site = req.get('sec-fetch-site');
+    if (site && site !== 'same-origin' && site !== 'none') {
+      res.status(403).json({ ok: false, error: 'OWNER_CONSOLE_ONLY' });
+      return false;
+    }
+    return true;
+  };
+  const isCurrentBotTarget = (botAppId: string): boolean => {
+    const selfId = state.cfg?.botAppId?.trim();
+    return Boolean(selfId && botAppId.trim().toLowerCase() === selfId.toLowerCase());
+  };
+  const sendMachineProxyError = (res: Response, err: unknown, fallback = 'Machine service request failed'): void => {
+    const rawStatus = (err as { status?: unknown })?.status;
+    const status = typeof rawStatus === 'number' && Number.isInteger(rawStatus) && rawStatus >= 400 && rawStatus < 600
+      ? rawStatus
+      : 502;
+    if (status >= 500) {
+      blog.warn('machine daemon proxy failed', { status, err: (err as Error)?.message ?? String(err) });
+      res.status(status).json({ ok: false, error: fallback });
+    } else {
+      const msg = err instanceof Error && err.message ? err.message : fallback;
+      res.status(status).json({ ok: false, error: msg });
+    }
+  };
+
+  app.get('/api/machine/summary', async (_req: Request, res: Response) => {
+    res.set('Cache-Control', 'no-store');
+    const ownerOid = requireConfiguredOwner(res);
+    if (!ownerOid) return;
+    const dataRoot = resolveDaemonDataRoot();
+    try {
+      const client = await getMachineDaemonClient();
+      if (!client) {
+        res.status(503).json({ ok: false, error: 'Machine service is unavailable' });
+        return;
+      }
+      const [diag, configResp, readiness] = await Promise.all([
+        client.getDiagnostics(ownerOid),
+        client.getMachineConfig().catch(() => null),
+        checkEnvReadiness({
+          tokenSource: state.pkce,
+          tenantId: state.cfg?.aadTenantId,
+          configPaths: opts.paths,
+        }).catch(() => null),
+      ]);
+      res.json({
+        ok: true,
+        currentBotAppId: state.cfg?.botAppId ?? null,
+        dataRoot,
+        daemon: diag.daemon,
+        runtime: diag.runtime,
+        bots: diag.bots,
+        capabilities: diag.capabilities ?? { devtunnel: false, autoUpdate: false, keepWarm: false, tokenBroker: false },
+        devtunnel: diag.devtunnel,
+        machineConfig: configResp?.config ?? null,
+        update: null,
+        readiness,
+      });
+    } catch (err) {
+      sendMachineProxyError(res, err);
+    }
+  });
+
+  app.post('/api/machine/bots/:botAppId/start', adminActionRateLimit, express.json(), async (req: Request, res: Response) => {
+    if (!requireSameOriginConsole(req, res)) return;
+    const ownerOid = requireConfiguredOwner(res);
+    if (!ownerOid) return;
+    try {
+      const client = await getMachineDaemonClient();
+      if (!client) { res.status(503).json({ ok: false, error: 'Machine service is unavailable' }); return; }
+      const result = await client.startBot(String(req.params.botAppId), ownerOid);
+      res.json(result);
+    } catch (err) {
+      sendMachineProxyError(res, err);
+    }
+  });
+
+  app.post('/api/machine/bots/:botAppId/stop', adminActionRateLimit, express.json(), async (req: Request, res: Response) => {
+    if (!requireSameOriginConsole(req, res)) return;
+    const ownerOid = requireConfiguredOwner(res);
+    if (!ownerOid) return;
+    const targetBotId = String(req.params.botAppId);
+    const ifIdle = req.body?.ifIdle === true;
+    const force = req.body?.force === true;
+    try {
+      const client = await getMachineDaemonClient();
+      if (!client) { res.status(503).json({ ok: false, error: 'Machine service is unavailable' }); return; }
+      if (isCurrentBotTarget(targetBotId)) {
+        if (!await client.isAlive()) {
+          res.status(503).json({ ok: false, error: 'Machine service is unavailable' });
+          return;
+        }
+        if (ifIdle) {
+          const check = daemonUpdateIdle();
+          if (!check.idle) {
+            res.status(409).json({ ok: false, error: check.reason });
+            return;
+          }
+        }
+        res.status(202).json({ ok: true, self: true, accepted: true, action: 'stop' });
+        res.once('finish', () => {
+          void client.stopBot(targetBotId, { ownerOid, ifIdle, force }).catch((err) => {
+            blog.error('deferred self-stop via daemon failed', { err: (err as Error).message });
+          });
+        });
+        return;
+      }
+      const result = await client.stopBot(targetBotId, { ownerOid, ifIdle, force });
+      res.json(result);
+    } catch (err) {
+      sendMachineProxyError(res, err);
+    }
+  });
+
+  app.post('/api/machine/bots/:botAppId/restart', adminActionRateLimit, express.json(), async (req: Request, res: Response) => {
+    if (!requireSameOriginConsole(req, res)) return;
+    const ownerOid = requireConfiguredOwner(res);
+    if (!ownerOid) return;
+    const targetBotId = String(req.params.botAppId);
+    const ifIdle = req.body?.ifIdle === true;
+    try {
+      const client = await getMachineDaemonClient();
+      if (!client) { res.status(503).json({ ok: false, error: 'Machine service is unavailable' }); return; }
+      if (isCurrentBotTarget(targetBotId)) {
+        if (!await client.isAlive()) {
+          res.status(503).json({ ok: false, error: 'Machine service is unavailable' });
+          return;
+        }
+        if (ifIdle) {
+          const check = daemonUpdateIdle();
+          if (!check.idle) {
+            res.status(409).json({ ok: false, error: check.reason });
+            return;
+          }
+        }
+        res.status(202).json({ ok: true, self: true, accepted: true, action: 'restart' });
+        res.once('finish', () => {
+          void client.restartBot(targetBotId, { ownerOid, ifIdle }).catch((err) => {
+            blog.error('deferred self-restart via daemon failed', { err: (err as Error).message });
+          });
+        });
+        return;
+      }
+      const result = await client.restartBot(targetBotId, { ownerOid, ifIdle });
+      res.json(result);
+    } catch (err) {
+      sendMachineProxyError(res, err);
+    }
+  });
+
+  // Import bots from an existing data dir (e.g. migrating dev → installed mode).
+  // Copies each discovered bot's config/db/etc into <root>/<botAppId>. When the
+  // import yields exactly one bot during onboarding, re-homes + runs it.
 
   app.post('/api/import-data-dir', adminActionRateLimit, async (req: Request, res: Response) => {
     const respondJson = wantsJson(req);
@@ -1548,6 +1779,9 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
     blog.info('config loaded', { bot: state.cfg.botAppId.slice(0, 8), owner: state.cfg.ownerUpn });
     active.dataDir = opts.paths.dataDir;
     active.botAppId = state.cfg.botAppId;
+    // Register with this dataRoot's twin-daemon as soon as config & port are bound,
+    // independent of Relay auth status so local machine management works even offline.
+    attachBotDaemonIfNeeded(state, opts);
     await initRuntime(state, opts);
     // One-time for installs that predate shortcuts. Fire-and-forget: it spawns
     // PowerShell and must never delay the relay connection.
@@ -1644,6 +1878,7 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
       }
       try { await state.bundle?.sdkEventLog.close(); }
       catch (error) { blog.error('SDK event log shutdown failed', { err: String(error) }); }
+      try { await state.daemonSession?.unregister(); state.daemonSession = null; } catch { /* ignore */ }
       try { state.relay?.stop(); } catch { /* ignore */ }
       try { state.bundle?.db.close(); } catch { /* ignore */ }
       if (mainCleanupError) throw mainCleanupError;
@@ -2049,6 +2284,8 @@ async function connectIfReady(state: RuntimeState, opts: ServerOptions, app: Exp
       state.relayEverConnected = true;
       state.lastConnectError = null;
     }
+    // Ensure daemon attachment (also covers post-onboarding config activation).
+    attachBotDaemonIfNeeded(state, opts);
   } catch (err) {
     if (createdAdapter && state.relay === createdAdapter) {
       try { createdAdapter.stop(); } catch { /* ignore */ }
@@ -2091,6 +2328,63 @@ async function connectIfReady(state: RuntimeState, opts: ServerOptions, app: Exp
   } catch {
     state.signedInAs ??= state.cfg.ownerUpn;
   }
+}
+
+function resolveDaemonDataRootForBot(opts: Pick<ServerOptions, 'rootDir' | 'paths'>, botAppId?: string | null): string {
+  if (opts.rootDir) return opts.rootDir;
+  if (botAppId && basename(opts.paths.dataDir).toLowerCase() === botAppId.trim().toLowerCase()) {
+    return dirname(opts.paths.dataDir);
+  }
+  return opts.paths.dataDir;
+}
+
+function attachBotDaemonIfNeeded(state: RuntimeState, opts: ServerOptions): void {
+  if (!state.cfg || state.daemonSession || state.closing) return;
+  const dtPort = opts.port;
+  const dtBot = state.cfg.botAppId;
+  const dtDisplayName = state.cfg.displayName;
+  const dtOwnerOid = state.cfg.ownerOid;
+  const dtOwnerUpn = state.cfg.ownerUpn;
+  const dtDataDir = opts.paths.dataDir;
+  const dtDataRoot = resolveDaemonDataRootForBot(opts, dtBot);
+
+  let detached = false;
+  state.daemonSession = {
+    handle: null,
+    unregister: async () => { detached = true; },
+  };
+
+  void (async () => {
+    const client = opts.daemonClient !== undefined
+      ? opts.daemonClient
+      : await ensureDaemonRunning(dtDataRoot);
+    if (detached || state.closing) return;
+    if (!client) {
+      state.daemonSession = null;
+      return;
+    }
+    state.daemonClient = client;
+    const session = await attachBotToDaemon({
+      client,
+      botAppId: dtBot,
+      displayName: dtDisplayName,
+      ownerOid: dtOwnerOid,
+      ownerUpn: dtOwnerUpn,
+      dataDir: dtDataDir,
+      port: dtPort,
+      version: pkgVersion(),
+      devTunnelEnabled: false,
+      onUrl: () => {},
+    });
+    if (detached || state.closing) {
+      await session.unregister();
+      return;
+    }
+    state.daemonSession = session;
+  })().catch((err) => {
+    state.daemonSession = null;
+    blog.warn('daemon attach failed', { err: (err as Error).message });
+  });
 }
 
 // ---------------------------------------------------------------------------

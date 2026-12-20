@@ -39,12 +39,12 @@ When a managed Copilot permission rule requires confirmation before a tool runs,
 
 ## Owner 1:1 quick setup card
 
-When your verified **Owner 1:1** chat is enabled and at least one eligible 1:1 integration is off, Twin sends a one-time, **non-blocking** opt-in card (never in non-owner 1:1s, shared chats, or test chats; pre-upgrade chats are backfilled as handled):
+When your verified **Owner 1:1** chat is enabled and at least one eligible 1:1 setting is off or `interactive`, Twin sends a one-time, **non-blocking** opt-in card (never in non-owner 1:1s, shared chats, or test chats; pre-upgrade chats are backfilled as handled):
 
 - **Trigger & fallback**: Sent on Owner 1:1 enable (bot added, Console enable, or `/on`). On `NO_THREAD_REF`, Twin retries once asynchronously on your first enabled Owner 1:1 message without delaying the turn.
-- **Opt-in choices**: Toggles start **unchecked** and list only currently off 1:1 options—**WorkIQ MCP** and **GitHub Copilot Connectors**. **Apply selected** enables checked items in place; **Keep defaults** changes nothing and suppresses future prompts.
-- **Console tips**: Bot-wide settings (**Agent mode** and **Local Config Discovery**) are never changed from this card. When `enableConfigDiscovery` is off, the card and summary link to local Console (`#/agents/main/default`) as required by Connectors; when Agent mode is `interactive`, the card also notes switching to `autopilot` (bot-wide) for smoother multi-step tasks.
-- **Activation & Relay**: **Apply selected** refreshes an idle 1:1 worker immediately (preserving `/plan` or `/autopilot` session overrides) or defers until idle. Requires Relay `owner-targeted-cards-v1` and `owner-personal-setup-cards-v1`.
+- **Opt-in choices**: Toggles start **unchecked** and list only off/`interactive` 1:1 options—**WorkIQ MCP**, **GitHub Copilot Connectors**, and **Autopilot mode (Recommended)** (disclosing benefit and risk; strictly 1:1-scoped; guardrails stay active). **Apply selected** enables checked items in place; **Keep defaults** changes nothing and suppresses future prompts.
+- **Console tips & inheritance**: Bot-wide defaults (**Local Config Discovery**) are never changed from this card; when `enableConfigDiscovery` is off, the card and summary link to local Console (`#/agents/main/default`) for Connectors. Persistent per-chat/channel `Agent mode` overrides (`interactive`, `autopilot`, `plan`) apply to threads and scheduled runs; `/autopilot` and `/plan` remain session-temporary.
+- **Activation & Relay**: **Apply selected** refreshes an idle 1:1 worker immediately (applying newly enabled Autopilot, or preserving `/plan`/`/autopilot` overrides when only integrations change) or defers until idle. Requires Relay `owner-targeted-cards-v1` and `owner-personal-setup-cards-v1`.
 
 ## New group chat and channel guardrail setup
 

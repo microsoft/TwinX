@@ -1,148 +1,92 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1800" height="1310" viewBox="0 0 1800 1310" role="img" aria-labelledby="title description">
-  <title id="title">TwinX architecture: ownership, execution and shared foundations</title>
-  <desc id="description">TwinX architecture organized into three responsibility columns and shared foundations: Owner-controlled intent, private context, skills/tools, and local SQLite state; TwinX platform layers covering loopback Console and Portal access, Local Runtime (twin-main) with OS sandboxing, Cloud Gateway (twin-relay), optional Peer Service (twin-peer-service), and outcomes/guardrails; and independently owned connected systems (Microsoft Teams, opt-in M365/WorkIQ tools, optional Peer Twin B, native Copilot subagents, and GitHub Copilot or BYOK model providers).</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="2400" height="1620" viewBox="0 0 2400 1620" role="img" aria-labelledby="title description">
+  <title id="title">TwinX: gateway, local runtimes and optional Peer network</title>
+  <desc id="description">Self-hosted TwinX Gateway runs in the organization's Azure cloud and connects outbound over WebSocket (native MSAL auth) to each user's Local TwinX Runtime on their own workstation. Each Local Runtime hosts a loopback-only Console (127.0.0.1), applies inbound access and tool guardrails, and runs GitHub Copilot CLI/SDK sessions with OS sandboxing and local SQLite storage. Optional TwinX Peer Service enables A2A routing between bots, and optional Identity Provider scales Managed Identity token acquisition.</desc>
   <defs>
-    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#416787"/></marker>
-    <marker id="input-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#ad7a36"/></marker>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#446d96"/></marker>
     <style>
-      text { font-family: "Segoe UI", Arial, sans-serif; fill: #20344e; }
-      .title { font-size: 37px; font-weight: 700; }
-      .heading { font-size: 27px; font-weight: 700; }
-      .section { font-size: 23px; font-weight: 700; fill: #416787; }
-      .label { font-size: 24px; font-weight: 600; }
-      .body { font-size: 21px; }
-      .small { font-size: 18px; fill: #53677f; }
-      .tag { font-size: 16px; font-weight: 700; letter-spacing: .5px; }
-      .card { fill: white; stroke: #b6c5d6; stroke-width: 1.5; }
-      .flow { fill: none; stroke: #416787; stroke-width: 2; marker-end: url(#arrow); }
-      .input { fill: none; stroke: #ad7a36; stroke-width: 2; stroke-dasharray: 3 5; marker-end: url(#input-arrow); }
-      .opt { fill: none; stroke: #527eae; stroke-width: 2; stroke-dasharray: 8 5; marker-end: url(#arrow); }
+      text { font-family:"Segoe UI",Arial,sans-serif; fill:#20364f; }
+      .title { font-size:40px; font-weight:700; }
+      .heading { font-size:32px; font-weight:700; }
+      .label { font-size:27px; font-weight:600; }
+      .body { font-size:24px; }
+      .link { font-size:23px; fill:#536d86; paint-order:stroke; stroke:white; stroke-width:6; }
+      .flow { fill:none; stroke:#446d96; stroke-width:3; marker-start:url(#arrow); marker-end:url(#arrow); }
+      .inbound { fill:none; stroke:#446d96; stroke-width:3; marker-end:url(#arrow); }
+      .card { fill:white; stroke:#afc2d7; stroke-width:1.5; }
     </style>
   </defs>
-  <rect width="1800" height="1310" fill="white"/>
-  <text x="24" y="46" class="title">TwinX</text>
-  <text x="165" y="46" class="heading">Local Runtime, Cloud Gateway &amp; Optional Peer</text>
-  <text x="24" y="81" class="small">Single-tenant self-hosted architecture: ownership columns · three execution layers · shared foundations (responsibility, not hosting, columns)</text>
+  <rect width="2400" height="1620" fill="white"/>
+  <text x="60" y="65" class="title">TwinX / Gateway, Local Runtimes &amp; Optional Peer (A2A)</text>
+  <rect x="460" y="340" width="760" height="1250" rx="22" fill="#f2f6fc" stroke="#91adc9" stroke-width="2"/>
+  <text x="500" y="390" class="heading">Organization Azure cloud</text>
+  <rect x="500" y="530" width="1830" height="960" rx="20" fill="none" stroke="#7296c1" stroke-width="2" stroke-dasharray="10 7"/>
+  <text x="535" y="571" class="heading" style="fill:#446d96">TwinX Peer network (Optional)</text>
 
-  <rect x="24" y="110" width="332" height="938" rx="14" fill="#fffaf3" stroke="#c18a46" stroke-width="2" stroke-dasharray="8 5"/>
-  <text x="190" y="150" class="heading" text-anchor="middle">Owner-controlled</text>
-  <text x="190" y="183" class="body" text-anchor="middle">Intent, context and authority</text>
-  <rect x="48" y="222" width="284" height="126" rx="10" fill="white" stroke="#c18a46" stroke-width="1.5"/>
-  <text x="190" y="258" class="label" text-anchor="middle">Intent + task scope</text>
-  <text x="190" y="294" class="body" text-anchor="middle">Scenarios, expected artifact</text>
-  <text x="190" y="326" class="small" text-anchor="middle">Approved actions + stopping rules</text>
-  <rect x="48" y="380" width="284" height="162" rx="10" fill="white" stroke="#c18a46" stroke-width="1.5"/>
-  <text x="190" y="419" class="label" text-anchor="middle">Private context</text>
-  <text x="190" y="454" class="body" text-anchor="middle">Owner / working folder</text>
-  <text x="190" y="486" class="body" text-anchor="middle">Conversation history</text>
-  <text x="190" y="518" class="small" text-anchor="middle">No cross-owner memory pool</text>
-  <rect x="48" y="580" width="284" height="164" rx="10" fill="white" stroke="#c18a46" stroke-width="1.5"/>
-  <text x="190" y="619" class="label" text-anchor="middle">Skills + tool choices</text>
-  <text x="190" y="654" class="body" text-anchor="middle">Copilot skills / opt-in MCP</text>
-  <text x="190" y="686" class="body" text-anchor="middle">Access + reception settings</text>
-  <text x="190" y="719" class="small" text-anchor="middle">Selection is not new authority</text>
-  <rect x="48" y="786" width="284" height="189" rx="10" fill="#fff2de" stroke="#c18a46" stroke-width="1.5"/>
-  <text x="190" y="825" class="label" text-anchor="middle">Private state</text>
-  <text x="190" y="860" class="body" text-anchor="middle">Local SQLite + session files</text>
-  <text x="190" y="892" class="body" text-anchor="middle">History, schedules, logs</text>
-  <text x="190" y="925" class="small" text-anchor="middle">Credentials remain owner-bound</text>
-  <text x="190" y="954" class="small" text-anchor="middle">Portable config + local overrides</text>
-  <text x="190" y="1015" class="small" text-anchor="middle">Dotted: provide / configure / select</text>
+  <rect x="550" y="610" width="610" height="330" rx="16" fill="#d8e4f5" stroke="#7296c1"/>
+  <rect x="540" y="620" width="610" height="330" rx="16" fill="#e1ebf9" stroke="#7296c1"/>
+  <rect x="530" y="630" width="610" height="330" rx="16" fill="#eaf1fc" stroke="#7296c1" stroke-width="2"/>
+  <text x="835" y="688" class="heading" text-anchor="middle">TwinX Gateway</text>
+  <rect x="555" y="720" width="560" height="80" rx="12" class="card"/>
+  <text x="835" y="772" class="label" text-anchor="middle">Message routing</text>
+  <rect x="555" y="850" width="560" height="80" rx="12" class="card"/>
+  <text x="835" y="902" class="label" text-anchor="middle">Bot management</text>
+  <rect x="530" y="1110" width="610" height="90" rx="16" fill="#fff5e3" stroke="#c8a56c" stroke-width="2"/>
+  <text x="835" y="1166" class="label" text-anchor="middle">Peer outbound / inbound Control</text>
+  <rect x="530" y="1310" width="610" height="130" rx="16" fill="#e4eefb" stroke="#7296c1" stroke-width="2"/>
+  <text x="835" y="1361" class="heading" text-anchor="middle">TwinX Peer Service (Optional)</text>
+  <text x="835" y="1405" class="body" text-anchor="middle">Messages / Tasks / scope authorization</text>
+  <path d="M835 973V1098" class="flow"/>
+  <text x="875" y="1038" class="link">A2A / HTTPS</text>
+  <path d="M835 1212V1298" class="flow"/>
 
-  <rect x="390" y="110" width="970" height="938" rx="14" fill="#f5f8fd" stroke="#648bb8" stroke-width="2" stroke-dasharray="8 5"/>
-  <text x="875" y="150" class="heading" text-anchor="middle">TwinX platform</text>
-  <text x="875" y="183" class="body" text-anchor="middle">Self-hosted in adopter tenant; each Twin keeps its owner and permissions</text>
-  <rect x="416" y="212" width="918" height="185" rx="10" class="card"/>
-  <text x="438" y="246" class="section">1 Access + owner control</text>
-  <rect x="438" y="265" width="390" height="96" rx="10" class="card"/>
-  <text x="633" y="302" class="label" text-anchor="middle">Local Console &amp; Portal</text>
-  <text x="633" y="338" class="body" text-anchor="middle">127.0.0.1 Console · Cloud Portal</text>
-  <rect x="940" y="265" width="372" height="96" rx="10" class="card"/>
-  <text x="1126" y="302" class="label" text-anchor="middle">Teams relay entry</text>
-  <text x="1126" y="338" class="body" text-anchor="middle">Bot identity, routing, visible delivery</text>
-  <text x="438" y="384" class="small">Loopback-only Console (127.0.0.1); no remote HTTP tunnel or embedded Teams Tab</text>
+  <rect x="1380" y="340" width="930" height="570" rx="22" fill="#f0f8f3" stroke="#94b6a1" stroke-width="2"/>
+  <text x="1420" y="390" class="heading">User A / Machine A</text>
+  <text x="1420" y="431" class="body">Owner-local workstation / VM (loopback Console)</text>
+  <rect x="1420" y="465" width="850" height="400" rx="18" fill="#ecf7ef" stroke="#82ad94" stroke-width="2"/>
+  <text x="1845" y="511" class="heading" text-anchor="middle">Local TwinX Runtime</text>
+  <rect x="1810" y="550" width="430" height="80" rx="12" class="card"/>
+  <text x="2025" y="601" class="label" text-anchor="middle">Local Console (127.0.0.1)</text>
+  <rect x="1450" y="685" width="230" height="100" rx="12" fill="#fff5e3" stroke="#c8a56c" stroke-width="2"/>
+  <text x="1565" y="725" class="label" text-anchor="middle">Guardrails</text>
+  <text x="1565" y="763" class="body" text-anchor="middle">Access · Policy</text>
+  <rect x="1810" y="685" width="430" height="100" rx="12" class="card"/>
+  <text x="2025" y="725" class="label" text-anchor="middle">GitHub Copilot CLI / SDK</text>
+  <text x="2025" y="763" class="body" text-anchor="middle">OS Sandbox · Local SQLite</text>
+  <path d="M1692 735H1798" class="inbound"/>
+  <path d="M2025 642V673" class="inbound"/>
 
-  <rect x="416" y="420" width="918" height="374" rx="10" fill="#edf4ff" stroke="#b3c9e6" stroke-width="1.5"/>
-  <text x="438" y="454" class="section">2 Execution foundation: Local Runtime + Optional Peer</text>
-  <rect x="438" y="480" width="390" height="240" rx="10" fill="#eff8f3" stroke="#77a88f" stroke-width="1.5"/>
-  <text x="458" y="516" class="label">Local Runtime / twin-main</text>
-  <rect x="748" y="490" width="64" height="25" rx="12" fill="#d6ecdf"/>
-  <text x="780" y="508" class="tag" text-anchor="middle" style="fill:#2c7450">CORE</text>
-  <text x="458" y="553" class="body">Copilot SDK / CLI on owner's host</text>
-  <text x="458" y="587" class="body">Per-conversation model sessions</text>
-  <text x="458" y="621" class="body">OS Sandbox (MXC / Seatbelt / bwrap)</text>
-  <text x="458" y="655" class="small">Allowlist + ToolPolicy (default Chat only)</text>
-  <text x="458" y="696" class="small">Local data stays separate between owners</text>
-  <rect x="940" y="480" width="372" height="128" rx="10" fill="#e7f0ff" stroke="#648bb8" stroke-width="1.5"/>
-  <text x="960" y="516" class="label">Cloud Gateway / twin-relay</text>
-  <text x="960" y="552" class="body">Entra OIDC + exact Teams scope</text>
-  <text x="960" y="581" class="small">Outbound WSS (/twin) · OAuth Tables</text>
-  <rect x="940" y="645" width="372" height="102" rx="10" fill="#e7f0ff" stroke="#648bb8" stroke-width="1.5" stroke-dasharray="8 5"/>
-  <text x="960" y="682" class="label">Peer Service (Optional)</text>
-  <text x="960" y="717" class="body">twin-peer-service · A2A v1.0 routing</text>
-  <text x="942" y="631" class="tag" style="fill:#416787">OPTIONAL · DEFAULT OFF</text>
-  <text x="438" y="778" class="small">App allowlists are defense-in-depth; OS command sandbox is enabled by default on supported hosts.</text>
+  <rect x="1380" y="970" width="930" height="570" rx="22" fill="#f0f8f3" stroke="#94b6a1" stroke-width="2"/>
+  <text x="1420" y="1020" class="heading">User B / Machine B</text>
+  <rect x="1420" y="1040" width="850" height="450" rx="18" fill="#ecf7ef" stroke="#82ad94" stroke-width="2"/>
+  <text x="1845" y="1085" class="heading" text-anchor="middle">Local TwinX Runtime</text>
+  <rect x="1810" y="1120" width="430" height="80" rx="12" class="card"/>
+  <text x="2025" y="1171" class="label" text-anchor="middle">Local Console (127.0.0.1)</text>
+  <rect x="1450" y="1300" width="230" height="100" rx="12" fill="#fff5e3" stroke="#c8a56c" stroke-width="2"/>
+  <text x="1565" y="1340" class="label" text-anchor="middle">Guardrails</text>
+  <text x="1565" y="1378" class="body" text-anchor="middle">Access · Policy</text>
+  <rect x="1810" y="1300" width="430" height="100" rx="12" class="card"/>
+  <text x="2025" y="1340" class="label" text-anchor="middle">GitHub Copilot CLI / SDK</text>
+  <text x="2025" y="1378" class="body" text-anchor="middle">OS Sandbox · Local SQLite</text>
+  <path d="M1692 1350H1798" class="inbound"/>
+  <path d="M2025 1212V1288" class="inbound"/>
+  <path d="M1172 735H1438" class="flow"/>
+  <text x="1305" y="713" class="link" text-anchor="middle">WebSocket · MSAL</text>
+  <path d="M1172 900H1315V1350H1438" class="flow"/>
+  <text x="1308" y="1245" class="link" text-anchor="middle">WebSocket · MSAL</text>
 
-  <rect x="416" y="820" width="918" height="207" rx="10" class="card"/>
-  <text x="438" y="854" class="section">3 Outcomes &amp; guardrails</text>
-  <rect x="438" y="877" width="390" height="125" rx="10" class="card"/>
-  <text x="458" y="913" class="label">Run &amp; task outcomes</text>
-  <text x="458" y="947" class="body">Execution record, schedules, usage</text>
-  <text x="458" y="980" class="small">Per-caller monthly AI-credit limits</text>
-  <rect x="940" y="877" width="372" height="125" rx="10" fill="#fffaf3" stroke="#c18a46" stroke-width="1.5"/>
-  <text x="960" y="913" class="label">Reply review &amp; safety</text>
-  <text x="960" y="947" class="body">Outbound AI reply check &amp; approvals</text>
-  <text x="960" y="980" class="small">Credential redaction &amp; risk blocking</text>
-
-  <rect x="1394" y="110" width="382" height="938" rx="14" fill="#f8f9fc" stroke="#8b9aad" stroke-width="2" stroke-dasharray="8 5"/>
-  <text x="1585" y="150" class="heading" text-anchor="middle">Connected systems</text>
-  <text x="1585" y="183" class="body" text-anchor="middle">Independent owners / providers</text>
-  <rect x="1418" y="222" width="334" height="130" rx="10" class="card"/>
-  <text x="1585" y="259" class="label" text-anchor="middle">Microsoft Teams</text>
-  <text x="1585" y="294" class="body" text-anchor="middle">Personal chat / group / channel</text>
-  <text x="1585" y="327" class="small" text-anchor="middle">Human-visible interaction + exact thread</text>
-  <rect x="1418" y="380" width="334" height="126" rx="10" class="card"/>
-  <text x="1585" y="417" class="label" text-anchor="middle">M365 + work systems</text>
-  <text x="1585" y="452" class="body" text-anchor="middle">Opt-in WorkIQ / repos / APIs</text>
-  <text x="1585" y="484" class="small" text-anchor="middle">Via owner-selected authorized tools</text>
-  <rect x="1418" y="540" width="334" height="194" rx="10" fill="#eff8f3" stroke="#77a88f" stroke-width="1.5" stroke-dasharray="8 5"/>
-  <text x="1585" y="579" class="label" text-anchor="middle">Peer Twin B (Optional)</text>
-  <text x="1585" y="615" class="body" text-anchor="middle">Target relay + owner-hosted Bot</text>
-  <text x="1585" y="648" class="body" text-anchor="middle">Own context, tools and permissions</text>
-  <text x="1585" y="684" class="small" text-anchor="middle">Return only a bounded contribution</text>
-  <text x="1585" y="717" class="tag" text-anchor="middle" style="fill:#416787">OPTIONAL · TEAMS-FIRST</text>
-  <rect x="1418" y="778" width="334" height="126" rx="10" class="card"/>
-  <text x="1585" y="815" class="label" text-anchor="middle">Copilot subagents</text>
-  <text x="1585" y="850" class="body" text-anchor="middle">Native Copilot SDK subagents</text>
-  <text x="1585" y="882" class="small" text-anchor="middle">Isolated inside owner's host session</text>
-  <rect x="1418" y="936" width="334" height="91" rx="10" class="card"/>
-  <text x="1585" y="971" class="label" text-anchor="middle">Model / tool providers</text>
-  <text x="1585" y="1005" class="small" text-anchor="middle">GitHub Copilot or BYOK; existing authority</text>
-
-  <path d="M332 285H430" class="input"/>
-  <path d="M332 460H368V577H430" class="input"/>
-  <path d="M332 660H430" class="input"/>
-  <path d="M875 397V412" class="flow"/>
-  <path d="M1410 310H1320" class="flow" marker-start="url(#arrow)"/>
-  <path d="M1126 361V472" class="flow" marker-start="url(#arrow)"/>
-  <path d="M836 541H932" class="flow" marker-start="url(#arrow)"/>
-  <path d="M1290 608V637" class="opt"/>
-  <path d="M1320 669H1410" class="opt" marker-start="url(#arrow)"/>
-  <path d="M633 720V740H838V865H600V869" class="flow"/>
-  <path d="M828 940H932" class="flow" marker-start="url(#arrow)"/>
-  <path d="M1000 747V808H760V869" class="opt"/>
-
-  <rect x="24" y="1080" width="1752" height="166" rx="14" fill="#f4faf7" stroke="#75a793" stroke-width="2" stroke-dasharray="8 5"/>
-  <text x="48" y="1116" class="heading">Shared foundations</text>
-  <text x="365" y="1116" class="small">Single-tenant self-hosted infrastructure; zero long-lived client secrets and zero storage account keys</text>
-  <rect x="48" y="1136" width="534" height="87" rx="10" class="card"/>
-  <text x="315" y="1169" class="label" text-anchor="middle">Identity + secretless auth</text>
-  <text x="315" y="1202" class="small" text-anchor="middle">Entra OIDC/WIF, native MSAL, UAMI &amp; optional Identity Provider</text>
-  <rect x="614" y="1136" width="534" height="87" rx="10" class="card"/>
-  <text x="881" y="1169" class="label" text-anchor="middle">Model / tool / Azure capacity</text>
-  <text x="881" y="1202" class="small" text-anchor="middle">Self-hosted Azure Relay, OAuth Tables &amp; Copilot / BYOK</text>
-  <rect x="1180" y="1136" width="572" height="87" rx="10" class="card"/>
-  <text x="1466" y="1169" class="label" text-anchor="middle">Guardrails + auditability</text>
-  <text x="1466" y="1202" class="small" text-anchor="middle">OS sandbox, credential redaction, risk blocking &amp; local logs</text>
-  <text x="24" y="1282" class="small">Solid: core integration | Dotted: owner inputs | Dashed blue: optional Peer service (default OFF) | Source-only &amp; self-hosted in adopter's tenant</text>
+  <rect x="60" y="850" width="330" height="110" rx="16" fill="#fff5e3" stroke="#c8a56c" stroke-width="2"/>
+  <text x="225" y="894" class="label" text-anchor="middle">Web /</text>
+  <text x="225" y="935" class="label" text-anchor="middle">TwinX Portal</text>
+  <path d="M402 905H543" class="flow"/>
+  <text x="415" y="989" class="link" text-anchor="middle">HTTPS</text>
+  <rect x="60" y="625" width="330" height="110" rx="16" fill="#20364f"/>
+  <text x="225" y="694" class="heading" text-anchor="middle" style="fill:white">Teams</text>
+  <path d="M402 680H470V760H543" class="flow"/>
+  <text x="390" y="781" class="link" text-anchor="middle">Bot Framework</text>
+  <rect x="515" y="1510" width="305" height="65" rx="12" class="card"/>
+  <text x="667" y="1553" class="body" text-anchor="middle">Identity Provider (Opt.)</text>
+  <rect x="850" y="1510" width="305" height="65" rx="12" class="card"/>
+  <text x="1002" y="1553" class="body" text-anchor="middle">Azure Storage (OAuth)</text>
+  <path d="M515 1542H480V1010H610V973" class="inbound"/>
+  <path d="M1167 1542H1200V1010H1100V973" class="flow"/>
 </svg>

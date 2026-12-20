@@ -4,7 +4,7 @@ Connected tools let Twin work with Teams messages, documents and other services 
 
 Twin inherits Copilot's machine-global setup and starting-folder config (`Console > System Prompt > main agent(Default Twin) > Session config > workspaceDir`, when `enableConfigDiscovery` is on). See [Context and control](./context-and-control.md).
 
-Marketplace plugins enabled in the same Copilot CLI profile (`copilot plugin list`, `copilot mcp list`) work in Twin after **Restart Copilot** when idle; App-only plugins aren't imported. Twin does not auto-enable persistent MCP OAuth token storage (`oauthTokenStorage: 'persistent'`), keeping Copilot SDK's default in-memory token storage across sessions.
+Marketplace plugins enabled in the same Copilot CLI profile (`copilot plugin list`, `copilot mcp list`) work in Twin after **Restart Copilot** when idle; App-only plugins aren't imported. Twin does not auto-enable persistent MCP OAuth token storage (`oauthTokenStorage: 'persistent'`), keeping Copilot SDK's default in-memory token storage.
 
 ### GitHub Copilot Connectors
 

@@ -12314,10 +12314,10 @@ async function renderSettings() {
     void mountMessageChecks(body, { get, put, post, onStatus: value => setSettingsValue(card, value), onConfig: config => {
       const label = { off: 'Off', on: 'On', 'per-conv': SETTING_LABELS.perChat }[config.mode];
       setSettingsValue(card, label, {
-        saved: config.defaultedFromDogfood ? { kind: 'inherited', detail: 'Preview default; no explicit override' }
+        saved: config.defaultedFromDogfood ? { kind: 'inherited', detail: 'Default policy; no explicit override' }
           : { kind: 'unknown', detail: config.requiresAuthorizationConsent ? 'Previous saved choice is not reported; approval is required' : 'Explicit saved provenance is not reported' },
         effective: { kind: 'resolved', value: label, detail: 'Current policy for eligible review checks, including existing marked sessions; old unmarked sessions and verified owner 1:1 delivery stay exempt' },
-        source: config.defaultedFromDogfood ? { kind: 'release-default', detail: 'Preview' }
+        source: config.defaultedFromDogfood ? { kind: 'product-default', detail: 'Default' }
           : config.mode === 'per-conv' ? { kind: 'conversation', detail: 'Each selected chat/channel’s review choice' } : { kind: 'unknown' },
         running: { kind: 'not-checked', detail: 'Review eligibility and loaded state were not queried for a specific session' },
       });
@@ -12948,7 +12948,7 @@ async function renderSettings() {
     ac.appendChild(h('p', { class: 'small muted' },
       'A Preview badge marks a setting that defaults to On in Preview and Off in Stable. Saved choices, including Off, take precedence. Changing the channel does not enable automatic installation.'));
     ac.appendChild(h('p', { class: 'small muted' },
-      'Local chat history and Main agent task progress use the new default on the next turn. Restart this bot to apply the AI reply review default. In Preview, review includes one retry and can read the full session history and use extra Copilot credits.'));
+      'Local chat history and Main agent task progress use the new default on the next turn.'));
     updateDiagnostics.appendChild(autoUpdateNote);
     updateDiagnostics.appendChild(idleBlockersBox);
     updateDiagnostics.appendChild(updateTimes);

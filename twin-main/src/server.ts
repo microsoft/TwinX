@@ -2501,7 +2501,7 @@ async function buildOrchestratorBundle(state: RuntimeState, opts: ServerOptions)
   const members = new ConversationMembersRepo(db);
   const testChats = new TestChatsRepo(db);
   const testChatEvents = new TestChatEventsRepo(db);
-  const mainOverrides = new MainAgentOverridesRepo(db, (await readLocalOverrides(opts.paths))?.mainAgentDefaultMode);
+  const mainOverrides = new MainAgentOverridesRepo(db);
   const riskProtection = resolveRiskProtectionConfig(cfg.riskProtection);
   const workingHours = resolveWorkingHoursConfig((await readLocalOverrides(opts.paths))?.workingHours);
   if (workingHours.invalidError) {

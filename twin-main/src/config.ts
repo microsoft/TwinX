@@ -3,7 +3,7 @@
 // Source: either (a) user imports a twin-bundle.zip via /onboard, or (b) user
 // edits the JSON directly (advanced). The bundle import is the supported path.
 
-import { promises as fs, statSync } from 'node:fs';
+import { promises as fs } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import { cwd } from 'node:process';
@@ -200,7 +200,7 @@ export function resolveConfigPaths(dataDir: string): ConfigPaths {
  * Anything else in the file is logged + ignored.
  */
 export interface LocalOverrides {
-  /** Baseline for the main agent on a freshly onboarded client. */
+  /** Legacy key retained in OVERRIDE_KEYS so existing local-overrides.json files parse cleanly; default.md / MainFmSchema now default directly to 'interactive'. */
   mainAgentDefaultMode?: 'interactive';
   /** Start this bot when the user signs in to Windows. Read by `twin autostart`,
    *  which is launched from a single Startup-folder shortcut. Absent means the
@@ -1724,10 +1724,6 @@ export interface ImportedBundle extends BundleWrite {
 }
 
 export async function writeBundle(paths: ConfigPaths, bundle: BundleWrite): Promise<void> {
-  // Forget removes config.json but keeps the database and saved preferences.
-  if (!statSync(paths.configPath, { throwIfNoEntry: false }) && !statSync(paths.dbPath, { throwIfNoEntry: false })) {
-    await updateConsoleOverrides(paths, () => ({ mainAgentDefaultMode: 'interactive' }));
-  }
   await fs.mkdir(paths.dataDir, { recursive: true });
   if (bundle.icon) {
     await fs.writeFile(paths.botIconPath, bundle.icon);

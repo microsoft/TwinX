@@ -4857,9 +4857,9 @@ export class ConversationWorker {
         })(),
         ...(this.resolvedSandbox ? { sandbox: this.resolvedSandbox } : {}),
       },
-      // Discover project-scope MCP / skills from the working directory.
-      // ~/.copilot/settings.json is always loaded by the CLI itself.
-      enableConfigDiscovery: this.opts.enableConfigDiscovery ?? true,
+      // Default false (matches @microsoft/copilot-sdk): opt in explicitly
+      // before discovering ambient ~/.copilot/ or workspace configs.
+      enableConfigDiscovery: this.opts.enableConfigDiscovery ?? false,
       // Enables explicit Fusion selection on an already-open ordinary session.
       experiments: { flags: { DYNAMIC_AUTO_TIERS: true } },
     };

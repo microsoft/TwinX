@@ -464,6 +464,7 @@ test('Owner 1:1 sessions opt into persistent MCP OAuth storage only for unoverri
     const worker = new ConversationWorker({
       conversationId: 'conv-oauth-test',
       isOwnerPersonal: true,
+      enableConfigDiscovery: true,
       systemPrompt: 'test',
       workspaceDir: tmpdir(),
       ...extra,
@@ -474,6 +475,7 @@ test('Owner 1:1 sessions opt into persistent MCP OAuth storage only for unoverri
 
   setDiscoveredCliMcpServers({ calendar: { source: 'plugin', transport: 'http', sourcePlugin: 'calendar' } });
   assert.equal(makeCfg().mcp?.oauthTokenStorage, 'persistent');
+  assert.equal(makeCfg({ enableConfigDiscovery: undefined }).mcp?.oauthTokenStorage, undefined);
 
   setDiscoveredCliMcpServers({ notes: { source: 'plugin', transport: 'sse', sourcePlugin: 'notes' } });
   assert.equal(makeCfg().mcp?.oauthTokenStorage, 'persistent');
@@ -548,6 +550,7 @@ test('GitHub Copilot Connectors opt-in/default eligibility, WorkIQ policy suppre
     const worker = new ConversationWorker({
       conversationId: 'conv-connectors-cfg',
       isOwnerPersonal: true,
+      enableConfigDiscovery: true,
       systemPrompt: 'test',
       workspaceDir: tmpdir(),
       ...extra,
@@ -555,6 +558,9 @@ test('GitHub Copilot Connectors opt-in/default eligibility, WorkIQ policy suppre
     t.after(() => worker.shutdown());
     return worker.buildSessionConfig();
   };
+  assert.equal(makeCfg({ enableConfigDiscovery: undefined }).enableConfigDiscovery, false);
+  assert.equal(makeCfg({ enableConfigDiscovery: undefined }).experiments?.flags?.MANAGED_MCP_SERVERS, undefined);
+  assert.equal(makeCfg({ enableConfigDiscovery: undefined, copilotConnectorsEnabled: true }).experiments?.flags?.MANAGED_MCP_SERVERS, undefined);
   assert.equal(makeCfg().experiments?.flags?.MANAGED_MCP_SERVERS, true);
   assert.equal(makeCfg({ copilotConnectorsEnabled: false }).experiments?.flags?.MANAGED_MCP_SERVERS, undefined);
   assert.equal(makeCfg({ isOwnerPersonal: false }).experiments?.flags?.MANAGED_MCP_SERVERS, undefined);
@@ -621,6 +627,7 @@ test('GitHub Copilot Connectors opt-in/default eligibility, WorkIQ policy suppre
     const worker = new ConversationWorker({
       conversationId: 'conv-connectors-run',
       isOwnerPersonal: true,
+      enableConfigDiscovery: true,
       systemPrompt: 'test',
       workspaceDir: tmpdir(),
       disabledMcpServers,

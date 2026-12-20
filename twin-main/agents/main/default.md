@@ -12,7 +12,10 @@ workspaceDir: "~/TwinX"
 # call — no pre-allowlist.
 # availableTools: []
 # excludedTools: []
-enableConfigDiscovery: true
+# Off by default: do not silently load ambient ~/.copilot/ MCP servers/plugins
+# or workspace .mcp.json / .github/ configs unless the owner explicitly opts in
+# (via Console > System Prompt > Default Twin > Main session settings or here).
+enableConfigDiscovery: false
 # autopilot = non-interactive, full owner authority. The orchestrator
 # auto-approves any permission request via approveAll (see worker.ts).
 agentMode: autopilot

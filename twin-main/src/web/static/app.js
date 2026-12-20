@@ -7223,14 +7223,19 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
     refreshConfigNotes();
   }
 
+  let configDiscoveryEnabled = null;
   const connectorsNotice = h('div', { class: 'workiq-conv-notice' });
   function refreshConnectorsNotice() {
-    if (!isOwnerPersonalConv && effectiveConnectors(connectorsDraft)) {
-      connectorsNotice.replaceChildren(h('p', { class: 'tool-permission-warning small' },
-        'Owner identity notice: GitHub Copilot Connectors run under your authenticated GitHub and connected service accounts. Only enable them in shared spaces you trust, and review non-owner tool permissions in Access.'));
-    } else {
-      connectorsNotice.replaceChildren();
+    const notices = [];
+    if (effectiveConnectors(connectorsDraft) && configDiscoveryEnabled === false) {
+      notices.push(h('p', { class: 'tool-permission-warning small' },
+        'Config discovery is currently off. GitHub Copilot Connectors require Config discovery (enableConfigDiscovery: true) under Console > System Prompt > Default Twin > Main session settings > Scope & discovery (using the default Copilot config directory).'));
     }
+    if (!isOwnerPersonalConv && effectiveConnectors(connectorsDraft)) {
+      notices.push(h('p', { class: 'tool-permission-warning small' },
+        'Owner identity notice: GitHub Copilot Connectors run under your authenticated GitHub and connected service accounts. Only enable them in shared spaces you trust, and review non-owner tool permissions in Access.'));
+    }
+    connectorsNotice.replaceChildren(...notices);
   }
   const connectorsCbId = `mcp-copilot-connectors-${isTest ? 't' : 'p'}`;
   const connectorsCb = h('input', {
@@ -7248,14 +7253,14 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
   const connectorsRow = h('label', {
     class: 'allowlist-row mcp-row',
     for: connectorsCbId,
-    title: 'Project cloud Connectors already connected in GitHub Copilot App into this conversation.',
+    title: 'Project cloud Connectors already connected in GitHub Copilot App into this conversation (requires Config discovery).',
   },
     connectorsCb,
     h('span', { class: 'allowlist-slug mcp-name' }, 'GitHub Copilot Connectors'),
     h('span', { class: 'small muted mcp-desc' },
       connectorsDefaultOn
-        ? 'Reuse Connectors connected in GitHub Copilot App (default: on in Owner 1:1).'
-        : 'Opt in to reuse Connectors connected in GitHub Copilot App (default: off in shared spaces).'),
+        ? 'Reuse Connectors connected in GitHub Copilot App (requires Config discovery in System Prompt > Main session settings).'
+        : 'Opt in to reuse Connectors connected in GitHub Copilot App (default: off in shared spaces; requires Config discovery in System Prompt > Main session settings).'),
   );
   refreshConnectorsNotice();
 
@@ -7307,6 +7312,18 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
       mcpBody.appendChild(choices);
     }
   }
+
+  (async () => {
+    try {
+      const ov = await get('/api/twin/agents/main/default/overrides');
+      if (typeof ov?.effective?.enableConfigDiscovery === 'boolean') {
+        configDiscoveryEnabled = ov.effective.enableConfigDiscovery;
+        refreshConnectorsNotice();
+      }
+    } catch {
+      // Non-fatal: keep built-in MCP controls usable if overrides endpoint is unavailable.
+    }
+  })();
 
   (async () => {
     try {
@@ -9273,7 +9290,7 @@ function buildAgentsShell(monaco, renderSourceMarkdown) {
       h('div', { class: 'fm-note muted' }, 'The worker always auto-approves permission requests (server-side, no UI). The owner-vs-others access-control prompt is the protective layer — there is no permissionMode knob.'),
       h('div', { class: 'fm-section-title' }, 'session config'),
       h('table', { class: 'fm-enum' },
-        h('tr', {}, h('td', { class: 'mono' }, 'enableConfigDiscovery'), h('td', { class: 'muted' }, 'bool — pick up project .mcp.json / .vscode/mcp.json / skill dirs')),
+        h('tr', {}, h('td', { class: 'mono' }, 'enableConfigDiscovery'), h('td', { class: 'muted' }, 'bool (default false) — opt in to inherit ambient ~/.copilot/ MCPs, plugins, skills, and workspace .mcp.json / .vscode/mcp.json / .github/ configs (required for GitHub Copilot Connectors; avoid on untrusted workspaces)')),
         h('tr', {}, h('td', { class: 'mono' }, 'reasoningEffort'),       h('td', { class: 'muted' }, 'model-dependent — live values shown in Main session settings')),
         h('tr', {}, h('td', { class: 'mono' }, 'contextTier'),          h('td', { class: 'muted' }, 'model-dependent — live tiers and prompt limits shown in Main session settings')),
         h('tr', {}, h('td', { class: 'mono' }, 'configDir'),            h('td', { class: 'muted' }, 'advanced — relocates Copilot config/state dir')),

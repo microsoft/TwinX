@@ -58,6 +58,14 @@ WorkIQ is off by default. Enabling it exposes only selected tools for that chat 
 
 The client installs WorkIQ only on demand under the bot's `mcp-workiq` directory. `npm ci --ignore-scripts` verifies the package against the SHA-512 integrity in `twin-main/config/workiq-mcp/package-lock.json` before local execution. Dependabot and the repository-wide Trivy scan cover this separate lockfile. `TWIN_NPM_REGISTRY` can select a registry without changing the expected integrity.
 
+### Ambient configuration discovery
+
+Ambient Copilot configuration discovery (`enableConfigDiscovery`) defaults to **`false`** (matching `@microsoft/copilot-sdk`). Fresh sessions do not automatically load user-global `~/.copilot/` MCP servers, plugins, or skills, nor workspace-scoped `.mcp.json`, `.vscode/mcp.json`, or `.github/` instructions, skills, agents, or hooks.
+
+TwinX built-in tools, bundled and explicitly configured `skillDirectories` / `instructionDirectories`, and per-conversation opted-in built-in MCP servers (such as WorkIQ) continue to work with `enableConfigDiscovery: false`.
+
+Owners who intentionally want to inherit `~/.copilot/` MCPs/plugins, workspace configs, or GitHub Copilot Connectors can explicitly opt in by setting **Config discovery** (`enableConfigDiscovery: true`) under **Console > System Prompt > main agent (Default Twin) > Main session settings > Scope & discovery** (or in `twin-main/agents/main/default.md`) and restarting Copilot. Avoid enabling `enableConfigDiscovery` when `workspaceDir` points to an untrusted or cloned repository, or when privileged personal MCP servers in `~/.copilot/` should not be exposed to shared Teams conversations.
+
 ### Local Execution Scope
 
 The TwinX local client (`twin-main`) executes AI-assisted tools inside the bot owner's local workstation environment and enables GitHub Copilot SDK native OS-level command and local stdio MCP sandboxing **by default** on supported hosts (`twin-main/src/agent/sandbox.ts`: `enabled: true`, `sandboxMcpServers: true`, `addCurrentWorkingDirectory: true`, `allowTempStorage: true`, `allowBypass: false`):

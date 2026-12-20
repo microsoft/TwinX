@@ -2,7 +2,7 @@
 
 ![Another digital you. Your knowledge. Your way of working. You beside your AI twin.](docs/images/summary.png)
 
-https://github.com/user-attachments/assets/ab60a8f5-e26f-4777-ab1d-4f52176bc230
+https://github.com/user-attachments/assets/702ec896-398c-417c-94df-17389036588f
 
 [Scenarios](#everyday-scenarios) · [Quick Start](#quick-start) · [Make it yours](#make-it-yours) · [Deploy](docs/deployment.md) · [Handbook](twin-relay/handbook/feature-guide.md) · [How to Contribute](#how-to-contribute)
 

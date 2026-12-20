@@ -310,6 +310,8 @@ async function startAll(opts: { dataRoot?: string; force?: boolean }): Promise<v
     console.log(`No configured bots under ${root}. Run 'twin start --onboard' to add one.`);
     return;
   }
+  const { ensureDaemonRunning } = await import('./daemon/client.js');
+  await ensureDaemonRunning(root).catch(() => null);
   let started = 0;
   const assigned = new Set<number>();
   for (const b of bots) {
@@ -344,6 +346,8 @@ async function autoStartBots(opts: { dataRoot?: string; delayMs?: number }): Pro
   process.env.TWIN_NO_OPEN = '1';
   const root = resolveDataRoot(opts.dataRoot);
   const bots = await scanBots(root);
+  const { ensureDaemonRunning } = await import('./daemon/client.js');
+  if (bots.length > 0) await ensureDaemonRunning(root).catch(() => null);
   let started = 0;
   let enabled = 0;
   const assigned = new Set<number>();
@@ -448,6 +452,42 @@ program
       console.error('Is `twin start` running?');
       process.exit(1);
     }
+  });
+
+const daemonCmd = program
+  .command('daemon', { hidden: true })
+  .description('Internal/advanced per-dataRoot daemon controls (status | stop)');
+
+daemonCmd
+  .command('status', { isDefault: true })
+  .description('Show live daemon and bot diagnostics for this data root')
+  .option('-r, --data-root <dir>', 'root dir holding per-bot data dirs')
+  .action(async (opts: { dataRoot?: string }) => {
+    const root = resolveDataRoot(opts.dataRoot);
+    const { DaemonClient } = await import('./daemon/client.js');
+    const client = new DaemonClient(root);
+    if (!(await client.isAlive())) {
+      console.log(`twin-daemon is not running for ${root}`);
+      return;
+    }
+    const diag = await client.getDiagnostics();
+    console.log(JSON.stringify(diag, null, 2));
+  });
+
+daemonCmd
+  .command('stop')
+  .description('Stop this data root’s background daemon (running bots stay up)')
+  .option('-r, --data-root <dir>', 'root dir holding per-bot data dirs')
+  .action(async (opts: { dataRoot?: string }) => {
+    const root = resolveDataRoot(opts.dataRoot);
+    const { DaemonClient } = await import('./daemon/client.js');
+    const client = new DaemonClient(root);
+    if (!(await client.isAlive())) {
+      console.log(`twin-daemon is not running for ${root}`);
+      return;
+    }
+    await client.shutdown();
+    console.log(`twin-daemon stopped for ${root}`);
   });
 
 program
@@ -1035,6 +1075,7 @@ program
     // self-update chain — no root scan, no ambiguity); otherwise mirror `stop`'s
     // selection (--bot / --all / single / interactive) over the data root.
     let targets: RunningInstance[];
+    let recycleDaemonRoot: string | null = null;
     if (opts.data) {
       const dataDir = resolve(opts.data);
       const owners = await getLiveOwners(dataDir, explicitPort ? [explicitPort] : []);
@@ -1080,6 +1121,13 @@ program
         process.exit(1);
         return;
       }
+      // When restarting EVERY running bot in this dataRoot (e.g. `restart --all`
+      // from `upgrade --from <zip>` or `git pull && npm run setup`), recycle the
+      // dataRoot's twin-daemon between stop and relaunch so the daemon upgrades
+      // to the new version in lockstep with the bots.
+      if (targets.length === running.length && running.length > 0) {
+        recycleDaemonRoot = root;
+      }
     }
 
     if (targets.length === 0) {
@@ -1088,42 +1136,113 @@ program
     }
 
     const results: TargetResult[] = [];
-    for (const t of targets) {
-      const owners = t.owners ?? [t.info];
-      const port = explicitPort ?? t.info.port ?? undefined;
-      let blocked: 'skip' | 'error' | null = null;
-      for (const owner of owners) {
-        const gate = await gateTarget({ ...t, info: owner }, opts);
-        if (gate !== 'proceed') {
-          blocked = gate === 'skip' ? 'skip' : 'error';
-          break;
+    if (recycleDaemonRoot) {
+      // Phase 1: check idle gates across all bots first so `--if-idle` stays atomic.
+      const gateStates: Array<'proceed' | 'skip' | 'error'> = [];
+      for (const t of targets) {
+        const owners = t.owners ?? [t.info];
+        let state: 'proceed' | 'skip' | 'error' = 'proceed';
+        for (const owner of owners) {
+          const gate = await gateTarget({ ...t, info: owner }, opts);
+          if (gate !== 'proceed') {
+            state = gate === 'skip' ? 'skip' : 'error';
+            break;
+          }
         }
+        gateStates.push(state);
       }
-      if (blocked) {
-        results.push(blocked === 'skip' ? 'skipped' : 'error');
-        continue;
+      if (gateStates.some((s) => s !== 'proceed')) {
+        for (const s of gateStates) {
+          results.push(s === 'proceed' ? 'skipped' : s === 'skip' ? 'skipped' : 'error');
+        }
+        const code = aggregateExit(results);
+        if (code !== 0) process.exit(code);
+        return;
       }
-      for (const owner of owners) {
-        await stopOne({ ...t, info: owner }, opts.force);
-      }
-      // Guard against a double-instance: only relaunch once all old pids are gone.
-      const surviving = owners.filter((owner) => isPidAlive(owner.pid));
-      if (surviving.length > 0) {
-        console.error(`  ${t.label}: old pid ${surviving.map((owner) => owner.pid).join(', ')} still alive — NOT relaunching (avoids a double instance). Stop it manually, then 'twin start'.`);
-        results.push('error');
-        continue;
-      }
-      if (explicitPort !== undefined) {
-        if (!(await ensureExplicitPortFree(t.dataDir, explicitPort, t.label))) {
+
+      // Phase 2: stop all bots in this dataRoot before recycling the daemon.
+      const stoppedTargets: Array<{ target: RunningInstance; port?: number }> = [];
+      for (const t of targets) {
+        const owners = t.owners ?? [t.info];
+        const port = explicitPort ?? t.info.port ?? undefined;
+        for (const owner of owners) {
+          await stopOne({ ...t, info: owner }, opts.force);
+        }
+        const surviving = owners.filter((owner) => isPidAlive(owner.pid));
+        if (surviving.length > 0) {
+          console.error(`  ${t.label}: old pid ${surviving.map((owner) => owner.pid).join(', ')} still alive — NOT relaunching (avoids a double instance). Stop it manually, then 'twin start'.`);
           results.push('error');
           continue;
         }
-      } else if (port != null) {
-        await waitForPortFree(port, 3000);
+        if (explicitPort !== undefined) {
+          if (!(await ensureExplicitPortFree(t.dataDir, explicitPort, t.label))) {
+            results.push('error');
+            continue;
+          }
+        } else if (port != null) {
+          await waitForPortFree(port, 3000);
+        }
+        stoppedTargets.push({ target: t, port });
       }
-      const pid = relaunchStart(t.dataDir, port, opts.force);
-      console.log(`  restarted ${t.label} → pid ${pid ?? '(unknown)'}${port ? `, port ${port}` : ''}.`);
-      results.push('acted');
+
+      // Phase 3: gracefully recycle twin-daemon to this CLI's version (only if all bots stopped cleanly).
+      if (stoppedTargets.length === targets.length) {
+        const { DaemonClient, ensureDaemonRunning } = await import('./daemon/client.js');
+        const daemonClient = new DaemonClient(recycleDaemonRoot);
+        if (await daemonClient.isAlive()) {
+          await daemonClient.shutdown().catch(() => {});
+          const downDeadline = Date.now() + 5_000;
+          while (Date.now() < downDeadline && await daemonClient.isAlive()) {
+            await sleep(100);
+          }
+        }
+        await ensureDaemonRunning(recycleDaemonRoot).catch(() => null);
+      }
+
+      // Phase 4: relaunch every stopped bot against the fresh daemon.
+      for (const item of stoppedTargets) {
+        const pid = relaunchStart(item.target.dataDir, item.port, opts.force);
+        console.log(`  restarted ${item.target.label} → pid ${pid ?? '(unknown)'}${item.port ? `, port ${item.port}` : ''}.`);
+        results.push('acted');
+      }
+    } else {
+      for (const t of targets) {
+        const owners = t.owners ?? [t.info];
+        const port = explicitPort ?? t.info.port ?? undefined;
+        let blocked: 'skip' | 'error' | null = null;
+        for (const owner of owners) {
+          const gate = await gateTarget({ ...t, info: owner }, opts);
+          if (gate !== 'proceed') {
+            blocked = gate === 'skip' ? 'skip' : 'error';
+            break;
+          }
+        }
+        if (blocked) {
+          results.push(blocked === 'skip' ? 'skipped' : 'error');
+          continue;
+        }
+        for (const owner of owners) {
+          await stopOne({ ...t, info: owner }, opts.force);
+        }
+        // Guard against a double-instance: only relaunch once all old pids are gone.
+        const surviving = owners.filter((owner) => isPidAlive(owner.pid));
+        if (surviving.length > 0) {
+          console.error(`  ${t.label}: old pid ${surviving.map((owner) => owner.pid).join(', ')} still alive — NOT relaunching (avoids a double instance). Stop it manually, then 'twin start'.`);
+          results.push('error');
+          continue;
+        }
+        if (explicitPort !== undefined) {
+          if (!(await ensureExplicitPortFree(t.dataDir, explicitPort, t.label))) {
+            results.push('error');
+            continue;
+          }
+        } else if (port != null) {
+          await waitForPortFree(port, 3000);
+        }
+        const pid = relaunchStart(t.dataDir, port, opts.force);
+        console.log(`  restarted ${t.label} → pid ${pid ?? '(unknown)'}${port ? `, port ${port}` : ''}.`);
+        results.push('acted');
+      }
     }
     // Give the detached child a beat to spawn before this process exits (Windows
     // tears down unref'd children if the parent vanishes too fast).

@@ -38,7 +38,7 @@ Most settings are in the Twin Console on the computer that runs your Twin's Clie
 | You want to… | Read |
 | --- | --- |
 | Control who can use your Twin and its tools | [Access and credits](./access-and-credits.md) |
-| Review new-chat guardrails, command sandboxing and pending tool permission prompts | [Security and privacy](./security-and-privacy.md) |
+| Review Owner 1:1 quick setup, new-chat guardrails, command sandboxing and pending tool permission prompts | [Security and privacy](./security-and-privacy.md) |
 | Try a prompt without posting in Teams | [Test chats and sandboxes](./test-chats.md) |
 | See what Twin did during a task | [Execution record](./execution-record.md) |
 | Find out why Twin misbehaved | [Diagnosis](./diagnosis.md) |

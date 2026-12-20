@@ -274,22 +274,27 @@ export async function handleInboundTurn(
     }
     return;
   }
-  if (value?.action === 'mainAgentStop' || value?.action === 'nativePermissionDecision' || value?.action === 'guardrailSetup' || value?.action === 'commandCard') {
+  if (value?.action === 'mainAgentStop' || value?.action === 'nativePermissionDecision' || value?.action === 'guardrailSetup' || value?.action === 'ownerPersonalSetup' || value?.action === 'commandCard') {
     // Consume even stale/invalid/offline clicks before generic command, disabled and offline replies.
     const actionTag = value.action === 'nativePermissionDecision'
       ? '[native-permission-card]'
       : value.action === 'guardrailSetup'
         ? '[guardrail-setup-card]'
-        : value.action === 'commandCard'
-          ? '[command-card]'
-          : '[main-agent-stop]';
+        : value.action === 'ownerPersonalSetup'
+          ? '[owner-personal-setup-card]'
+          : value.action === 'commandCard'
+            ? '[command-card]'
+            : '[main-agent-stop]';
     const current = getBotState(aud), tenant = layer.authConfig.tenantId?.toLowerCase();
     const dataTenant = (activity.channelData as { tenant?: { id?: string } } | undefined)?.tenant?.id;
     const convType = activity.conversation?.conversationType;
     const convId = activity.conversation?.id ?? '';
     const convTenant = activity.conversation?.tenantId;
-    const validScope = convType === 'channel' ? channelThread.test(convId)
-      : (convType === 'groupChat' || convType === 'personal') && convId.length > 0 && convId.length <= 2048;
+    const validScope = value.action === 'ownerPersonalSetup'
+      ? convType === 'personal' && convId.length > 0 && convId.length <= 2048
+      : convType === 'channel'
+        ? channelThread.test(convId)
+        : (convType === 'groupChat' || convType === 'personal') && convId.length > 0 && convId.length <= 2048;
     const maxBytes = value.action === 'guardrailSetup' ? 8_192 : 4_096;
     const checks = {
       message: activity.type === 'message', activityId: !!activity.id, enabled: effectiveBotEnabled(bot),

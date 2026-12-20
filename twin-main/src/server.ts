@@ -113,6 +113,7 @@ import { ChannelMetadataService } from './channel-metadata.js';
 import { isMainAgentStopCardAction } from './agent/native-subagent-card.js';
 import { isNativePermissionCardAction } from './agent/native-permissions.js';
 import { isGuardrailSetupCardAction } from './agent/guardrail-setup-card.js';
+import { isOwnerPersonalSetupCardAction } from './agent/owner-personal-setup-card.js';
 import { PendingEventsRepo } from './repo/pending-events.js';
 import { BotMessagesRepo } from './repo/bot-messages.js';
 import { ProviderDeliveriesRepo } from './repo/provider-deliveries.js';
@@ -3183,6 +3184,7 @@ export async function handleActivity(
     if (conversationId) {
       await bundle.roster?.refresh(conversationId, 'teams');
       await bundle.orchestrator?.notifyGuardrailSetupOnBotAdded?.(conversationId);
+      await bundle.orchestrator?.notifyOwnerPersonalSetupOnEnabled?.(conversationId, 'bot_added');
     }
     return;
   }
@@ -3253,6 +3255,28 @@ export async function handleActivity(
       ? undefined
       : (convTenantId || channelTenantId || undefined);
     await bundle.orchestrator.handleGuardrailSetupCardAction({
+      conversationId,
+      conversationType: activity.conversation?.conversationType,
+      tenantId,
+      ...(personalIdentity ? { personalIdentity } : {}),
+      actorAadId: activity.from?.aadObjectId,
+      actorMri: activity.from?.id,
+      botAppId: botId?.replace(/^28:/, ''),
+      replyToId: typeof activity.replyToId === 'string' ? activity.replyToId : undefined,
+      value: activity.value,
+    });
+    return;
+  }
+
+  if (isOwnerPersonalSetupCardAction(activity.value)) {
+    const personalIdentity = personalChatIdentity(activity);
+    const convTenantId = typeof activity.conversation?.tenantId === 'string' ? activity.conversation.tenantId.trim() : '';
+    const rawDataTenant = (activity.channelData as { tenant?: { id?: unknown } } | undefined)?.tenant?.id;
+    const channelTenantId = typeof rawDataTenant === 'string' ? rawDataTenant.trim() : '';
+    const tenantId = convTenantId && channelTenantId && convTenantId.toLowerCase() !== channelTenantId.toLowerCase()
+      ? undefined
+      : (convTenantId || channelTenantId || undefined);
+    await bundle.orchestrator.handleOwnerPersonalSetupCardAction({
       conversationId,
       conversationType: activity.conversation?.conversationType,
       tenantId,
@@ -3525,6 +3549,20 @@ function handleConversationUpdate(
   // (gated by enable_initialized) so a re-add never re-clobbers a manual toggle;
   // it still backfills added_by_oid/name on a later resolved re-add for display.
   conversations.markBotAdded(conversationId, { addedByOid: adderOid, addedByName: adderName, isOwner });
+  if (kind === 'personal') {
+    const personalIdentity = personalChatIdentity(activity, botId?.replace(/^28:/, ''));
+    if (personalIdentity) {
+      try {
+        conversations.recordPersonalIdentity(conversationId, personalIdentity);
+        conversations.initializePersonalScopes();
+      } catch (err) {
+        blog.warn('conversationUpdate: personal identity recording skipped', {
+          conv: conversationId.slice(0, 14),
+          err: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+  }
   blog.info('conversationUpdate: recorded adder', {
     conv: conversationId.slice(0, 14),
     hasAdderOid: adderOid !== null,

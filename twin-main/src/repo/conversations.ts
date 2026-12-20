@@ -57,6 +57,7 @@ const SHARED_CONFIG_COLUMNS = [
   'enabled_builtin_mcp_json', 'enabled_builtin_mcp_tools_json', 'enabled_plugins_json', 'copilot_connectors_enabled', 'subagent_tracker_enabled',
   'main_agent_tracker_enabled', 'main_agent_tracker_visibility',
   'message_processing_mode', 'steering_profile', 'channel_workspace_enabled', 'channel_workspace_override', 'channel_memory_enabled', 'channel_memory_override',
+  'owner_personal_setup_state', 'owner_personal_setup_card_json',
 ] as const;
 
 export const channelMetadataSchema = z.object({
@@ -72,6 +73,7 @@ export type ChannelMetadata = z.infer<typeof channelMetadataSchema>;
 export type MessageProcessingMode = 'sequential' | 'steering';
 export type SteeringProfile = 'open' | 'guarded';
 export type GuardrailReviewState = 'pending' | 'applied' | 'ignored' | 'not_required';
+export type OwnerPersonalSetupState = 'pending' | 'applied' | 'ignored' | 'not_required';
 
 // ── Channel scope helpers ────────────────────────────────────────────────────
 // A Teams CHANNEL thread has a conversation id like
@@ -305,6 +307,10 @@ export interface ConversationRow {
    *  the channel / chat scope through getEffective(). */
   guardrailReviewState: GuardrailReviewState;
   guardrailReviewCardJson: string | null;
+  /** One-time Owner 1:1 opt-in setup card state (since v118). Inherited from
+   *  the personal scope through getEffective(). */
+  ownerPersonalSetupState: OwnerPersonalSetupState;
+  ownerPersonalSetupCardJson: string | null;
   /** True when this conversation owns a persisted Copilot SDK session. */
   hasSession: boolean;
 }
@@ -380,6 +386,8 @@ interface RawConversationRow {
   steeringProfile: SteeringProfile;
   guardrailReviewState: GuardrailReviewState;
   guardrailReviewCardJson: string | null;
+  ownerPersonalSetupState: OwnerPersonalSetupState;
+  ownerPersonalSetupCardJson: string | null;
   hasSession: number;
 }
 
@@ -466,6 +474,8 @@ function hydrateConversation(row: RawConversationRow): ConversationRow {
     steeringProfile: row.steeringProfile,
     guardrailReviewState: row.guardrailReviewState ?? 'not_required',
     guardrailReviewCardJson: row.guardrailReviewCardJson ?? null,
+    ownerPersonalSetupState: row.ownerPersonalSetupState ?? 'not_required',
+    ownerPersonalSetupCardJson: row.ownerPersonalSetupCardJson ?? null,
     hasSession: Number(row.hasSession) === 1,
   };
 }
@@ -508,6 +518,8 @@ const SELECT_COLUMNS = `id, chat_parent_id as chatParentId, teams_chat_id as tea
        steering_profile as steeringProfile,
        guardrail_review_state as guardrailReviewState,
        guardrail_review_card_json as guardrailReviewCardJson,
+       owner_personal_setup_state as ownerPersonalSetupState,
+       owner_personal_setup_card_json as ownerPersonalSetupCardJson,
        EXISTS (
          SELECT 1 FROM conversation_sessions
           WHERE conversation_sessions.conversation_id = conversations.id
@@ -719,7 +731,8 @@ export class ConversationsRepo {
     this.upsertOnActivity({ id, kind: parent.kind, serviceUrl: parent.serviceUrl,
       tenantId: parent.tenantId ?? undefined, displayNameHint: title.slice(0, 120) || 'Thread' });
     this.db.prepare(`UPDATE conversations SET chat_parent_id = ?, teams_chat_id = ?, chat_root_message_id = ?,
-      personal_scope_id = ? WHERE id = ?`).run(parentId, chatId, rootMessageId, parent.personalScopeId ?? null, id);
+      personal_scope_id = ?, owner_personal_setup_state = 'not_required' WHERE id = ?`)
+      .run(parentId, chatId, rootMessageId, parent.personalScopeId ?? null, id);
     return this.getEffective(id)!;
   }
 
@@ -852,8 +865,8 @@ export class ConversationsRepo {
         id, personal_scope_id, display_name, portal_display_name, kind,
         service_url, tenant_id, first_seen_at, last_event_at, enabled,
         enable_initialized, agent_id, allowed_sub_agents_json,
-        message_processing_mode, steering_profile
-      ) VALUES (?, ?, ?, ?, 'personal', ?, ?, ?, ?, 1, 1, 'agent.default', '[]', 'steering', 'guarded')
+        message_processing_mode, steering_profile, owner_personal_setup_state
+      ) VALUES (?, ?, ?, ?, 'personal', ?, ?, ?, ?, 1, 1, 'agent.default', '[]', 'steering', 'guarded', 'not_required')
       ON CONFLICT(id) DO NOTHING
     `).run(
       id,
@@ -986,8 +999,9 @@ export class ConversationsRepo {
         `INSERT INTO conversations (
            id, kind, service_url, tenant_id, first_seen_at, last_event_at,
            enabled, enable_initialized, agent_id, allowed_sub_agents_json,
-           message_processing_mode, steering_profile, enabled_builtin_mcp_json
-         ) VALUES (?, 'unknown', ?, ?, ?, NULL, 1, 1, 'agent.default', '[]', 'steering', 'guarded', ?)
+           message_processing_mode, steering_profile, enabled_builtin_mcp_json,
+           owner_personal_setup_state
+         ) VALUES (?, 'unknown', ?, ?, ?, NULL, 1, 1, 'agent.default', '[]', 'steering', 'guarded', ?, 'not_required')
          ON CONFLICT(id) DO NOTHING`,
       )
       .run(conversationId, serviceUrl, tenantId, now, this.newConversationMcpJson());
@@ -1110,8 +1124,9 @@ export class ConversationsRepo {
             `INSERT INTO conversations (id, display_name, kind, service_url, tenant_id,
                                          first_seen_at, last_event_at, enabled, agent_id,
                                          allowed_sub_agents_json, message_processing_mode,
-                                         steering_profile, enabled_builtin_mcp_json)
-             VALUES (?, ?, 'channel', ?, ?, ?, ?, 1, ?, '[]', 'steering', 'guarded', ?)`,
+                                         steering_profile, enabled_builtin_mcp_json,
+                                         owner_personal_setup_state)
+             VALUES (?, ?, 'channel', ?, ?, ?, ?, 1, ?, '[]', 'steering', 'guarded', ?, 'not_required')`,
           )
           .run(
             scopeId,
@@ -1138,14 +1153,18 @@ export class ConversationsRepo {
     if (!existing) {
       const initialGuardrailState: GuardrailReviewState =
         input.kind === 'groupChat' || input.kind === 'channel' ? 'pending' : 'not_required';
+      const initialPersonalSetupState: OwnerPersonalSetupState =
+        input.kind === 'personal' && !isPersonalTaskConversationId(input.id) && !isPersonalChatScopeId(input.id)
+          ? 'pending'
+          : 'not_required';
       this.db
         .prepare(
           `INSERT INTO conversations (id, display_name, kind, service_url, tenant_id,
                                        first_seen_at, last_event_at, enabled, agent_id,
                                        allowed_sub_agents_json, message_processing_mode,
                                        steering_profile, enabled_builtin_mcp_json,
-                                       guardrail_review_state)
-           VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, '[]', 'steering', 'guarded', ?, ?)`,
+                                       guardrail_review_state, owner_personal_setup_state)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, '[]', 'steering', 'guarded', ?, ?, ?)`,
         )
         .run(
           input.id,
@@ -1158,6 +1177,7 @@ export class ConversationsRepo {
           input.defaultAgentId ?? 'agent.default',
           this.newConversationMcpJson(this.isOwnerPersonalInput(input)),
           initialGuardrailState,
+          initialPersonalSetupState,
         );
       return;
     }
@@ -1401,6 +1421,8 @@ export class ConversationsRepo {
       steeringProfile: scope.steeringProfile,
       guardrailReviewState: scope.guardrailReviewState,
       guardrailReviewCardJson: scope.guardrailReviewCardJson,
+      ownerPersonalSetupState: scope.ownerPersonalSetupState,
+      ownerPersonalSetupCardJson: scope.ownerPersonalSetupCardJson,
     };
   }
 
@@ -1429,6 +1451,22 @@ export class ConversationsRepo {
 
   updateGuardrailReviewCard(id: string, cardJson: string | null): void {
     this.db.prepare('UPDATE conversations SET guardrail_review_card_json = ? WHERE id = ?')
+      .run(cardJson, this.configScopeId(id));
+  }
+
+  setOwnerPersonalSetupState(id: string, state: OwnerPersonalSetupState, cardJson?: string | null): void {
+    const scopeId = this.configScopeId(id);
+    if (cardJson === undefined) {
+      this.db.prepare('UPDATE conversations SET owner_personal_setup_state = ? WHERE id = ?')
+        .run(state, scopeId);
+    } else {
+      this.db.prepare('UPDATE conversations SET owner_personal_setup_state = ?, owner_personal_setup_card_json = ? WHERE id = ?')
+        .run(state, cardJson, scopeId);
+    }
+  }
+
+  updateOwnerPersonalSetupCard(id: string, cardJson: string | null): void {
+    this.db.prepare('UPDATE conversations SET owner_personal_setup_card_json = ? WHERE id = ?')
       .run(cardJson, this.configScopeId(id));
   }
 
@@ -1567,6 +1605,17 @@ export class ConversationsRepo {
    *  "no built-in MCP servers"; a JSON array of registry ids enables those
    *  built-in servers. Resolved against the registry + the user's global MCP
    *  config at worker spawn. Takes effect on the next worker (re)start. */
+  setConversationWorkiqEnabled(conversationId: string, enabled: boolean): string[] {
+    const scopeId = this.configScopeId(conversationId);
+    const existing = this.get(scopeId);
+    const current = existing?.enabledBuiltinMcp ?? [];
+    const next = enabled
+      ? [...new Set([...current, 'workiq'])]
+      : current.filter((id) => id !== 'workiq');
+    this.setEnabledBuiltinMcp(scopeId, next);
+    return next;
+  }
+
   setEnabledBuiltinMcp(
     conversationId: string, ids: string[] | null | undefined, tools?: Record<string, string[]> | null,
   ): void {

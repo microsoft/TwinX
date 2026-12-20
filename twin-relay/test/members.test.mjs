@@ -963,7 +963,7 @@ async function mounted(f) {
 test('authenticated WS dispatches one read and keeps existing sendActivity behavior unchanged', async () => {
   const f = fixture();
   const ws = await mounted(f);
-  assert.deepEqual(f.socket.frames.find(frame => frame.event === 'relayCapabilities').data, ['chat-threads-v1', 'owner-targeted-cards-v1', 'owner-targeted-card-delete-v1', 'native-permission-cards-v1', 'guardrail-setup-cards-v1', 'peer-delivery-receipts-v1', 'teams-command-cards-v1', 'teams-command-suggested-actions-v1']);
+  assert.deepEqual(f.socket.frames.find(frame => frame.event === 'relayCapabilities').data, ['chat-threads-v1', 'owner-targeted-cards-v1', 'owner-targeted-card-delete-v1', 'native-permission-cards-v1', 'guardrail-setup-cards-v1', 'owner-personal-setup-cards-v1', 'peer-delivery-receipts-v1', 'teams-command-cards-v1', 'teams-command-suggested-actions-v1']);
   assert.equal((await ws.request()).requestId, 'ws-1');
   assert.equal(f.gets.length, 1);
   const sent = once(f.socket, 'sendResult');

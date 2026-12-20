@@ -537,6 +537,12 @@ export interface BuiltinMcpFallbackInfo {
   retried?: boolean;
 }
 
+export interface PreservedSessionModeOverride {
+  agentMode: AgentMode;
+  initialAgentMode?: AgentMode;
+  modeBeforePlan?: 'interactive' | 'autopilot';
+}
+
 export interface WorkerOptions {
   outboundRetry?: OutboundRetry;
   managedCreation?: import('@microsoft/copilot-sdk').SessionManagementCreateHostRequest;
@@ -649,6 +655,8 @@ export interface WorkerOptions {
   manageScheduleEnabled?: boolean;
   /** Native interaction mode, applied on both headless and attended create/resume. */
   agentMode?: AgentMode;
+  /** Runtime session mode override carried across an idle worker refresh (e.g. after 1:1 setup Apply). */
+  preservedAgentModeOverride?: PreservedSessionModeOverride;
   /** Copilot SDK native OS-level command & MCP sandbox policy applied on create/resume. */
   sandbox?: ResolvedSandboxPolicy;
   /** Collaboration children retain the permission policy inherited from their parent. */
@@ -1188,6 +1196,17 @@ export class ConversationWorker {
       || (this.opts.agentMode === 'plan' && this.modeBeforePlan !== undefined && this.modeBeforePlan !== 'interactive');
   }
 
+  /** Snapshot the runtime session mode override so an idle worker refresh can
+   *  recreate the worker with new MCP settings without losing `/autopilot` or `/plan`. */
+  currentAgentModeOverride(): PreservedSessionModeOverride | undefined {
+    if (!this.hasAgentModeOverride() || !this.opts.agentMode) return undefined;
+    return {
+      agentMode: this.opts.agentMode,
+      ...(this.initialAgentMode !== undefined ? { initialAgentMode: this.initialAgentMode } : {}),
+      ...(this.modeBeforePlan !== undefined ? { modeBeforePlan: this.modeBeforePlan } : {}),
+    };
+  }
+
   syncEvictionBlockReason(): string | null {
     if (this.isBusy()) return 'busy';
     if (this.immediateSendPromises.size > 0 || this.deferredIdle !== null
@@ -1563,7 +1582,13 @@ export class ConversationWorker {
   private hardSystemPrompt: string;
 
   constructor(private readonly opts: WorkerOptions) {
-    this.initialAgentMode = opts.agentMode;
+    if (opts.preservedAgentModeOverride) {
+      this.initialAgentMode = opts.preservedAgentModeOverride.initialAgentMode ?? opts.agentMode;
+      this.opts.agentMode = opts.preservedAgentModeOverride.agentMode;
+      this.modeBeforePlan = opts.preservedAgentModeOverride.modeBeforePlan;
+    } else {
+      this.initialAgentMode = opts.agentMode;
+    }
     this.hardSystemPrompt = opts.getHardSystemPrompt ? opts.getHardSystemPrompt() : opts.systemPrompt;
     const canExecuteTools = opts.canExecuteTools;
     const loadCaller = (input: string) => this.toolOriginSession

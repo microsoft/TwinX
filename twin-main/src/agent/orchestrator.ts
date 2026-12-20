@@ -1503,6 +1503,7 @@ export class Orchestrator {
             cardMessageId: res.messageId,
             inPersonalChat: true,
             shownGuardrails: unconfigured,
+            initialAgentModeChoice: latestConv.agentMode ?? 'inherit',
             lang: 'en',
           });
           this.opts.conversations.updateGuardrailReviewCard(scopeId, serializeGuardrailReviewCardState(cardState));
@@ -1638,6 +1639,7 @@ export class Orchestrator {
                 cardMessageId: res.messageId,
                 ...(chatThread ? { chatThread } : {}),
                 shownGuardrails: unconfigured,
+                initialAgentModeChoice: latestConv.agentMode ?? 'inherit',
                 lang: 'en',
               });
               if (hasGuardrailReminderCap && canPingNow) {
@@ -2689,6 +2691,11 @@ export class Orchestrator {
             creditsToNanoAiu(candidate);
             chosenCreditLimit = candidate;
           } catch {
+            matchedCard.initialAgentModeChoice = latestConv.agentMode ?? 'inherit';
+            this.opts.conversations.updateGuardrailReviewCard(
+              actualScopeId,
+              serializeGuardrailReviewCardState(cardState),
+            );
             const errorCard = buildGuardrailSetupCard({
               scopeId: actualScopeId,
               deliveryConversationId: matchedCard.deliveryConversationId,
@@ -2706,6 +2713,38 @@ export class Orchestrator {
             return { ok: false, code: 'INVALID_CREDIT_LIMIT', message: 'Invalid external credit limit value.' };
           }
         }
+      }
+
+      // Check per-space Agent mode snapshot BEFORE mutating any guardrail:
+      // - If the submitted value matches the card's initial snapshot, leave any newer Console choice untouched.
+      // - If the user explicitly picked a conflicting choice after Console updated Agent mode, refresh the card first.
+      const initialAgentModeChoice = matchedCard.initialAgentModeChoice ?? 'inherit';
+      const currentAgentModeChoice = latestConv.agentMode ?? 'inherit';
+      let applyAgentModeChoice: ConversationAgentMode | null | undefined;
+      if (parsed.agentModeChoice !== undefined && parsed.agentModeChoice !== initialAgentModeChoice) {
+        if (currentAgentModeChoice !== initialAgentModeChoice && parsed.agentModeChoice !== currentAgentModeChoice) {
+          matchedCard.initialAgentModeChoice = currentAgentModeChoice;
+          this.opts.conversations.updateGuardrailReviewCard(
+            actualScopeId,
+            serializeGuardrailReviewCardState(cardState),
+          );
+          const refreshedCard = buildGuardrailSetupCard({
+            scopeId: actualScopeId,
+            deliveryConversationId: matchedCard.deliveryConversationId,
+            botAppId: expectedBotAppId,
+            conversationKind,
+            conversationLabel,
+            deliveredInPersonalChat: matchedCard.inPersonalChat === true,
+            unconfigured: matchedCard.shownGuardrails,
+            ...this.buildGuardrailCardContext(latestConv),
+            hostTimeZone: resolveHostTimeZone(),
+            lang: matchedCard.lang,
+            validationError: 'Agent mode was updated in Console after this card was sent. Review the refreshed choice and click Apply selected again.',
+          });
+          await updateCardsInPlace(refreshedCard, [matchedCard]);
+          return { ok: false, code: 'STALE_AGENT_MODE', message: 'Agent mode was updated in Console since this card was sent.' };
+        }
+        applyAgentModeChoice = parsed.agentModeChoice === 'inherit' ? null : parsed.agentModeChoice;
       }
 
       const applied: string[] = [];
@@ -2809,35 +2848,30 @@ export class Orchestrator {
       }
 
       // 9. Per-space Agent mode override (optional collapsed Advanced section; never mutates bot-wide default)
-      if (parsed.agentModeChoice !== undefined) {
-        const wantAgentMode: ConversationAgentMode | null = parsed.agentModeChoice === 'inherit'
-          ? null
-          : parsed.agentModeChoice;
-        if (wantAgentMode !== latestConv.agentMode) {
-          this.opts.conversations.setAgentMode(actualScopeId, wantAgentMode);
-          let workerReload: 'reloaded' | 'deferred_busy' | 'not_loaded' | 'failed' = 'not_loaded';
-          try {
-            workerReload = await this.reloadIdlePersonalWorker(actualScopeId, { preserveMode: false });
-          } catch (err) {
-            olog.warn('[guardrail-setup] idle scope worker reload failed after applying agentMode', {
-              scopeId: actualScopeId,
-              err: err instanceof Error ? err.message : String(err),
-            });
-            workerReload = 'failed';
-          }
-          const spaceDesc = conversationKind === 'channel' ? 'this channel' : 'this group chat';
-          const modeLabel = wantAgentMode === 'autopilot'
-            ? 'Autopilot'
-            : wantAgentMode === 'interactive'
-              ? 'Interactive'
-              : 'Inherit bot default';
-          const reloadNote = workerReload === 'deferred_busy'
-            ? '; reload queued for next idle turn'
-            : workerReload === 'failed'
-              ? '; reload failed — restart in Console to apply'
-              : '';
-          applied.push(`Agent mode: ${modeLabel} (${spaceDesc}${reloadNote})`);
+      if (applyAgentModeChoice !== undefined && applyAgentModeChoice !== latestConv.agentMode) {
+        this.opts.conversations.setAgentMode(actualScopeId, applyAgentModeChoice);
+        let workerReload: 'reloaded' | 'deferred_busy' | 'not_loaded' | 'failed' = 'not_loaded';
+        try {
+          workerReload = await this.reloadIdlePersonalWorker(actualScopeId, { preserveMode: false });
+        } catch (err) {
+          olog.warn('[guardrail-setup] idle scope worker reload failed after applying agentMode', {
+            scopeId: actualScopeId,
+            err: err instanceof Error ? err.message : String(err),
+          });
+          workerReload = 'failed';
         }
+        const spaceDesc = conversationKind === 'channel' ? 'this channel' : 'this group chat';
+        const modeLabel = applyAgentModeChoice === 'autopilot'
+          ? 'Autopilot'
+          : applyAgentModeChoice === 'interactive'
+            ? 'Interactive'
+            : 'Inherit bot default';
+        const reloadNote = workerReload === 'deferred_busy'
+          ? '; reload queued for next idle turn'
+          : workerReload === 'failed'
+            ? '; reload failed — restart in Console to apply'
+            : '';
+        applied.push(`Agent mode: ${modeLabel} (${spaceDesc}${reloadNote})`);
       }
 
       const nextState: GuardrailReviewCardState = {

@@ -35,6 +35,7 @@ export interface GuardrailSetupCardEntry {
   inPersonalChat?: boolean;
   chatThread?: { chatId: string; rootMessageId: string };
   shownGuardrails: GuardrailKey[];
+  initialAgentModeChoice?: 'inherit' | 'interactive' | 'autopilot';
   lang: 'en' | 'zh-CN';
 }
 
@@ -57,6 +58,7 @@ const cardEntrySchema = z.object({
   shownGuardrails: z.array(z.enum([
     'aiReplyCheck', 'toolPolicy', 'riskProtection', 'workingHours', 'externalCreditLimit',
   ])),
+  initialAgentModeChoice: z.enum(['inherit', 'interactive', 'autopilot']).optional(),
   lang: z.enum(['en', 'zh-CN']).default('en'),
 });
 

@@ -396,3 +396,137 @@ test('Scope reload continues across siblings and queues failed worker for deferr
     assert.equal(s?.preservedAgentModeOverride, undefined);
   }
 });
+
+test('Stale Guardrail Setup Card preserves newer Console Agent mode when unchanged and refreshes on explicit conflict', async (t) => {
+  // Scenario A: bot default is autopilot; card renders with initial 'inherit'; Owner tightens channel to
+  // 'interactive' in Console; Owner later submits the stale card with unchanged agentModeChoice='inherit'.
+  const unchanged = makeFixture({ defaultAgentMode: 'autopilot', externalToolPolicyEnabled: true });
+  t.after(() => unchanged.cleanup());
+
+  await unchanged.orchestrator.handle({
+    conversationId: CHANNEL_THREAD_1,
+    serviceUrl: SERVICE_URL,
+    tenantId: TENANT_ID,
+    kind: 'channel',
+    text: 'hello bot',
+    provenanceSource: 'teams',
+    eventSource: 'user',
+    botMentioned: true,
+    actorAadId: OTHER_OID,
+    actorName: 'Alice',
+    activityId: 'stale-unchanged-1',
+  });
+  assert.equal(unchanged.targetedSends.length, 1);
+
+  // Owner updates Agent mode in Console AFTER card was sent, and a worker is loaded.
+  unchanged.conversations.setAgentMode(CHANNEL_ROOT, 'interactive');
+  let reloadCalls = 0;
+  unchanged.orchestrator.workers.set(CHANNEL_THREAD_1, {
+    worker: {
+      isBusy: () => false,
+      syncEvictionBlockReason: () => null,
+      hasPendingSessionInitialization: () => false,
+      hasIsolatedSessionInitialization: () => false,
+      currentSessionId: () => 'sess-console-interactive',
+      currentOccurrence: () => null,
+      lastActivityTimestamp: () => Date.now(),
+      shutdown: () => { reloadCalls += 1; },
+      shutdownAndWait: async () => { reloadCalls += 1; },
+      pushUserTurn: () => {},
+      clearPendingQueue: () => [],
+    },
+    lastTurnAt: Date.now(),
+  });
+
+  const applyUnchanged = await unchanged.orchestrator.handleGuardrailSetupCardAction({
+    conversationId: CHANNEL_THREAD_1,
+    conversationType: 'channel',
+    tenantId: TENANT_ID,
+    actorAadId: OWNER_OID,
+    actorMri: `29:${OWNER_OID}`,
+    botAppId: SELF_BOT_ID,
+    replyToId: 'targeted-card-1',
+    value: {
+      action: GUARDRAIL_SETUP_ACTION,
+      operation: 'apply',
+      scopeId: CHANNEL_ROOT,
+      conversationId: CHANNEL_THREAD_1,
+      botAppId: SELF_BOT_ID,
+      aiReplyCheck: 'per-conv',
+      agentModeChoice: 'inherit',
+    },
+  });
+  assert.equal(applyUnchanged.ok, true);
+  assert.equal(unchanged.conversations.getEffective(CHANNEL_ROOT).agentMode, 'interactive', 'newer Console interactive override MUST be preserved');
+  assert.equal(reloadCalls, 0, 'no spurious reload when Agent mode was unchanged on card');
+  assert.ok(!applyUnchanged.applied.some(line => /Agent mode:/i.test(line)));
+
+  // Scenario B: card renders with initial 'inherit'; Owner sets 'interactive' in Console; Owner explicitly submits
+  // conflicting 'autopilot' on the stale card -> rejected with STALE_AGENT_MODE, no guardrail mutated, card refreshed.
+  const conflict = makeFixture({ defaultAgentMode: 'autopilot', externalToolPolicyEnabled: true });
+  t.after(() => conflict.cleanup());
+
+  await conflict.orchestrator.handle({
+    conversationId: CHANNEL_THREAD_1,
+    serviceUrl: SERVICE_URL,
+    tenantId: TENANT_ID,
+    kind: 'channel',
+    text: 'hello bot',
+    provenanceSource: 'teams',
+    eventSource: 'user',
+    botMentioned: true,
+    actorAadId: OTHER_OID,
+    actorName: 'Alice',
+    activityId: 'stale-conflict-1',
+  });
+  assert.equal(conflict.targetedSends.length, 1);
+
+  conflict.conversations.setAgentMode(CHANNEL_ROOT, 'interactive');
+  const conflictRes = await conflict.orchestrator.handleGuardrailSetupCardAction({
+    conversationId: CHANNEL_THREAD_1,
+    conversationType: 'channel',
+    tenantId: TENANT_ID,
+    actorAadId: OWNER_OID,
+    actorMri: `29:${OWNER_OID}`,
+    botAppId: SELF_BOT_ID,
+    replyToId: 'targeted-card-1',
+    value: {
+      action: GUARDRAIL_SETUP_ACTION,
+      operation: 'apply',
+      scopeId: CHANNEL_ROOT,
+      conversationId: CHANNEL_THREAD_1,
+      botAppId: SELF_BOT_ID,
+      aiReplyCheck: 'per-conv',
+      agentModeChoice: 'autopilot',
+    },
+  });
+  assert.equal(conflictRes.ok, false);
+  assert.equal(conflictRes.code, 'STALE_AGENT_MODE');
+  assert.equal(conflict.conversations.getEffective(CHANNEL_ROOT).agentMode, 'interactive', 'conflicting stale submit must NOT overwrite Console mode');
+  assert.equal(conflict.conversations.getEffective(CHANNEL_ROOT).guardrailReviewState, 'pending', 'chat stays pending until refreshed submit');
+  assert.equal(conflict.conversations.getEffective(CHANNEL_ROOT).outboundRaiEnabled, false, 'no guardrail mutated before conflict check');
+  assert.equal(conflict.targetedUpdates.length, 1);
+  assert.match(JSON.stringify(conflict.targetedUpdates[0].card), /Agent mode was updated in Console/);
+  assert.match(JSON.stringify(conflict.targetedUpdates[0].card), /"id":"agentModeChoice"[^}]*"value":"interactive"/);
+
+  // After reviewing the refreshed card (snapshot now 'interactive'), explicitly submitting 'autopilot' succeeds.
+  const retryRes = await conflict.orchestrator.handleGuardrailSetupCardAction({
+    conversationId: CHANNEL_THREAD_1,
+    conversationType: 'channel',
+    tenantId: TENANT_ID,
+    actorAadId: OWNER_OID,
+    actorMri: `29:${OWNER_OID}`,
+    botAppId: SELF_BOT_ID,
+    replyToId: 'targeted-card-1',
+    value: {
+      action: GUARDRAIL_SETUP_ACTION,
+      operation: 'apply',
+      scopeId: CHANNEL_ROOT,
+      conversationId: CHANNEL_THREAD_1,
+      botAppId: SELF_BOT_ID,
+      agentModeChoice: 'autopilot',
+    },
+  });
+  assert.equal(retryRes.ok, true);
+  assert.equal(conflict.conversations.getEffective(CHANNEL_ROOT).agentMode, 'autopilot');
+});

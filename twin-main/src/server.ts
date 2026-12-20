@@ -118,6 +118,7 @@ import { MainAgentOverridesRepo } from './repo/main-agent-overrides.js';
 import { AAD_OBJECT_ID_PATTERN, GlobalUsersRepo } from './repo/global-users.js';
 import { SchedulesRepo } from './schedule/repo.js';
 import { ScheduleScanner } from './schedule/scanner.js';
+import { SystemWakeDetector } from './system-wake.js';
 import { WorkingHoursQueueRepo } from './repo/working-hours-queue.js';
 import { WorkingHoursScanner } from './working-hours-scanner.js';
 import { TestChatRegistry } from './test-chats/registry.js';
@@ -258,6 +259,8 @@ interface RuntimeState {
   connectAttempt?: number;
   /** True once closeRuntime() has started tearing down this server instance. */
   closing?: boolean;
+  /** Lightweight sleep/hibernation wake detector for Relay + ScheduleScanner recovery. */
+  wakeDetector?: SystemWakeDetector;
 }
 
 export interface ServerOptions {
@@ -554,6 +557,12 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
     },
   });
   state.autoUpdater = autoUpdater;
+  state.wakeDetector = new SystemWakeDetector({
+    onWake: (event) => {
+      state.relay?.onSystemWake(event.jumpMs);
+      state.bundle?.scheduleScanner.onSystemWake(event.jumpMs);
+    },
+  });
   app.use((req, res, next) => {
     // Reject non-loopback Host headers on ALL requests (including GET) to prevent
     // DNS rebinding against the local loopback console.
@@ -1615,6 +1624,7 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
       state.relayConnected = false;
       state.relayConnecting = false;
       state.relayStarting = false;
+      try { state.wakeDetector?.stop(); } catch { /* ignore */ }
       state.bundle?.inactiveConversations.stop();
       await state.channelMetadata?.close();
       try { state.bundle?.scheduleScanner.stop(); } catch { /* ignore */ }
@@ -1909,6 +1919,7 @@ async function connectIfReady(state: RuntimeState, opts: ServerOptions, app: Exp
       state.lastConnectError = null;
       blog.info('relay state -> connected', { prev, now: true });
       void bundle.workingHoursScanner.triggerScan('reconnect');
+      bundle.scheduleScanner.onRelayConnected();
       void bundle.orchestrator.reconcileMainAgentCards();
       void (async () => {
         const result = await adapter.getPeerNetworkEligibility();
@@ -2015,6 +2026,7 @@ async function connectIfReady(state: RuntimeState, opts: ServerOptions, app: Exp
   }
   if (state.closing) return;
 
+  state.wakeDetector?.start();
   bundle.scheduleScanner.start();
   bundle.workingHoursScanner.start();
   bundle.inactiveConversations.start();
@@ -2273,13 +2285,12 @@ async function buildOrchestratorBundle(state: RuntimeState, opts: ServerOptions)
   const twinPeerNetworkEnabled = twinPeerNetworkEligible && resolveTwinPeerNetworkEnabled(twinPeerNetwork.enabled);
   blog.info('Peer Network cache restored', { eligible: twinPeerNetworkEligible, enabled: twinPeerNetworkEnabled });
   blog.info('Twin Peer 2.0 configured', { enabled: twinPeerV2Enabled });
-  const dogfoodDefaults = await readAutoUpdateChannel(opts.paths) === 'preview';
   const messageChecks = new MessageChecks(events, (await readLocalOverrides(opts.paths, true))?.messageChecks ?? {},
     undefined, async config => {
       await patchLocalOverridesMessageChecks(opts.paths, config);
       raiDailyDigest.onConfigChange(config);
     },
-    usage => orchestrator.recordTurnCredits(usage), () => dogfoodDefaults);
+    usage => orchestrator.recordTurnCredits(usage));
 
   const historyOverride = (await readLocalOverrides(opts.paths, true))?.localHistory;
   resolveLocalHistoryEnabled(historyOverride, preview);
@@ -2431,6 +2442,8 @@ async function buildOrchestratorBundle(state: RuntimeState, opts: ServerOptions)
     orchestrator,
     authorization: { events, botAppId: cfg.botAppId, ownerAadId: cfg.ownerOid },
     testChatRegistry,
+    isRelayConnected: () => currentRelayConnected(state),
+    onBeforeTick: () => { state.wakeDetector?.checkNow(); },
   });
   const workingHoursScanner = new WorkingHoursScanner({
     queue: workingHoursQueue,

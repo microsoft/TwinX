@@ -57,7 +57,7 @@ async function renderSetting(startMarker, endMarker, status, put) {
 
 test('Preview defaults mark only the applicable cards and the main task progress control', async () => {
   assert.deepEqual(Object.keys(SETTINGS_ENTRIES).filter(key => SETTINGS_ENTRIES[key].previewDefault).sort(),
-    ['local-history', 'message-checks']);
+    ['local-history']);
   const card = await renderSetting('const taskProgressCard = settingsCard(', '// --- SUB-AGENT TRACKERS',
     { configured: { enabled: false, visibility: 'owner' }, stored: { enabled: false } });
   const row = card.children.at(-1).children[0];

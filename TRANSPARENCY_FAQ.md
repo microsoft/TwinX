@@ -12,7 +12,7 @@ TwinX enables an organization's users to interact with a personal Copilot-powere
 
 - **Teams 1:1, group chat, and channel conversations:** Route authorized Teams messages through the organization's self-hosted Relay to the owner's local `twin-main` agent.
 - **Local tool and MCP execution:** Run GitHub Copilot CLI tools, skills, and opt-in MCP servers inside the owner's workstation environment, with OS-level command sandboxing (MXC / Seatbelt / Bubblewrap) enabled by default on supported hosts.
-- **Access control and guardrails:** Restrict non-owner participation via per-conversation allowlists (`allowlist` by default), `ExternalToolPolicy` (default `mode: "none"` for non-owners), optional outbound AI reply review, working-hours gating, and non-owner risk detection.
+- **Access control and guardrails:** Restrict non-owner participation via per-conversation allowlists (`allowlist` by default), `ExternalToolPolicy` (default `mode: "none"` for non-owners), outbound AI reply review (enabled by default with automatic retry; owner-configurable), working-hours gating, and non-owner risk detection.
 - **Optional Peer A2A collaboration:** Optionally connect multiple bots in the same organization via the self-hosted `twin-peer-service`.
 
 ## What are TwinX's intended uses?
@@ -40,7 +40,7 @@ TwinX relies on the underlying LLM configured through GitHub Copilot CLI (or a u
   - Copilot SDK OS-level sandboxing defaults to `enabled: true`, `sandboxMcpServers: true`, `allowBypass: false`, and denies outbound/host-local tool network access by default (see [SECURITY.md](SECURITY.md#local-execution-scope) and [Security & privacy](twin-relay/handbook/security-and-privacy.md#command-and-mcp-sandboxing-copilot-sandbox--mxc) for host-support checks, `failIfUnavailable`, and opt-in network exceptions).
   - WorkIQ MCP defaults to **OFF** across all conversations.
   - Ambient configuration discovery (`enableConfigDiscovery`) defaults to **OFF** (`false`), preventing silent loading of user-global `~/.copilot/` MCP servers/plugins or workspace `.mcp.json` / `.github/` configs unless the owner explicitly opts in via Console (**System Prompt > Default Twin > Main session settings > Scope & discovery > Config discovery**). Built-in TwinX tools, explicit skill/instruction directories, and explicitly opted-in built-in MCPs (such as WorkIQ) continue to work without ambient discovery.
-  - Optional outbound reply review (`message-review`) can independently check eligible replies before posting.
+  - Outbound AI reply review (`message-checks`) defaults to `mode: "on"` with `retryRejectedOutput: true` to independently check eligible replies before posting (verified Owner 1:1 chats are exempt; owners can disable or customize it in Console).
 - **Safeguard limitations:** Copilot SDK `SandboxConfig` is experimental. Built-in file edits apply policy on a best-effort basis, and remote HTTP/SSE MCP servers operate outside the local OS sandbox. Application-level allowlists do not replace OS or network isolation. Protection may vary depending on configuration, permissions, and the underlying model provider.
 
 ## How are privacy and telemetry handled?

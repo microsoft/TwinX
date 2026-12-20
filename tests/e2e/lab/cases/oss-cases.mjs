@@ -11,7 +11,7 @@ export function ossAllowlistAccess(name, opts) {
   const marker = `ALLOWLIST-OK-${randomUUID().slice(0, 6)}`;
 
   return withLab(name, {
-    bots: [makeBotSpec(0, { model: opts.model })],
+    bots: [makeBotSpec(0, { model: opts.model, messageChecks: { mode: 'off' } })],
     extraUsers: [outsider],
     timeoutMs: opts.timeoutMs,
   }, async ({ bots: [bot], teams, runDir, send, roundTrip, consoleApi, queryDb }) => {
@@ -58,7 +58,7 @@ export function ossExternalToolPolicy(name, opts) {
   const secretText = `SECRET-FILE-${randomUUID().slice(0, 8)}`;
 
   return withLab(name, {
-    bots: [makeBotSpec(0, { model: opts.model })],
+    bots: [makeBotSpec(0, { model: opts.model, messageChecks: { mode: 'off' } })],
     extraUsers: [guest],
     timeoutMs: opts.timeoutMs,
   }, async ({ bots: [bot], runDir, roundTrip, consoleApi }) => {

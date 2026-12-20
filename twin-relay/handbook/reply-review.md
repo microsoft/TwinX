@@ -1,10 +1,8 @@
 A separate model checks eligible outgoing replies only, before Twin sends them.
 
-## Turn it on
+## Default and configuration
 
-1. In the Console, go to Settings > Messages & replies > AI reply review.
-2. Turn it on and follow the panel's processing and cost approval.
-3. Choose the review model and policy the panel offers.
+On by default with one retry. In Console > Settings > Messages & replies > AI reply review, choose Off and save to disable, or follow the panel's processing and cost approval to customize.
 
 ## What it reviews
 

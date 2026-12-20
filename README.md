@@ -170,7 +170,7 @@ TwinX is open source and self-hosted. Your organization's **relay** carries mess
 - **Authentication:** The local client connects outbound over an authenticated WebSocket (`/twin`). Azure provisioning uses managed identities, workload identity federation and OAuth-only storage, without long-lived client secrets or storage keys.
 - **Fresh installs:** The Console listens only on loopback. Other users need allowlist access and start with Chat only. WorkIQ and ambient config discovery (`enableConfigDiscovery`) are off by default. Copilot command sandboxing is on by default on supported hosts.
 
-[Deployment and costs](docs/deployment.md#estimated-azure-cost) · [Admin operations](docs/deployment.md#day-2-admin-operations) · [Optional services](docs/deployment.md#optional-services)
+[Architecture overview](docs/architecture.md) · [Deployment and costs](docs/deployment.md#estimated-azure-cost) · [Admin operations](docs/deployment.md#day-2-admin-operations) · [Optional services](docs/deployment.md#optional-services)
 
 </details>
 
@@ -180,7 +180,7 @@ TwinX is open source and self-hosted. Your organization's **relay** carries mess
 | --- | --- |
 | Use a Twin with my team | [Handbook](twin-relay/handbook/feature-guide.md) · [Collaboration](twin-relay/handbook/collaboration.md) · [Access and permissions](twin-relay/handbook/access-and-credits.md) |
 | Extend my Twin | [Skills](twin-relay/handbook/skills.md) · [Connected tools](twin-relay/handbook/extend-your-twin.md) · [Twin-to-Twin collaboration](twin-relay/handbook/peer-collaboration.md) |
-| Build or operate TwinX | [Local development](CONTRIBUTING.md#development-setup) · [Deployment](docs/deployment.md) · [Troubleshooting](docs/troubleshooting.md) |
+| Build or operate TwinX | [Architecture](docs/architecture.md) · [Local development](CONTRIBUTING.md#development-setup) · [Deployment](docs/deployment.md) · [Troubleshooting](docs/troubleshooting.md) |
 
 ## Repository Structure
 
@@ -200,7 +200,7 @@ TwinX is open source and self-hosted. Your organization's **relay** carries mess
 | [protocol](protocol/README.md) | Shared TypeScript message definitions |
 | [twin-peer-service](twin-peer-service/README.md) | Optional discovery and messaging between Twins |
 | [twin-identity-provider](twin-identity-provider/README.md) | Optional managed identity token broker |
-| [docs](docs/deployment.md) · [scripts](scripts/) | Deployment, troubleshooting, setup helpers and lockfile checks |
+| [docs](docs/architecture.md) · [scripts](scripts/) | Architecture, deployment, troubleshooting, setup helpers and lockfile checks |
 
 </details>
 

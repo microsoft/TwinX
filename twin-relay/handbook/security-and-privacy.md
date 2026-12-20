@@ -1,5 +1,7 @@
 > **AI can make mistakes. Twin works with your context, data and access. Use it carefully, follow your organization’s security and privacy policies, and review sensitive or consequential actions before approving them.**
 
+**Fresh-install defaults:** non-owner admission `Allow list`, non-owner tools `Chat only`, OS sandbox **On** (outbound/local network denied), WorkIQ **Off**, Console loopback-only (`127.0.0.1`).
+
 ## Before you share your bot
 
 You choose where to add your Twin. Share your bot package only with intended and authorized users.

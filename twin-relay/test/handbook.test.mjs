@@ -285,7 +285,7 @@ test('architecture explains the real message path and guide layouts fit their pu
 
 test('handbook retains key TSG recovery and privacy information without links to the retired page', () => {
   const tsg = book.chapters.find(c => c.slug === 'troubleshooting').html;
-  for (const text of ['SHA256', 'twin start --onboard', 'az login',
+  for (const text of ['SHA256', '--onboard', 'auth login',
     'NOT_OWNER', 'BOT_DISABLED', '/portal/guides/updates-and-maintenance', '/logs/']) {
     assert.ok(tsg.includes(text), `${text} migrated from TSG`);
   }

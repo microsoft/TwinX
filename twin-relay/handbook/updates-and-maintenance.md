@@ -2,12 +2,14 @@ Keep Twin current, tidy and reachable. Most settings are in Console > Settings >
 
 ## Upgrade TwinX
 
-TwinX is source-only and does not download binaries from a remote relay.
+TwinX is source-only (no remote self-update):
 
-- **From Git source:** `git pull --ff-only && npm run setup`, then `node dist/index.js restart --all --if-idle` (`twin-main/`).
-- **Offline from an org-shared `.zip`:** Pack once via `npm run build && npm run pack:client` (`-- --with-deps` adds same-platform `node_modules`), then run `node dist/index.js upgrade --from ./twin-main-<version>.zip --sha256 <sha256>`. Extracts to `~/.twin/twin-main-<version>/`, checks SHA-256 and downgrades, updates `~/.twin/bin/twin`, and restarts idle bots while preserving `~/.twin/data/`.
+| Path | Commands | Data & launcher |
+|---|---|---|
+| **Git source** | `git pull --ff-only && npm run setup`, then `node dist/index.js restart --all --if-idle` (`twin-main/`) | `./data/` (or `TWIN_DATA_ROOT`) |
+| **Offline `.zip`** | Pack: `npm run build && npm run pack:client` (`-- --with-deps` includes `node_modules`); upgrade: `node dist/index.js upgrade --from <zip> --sha256 <hash>` | `~/.twin/twin-main-<version>/`, keeps `~/.twin/data/`, updates `~/.twin/bin/twin` |
 
-To upgrade your Relay, pull latest commits and re-run `twin-relay/scripts/deploy-external.mjs`.
+Add `~/.twin/bin` to `PATH` for `twin`; pass `--allow-downgrade` to roll back. Upgrade Relay via `twin-relay/scripts/deploy-external.mjs`.
 
 ## Preview defaults
 

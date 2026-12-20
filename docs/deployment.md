@@ -34,8 +34,15 @@ This guide explains how an organization deploys **TwinX** end-to-end in its own 
 - **Admin workstation:** Node.js 24+ (see `.node-version`) and Azure CLI (`az`). Note: the deployed Azure Linux App Service runs on `NODE:22-lts`, while local provisioning/development and `twin-main` use Node.js 24+.
 
 ### End-User Workstation
-- **Node.js 24+** and **GitHub Copilot CLI** (`@github/copilot`, signed in with the user's GitHub Copilot subscription or BYOK provider).
-- **No Azure CLI (`az`) or Azure subscription is required** for end users — `twin-main` authenticates directly via native MSAL (Windows WAM / cross-platform browser loopback PKCE with OS-encrypted persistent cache).
+- **Node.js 24+** (matching `.node-version`) and **GitHub Copilot CLI** (`@github/copilot`).
+- **Model access:** Sign in with an active **GitHub Copilot subscription** (`node dist/index.js login`) or configure a **BYOK (Bring Your Own Key)** provider supported by GitHub Copilot CLI (`copilot` CLI provider configuration).
+- **No Azure CLI (`az`) or Azure subscription is required** for end users — `twin-main` authenticates directly via native MSAL.
+
+| Platform | Relay Auth (Native MSAL) | Local OS Sandbox (Default ON) | Notes |
+|---|---|---|---|
+| **Windows 11 / 10** | Windows WAM (`ms-appx-web://...`) with OS-encrypted cache | **MXC** (`ProcessContainer`) | Recommended host for seamless WAM SSO; install Visual Studio C++ Build Tools only if `better-sqlite3` has no prebuilt binary for your Node ABI |
+| **macOS** | Browser loopback PKCE (`http://localhost`) + Keychain cache | **Seatbelt** | Xcode Command Line Tools if native SQLite rebuild is needed |
+| **Linux / WSL** | Browser loopback PKCE (`http://localhost`) | **Bubblewrap (`bwrap`)** | Install Node.js 24+ via NodeSource / `nvm` / `fnm` (default `apt` ships older Node); headless Linux without `libsecret-1.so.0` falls back to in-memory MSAL cache |
 
 ---
 
@@ -43,8 +50,14 @@ This guide explains how an organization deploys **TwinX** end-to-end in its own 
 
 Sandboxed commands and local stdio MCP servers deny outbound and host-local connections by default. This policy does **not** restrict the `twin-main` host process or the Azure Relay. Your organization must configure their outbound controls separately.
 
-- **Azure:** If your policy requires default-deny egress, route App Service outbound traffic through your organization's network controls (for example, VNet integration with outbound routing and Azure Firewall). Allow the destinations required for Entra sign-in, Bot Framework delivery, Storage and any optional services you deploy. Verify both permitted and blocked requests before rollout.
-- **Workstations:** Apply endpoint firewall or proxy policy to the client and other host processes. Preserve required Relay, authentication and model-provider connections. If tools need network access, [opt in for the required destinations](../twin-relay/handbook/security-and-privacy.md#restrict-network-access-for-tools). Verify that required tools still work and that your host supports the requested restrictions.
+| Component | Required Outbound Destinations (HTTPS / WSS 443) | Purpose |
+|---|---|---|
+| **Azure Relay (`twin-relay`)** | `login.microsoftonline.com`, `*.botframework.com`, `smba.trafficmanager.net`, `*.table.core.windows.net`, `management.azure.com` | Entra OIDC / JWKS, Bot Framework Teams delivery, OAuth Azure Tables, Portal ARM bot provisioning |
+| **Azure Relay (optional)** | Your self-hosted `twin-peer-service` / `twin-identity-provider` origins, Azure Monitor / App Insights ingestion endpoint | Optional Peer A2A routing, UAMI broker, optional telemetry |
+| **User Workstation (`twin-main`)** | `https://<your-relay>.azurewebsites.net` (HTTPS & WSS), `login.microsoftonline.com`, `github.com`, `api.github.com`, `api.githubcopilot.com` (or your BYOK endpoint), `registry.npmjs.org` (at setup / on-demand WorkIQ install) | Relay `/twin` WebSocket, native MSAL sign-in, Copilot CLI model inference, npm dependency install |
+
+- **Azure:** If your policy requires default-deny egress, route App Service outbound traffic through VNet integration and Azure Firewall, permitting the Relay destinations above.
+- **Workstations:** Apply endpoint firewall or proxy policy to the `twin-main` host process. If sandboxed tools need network access, [opt in per destination](../twin-relay/handbook/security-and-privacy.md#restrict-network-access-for-tools). Verify permitted and blocked requests before rollout.
 
 ---
 
@@ -129,6 +142,15 @@ node twin-relay/scripts/deploy-external.mjs \
 ```
 
 Verify health at `https://contoso-twinx-relay.azurewebsites.net/api/health` and Portal login at `https://contoso-twinx-relay.azurewebsites.net/portal`.
+
+---
+
+## Step A4 — Authorize Initial Bot Creators
+
+By default, only Portal admins listed in `TWIN_ADMINS` can register bots. Before inviting employees to run Part B:
+
+1. Sign in to `https://contoso-twinx-relay.azurewebsites.net/portal` as a Portal admin.
+2. Open **Admin → Creators** (`/portal/admin/creators`) and add allowed users (exact work email, `*@contoso.example` domain wildcard, or Entra OID), then click **Save**.
 
 ---
 
@@ -237,12 +259,15 @@ The default core deployment provisioned by `provision-external.mjs` has a small 
 
 | Resource | Default SKU / Tier | Typical Monthly Footprint |
 |---|---|---|
-| Linux App Service Plan (`twin-relay`) | `B1` (Basic) | ~\$13/month (shared across all users on the Relay) |
-| Azure Storage Account (4 Azure Tables + deployment package blobs) | Standard LRS | Typically < \$1/month for team-scale metadata |
-| Azure Bot resources (one per registered user) | Standard / F0 channel registration | Free for standard Microsoft Teams channel |
-| Managed Identities & Entra App Registration | Built-in | Free |
+| **Core:** Linux App Service Plan (`twin-relay`) | `B1` (Basic) | ~\$13/month (shared across all users on the Relay) |
+| **Core:** Azure Storage Account (4 Azure Tables + deployment blobs) | Standard LRS | Typically < \$1/month for team-scale metadata |
+| **Core:** Azure Bot resources (one per registered user) | Standard / F0 channel registration | Free for standard Microsoft Teams channel |
+| **Core:** Managed Identities & Entra App Registration | Built-in | Free |
+| **Optional:** `twin-peer-service` | Dedicated Linux `B1` + Storage Tables | ~\$13–14/month if deployed |
+| **Optional:** `twin-identity-provider` | Shared Plan (\$0 incremental) or dedicated `B1` | \$0–\$13/month per group if deployed |
+| **Optional:** Application Insights / Log Analytics | Pay-as-you-go ingestion | Metered by GB ingested (off by default) |
 
-> **LLM usage:** Model inference runs through each end user's own GitHub Copilot CLI subscription or BYOK provider, not through `twin-relay`.
+> **LLM usage & credit limits:** Model inference runs through each end user's own GitHub Copilot CLI subscription (or BYOK provider), not through `twin-relay`. Bot owners can also configure local monthly AI-credit caps per non-owner caller or external pool in **Console → Access & credits** (see [Access and credits](../twin-relay/handbook/access-and-credits.md)).
 
 ---
 
@@ -250,11 +275,13 @@ The default core deployment provisioned by `provision-external.mjs` has a small 
 
 To tear down a test or decommissioned deployment cleanly:
 
-1. Delete the Azure Resource Group (removes the App Service Plan, Web App, Storage Account, Portal UAMI, and all per-user Azure Bot resources & UAMIs inside it):
+1. Delete the core Azure Resource Group (removes the App Service Plan, Web App, Storage Account, Portal UAMI, and all per-user Azure Bot resources & UAMIs inside it):
 
 ```bash
 az group delete --name "rg-twinx-prod" --yes --no-wait
 ```
+
+   *(If you deployed optional `twin-peer-service` or `twin-identity-provider` in separate Resource Groups, delete those Resource Groups and their Entra API App Registrations as well.)*
 
 2. Delete the single-tenant Entra App Registration created for Relay/Portal authentication:
 
@@ -262,7 +289,7 @@ az group delete --name "rg-twinx-prod" --yes --no-wait
 az ad app delete --id "<AUTH_APP_ID>"
 ```
 
-3. On end-user workstations, remove any local bot data directory (defaults to `<cwd>/data`, e.g. `twin-main/data`, or your configured `TWIN_DATA_ROOT` / `--data-root`) and uninstall the custom Teams app in Microsoft Teams.
+3. On end-user workstations, remove any local bot data directory (defaults to `<cwd>/data`, e.g. `twin-main/data`, or `TWIN_DATA_ROOT` / `--data-root` for source runs; `~/.twin/data/` and `~/.twin/twin-main-<version>/` for offline `upgrade --from <zip>` installs) and uninstall the custom Teams app in Microsoft Teams.
 
 ---
 

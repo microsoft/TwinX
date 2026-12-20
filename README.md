@@ -47,7 +47,7 @@ flowchart LR
 | [`protocol/`](protocol/README.md) | Shared TypeScript `.d.ts` contract definitions between `twin-main` and `twin-relay` |
 | [`twin-peer-service/`](twin-peer-service/README.md) | Optional self-hosted Peer discovery and A2A collaboration service |
 | [`twin-identity-provider/`](twin-identity-provider/README.md) | Optional self-hosted UAMI token broker for scaling beyond single-App-Service identity limits |
-| [`docs/`](docs/deployment.md) | Self-hosted deployment guide and admin troubleshooting |
+| [`docs/`](docs/deployment.md) | Architecture overview, self-hosted deployment guide, and admin troubleshooting |
 | `scripts/` | Cross-platform deployment helpers and public lockfile verifier |
 
 ## Quickstart
@@ -71,6 +71,7 @@ Open `http://127.0.0.1:7321`, import the downloaded `.zip`, complete native Micr
 
 | Guide | Audience |
 |---|---|
+| [Architecture Overview](docs/architecture.md) | Architects & security reviewers — topology, data flows, secretless auth, sandbox, optional services |
 | [Self-Hosted Single-Tenant Deployment Guide](docs/deployment.md) | Organization admins — provisioning, deployment, Day-2 ops, optional services, cost, clean-up |
 | [Troubleshooting Guide](docs/troubleshooting.md) | Admins & end users — Entra/RBAC, Teams sideload, MSAL, MXC sandbox |
 | [User Handbook (`twin-relay/handbook/`)](twin-relay/handbook/feature-guide.md) | End users — getting started, features, controls, security, updates (also served at `/portal/guides`) |

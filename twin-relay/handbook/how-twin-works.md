@@ -5,7 +5,7 @@ Twin connects Teams to the Copilot agent on your computer. The Twin service mana
 ## Follow a message
 
 - **Teams:** you or a teammate mentions the bot.
-- **Azure Bot Service:** managed by us as part of the Twin service; forwards Teams messages to the relay.
+- **Azure Bot Service:** managed by your organization's self-hosted TwinX Portal; forwards Teams messages to the relay.
 - **Twin relay + portal:** the relay connects to your host. The portal is the browser UI for setup and management.
 - **Your computer:** Twin runs Copilot and sends the reply back to Teams.
 

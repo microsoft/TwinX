@@ -1,7 +1,7 @@
 ## No reply
 
 - First replies may take longer while Copilot starts. Check the portal's **online/offline** badge.
-- Open the URL printed by `twin start`; it may use a port other than 7321.
+- Open the URL printed by `node dist/index.js start` (or `twin start` if installed via `upgrade --from <zip>`); it may use a port other than 7321.
 - Try **New test chat**. If it works, check the Teams mention and connection.
 - **Teams mobile channel `@bot` reply gets no receipt reaction:** Teams mobile can occasionally show a purple mention chip (especially with a literal `@` inside the chip) while saving empty mention metadata, so Teams never delivers the message to Twin. If no [receipt reaction](./receipt-reactions.md) appears within a few seconds, re-select the bot from Teams' `@` picker and resend.
 - Inspect **Transcript / SDK** before starting duplicate work.
@@ -17,18 +17,19 @@
 
 ## Install or sign in
 
-- **Node/native-module error:** Node 26 LTS is recommended; Node 24 remains supported. Current Twin versions detect a native SQLite ABI mismatch at startup and attempt one repair without changing your bot data. Older versions can be repaired without reinstalling: stop instances using the affected version, run `npm --prefix "<installation directory from the error>" rebuild better-sqlite3`, then start Twin again. Keep npm's error output if repair fails; check network access, file locks and any required C++ build tools. Do not downgrade a company-managed Node installation.
+- **Node/native-module error:** **Node.js 24+** is required (matching `.node-version`). Current Twin versions detect a native SQLite ABI mismatch at startup and attempt one repair without changing your bot data. Older versions can be repaired without reinstalling: stop instances using the affected version, run `npm --prefix "<installation directory from the error>" rebuild better-sqlite3`, then start Twin again. Keep npm's error output if repair fails; check network access, file locks and any required C++ build tools. Do not downgrade a company-managed Node installation.
 - **Interrupted SQLite repair:** a `.twin-sqlite-repair.lock` in the affected installation prevents concurrent repairs. Wait for an active repair to finish. If it was interrupted, confirm its npm/compiler processes have exited before removing that exact lock file and retrying.
-- **`twin` not recognized:** open a new terminal (or `source ~/.bashrc` / `source ~/.zshrc` in an interactive shell on Linux/macOS).
+- **`twin` not recognized:** source checkouts run via `node dist/index.js <command>` from `twin-main/` and do not install a global `twin` command. The `~/.twin/bin/twin` launcher is created only when using `upgrade --from <zip>` — add `~/.twin/bin` to your `PATH` and open a new terminal (or `source ~/.bashrc` / `source ~/.zshrc` on Linux/macOS).
 - **Linux Node.js version `< 24`:** Ubuntu/Debian's default `apt install nodejs` installs Node 22 or older. Install Node 24+ via NodeSource (`setup_24.x`), `nvm`, `fnm`, or `nodejs.org`, then rerun `npm run setup`.
 - **SHA256 mismatch:** retry; never skip validation.
-- **Azure / Relay sign-in (`INVALID_TOKEN`):** run `az login` (or `twin auth login` while Twin is running). This authenticates Azure Relay only, not GitHub Copilot.
+- **Azure / Relay sign-in (`INVALID_TOKEN`):** click **Sign in** in the local Console or run `node dist/index.js auth login` from `twin-main/` to complete native Microsoft Entra MSAL sign-in (no Azure CLI is required for end users). This authenticates Azure Relay only, not GitHub Copilot.
 - **GitHub credential authority error: Sign in to Microsoft Entra again:** As the bot owner, wait until the bot is idle, then select **Restart Copilot** in the Twin Console. This interrupts active work across the bot's chats. Check what completed before retrying; Twin doesn't replay interrupted work automatically. If the error persists, send `/login` in your Owner 1:1 chat or run `node dist/index.js login --web-flow` from the `twin-main` directory.
 - **Copilot HTTP 401 (`unauthorized: token authentication failed`) or `Unable to discover model capabilities`:** for `Unable to discover model capabilities`, check available models with `/model` first. Otherwise, as the bot owner, wait until the bot is idle, then select **Restart Copilot** in the Twin Console. This interrupts active work across the bot's chats; check what completed before retrying a failed task because Twin doesn't replay it automatically. If the error persists, follow the Copilot sign-in steps below.
 - **GitHub / Copilot CLI sign-in:** send `/login` in your Owner 1:1 chat (to sign in with a device code or switch accounts) or run `node dist/index.js login` from `twin-main/` on your computer.
 - **`NOT_OWNER`:** use the registered owner's account.
 - **`BOT_DISABLED`:** ask an admin to re-enable the bot.
-- **Adding a new bot:** click **Onboard a new bot** in **Console → Settings** (or run `twin start --onboard`), then import its zip or connect a bot from your account.
+- **`SANDBOX_UNAVAILABLE` or session startup blocked:** Twin enables Copilot OS command sandboxing by default (MXC on Windows, Seatbelt on macOS, `bwrap` on Linux) and blocks sessions if your host reports `supported: false`. Check the local client logs for the host diagnostic and see [Security & privacy](./security-and-privacy.md#command-and-mcp-sandboxing-copilot-sandbox--mxc) for sandbox prerequisites and `local-overrides.json` options.
+- **Adding a new bot:** click **Onboard a new bot** in **Console → Settings** (or run `node dist/index.js start --onboard` from `twin-main/`), then import its zip.
 
 ## Working with another Twin
 
@@ -42,7 +43,7 @@ See [Updates and maintenance](./updates-and-maintenance.md#upgrade-twinx) for up
 
 - **Ask your Twin to analyze the error first**, if it is reachable.
 - Otherwise, share the time, OS and a cropped Status/error screenshot in **community**.
-- Logs: `~/.twin/data/<botAppId>/logs/`. Share only relevant redacted lines, never tokens or full private logs.
+- Logs: `<data-root>/<botAppId>/logs/` (defaults to `./data/` when running from source, or `~/.twin/data/` when installed via `upgrade --from <zip>`). Share only relevant redacted lines, never tokens or full private logs.
 
 ### Sensitive values in diagnostics
 

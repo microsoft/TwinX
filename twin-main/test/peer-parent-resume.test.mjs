@@ -51,6 +51,7 @@ async function fixture(t, { fromParent = false, onResumeTarget, externalToolPoli
         onResumeTarget?.(conversations);
       }
       const policy = { enabled: false, scope: 'in-process' };
+      let currentMode = 'interactive';
       return {
         sessionId,
         rpc: {
@@ -58,7 +59,13 @@ async function fixture(t, { fromParent = false, onResumeTarget, externalToolPoli
           model: { switchTo: async () => ({ status: 'applied' }) },
           agent: { deselect: async () => {}, select: async () => {} },
           tools: { getCurrentMetadata: async () => ({ tools: [] }) },
-          mode: { get: async () => 'autopilot', set: async ({ mode }) => ({ mode, modeApplied: true }) },
+          mode: {
+            get: async () => currentMode,
+            set: async ({ mode }) => {
+              currentMode = mode;
+              return { mode, modeApplied: true };
+            },
+          },
           permissions: { getMode: async () => ({ mode: 'autopilot' }), setMode: async () => {} },
           management: {
             list: async () => ({ sessions: [...optedIn].filter(id => id !== sessionId)

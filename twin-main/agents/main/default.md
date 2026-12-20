@@ -16,9 +16,11 @@ workspaceDir: "~/TwinX"
 # or workspace .mcp.json / .github/ configs unless the owner explicitly opts in
 # (via Console > System Prompt > Default Twin > Main session settings or here).
 enableConfigDiscovery: false
-# autopilot = non-interactive, full owner authority. The orchestrator
-# auto-approves any permission request via approveAll (see worker.ts).
-agentMode: autopilot
+# interactive = default step-by-step agent loop in TwinX. Tool permissions stay
+# governed by ExternalToolPolicy and the worker permission handler (see
+# worker.ts). Owners can switch to autopilot, plan, or shell via Console
+# settings or by editing this frontmatter.
+agentMode: interactive
 # Expose the Copilot CLI's native manage_schedule tool so the agent can
 # self-register short reminders (e.g. "remind me in 2 minutes"). Defaults
 # to true; override per-runtime on the agents page or set false here.

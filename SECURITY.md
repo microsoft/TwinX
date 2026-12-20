@@ -66,6 +66,12 @@ TwinX built-in tools, bundled and explicitly configured `skillDirectories` / `in
 
 Owners who intentionally want to inherit `~/.copilot/` MCPs/plugins, workspace configs, or GitHub Copilot Connectors can explicitly opt in by setting **Config discovery** (`enableConfigDiscovery: true`) under **Console > System Prompt > main agent (Default Twin) > Main session settings > Scope & discovery** (or in `twin-main/agents/main/default.md`) and restarting Copilot. Avoid enabling `enableConfigDiscovery` when `workspaceDir` points to an untrusted or cloned repository, or when privileged personal MCP servers in `~/.copilot/` should not be exposed to shared Teams conversations.
 
+### Optional GitHub Copilot Connectors and MCP OAuth storage
+
+GitHub Copilot Connectors (`MANAGED_MCP_SERVERS`) are **off by default across all conversations, including verified Owner 1:1 chats**. Enabling Connectors requires explicit per-conversation opt-in (`copilotConnectorsEnabled: true` via Console or `PATCH /api/twin/conversations/:id`) and **Config discovery** (`enableConfigDiscovery: true`) in the default Copilot profile. When WorkIQ is disabled or locally configured, any projected cloud `workiqmcp` Connector remains suppressed fail-closed.
+
+TwinX never auto-enables persistent MCP OAuth token storage (`oauthTokenStorage: 'persistent'`); sessions keep the Copilot SDK's default `'in-memory'` token storage.
+
 ### Local Execution Scope
 
 The TwinX local client (`twin-main`) executes AI-assisted tools inside the bot owner's local workstation environment and enables GitHub Copilot SDK native OS-level command and local stdio MCP sandboxing **by default** on supported hosts (`twin-main/src/agent/sandbox.ts`: `enabled: true`, `sandboxMcpServers: true`, `addCurrentWorkingDirectory: true`, `allowTempStorage: true`, `allowBypass: false`):

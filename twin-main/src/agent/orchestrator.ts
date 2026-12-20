@@ -2609,24 +2609,34 @@ export class Orchestrator {
 
       const conversationKind: 'groupChat' | 'channel' = latestConv.kind === 'channel' ? 'channel' : 'groupChat';
       const conversationLabel = this.resolveGuardrailConversationLabel(latestConv);
-      const updateCardsInPlace = async (card: Record<string, unknown>, targets = cardState.cards): Promise<void> => {
-        if (!this.opts.relay?.updateOwnerTargetedCard) return;
+      const updateCardsInPlace = async (card: Record<string, unknown>, targets = cardState.cards): Promise<boolean> => {
+        if (!this.opts.relay?.updateOwnerTargetedCard || targets.length === 0) return false;
+        let allSucceeded = true;
         for (const entry of targets) {
           try {
-            await this.opts.relay.updateOwnerTargetedCard({
+            const res = await this.opts.relay.updateOwnerTargetedCard({
               conversationId: entry.deliveryConversationId,
               ...(entry.chatThread ? { chatThread: entry.chatThread } : {}),
               messageId: entry.cardMessageId,
               card,
               notifyOwner: false,
             });
+            if (res?.error) {
+              allSucceeded = false;
+              olog.warn('[guardrail-setup] in-place card update returned error', {
+                scopeId: actualScopeId, messageId: entry.cardMessageId,
+                errorCode: res.error.code, errorMessage: res.error.message,
+              });
+            }
           } catch (err) {
+            allSucceeded = false;
             olog.warn('[guardrail-setup] in-place card update failed', {
               scopeId: actualScopeId, messageId: entry.cardMessageId,
               err: err instanceof Error ? err.message : String(err),
             });
           }
         }
+        return allSucceeded;
       };
 
       if (latestConv.guardrailReviewState !== 'pending') {
@@ -2691,11 +2701,6 @@ export class Orchestrator {
             creditsToNanoAiu(candidate);
             chosenCreditLimit = candidate;
           } catch {
-            matchedCard.initialAgentModeChoice = latestConv.agentMode ?? 'inherit';
-            this.opts.conversations.updateGuardrailReviewCard(
-              actualScopeId,
-              serializeGuardrailReviewCardState(cardState),
-            );
             const errorCard = buildGuardrailSetupCard({
               scopeId: actualScopeId,
               deliveryConversationId: matchedCard.deliveryConversationId,
@@ -2709,7 +2714,13 @@ export class Orchestrator {
               lang: matchedCard.lang,
               validationError: 'External AI credit limit must be a non-negative number (for example, 50000 or 200000).',
             });
-            await updateCardsInPlace(errorCard, [matchedCard]);
+            if (await updateCardsInPlace(errorCard, [matchedCard])) {
+              matchedCard.initialAgentModeChoice = latestConv.agentMode ?? 'inherit';
+              this.opts.conversations.updateGuardrailReviewCard(
+                actualScopeId,
+                serializeGuardrailReviewCardState(cardState),
+              );
+            }
             return { ok: false, code: 'INVALID_CREDIT_LIMIT', message: 'Invalid external credit limit value.' };
           }
         }
@@ -2723,11 +2734,6 @@ export class Orchestrator {
       let applyAgentModeChoice: ConversationAgentMode | null | undefined;
       if (parsed.agentModeChoice !== undefined && parsed.agentModeChoice !== initialAgentModeChoice) {
         if (currentAgentModeChoice !== initialAgentModeChoice && parsed.agentModeChoice !== currentAgentModeChoice) {
-          matchedCard.initialAgentModeChoice = currentAgentModeChoice;
-          this.opts.conversations.updateGuardrailReviewCard(
-            actualScopeId,
-            serializeGuardrailReviewCardState(cardState),
-          );
           const refreshedCard = buildGuardrailSetupCard({
             scopeId: actualScopeId,
             deliveryConversationId: matchedCard.deliveryConversationId,
@@ -2741,7 +2747,13 @@ export class Orchestrator {
             lang: matchedCard.lang,
             validationError: 'Agent mode was updated in Console after this card was sent. Review the refreshed choice and click Apply selected again.',
           });
-          await updateCardsInPlace(refreshedCard, [matchedCard]);
+          if (await updateCardsInPlace(refreshedCard, [matchedCard])) {
+            matchedCard.initialAgentModeChoice = currentAgentModeChoice;
+            this.opts.conversations.updateGuardrailReviewCard(
+              actualScopeId,
+              serializeGuardrailReviewCardState(cardState),
+            );
+          }
           return { ok: false, code: 'STALE_AGENT_MODE', message: 'Agent mode was updated in Console since this card was sent.' };
         }
         applyAgentModeChoice = parsed.agentModeChoice === 'inherit' ? null : parsed.agentModeChoice;

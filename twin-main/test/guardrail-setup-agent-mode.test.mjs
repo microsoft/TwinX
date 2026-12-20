@@ -81,6 +81,7 @@ function makeFixture(opts = {}) {
     },
     updateOwnerTargetedCard: async (req) => {
       targetedUpdates.push(req);
+      if (opts.onTargetedUpdate) return opts.onTargetedUpdate(req);
       return { messageId: req.messageId };
     },
     listPeers: async () => ({ ok: true, peers: [] }),
@@ -529,4 +530,96 @@ test('Stale Guardrail Setup Card preserves newer Console Agent mode when unchang
   });
   assert.equal(retryRes.ok, true);
   assert.equal(conflict.conversations.getEffective(CHANNEL_ROOT).agentMode, 'autopilot');
+});
+
+test('Failed card refresh (returned error or thrown exception) preserves original Agent mode snapshot so old-card retry never overwrites Console', async (t) => {
+  for (const mode of ['returned-error', 'thrown-exception']) {
+    let failRefresh = true;
+    const f = makeFixture({
+      defaultAgentMode: 'autopilot',
+      externalToolPolicyEnabled: true,
+      onTargetedUpdate: async (req) => {
+        if (failRefresh) {
+          if (mode === 'returned-error') {
+            return { error: { code: 'UPDATE_FAILED', message: 'transient update error' } };
+          }
+          throw new Error('transient network throw');
+        }
+        return { messageId: req.messageId };
+      },
+    });
+    t.after(() => f.cleanup());
+
+    await f.orchestrator.handle({
+      conversationId: CHANNEL_THREAD_1,
+      serviceUrl: SERVICE_URL,
+      tenantId: TENANT_ID,
+      kind: 'channel',
+      text: 'hello bot',
+      provenanceSource: 'teams',
+      eventSource: 'user',
+      botMentioned: true,
+      actorAadId: OTHER_OID,
+      actorName: 'Alice',
+      activityId: `refresh-fail-${mode}-1`,
+    });
+    assert.equal(f.targetedSends.length, 1);
+
+    // Owner tightens channel to 'interactive' in Console AFTER card was sent.
+    f.conversations.setAgentMode(CHANNEL_ROOT, 'interactive');
+
+    // Submit invalid credit limit on the old card while in-place refresh fails (error return or throw).
+    const badCreditRes = await f.orchestrator.handleGuardrailSetupCardAction({
+      conversationId: CHANNEL_THREAD_1,
+      conversationType: 'channel',
+      tenantId: TENANT_ID,
+      actorAadId: OWNER_OID,
+      actorMri: `29:${OWNER_OID}`,
+      botAppId: SELF_BOT_ID,
+      replyToId: 'targeted-card-1',
+      value: {
+        action: GUARDRAIL_SETUP_ACTION,
+        operation: 'apply',
+        scopeId: CHANNEL_ROOT,
+        conversationId: CHANNEL_THREAD_1,
+        botAppId: SELF_BOT_ID,
+        creditLimitCustom: 'not-a-number',
+        agentModeChoice: 'inherit',
+      },
+    });
+    assert.equal(badCreditRes.ok, false);
+    assert.equal(badCreditRes.code, 'INVALID_CREDIT_LIMIT');
+
+    // Persisted snapshot MUST still be 'inherit' because the card was NOT refreshed!
+    const storedAfterFail = JSON.parse(f.conversations.getEffective(CHANNEL_ROOT).guardrailReviewCardJson);
+    assert.equal(storedAfterFail.cards[0].initialAgentModeChoice, 'inherit', `${mode}: snapshot must stay 'inherit' when refresh fails`);
+
+    // Owner fixes only the credit limit on the unrefreshed old card (which still submits 'inherit') and retries.
+    failRefresh = false;
+    const retryRes = await f.orchestrator.handleGuardrailSetupCardAction({
+      conversationId: CHANNEL_THREAD_1,
+      conversationType: 'channel',
+      tenantId: TENANT_ID,
+      actorAadId: OWNER_OID,
+      actorMri: `29:${OWNER_OID}`,
+      botAppId: SELF_BOT_ID,
+      replyToId: 'targeted-card-1',
+      value: {
+        action: GUARDRAIL_SETUP_ACTION,
+        operation: 'apply',
+        scopeId: CHANNEL_ROOT,
+        conversationId: CHANNEL_THREAD_1,
+        botAppId: SELF_BOT_ID,
+        creditLimitCustom: '50000',
+        agentModeChoice: 'inherit',
+      },
+    });
+    assert.equal(retryRes.ok, true);
+    assert.equal(
+      f.conversations.getEffective(CHANNEL_ROOT).agentMode,
+      'interactive',
+      `${mode}: retrying unrefreshed card must preserve newer Console 'interactive' override`,
+    );
+    assert.ok(!retryRes.applied.some(line => /Agent mode:/i.test(line)));
+  }
 });

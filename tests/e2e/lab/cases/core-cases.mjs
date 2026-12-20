@@ -72,7 +72,7 @@ export function statusCommand(name, opts) {
 
 export function mentionCommands(name, opts) {
   const marker = `MENTION-${opts.nonce ?? randomUUID().slice(0, 8)}`;
-  return withLab(name, { bots: [makeBotSpec(0, { model: opts.model, mentionCompose: { mode: 'ai' } })], timeoutMs: opts.timeoutMs }, async ({ bots: [bot], runDir, roundTrip, queryDb }) => {
+  return withLab(name, { bots: [makeBotSpec(0, { model: opts.model, mentionCompose: { mode: 'ai' }, messageChecks: { mode: 'off' } })], timeoutMs: opts.timeoutMs }, async ({ bots: [bot], runDir, roundTrip, queryDb }) => {
     const workspaceDir = join(runDir, 'workspace');
     await mkdir(workspaceDir, { recursive: true });
     await setMode(bot, workspaceDir, opts.model, 'interactive');
@@ -127,7 +127,7 @@ export function settingsShortcuts(name, opts) {
 
 export function planCommand(name, opts) {
   const original = `ORIGINAL-${randomUUID().slice(0, 8)}`;
-  return withLab(name, { bots: [makeBotSpec(0, { model: opts.model })], timeoutMs: opts.timeoutMs }, async ({ bots: [bot], runDir, roundTrip }) => {
+  return withLab(name, { bots: [makeBotSpec(0, { model: opts.model, messageChecks: { mode: 'off' } })], timeoutMs: opts.timeoutMs }, async ({ bots: [bot], runDir, roundTrip }) => {
     const workspaceDir = join(runDir, 'workspace');
     await mkdir(workspaceDir, { recursive: true });
     await setMode(bot, workspaceDir, opts.model, 'interactive');
@@ -165,7 +165,7 @@ export function principalRoles(name, opts) {
   const guest = { oid: randomUUID(), upn: 'guest-reviewer@contoso.invalid', name: 'Guest Reviewer' };
 
   return withLab(name, {
-    bots: [makeBotSpec(0, { model: opts.model })],
+    bots: [makeBotSpec(0, { model: opts.model, messageChecks: { mode: 'off' } })],
     extraUsers: [guest],
     timeoutMs: opts.timeoutMs,
   }, async ({ bots: [bot], runDir, roundTrip, consoleApi, queryDb }) => {
@@ -203,7 +203,7 @@ export function principalRoles(name, opts) {
 
 export function peerV1(name, opts) {
   const { text, expected } = textChallenge(opts.nonce);
-  const peerOverrides = { model: opts.model, twinPeerNetwork: { enabled: true }, twinPeerV2: { enabled: false } };
+  const peerOverrides = { model: opts.model, twinPeerNetwork: { enabled: true }, twinPeerV2: { enabled: false }, messageChecks: { mode: 'off' } };
   const bots = [
     makeBotSpec(0, peerOverrides, { displayName: 'TwinX Alpha' }),
     makeBotSpec(1, peerOverrides, { displayName: 'TwinX Beta' }),
@@ -232,8 +232,8 @@ export function peerV1(name, opts) {
 export function peerV2(name, opts) {
   const { text, expected } = textChallenge(opts.nonce);
   const bots = [
-    makeBotSpec(0, { model: opts.model, twinPeerNetwork: { enabled: true }, twinPeerV2: { enabled: true } }, { displayName: 'TwinX Alpha' }),
-    makeBotSpec(1, { model: opts.model, twinPeerNetwork: { enabled: true }, twinPeerV2: { enabled: false } }, { displayName: 'TwinX Beta' }),
+    makeBotSpec(0, { model: opts.model, twinPeerNetwork: { enabled: true }, twinPeerV2: { enabled: true }, messageChecks: { mode: 'off' } }, { displayName: 'TwinX Alpha' }),
+    makeBotSpec(1, { model: opts.model, twinPeerNetwork: { enabled: true }, twinPeerV2: { enabled: false }, messageChecks: { mode: 'off' } }, { displayName: 'TwinX Beta' }),
   ];
 
   return withLab(name, { bots, enablePeer: true, timeoutMs: Math.max(opts.timeoutMs, 150_000) }, async ({ bots: [a, b], teams, runDir, roundTrip, consoleApi }) => {

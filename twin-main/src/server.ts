@@ -2285,13 +2285,12 @@ async function buildOrchestratorBundle(state: RuntimeState, opts: ServerOptions)
   const twinPeerNetworkEnabled = twinPeerNetworkEligible && resolveTwinPeerNetworkEnabled(twinPeerNetwork.enabled);
   blog.info('Peer Network cache restored', { eligible: twinPeerNetworkEligible, enabled: twinPeerNetworkEnabled });
   blog.info('Twin Peer 2.0 configured', { enabled: twinPeerV2Enabled });
-  const dogfoodDefaults = await readAutoUpdateChannel(opts.paths) === 'preview';
   const messageChecks = new MessageChecks(events, (await readLocalOverrides(opts.paths, true))?.messageChecks ?? {},
     undefined, async config => {
       await patchLocalOverridesMessageChecks(opts.paths, config);
       raiDailyDigest.onConfigChange(config);
     },
-    usage => orchestrator.recordTurnCredits(usage), () => dogfoodDefaults);
+    usage => orchestrator.recordTurnCredits(usage));
 
   const historyOverride = (await readLocalOverrides(opts.paths, true))?.localHistory;
   resolveLocalHistoryEnabled(historyOverride, preview);

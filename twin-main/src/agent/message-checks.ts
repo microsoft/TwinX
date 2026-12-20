@@ -80,7 +80,7 @@ export class MessageChecks {
       throw new Error('Message check settings storage is unavailable.');
     },
     private readonly recordCredits?: (usage: TurnCreditUsage) => void,
-    private readonly defaultEnabled: () => boolean = () => false,
+    private readonly defaultEnabled: () => boolean = () => true,
   ) {
     this.followsDefault = typeof config === 'object' && config !== null && Object.keys(config).length === 0;
     const legacy = z.object({ outbound: z.boolean(), conversationId: z.string().optional() }).passthrough().safeParse(config);

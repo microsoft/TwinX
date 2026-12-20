@@ -4,6 +4,8 @@
 
 https://github.com/user-attachments/assets/702ec896-398c-417c-94df-17389036588f
 
+[English captions (WebVTT)](docs/video/meet-with-twinx.en.vtt)
+
 [Scenarios](#everyday-scenarios) · [Quick Start](#quick-start) · [Make it yours](#make-it-yours) · [Deploy](docs/deployment.md) · [Handbook](twin-relay/handbook/feature-guide.md) · [How to Contribute](#how-to-contribute)
 
 ## Summary
@@ -64,7 +66,7 @@ Alex gets a checklist without passing messages back and forth. [Twin Peer](twin-
 
 ![Register your Twin, connect your computer, then add the bot to Teams.](docs/images/setup.svg)
 
-**Before you start:** Get your organization's Portal link. Install [Git](https://git-scm.com/downloads), [Node.js 24+](https://nodejs.org/) and [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli). Sign in to Copilot or configure your model provider. You don't need your own Azure subscription.
+**Before you start:** Get your organization's Portal link and install [Git](https://git-scm.com/downloads) and [Node.js 24+](https://nodejs.org/). Setup installs GitHub Copilot CLI locally. You don't need your own Azure subscription.
 
 #### 1. Register your Twin
 
@@ -81,12 +83,19 @@ In the Portal, sign in with your work account. Select **Register bot**, choose a
 
 #### 2. Connect your computer
 
-Open PowerShell or Terminal. Copy and run these four lines to download, build and start TwinX:
+Open PowerShell or Terminal. Download and build TwinX:
 
 ```bash
 git clone https://github.com/microsoft/TwinX.git
 cd TwinX/twin-main
 npm run setup
+```
+
+If setup says you're signed out of Copilot, run `node dist/index.js login` and follow the prompts. Then run `node dist/index.js login --check` to confirm you're signed in.
+
+Start TwinX:
+
+```bash
 node dist/index.js start
 ```
 
@@ -115,7 +124,7 @@ You should get an agenda in the chat. Try “Make the intro one minute” to see
 <summary>Can't sign in or get a reply?</summary>
 
 - **No Register bot or Upload option?** Ask your admin for creator access or permission to upload custom apps.
-- **Copilot login check failed?** From `twin-main`, run `node dist/index.js login`, then `node dist/index.js login --check` and `node dist/index.js start`.
+- **Copilot login check failed?** Follow the [sign-in steps](#2-connect-your-computer) from `twin-main`.
 - **No reply?** Keep the computer awake and the app running. Check **Connected** in the Console. In a shared chat, check [access](twin-relay/handbook/access-and-credits.md) and mention the bot by name.
 
 [Troubleshooting](docs/troubleshooting.md) · [All local commands](twin-main/README.md#cli-subcommands)

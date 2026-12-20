@@ -1,0 +1,109 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2400" height="1880" viewBox="0 0 2400 1880" role="img" aria-labelledby="title description">
+  <title id="title">TwinX: ordered message flows and Teams-first forwarding</title>
+  <desc id="description">User-message and reply arrows are numbered one through six. The optional Peer bot-mention sequence is numbered one through twelve: Gateway A posts to Teams and receives a real message ID before forwarding through Peer Service to session B. Gateway B likewise posts its reply to Teams and receives a real message ID before forwarding back to session A. A failed Teams send blocks forwarding. Teams records each forwarded bot request and reply as a transparency prerequisite. Independent backend storage is not shown.</desc>
+  <defs>
+    <marker id="request-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#446d96"/></marker>
+    <marker id="reply-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#337c56"/></marker>
+    <style>
+      text { font-family: "Segoe UI", Arial, sans-serif; fill: #20364f; }
+      .title { font-size: 40px; font-weight: 700; }
+      .heading { font-size: 32px; font-weight: 700; }
+      .label { font-size: 28px; font-weight: 600; }
+      .body { font-size: 24px; }
+      .connection { font-size: 22px; fill: #536d86; }
+      .message { font-size: 24px; text-anchor: middle; paint-order: stroke; stroke: white; stroke-width: 7; stroke-linejoin: round; }
+      .request { fill: none; stroke: #446d96; stroke-width: 3; marker-end: url(#request-arrow); }
+      .reply { fill: none; stroke: #337c56; stroke-width: 3; marker-end: url(#reply-arrow); }
+      .ack { stroke-dasharray: 7 5; }
+      .life { stroke: #aab8c9; stroke-width: 1.5; stroke-dasharray: 6 7; }
+      .portal { fill: #eaf1fc; stroke: #7296c1; stroke-width: 2; }
+      .client { fill: #ecf7ef; stroke: #82ad94; stroke-width: 2; }
+      .session { fill: white; stroke: #b2c9ba; stroke-width: 1.5; }
+      .step { font-size: 22px; font-weight: 700; text-anchor: middle; dominant-baseline: central; }
+    </style>
+  </defs>
+  <rect width="2400" height="1880" fill="white"/>
+  <text x="60" y="65" class="title">TwinX / ordered message flows</text>
+  <rect x="50" y="125" width="2300" height="465" rx="22" fill="#fafbfd" stroke="#c3cfde" stroke-width="1.5"/>
+  <text x="85" y="180" class="heading">1 User message and LLM reply</text>
+  <rect x="100" y="280" width="280" height="165" rx="16" fill="#20364f"/>
+  <text x="240" y="375" class="heading" text-anchor="middle" style="fill:white">Teams</text>
+  <rect x="560" y="280" width="320" height="165" rx="16" class="portal"/>
+  <text x="720" y="375" class="heading" text-anchor="middle">TwinX Gateway</text>
+  <rect x="1060" y="220" width="740" height="310" rx="18" class="client"/>
+  <text x="1430" y="268" class="heading" text-anchor="middle">Local TwinX Runtime</text>
+  <rect x="1120" y="300" width="620" height="145" rx="14" class="session"/>
+  <text x="1430" y="382" class="heading" text-anchor="middle">Copilot session</text>
+  <text x="1430" y="500" class="body" text-anchor="middle">Selected by bot + conversation / thread</text>
+  <rect x="2100" y="300" width="240" height="145" rx="16" fill="#f5effb" stroke="#a28ab6" stroke-width="1.5"/>
+  <text x="2220" y="357" class="heading" text-anchor="middle">LLM</text>
+  <text x="2220" y="406" class="body" text-anchor="middle">Model provider</text>
+  <path d="M392 335H548" class="request"/>
+  <text x="470" y="305" class="connection" text-anchor="middle">Bot Framework</text>
+  <path d="M892 335H1108" class="request"/>
+  <text x="1000" y="305" class="connection" text-anchor="middle">WebSocket</text>
+  <path d="M1752 335H2088" class="request"/>
+  <text x="1920" y="305" class="connection" text-anchor="middle">Model API</text>
+  <path d="M2088 425H1752" class="reply"/>
+  <text x="1920" y="483" class="connection" text-anchor="middle" style="fill:#337c56">LLM reply</text>
+  <path d="M1108 425H892" class="reply"/>
+  <text x="1000" y="483" class="connection" text-anchor="middle" style="fill:#337c56">WebSocket</text>
+  <path d="M548 425H392" class="reply"/>
+  <text x="470" y="483" class="connection" text-anchor="middle" style="fill:#337c56">Bot Framework</text>
+  <g fill="white" stroke="#446d96" stroke-width="2">
+    <circle cx="470" cy="335" r="18"/><circle cx="1000" cy="335" r="18"/><circle cx="1920" cy="335" r="18"/>
+  </g>
+  <g class="step" style="fill:#446d96">
+    <text x="470" y="335">1</text><text x="1000" y="335">2</text><text x="1920" y="335">3</text>
+  </g>
+  <g fill="white" stroke="#337c56" stroke-width="2">
+    <circle cx="1920" cy="425" r="18"/><circle cx="1000" cy="425" r="18"/><circle cx="470" cy="425" r="18"/>
+  </g>
+  <g class="step" style="fill:#337c56">
+    <text x="1920" y="425">4</text><text x="1000" y="425">5</text><text x="470" y="425">6</text>
+  </g>
+
+  <rect x="50" y="640" width="2300" height="1180" rx="22" fill="#fafbfd" stroke="#c3cfde" stroke-width="1.5"/>
+  <text x="85" y="695" class="heading">2 Bot A @Bot B (Optional Peer): Teams record first, then Peer forwarding</text>
+  <rect x="90" y="745" width="330" height="125" rx="16" class="client"/>
+  <text x="255" y="791" class="label" text-anchor="middle">Local TwinX Runtime A</text>
+  <text x="255" y="836" class="body" text-anchor="middle">Copilot session A</text>
+  <rect x="540" y="745" width="310" height="125" rx="16" class="portal"/>
+  <text x="695" y="821" class="heading" text-anchor="middle">TwinX Gateway A</text>
+  <rect x="910" y="745" width="310" height="125" rx="16" fill="#20364f"/>
+  <text x="1065" y="821" class="heading" text-anchor="middle" style="fill:white">Teams</text>
+  <rect x="1290" y="745" width="330" height="125" rx="16" class="portal"/>
+  <text x="1455" y="821" class="heading" text-anchor="middle">TwinX Peer Service</text>
+  <rect x="1670" y="745" width="310" height="125" rx="16" class="portal"/>
+  <text x="1825" y="821" class="heading" text-anchor="middle">TwinX Gateway B</text>
+  <rect x="2040" y="745" width="330" height="125" rx="16" class="client"/>
+  <text x="2205" y="791" class="label" text-anchor="middle">Local TwinX Runtime B</text>
+  <text x="2205" y="836" class="body" text-anchor="middle">Copilot session B</text>
+  <path d="M255 885V1740M695 885V1740M1065 885V1740M1455 885V1740M1825 885V1740M2205 885V1740" class="life"/>
+  <path d="M255 925H695" class="request"/>
+  <text x="475" y="905" class="message">1 @Bot B / WebSocket</text>
+  <path d="M695 995H1065" class="request"/>
+  <text x="880" y="975" class="message">2 Send @Bot B to Teams</text>
+  <path d="M1065 1060H695" class="request ack"/>
+  <text x="880" y="1040" class="message">3 Success + message ID</text>
+  <path d="M695 1140H1455" class="request"/>
+  <text x="1075" y="1120" class="message">4 Forward posted message - only after 3</text>
+  <path d="M1455 1210H1825" class="request"/>
+  <text x="1640" y="1190" class="message">5 Route to Bot B</text>
+  <path d="M1825 1280H2205" class="request"/>
+  <text x="2015" y="1260" class="message">6 WebSocket / session B</text>
+  <path d="M2205 1360H1825" class="reply"/>
+  <text x="2015" y="1340" class="message">7 Reply @Bot A / WebSocket</text>
+  <path d="M1825 1430H1065" class="reply"/>
+  <text x="1445" y="1410" class="message">8 Send @Bot A to Teams</text>
+  <path d="M1065 1495H1825" class="reply ack"/>
+  <text x="1445" y="1475" class="message">9 Success + message ID</text>
+  <path d="M1825 1575H1455" class="reply"/>
+  <text x="1640" y="1555" class="message">10 Forward posted reply - after 9</text>
+  <path d="M1455 1645H695" class="reply"/>
+  <text x="1075" y="1625" class="message">11 Route to Bot A</text>
+  <path d="M695 1715H255" class="reply"/>
+  <text x="475" y="1695" class="message">12 WebSocket / session A</text>
+  <text x="85" y="1785" class="body">Gate: Teams send must succeed and return a message ID. Otherwise, no forwarding to another bot.</text>
+  <text x="60" y="1855" class="body">Blue: request | Green: reply | Forwarded bot requests and replies are first recorded in Teams: a RAI prerequisite.</text>
+</svg>

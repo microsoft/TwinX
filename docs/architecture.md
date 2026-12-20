@@ -6,37 +6,7 @@
 
 ## 1. Deployment & Custody Topology
 
-```mermaid
-flowchart LR
-    subgraph Entry["User Entry Points"]
-        Teams["Microsoft Teams<br/>(1:1, Group, Channel)"]
-        Browser["Owner Browser<br/>(Portal HTTPS · Local Console 127.0.0.1)"]
-    end
-
-    subgraph Cloud["Organization Entra Tenant & Azure Subscription"]
-        Gateway["TwinX Gateway & Portal<br/>(twin-relay · Linux App Service)<br/>Bot Management · Message Bridge"]
-        Tables["Azure Table Storage<br/>(OAuth-only RBAC · Metadata Only)"]
-        IDP["Identity Provider (Optional)<br/>(twin-identity-provider · UAMI Broker)"]
-        Peer["Peer Service (Optional)<br/>(twin-peer-service · A2A v1.0)"]
-    end
-
-    subgraph Host["User Workstation (Owner-Controlled)"]
-        Runtime["Local TwinX Runtime (twin-main)<br/>Inbound Policy · SQLite · Loopback Console"]
-        Copilot["GitHub Copilot SDK / CLI<br/>+ OS Sandbox (MXC / Seatbelt / bwrap)<br/>+ Opt-in MCP / Skills"]
-    end
-
-    LLM["External Model Provider<br/>(GitHub Copilot or BYOK)"]
-
-    Teams <-->|Bot Framework| Gateway
-    Browser <-->|Entra OIDC| Gateway
-    Gateway <-->|Entra RBAC| Tables
-    Gateway -.->|Optional Token S2S| IDP
-    Gateway -.->|Optional Peer S2S| Peer
-    Gateway <-->|Outbound WSS /twin · Native MSAL| Runtime
-    Browser <-->|Loopback HTTP 127.0.0.1| Runtime
-    Runtime <--> Copilot
-    Copilot <-->|HTTPS| LLM
-```
+![TwinX deployment and custody architecture](images/architecture.svg)
 
 ### Canonical Components & Custody
 
@@ -52,23 +22,7 @@ flowchart LR
 
 ## 2. End-to-End Message Flows
 
-### Standard User ↔ Bot Turn (6 Logical Hops)
-
-```mermaid
-sequenceDiagram
-    participant T as Microsoft Teams
-    participant G as TwinX Gateway (twin-relay)
-    participant R as Local Runtime (twin-main)
-    participant M as Model Provider (Copilot / BYOK)
-
-    T->>G: 1. Signed Bot Framework activity
-    G->>R: 2. Forward over outbound WSS (/twin)
-    Note over R: Credential check · Access allowlist · Tool policy · OS Sandbox
-    R->>M: 3. Conversation-scoped Copilot SDK turn
-    M-->>R: 4. Model output (after any permitted local tool calls)
-    R->>G: 5. Formatted reply over WSS
-    G->>T: 6. Deliver via bot's Managed Identity
-```
+![TwinX ordered message flows](images/message-flows.svg)
 
 - **Disconnects & Offline Handling:** During brief disconnects, the Gateway holds unacknowledged activities in a bounded, short-lived in-memory buffer for replay on reconnect (not persisted to cloud storage and not preserved across Gateway restarts), while the Local Runtime deduplicates retries. When a bot is offline or disabled, the Gateway returns the admin-configured offline auto-reply.
 - **Teams-First Optional Peer Flow:** When optional `twin-peer-service` is enabled and Bot A mentions verified Bot B in a shared chat or channel, Bot A's Gateway **first posts the message to Teams and confirms a real Teams message ID** before forwarding through Peer Service to Bot B's Gateway and Local Runtime. Every inter-bot exchange remains visible to humans in its original Teams thread.

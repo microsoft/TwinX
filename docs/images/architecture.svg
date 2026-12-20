@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2400" height="1620" viewBox="0 0 2400 1620" role="img" aria-labelledby="title description">
+  <title id="title">TwinX: gateway, local runtimes and optional Peer network</title>
+  <desc id="description">Self-hosted TwinX Gateway runs in the organization's Azure cloud and connects outbound over WebSocket (native MSAL auth) to each user's Local TwinX Runtime on their own workstation. Each Local Runtime hosts a loopback-only Console (127.0.0.1), applies inbound access and tool guardrails, and runs GitHub Copilot CLI/SDK sessions with OS sandboxing and local SQLite storage. Optional TwinX Peer Service enables A2A routing between bots, and optional Identity Provider scales Managed Identity token acquisition.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#446d96"/></marker>
+    <style>
+      text { font-family:"Segoe UI",Arial,sans-serif; fill:#20364f; }
+      .title { font-size:40px; font-weight:700; }
+      .heading { font-size:32px; font-weight:700; }
+      .label { font-size:27px; font-weight:600; }
+      .body { font-size:24px; }
+      .link { font-size:23px; fill:#536d86; paint-order:stroke; stroke:white; stroke-width:6; }
+      .flow { fill:none; stroke:#446d96; stroke-width:3; marker-start:url(#arrow); marker-end:url(#arrow); }
+      .inbound { fill:none; stroke:#446d96; stroke-width:3; marker-end:url(#arrow); }
+      .card { fill:white; stroke:#afc2d7; stroke-width:1.5; }
+    </style>
+  </defs>
+  <rect width="2400" height="1620" fill="white"/>
+  <text x="60" y="65" class="title">TwinX / Gateway, Local Runtimes &amp; Optional Peer (A2A)</text>
+  <rect x="460" y="340" width="760" height="1250" rx="22" fill="#f2f6fc" stroke="#91adc9" stroke-width="2"/>
+  <text x="500" y="390" class="heading">Organization Azure cloud</text>
+  <rect x="500" y="530" width="1830" height="960" rx="20" fill="none" stroke="#7296c1" stroke-width="2" stroke-dasharray="10 7"/>
+  <text x="535" y="571" class="heading" style="fill:#446d96">TwinX Peer network (Optional)</text>
+
+  <rect x="550" y="610" width="610" height="330" rx="16" fill="#d8e4f5" stroke="#7296c1"/>
+  <rect x="540" y="620" width="610" height="330" rx="16" fill="#e1ebf9" stroke="#7296c1"/>
+  <rect x="530" y="630" width="610" height="330" rx="16" fill="#eaf1fc" stroke="#7296c1" stroke-width="2"/>
+  <text x="835" y="688" class="heading" text-anchor="middle">TwinX Gateway</text>
+  <rect x="555" y="720" width="560" height="80" rx="12" class="card"/>
+  <text x="835" y="772" class="label" text-anchor="middle">Message routing</text>
+  <rect x="555" y="850" width="560" height="80" rx="12" class="card"/>
+  <text x="835" y="902" class="label" text-anchor="middle">Bot management</text>
+  <rect x="530" y="1110" width="610" height="90" rx="16" fill="#fff5e3" stroke="#c8a56c" stroke-width="2"/>
+  <text x="835" y="1166" class="label" text-anchor="middle">Peer outbound / inbound Control</text>
+  <rect x="530" y="1310" width="610" height="130" rx="16" fill="#e4eefb" stroke="#7296c1" stroke-width="2"/>
+  <text x="835" y="1361" class="heading" text-anchor="middle">TwinX Peer Service (Optional)</text>
+  <text x="835" y="1405" class="body" text-anchor="middle">Messages / Tasks / scope authorization</text>
+  <path d="M835 973V1098" class="flow"/>
+  <text x="875" y="1038" class="link">A2A / HTTPS</text>
+  <path d="M835 1212V1298" class="flow"/>
+
+  <rect x="1380" y="340" width="930" height="570" rx="22" fill="#f0f8f3" stroke="#94b6a1" stroke-width="2"/>
+  <text x="1420" y="390" class="heading">User A / Machine A</text>
+  <text x="1420" y="431" class="body">Owner-local workstation / VM (loopback Console)</text>
+  <rect x="1420" y="465" width="850" height="400" rx="18" fill="#ecf7ef" stroke="#82ad94" stroke-width="2"/>
+  <text x="1845" y="511" class="heading" text-anchor="middle">Local TwinX Runtime</text>
+  <rect x="1810" y="550" width="430" height="80" rx="12" class="card"/>
+  <text x="2025" y="601" class="label" text-anchor="middle">Local Console (127.0.0.1)</text>
+  <rect x="1450" y="685" width="230" height="100" rx="12" fill="#fff5e3" stroke="#c8a56c" stroke-width="2"/>
+  <text x="1565" y="725" class="label" text-anchor="middle">Guardrails</text>
+  <text x="1565" y="763" class="body" text-anchor="middle">Access · Policy</text>
+  <rect x="1810" y="685" width="430" height="100" rx="12" class="card"/>
+  <text x="2025" y="725" class="label" text-anchor="middle">GitHub Copilot CLI / SDK</text>
+  <text x="2025" y="763" class="body" text-anchor="middle">OS Sandbox · Local SQLite</text>
+  <path d="M1692 735H1798" class="inbound"/>
+  <path d="M2025 642V673" class="inbound"/>
+
+  <rect x="1380" y="970" width="930" height="570" rx="22" fill="#f0f8f3" stroke="#94b6a1" stroke-width="2"/>
+  <text x="1420" y="1020" class="heading">User B / Machine B</text>
+  <rect x="1420" y="1040" width="850" height="450" rx="18" fill="#ecf7ef" stroke="#82ad94" stroke-width="2"/>
+  <text x="1845" y="1085" class="heading" text-anchor="middle">Local TwinX Runtime</text>
+  <rect x="1810" y="1120" width="430" height="80" rx="12" class="card"/>
+  <text x="2025" y="1171" class="label" text-anchor="middle">Local Console (127.0.0.1)</text>
+  <rect x="1450" y="1300" width="230" height="100" rx="12" fill="#fff5e3" stroke="#c8a56c" stroke-width="2"/>
+  <text x="1565" y="1340" class="label" text-anchor="middle">Guardrails</text>
+  <text x="1565" y="1378" class="body" text-anchor="middle">Access · Policy</text>
+  <rect x="1810" y="1300" width="430" height="100" rx="12" class="card"/>
+  <text x="2025" y="1340" class="label" text-anchor="middle">GitHub Copilot CLI / SDK</text>
+  <text x="2025" y="1378" class="body" text-anchor="middle">OS Sandbox · Local SQLite</text>
+  <path d="M1692 1350H1798" class="inbound"/>
+  <path d="M2025 1212V1288" class="inbound"/>
+  <path d="M1172 735H1438" class="flow"/>
+  <text x="1305" y="713" class="link" text-anchor="middle">WebSocket · MSAL</text>
+  <path d="M1172 900H1315V1350H1438" class="flow"/>
+  <text x="1308" y="1245" class="link" text-anchor="middle">WebSocket · MSAL</text>
+
+  <rect x="60" y="850" width="330" height="110" rx="16" fill="#fff5e3" stroke="#c8a56c" stroke-width="2"/>
+  <text x="225" y="894" class="label" text-anchor="middle">Web /</text>
+  <text x="225" y="935" class="label" text-anchor="middle">TwinX Portal</text>
+  <path d="M402 905H543" class="flow"/>
+  <text x="415" y="989" class="link" text-anchor="middle">HTTPS</text>
+  <rect x="60" y="625" width="330" height="110" rx="16" fill="#20364f"/>
+  <text x="225" y="694" class="heading" text-anchor="middle" style="fill:white">Teams</text>
+  <path d="M402 680H470V760H543" class="flow"/>
+  <text x="390" y="781" class="link" text-anchor="middle">Bot Framework</text>
+  <rect x="515" y="1510" width="305" height="65" rx="12" class="card"/>
+  <text x="667" y="1553" class="body" text-anchor="middle">Identity Provider (Opt.)</text>
+  <rect x="850" y="1510" width="305" height="65" rx="12" class="card"/>
+  <text x="1002" y="1553" class="body" text-anchor="middle">Azure Storage (OAuth)</text>
+  <path d="M515 1542H480V1010H610V973" class="inbound"/>
+  <path d="M1167 1542H1200V1010H1100V973" class="flow"/>
+</svg>

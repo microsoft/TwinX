@@ -1,6 +1,6 @@
 # TwinX
 
-![Another digital you. Your knowledge. Your way of working. Alex beside her AI Twin.](docs/images/summary.png)
+![Another digital you. Your knowledge. Your way of working. You beside your AI twin.](docs/images/summary.png)
 
 https://github.com/user-attachments/assets/268f0dbb-5f76-4c21-85f5-8c2b995a4e43
 

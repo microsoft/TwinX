@@ -25,6 +25,9 @@ export interface AppConfig {
   /** Optional Peer auth channel. Service URLs and exact-scope routes are durable Relay settings. */
   peer?: PeerConfig;
 
+  /** Expose Peer Network UI and eligibility (TWIN_PEER_ENABLED === 'true'). Defaults false in OSS. */
+  peerEnabled?: boolean;
+
   /** Public base URL of this Web App (e.g. https://my-twin-relay.azurewebsites.net). */
   publicBaseUrl: string;
 
@@ -94,6 +97,10 @@ export interface AppConfig {
 
 }
 
+export function resolvePeerEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.TWIN_PEER_ENABLED === 'true';
+}
+
 export function resolvePeerConfig(env: NodeJS.ProcessEnv): PeerConfig | undefined {
   const names = [
     'TWIN_PEER_AUDIENCE',
@@ -161,6 +168,7 @@ export function loadConfig(): AppConfig {
     twinScope: opt('TWIN_AAD_REQUIRED_SCOPE', 'twin.connect'),
     wamOidcEnabled: process.env.TWIN_WAM_OIDC_ENABLED === 'true',
     peer,
+    peerEnabled: resolvePeerEnabled(process.env),
     publicBaseUrl: must('TWIN_PUBLIC_BASE_URL'),
     agentDistributionUrl: resolveAgentDistributionUrl(),
     azureSubscriptionId: must('TWIN_AZURE_SUBSCRIPTION_ID'),

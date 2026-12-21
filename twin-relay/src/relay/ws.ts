@@ -67,6 +67,7 @@ export interface MountWsOptions {
   onConnectionChanged?: (botAppId: string, connected: boolean, connectionId?: string, baseline?: PresenceStateRow) => void | Promise<void>;
   connections?: PresenceConnections;
   peerService?: PeerRelayService;
+  peerEnabled?: boolean;
   readNetworkUsers?: () => readonly string[];
 }
 
@@ -429,7 +430,7 @@ export function mountTwinNamespace(ns: Namespace, opts: MountWsOptions): void {
       if (typeof ack !== 'function') return;
       void withEnabledBot(() => {
         const current = opts.repo.getByBotAppId(bot.botAppId)!;
-        const eligible = (opts.readNetworkUsers?.() ?? []).some(
+        const eligible = opts.peerEnabled === true && (opts.readNetworkUsers?.() ?? []).some(
           (entry) => matchesCreatorEntry(entry, current.ownerUpn, current.ownerOid),
         );
         ack({ ok: true, eligible });

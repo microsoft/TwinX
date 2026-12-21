@@ -481,6 +481,7 @@ async function main(): Promise<void> {
     connections,
     onConnectionChanged: (botAppId, connected, connectionId, baseline) => presence.observe(botAppId, connected, connectionId, baseline),
     peerService,
+    peerEnabled: cfg.peerEnabled === true,
     readNetworkUsers: () => settings.get().networkUsers,
   });
 

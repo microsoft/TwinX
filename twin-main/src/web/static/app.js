@@ -12708,6 +12708,8 @@ async function renderSettings() {
     card.appendChild(body);
     page.appendChild(card);
     const render = (s) => {
+      card.hidden = s.eligible !== true;
+      if (card.hidden) return;
       setSettingsValue(card, s.restartRequired ? 'Restart Twin to apply' : !s.peerNetworkEnabled ? 'Peer Network off' : s.runningEnabled ? '2.0' : '1.0', {
         effective: { kind: 'resolved', value: !s.peerNetworkEnabled ? 'Inactive' : s.enabled ? '2.0' : '1.0', detail: 'Peer Network is the master switch' },
         source: { kind: 'unknown', detail: 'The service reports the selected version, but not explicit/default provenance' },

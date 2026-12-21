@@ -42,7 +42,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for file in site/index.html site/favicon.svg site/hero-team.webp site/hero-team-mobile.webp; do
+          for file in site/index.html site/favicon.svg site/hero-team.webp site/hero-team-mobile.webp site/film-poster.webp site/meet-with-twinx.mp4 site/meet-with-twinx.en.vtt; do
             if [ ! -f "$file" ]; then
               echo "::error file=$file::Required site file is missing"
               exit 1

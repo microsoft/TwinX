@@ -66,7 +66,7 @@ export function DetailsPanel({ tabs, activeTabId, onTabChange }: DetailsPanelPro
     <div className="right-panel">
       <TabList
         className="right-tabs"
-        selectedValue={activeTabId}
+        selectedValue={effectiveActiveId}
         onTabSelect={onSelect}
         onKeyDown={onKeyDown}
         size="small"

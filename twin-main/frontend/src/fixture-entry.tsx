@@ -110,6 +110,7 @@ function FixtureHarness() {
       { id: 'transcript', label: 'Execution record', bodyNode: buildTabBody('Execution record') },
       { id: 'sdk', label: 'Advanced diagnostics (SDK)', bodyNode: buildTabBody('Advanced diagnostics (SDK)') },
       { id: 'context', label: 'Conversation instructions', bodyNode: buildTabBody('Conversation instructions') },
+      { id: 'members', label: 'Members', bodyNode: buildTabBody('Members') },
     ],
     initialActiveTabId: 'subagents',
     onTabChange: () => {},
@@ -159,6 +160,13 @@ function assertContainment() {
   const search = document.querySelector<HTMLInputElement>('#hierarchy-search');
   const sort = document.querySelector<HTMLSelectElement>('#hierarchy-sort');
 
+  const rightTabs = Array.from(document.querySelectorAll<HTMLElement>('.right-tabs [role="tab"]'));
+  const rightRect = rightPanel?.getBoundingClientRect();
+  const allRightTabsWithinPanel = !!rightRect && rightTabs.length > 0 && rightTabs.every((tab) => {
+    const r = tab.getBoundingClientRect();
+    return r.width > 0 && r.left >= rightRect.left - 1 && r.right <= rightRect.right + 1;
+  });
+
   const checks = {
     frameDoesNotOverflowItsOwnBounds: frame ? frame.scrollWidth <= frame.clientWidth + 1 : false,
     chatMainDoesNotOverflowShell: !scrollOverflows(chatMain),
@@ -166,6 +174,7 @@ function assertContainment() {
     viewportDoesNotOverflowHorizontally: !scrollOverflows(viewport),
     hierarchyDoesNotOverflowHorizontally: !scrollOverflows(hierarchy),
     shellDoesNotOverflowFrame: shell && frame ? shell.scrollWidth <= frame.clientWidth + 1 : false,
+    allRightTabsWithinPanel: rightRect && rightRect.width > 0 ? allRightTabsWithinPanel : true,
     selectedParentOnly: scopeItems.length === 1,
     initialWindowIsBounded: childItems.length === 100 && visibleItems.length === 101,
     activeChildRemainsReachable: childItems.some((item) => item.dataset.active === 'true'),

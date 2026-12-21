@@ -312,12 +312,103 @@ table .pill-toggle.off:hover:not(:disabled) { background: var(--bg-elev); border
 }
 
 /* -------- Conversation chat layout ------------------------------------
-   Three-column nested grid:
-     .chat-shell  = selected-parent navigation + chat + right rail (debug)
+   Resizable, collapsible three-column nested grid:
+     .chat-shell  = selected-parent navigation | resizer | chat | resizer | details rail
      .chat-main   = chrome (header) | events | compose
    The conversation table remains the global navigator; this shell is scoped
    to the selected Chat or Channel. */
-.chat-shell { display: grid; grid-template-columns: 280px minmax(0, 1fr) 440px; height: 100%; min-height: 0; }
+.chat-shell {
+  --left-pane-w: 280px;
+  --right-pane-w: 440px;
+  display: grid;
+  grid-template-columns: var(--left-pane-w) 0px minmax(0, 1fr) 0px var(--right-pane-w);
+  height: 100%;
+  min-height: 0;
+  position: relative;
+}
+.chat-shell.is-resizing { user-select: none; cursor: col-resize; }
+.chat-shell.is-resizing * { cursor: col-resize !important; }
+@media (min-width: 1280px) {
+  .chat-shell > .thread-rail-wrap { grid-column: 1; grid-row: 1; }
+  .chat-shell > .pane-resizer-left { grid-column: 2; grid-row: 1; }
+  .chat-shell > .chat-main { grid-column: 3; grid-row: 1; }
+  .chat-shell > .pane-resizer-right { grid-column: 4; grid-row: 1; }
+  .chat-shell > .right-panel { grid-column: 5; grid-row: 1; }
+  .chat-shell.no-navigation,
+  .chat-shell.left-collapsed { --left-pane-w: 0px; }
+  .chat-shell.right-collapsed { --right-pane-w: 0px; }
+  .chat-shell.left-collapsed > .thread-rail-wrap,
+  .chat-shell.left-collapsed > .pane-resizer-left,
+  .chat-shell.no-navigation > .pane-resizer-left { display: none; }
+  .chat-shell.right-collapsed > .right-panel,
+  .chat-shell.right-collapsed > .pane-resizer-right { display: none; }
+}
+.pane-resizer {
+  position: relative;
+  width: 9px;
+  margin-left: -4px;
+  height: 100%;
+  z-index: 6;
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+}
+.pane-resizer::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 4px;
+  width: 2px;
+  background: transparent;
+  transition: background var(--ease);
+}
+.pane-resizer:hover::after,
+.pane-resizer.active::after { background: var(--accent); }
+.pane-resizer:focus-visible::after {
+  left: 3px;
+  width: 3px;
+  background: var(--focus);
+}
+.pane-toggle-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-1);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background var(--ease), border-color var(--ease), color var(--ease);
+}
+.pane-toggle-btn:hover {
+  background: var(--bg-hover);
+  border-color: var(--border);
+  color: var(--text);
+}
+.pane-toggle-btn.is-collapsed {
+  background: var(--accent-bg);
+  border-color: var(--brand-border);
+  color: var(--accent-fg);
+}
+.pane-toggle-btn.is-collapsed:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+.pane-toggle-icon {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.pane-toggle-tablet { display: none; }
 .chat-main  {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -601,6 +692,7 @@ table .pill-toggle.off:hover:not(:disabled) { background: var(--bg-elev); border
   min-width: 0;
   min-height: 0;
   overflow: hidden;
+  container-type: inline-size;
   background: var(--bg-elev2);
   border-right: 1px solid var(--border);
   border-bottom: 0;
@@ -688,6 +780,24 @@ table .pill-toggle.off:hover:not(:disabled) { background: var(--bg-elev); border
   width: 150px;
   border-left: 1px solid var(--border);
   color: var(--text-muted);
+}
+@container (max-width: 249px) {
+  .hierarchy-tools {
+    flex-direction: column;
+    align-items: stretch;
+    flex: 0 0 auto;
+    block-size: auto;
+  }
+  .hierarchy-tools input,
+  .hierarchy-tools select {
+    flex: 0 0 auto;
+    width: 100%;
+    block-size: 32px;
+  }
+  .hierarchy-tools select {
+    border-left: 0;
+    border-top: 1px solid var(--border);
+  }
 }
 .sr-only {
   position: absolute;
@@ -1443,20 +1553,30 @@ button.jump-to-bottom.primary {
   grid-template-rows: auto 1fr;
   min-width: 0; min-height: 0;
 }
-/* Retint the Fluent v9 TabList to match the console palette. */
-.right-tabs {
+/* Retint and wrap the Fluent v9 TabList so all tabs remain visible at any rail
+   width (higher specificity than Griffel's runtime single-class nowrap rule). */
+.right-panel .right-tabs.fui-TabList {
   display: flex;
   flex-wrap: wrap;
+  align-items: stretch;
+  row-gap: 2px;
+  column-gap: 2px;
+  padding: 4px 8px 0;
   border-bottom: 1px solid var(--border);
   background: var(--bg);
+  min-width: 0;
 }
-.right-tabs [role='tab'] {
+.right-panel .right-tabs [role='tab'] {
   color: var(--text-muted);
   font-size: var(--fs-sm);
   font-weight: 500;
+  padding: 6px 8px;
+  line-height: 1.25;
+  white-space: nowrap;
+  flex: 0 0 auto;
 }
-.right-tabs [role='tab']:hover { color: var(--text); background: var(--bg-elev2); }
-.right-tabs [role='tab'][aria-selected='true'] { color: var(--text); }
+.right-panel .right-tabs [role='tab']:hover { color: var(--text); background: var(--bg-elev2); }
+.right-panel .right-tabs [role='tab'][aria-selected='true'] { color: var(--text); font-weight: 600; }
 .right-bodies {
   position: relative;
   min-height: 0;
@@ -1854,10 +1974,6 @@ twin-native-transcript { display: contents; }
 .sdk-event.model     .sdk-event-type { color: var(--text-secondary); }
 .sdk-event.other     { border-left-color: var(--border); }
 .sdk-event.other     .sdk-event-type { color: var(--text-muted); }
-
-/* Wider right panel — there's enough useful info in the SDK tab now to
-   justify giving it a few more pixels. */
-.chat-shell { grid-template-columns: 280px minmax(0, 1fr) 440px; }
 
 /* -------- Forms */
 .form { max-width: 720px; }
@@ -4337,6 +4453,8 @@ code.err {
     color: var(--text);
     font-weight: 600;
   }
+  .chat-shell > .pane-resizer { display: none; }
+  .chat-shell .pane-toggle-btn { display: none; }
   .chat-shell .thread-rail-wrap,
   .chat-shell .chat-main,
   .chat-shell .right-panel { display: none; flex: 1 1 auto; min-height: 0; }
@@ -4596,7 +4714,8 @@ code.err {
   .chat-main > :nth-child(3) { grid-column: 1 / -1; grid-row: 2; }
   .chat-main > :nth-child(4) { grid-column: 1 / -1; grid-row: 3; }
   .chat-header .conv-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .chat-header > :not(.conv-title) { min-width: 0; overflow: hidden; white-space: nowrap; display: flex; align-items: center; }
+  .chat-header > :not(.conv-title):not(.pane-toggle-btn) { min-width: 0; overflow: hidden; white-space: nowrap; display: flex; align-items: center; }
+  .chat-header > .pane-toggle-btn { display: none; }
   /* The long id shrinks with an ellipsis so the rename button stays reachable. */
   .chat-header .copy-id-btn { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .chat-header .copy-id-btn:last-child { flex: 0 0 auto; }
@@ -4666,32 +4785,42 @@ code.err {
   .chrome-strip .date-picker { width: 110px; }
 }
 
-/* Tablets (iPad mini landscape is 1133px): the 440px details rail would leave
-   the conversation too narrow, so it swaps with the conversation through the
-   pane switch while the thread navigation stays visible. */
+/* Tablets (iPad mini landscape is 1133px): the details rail swaps with the
+   conversation through the pane switch while the left navigation rail stays
+   resizable and collapsible alongside the active pane. */
 @media (min-width: 769px) and (max-width: 1279px) {
   .chat-shell {
-    grid-template-columns: 240px minmax(0, 1fr);
+    --left-pane-w: 240px;
+    grid-template-columns: var(--left-pane-w) 0px minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
   }
+  .chat-shell.no-navigation,
+  .chat-shell.left-collapsed { --left-pane-w: 0px; }
+  .chat-shell.left-collapsed > .thread-rail-wrap,
+  .chat-shell.left-collapsed > .pane-resizer-left,
+  .chat-shell.no-navigation > .pane-resizer-left { display: none; }
+  .chat-shell > .pane-resizer-right { display: none; }
   .pane-switch {
-    display: flex; grid-column: 1 / -1; gap: 4px; padding: 6px 8px;
+    display: flex; grid-column: 1 / -1; grid-row: 1; gap: 4px; padding: 6px 8px;
+    align-items: center;
     justify-content: flex-end;
     background: var(--bg-elev); border-bottom: 1px solid var(--border);
   }
+  .pane-switch .pane-toggle-tablet { display: inline-flex; margin-right: auto; }
   .pane-switch-btn {
     min-width: 120px; padding: 4px 12px; font-size: var(--fs-xs);
     background: transparent; border: 1px solid var(--border);
     border-radius: var(--radius-2); color: var(--text-muted);
   }
   .pane-switch-btn.active { background: var(--accent-bg); border-color: var(--accent); color: var(--text); font-weight: 600; }
-  /* Navigation is always shown here, so its switch button is redundant. */
-  .pane-switch-btn:first-child { display: none; }
-  .chat-shell .thread-rail-wrap { grid-column: 1; grid-row: 2; }
-  .chat-shell .chat-main,
-  .chat-shell .right-panel { grid-column: 2; grid-row: 2; border-left: 0; }
-  .chat-shell.show-details .chat-main,
-  .chat-shell:not(.show-details) .right-panel { display: none; }
+  /* Navigation is toggled via the sidebar button here, so the mobile tab is redundant. */
+  .pane-switch .pane-switch-nav { display: none; }
+  .chat-shell > .thread-rail-wrap { grid-column: 1; grid-row: 2; }
+  .chat-shell > .pane-resizer-left { grid-column: 2; grid-row: 2; }
+  .chat-shell > .chat-main,
+  .chat-shell > .right-panel { grid-column: 3; grid-row: 2; border-left: 0; }
+  .chat-shell.show-details > .chat-main,
+  .chat-shell:not(.show-details) > .right-panel { display: none; }
 }
 
 /* List tables on narrow screens: drop secondary columns (same class in the

@@ -13,6 +13,22 @@ function hasCredentialValue(value: string): boolean {
   return !!value && !/^\.+$/.test(value) && !/^(?:\[redacted\]|<[^>]+>|your[-_][\w-]+|redacted|\*+)[).,;]*$/i.test(value);
 }
 
+function isBasicUserPass(token: string): boolean {
+  if (!/^[A-Za-z0-9+/]{8,}={0,2}$/.test(token) || token.length % 4 !== 0) return false;
+  return /^[\x21-\x39\x3B-\x7E]+:[\x21-\x7E]+$/.test(Buffer.from(token, 'base64').toString('utf8'));
+}
+
+function stripTrailingDots(token: string): string {
+  let end = token.length;
+  while (end > 0 && token[end - 1] === '.') end--;
+  return token.slice(0, end);
+}
+
+function isProseWordSeries(value: string): boolean {
+  const parts = value.split(/[/-]/);
+  return parts.length >= 2 && parts.every(part => /^[A-Z]+$|^[A-Za-z][a-z]*$/.test(part));
+}
+
 /** Unlike diagnostic redaction, admission requires a credential shape, not just a field name. */
 export function inboundCredential(...fields: (string | undefined)[]) {
   for (const text of fields) {
@@ -22,10 +38,19 @@ export function inboundCredential(...fields: (string | undefined)[]) {
     if (/\b(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{20,}/.test(text)) return 'GitHub token';
     if (/\bsk-[A-Za-z0-9_-]{20,}/.test(text)) return 'API key';
     if (/\bAKIA[0-9A-Z]{16}\b/.test(text)) return 'AWS access key';
-    for (const [, header, token] of text.matchAll(/\b(Authorization\s*:\s*)?(?:Bearer|Basic)\s+([A-Za-z0-9._~+/-]+={0,2})/gi)) {
+    for (const [, header, scheme, token] of text.matchAll(/\b(Authorization\s*:\s*)?(Bearer|Basic)\s+([A-Za-z0-9._~+/-]+={0,2})/gi)) {
       if (!hasCredentialValue(token) || /^(?:token|secret|password)\.?$/i.test(token)) continue;
-      // Bare schemes also occur in prose ("Basic authentication.").
-      if (header || token.length >= 24 || (token.length >= 12 && /[a-z][A-Z]|[0-9+/=_~]/.test(token)))
+      if (header) return 'authorization token';
+      const bare = stripTrailingDots(token);
+      if (scheme.toLowerCase() === 'basic') {
+        // Bare "basic" is common in English prose ("basic XMLHttpRequest", "Basic authentication/authorization.").
+        if (isBasicUserPass(bare) || (/^[A-Za-z0-9+/]{16,}={0,2}$/.test(bare) && /[0-9+=]/.test(bare)))
+          return 'authorization token';
+        continue;
+      }
+      // Bare "Bearer" can also appear in prose ("Bearer authentication/authorization.", "Bearer XMLHttpRequest").
+      if (isProseWordSeries(bare)) continue;
+      if (bare.length >= 24 || (bare.length >= 12 && /[0-9+/=_~]/.test(bare)))
         return 'authorization token';
     }
     for (const [, key] of text.matchAll(/\b(?:AccountKey|SharedAccessKey)\s*=\s*([A-Za-z0-9+/=_-]{12,})/gi)) {

@@ -66,6 +66,8 @@ test('Teams blocks credentials before history or worker admission and reports on
     ['authorization token', `Bearer ${value}`],
     ['authorization token', 'Bearer ' + 'abcdef'.repeat(6)],
     ['authorization token', `Basic ${value}==`],
+    ['authorization token', `Basic ${Buffer.from('alice:synthetic-pass').toString('base64')}`],
+    ['authorization token', `Basic ${Buffer.from('user:pass').toString('base64')}.`],
     ['Azure connection string', `DefaultEndpointsProtocol=https;AccountName=test;AccountKey=${value}==;`],
     ['Azure connection string', `Endpoint=sb://example.test/;SharedAccessKey=${value}`],
     ['URL password', `https://user:${value}@example.test/`],
@@ -94,7 +96,9 @@ test('Teams blocks credentials before history or worker admission and reports on
 test('credential discussions and examples still receive normal acknowledgements and worker turns', async t => {
   const f = fixture(t);
   for (const text of ['password reset and API token rotation', 'Explain Basic authentication.',
-    'Explain Bearer authentication.', 'How does Bearer authorization work?', 'Authorization: Bearer ...',
+    'Explain Basic authentication/authorization.', 'Explain basic XMLHttpRequest usage.',
+    'Explain Bearer authentication.', 'Explain Bearer authentication/authorization.',
+    'Explain Bearer XMLHttpRequest usage.', 'How does Bearer authorization work?', 'Authorization: Bearer ...',
     'Explain the Authorization: Bearer token format', 'https://user:[redacted]@example.test',
     'Authorization: Bearer <your-token>', 'https://example.test/?api_key=YOUR_API_KEY',
     'https://example.test/?sig=[redacted]', 'https://example.test/docs?topic=token']) {

@@ -12,9 +12,6 @@
 
 [Key Capabilities](#key-capabilities) · [Scenarios](#everyday-scenarios) · [Quick Start](#quick-start) · [Architecture](#architecture) · [Documentation](#documentation) · [Security](#security-responsible-ai--support) · [Contributing](#contributing)
 
-> [!IMPORTANT]
-> **Self-hosted & local-first boundary:** Microsoft does not host or operate a shared TwinX service or cloud message store. Adopting organizations own their Entra tenant, Azure Relay, and local workstations; local tools execute with the signed-in workstation user's OS privileges inside the Copilot OS sandbox (enabled by default on supported hosts). See [SECURITY.md](SECURITY.md) and [TRANSPARENCY_FAQ.md](TRANSPARENCY_FAQ.md).
-
 ---
 
 ## Key Capabilities
@@ -82,8 +79,8 @@ npm run setup
 node dist/index.js start
 ```
 
-   - If setup reports you are signed out of Copilot, run `node dist/index.js login` and confirm with `node dist/index.js login --check`.
-   - Open the Console URL printed in the terminal (default `http://127.0.0.1:7321`), import the `.zip` from step 1, and click **Sign in** with your work account (native MSAL) until status shows **Connected**.
+   - If `npm run setup` reports you are signed out of Copilot, run `node dist/index.js login` and confirm with `node dist/index.js login --check`.
+   - Open the Console URL printed in the terminal (default `http://127.0.0.1:7321`), import the `.zip` from step 1, and click **Sign in** with your work account (or run `node dist/index.js auth login` in another terminal) until status shows **Connected**.
 3. **Add your Twin to Teams:** In Microsoft Teams, go to **Apps → Manage your apps → Upload an app → Upload a custom app**, upload the same `.zip`, click **Add → Open**, and send your first message.
 
 <details>

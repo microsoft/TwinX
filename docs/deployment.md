@@ -56,7 +56,7 @@ Sandboxed commands and local stdio MCP servers deny outbound and host-local conn
 |---|---|---|
 | **Azure Relay (`twin-relay`)** | `login.microsoftonline.com`, `*.botframework.com`, `smba.trafficmanager.net`, `*.table.core.windows.net`, `management.azure.com` | Entra OIDC / JWKS, Bot Framework Teams delivery, OAuth Azure Tables, Portal ARM bot provisioning |
 | **Azure Relay (optional)** | Your self-hosted `twin-peer-service` / `twin-identity-provider` origins, Azure Monitor / App Insights ingestion endpoint | Optional Peer A2A routing, UAMI broker, optional telemetry |
-| **User Workstation (`twin-main`)** | `https://<your-relay>.azurewebsites.net` (HTTPS & WSS), `login.microsoftonline.com`, `github.com`, `api.github.com`, `api.githubcopilot.com` (or your BYOK endpoint), `registry.npmjs.org` (at setup / on-demand WorkIQ install) | Relay `/twin` WebSocket, native MSAL sign-in, Copilot CLI model inference, npm dependency install |
+| **User Workstation (`twin-main`)** | `https://<your-relay>.azurewebsites.net` (HTTPS & WSS), `login.microsoftonline.com`, `github.com`, `api.github.com`, `api.githubcopilot.com` (or your BYOK endpoint), `registry.npmjs.org` (or your configured npm registry, at setup / on-demand WorkIQ install) | Relay `/twin` WebSocket, native MSAL sign-in, Copilot CLI model inference, npm dependency install |
 
 - **Azure:** If your policy requires default-deny egress, route App Service outbound traffic through VNet integration and Azure Firewall, permitting the Relay destinations above.
 - **Workstations:** Apply endpoint firewall or proxy policy to the `twin-main` host process. If sandboxed tools need network access, [opt in per destination](../twin-relay/handbook/security-and-privacy.md#restrict-network-access-for-tools). Verify permitted and blocked requests before rollout.
@@ -173,7 +173,7 @@ npm run setup
 node dist/index.js start
 ```
 
-`npm run setup` (also callable from the repository root) checks Node.js 24+, installs locked dependencies from public npm, builds `twin-main`, and verifies local Copilot CLI sign-in without signing you in or installing a global command. If signed out, run `node dist/index.js login` and retry `node dist/index.js login --check` before starting.
+`npm run setup` (also callable from the repository root) checks Node.js 24+, installs locked dependencies using your configured npm registry (`.npmrc` / `npm_config_registry`, defaulting to public npm when unconfigured), builds `twin-main`, and verifies local Copilot CLI sign-in without signing you in or installing a global command. If signed out, run `node dist/index.js login` and retry `node dist/index.js login --check` before starting.
 
 4. Open the local Console at `http://127.0.0.1:7321`, import the downloaded `.zip`, and click **Sign in** (or run `node dist/index.js auth login` from `twin-main/`) to complete native MSAL sign-in.
 5. Verify GitHub Copilot CLI sign-in from `twin-main/` with `node dist/index.js login --check` (or run `node dist/index.js login` to authenticate).

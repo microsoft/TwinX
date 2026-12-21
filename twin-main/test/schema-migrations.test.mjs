@@ -8,6 +8,8 @@ import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
 import Database from 'better-sqlite3';
 import { migrate, openDb, SCHEMA_VERSION } from '../dist/db.js';
+import { readLocalOverrides, resolveConfigPaths } from '../dist/config.js';
+import { ConversationsRepo } from '../dist/repo/conversations.js';
 const { migrationHashes } = createRequire(import.meta.url)('../scripts/migration-hashes.cjs');
 
 function database(t, version) {
@@ -158,4 +160,39 @@ test('missing history in an existing ledger is not silently synthesized', t => {
   const before = db.serialize();
   assert.throws(() => migrate(db), /Missing migration ledger entry at v103.*renumber/);
   assert.deepEqual(db.serialize(), before);
+});
+
+test('legacy autoGuildWebhook override and populated guild_webhook_token DB rows load cleanly', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'twin-legacy-guild-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  const paths = resolveConfigPaths(dir);
+  writeFileSync(paths.overridesPath, JSON.stringify({
+    autoGuildWebhook: true,
+    model: 'gpt-5.6-luna',
+  }));
+  const loaded = await readLocalOverrides(paths, true);
+  assert.deepEqual(loaded, { model: 'gpt-5.6-luna' });
+  assert.equal('autoGuildWebhook' in loaded, false);
+
+  const db = openDb(join(dir, 'twin.db'));
+  try {
+    migrate(db);
+    const convs = new ConversationsRepo(db);
+    const channelId = '19:legacy-guild@thread.tacv2';
+    const threadId = `${channelId};messageid=1001`;
+    convs.upsertOnActivity({ id: channelId, kind: 'channel', serviceUrl: 'https://smba.example/' });
+    convs.upsertOnActivity({ id: threadId, kind: 'channel', serviceUrl: 'https://smba.example/' });
+    db.prepare('UPDATE conversations SET guild_webhook_token = ? WHERE id = ?').run('legacy-token-hex', channelId);
+
+    const rehydrated = new ConversationsRepo(db);
+    const rootRow = rehydrated.get(channelId);
+    const threadRow = rehydrated.getEffective(threadId);
+    assert.equal(rootRow?.id, channelId);
+    assert.equal(threadRow?.id, threadId);
+    assert.equal('guildWebhookToken' in rootRow, false);
+    assert.equal('guildWebhookToken' in threadRow, false);
+  } finally {
+    db.close();
+  }
 });

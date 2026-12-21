@@ -231,9 +231,6 @@ export interface LocalOverrides {
   /** Per-laptop "keep this Dev Box awake" toggle. When enabled, twin-main runs
    *  an in-process keep-warm loop against the DevCenter dataplane on boot. */
   keepWarm?: KeepWarmOverride;
-  /** When true, new conversations automatically get a webhook token
-   *  generated (enabled) on first message. */
-  autoGuildWebhook?: boolean;
   /** List of builtin MCP server IDs to auto-enable on new conversations.
    *  E.g. ["workiq"]. Defaults to [] (opt-in). */
   autoEnabledBuiltinMcp?: string[];
@@ -695,7 +692,7 @@ export async function patchLocalOverridesWorkingHours(
   return validated;
 }
 
-export const OVERRIDE_KEYS: ReadonlyArray<keyof LocalOverrides> = ['mainAgentDefaultMode', 'autoStart', 'autoUpdate', 'autoUpdateChannel', 'consoleHomeTab', 'consoleTheme', 'acknowledgedTeamsAppVersion', 'dismissedTeamsAppVersion', 'shortcutsBootstrappedAt', 'terminus', 'model', 'channelAgentDefaults', 'keepWarm', 'autoGuildWebhook', 'autoEnabledBuiltinMcp', 'subagentTracker', 'copilotSubagentTracker', 'mainAgentTracker', 'messageProcessing', 'messageChecks', 'messageEditing', 'guardrailSetupPrompt', 'personalThreads', 'mentionCompose', 'twinPeerNetwork', 'twinPeerV2', 'localHistory', 'monologueFilter', 'uiServerReaper', 'localSubagent', 'mainSession', 'localAgentRuntime', 'reactionAck', 'riskProtection', 'memberRefresh', 'inactiveConversations', 'idleWorkerEviction', 'workingHours', 'sandbox'];
+export const OVERRIDE_KEYS: ReadonlyArray<keyof LocalOverrides> = ['mainAgentDefaultMode', 'autoStart', 'autoUpdate', 'autoUpdateChannel', 'consoleHomeTab', 'consoleTheme', 'acknowledgedTeamsAppVersion', 'dismissedTeamsAppVersion', 'shortcutsBootstrappedAt', 'terminus', 'model', 'channelAgentDefaults', 'keepWarm', 'autoEnabledBuiltinMcp', 'subagentTracker', 'copilotSubagentTracker', 'mainAgentTracker', 'messageProcessing', 'messageChecks', 'messageEditing', 'guardrailSetupPrompt', 'personalThreads', 'mentionCompose', 'twinPeerNetwork', 'twinPeerV2', 'localHistory', 'monologueFilter', 'uiServerReaper', 'localSubagent', 'mainSession', 'localAgentRuntime', 'reactionAck', 'riskProtection', 'memberRefresh', 'inactiveConversations', 'idleWorkerEviction', 'workingHours', 'sandbox'];
 
 export async function readLocalOverrides(paths: ConfigPaths, strict = false): Promise<LocalOverrides | null> {
   try {

@@ -4178,18 +4178,6 @@ code.err {
 .bindings-table .col-actions { width: 18%; }
 
 
-/* ---- Guild webhook event card (chat page) -------------------------------
-   Cards delivered by the per-chat Guild webhook. Shown to the owner but never
-   added to the agent/Copilot context — the banner makes that explicit. */
-.event.guild-event { border-left: 3px solid var(--schedule); }
-.guild-event-body { display: flex; flex-direction: column; gap: 8px; }
-.guild-banner {
-  display: inline-flex; align-items: center; gap: 6px; align-self: flex-start;
-  font-size: var(--fs-xs); color: var(--schedule);
-  background: color-mix(in srgb, var(--schedule) 14%, transparent);
-  border: 1px solid color-mix(in srgb, var(--schedule) 40%, transparent);
-  border-radius: var(--radius-3); padding: 2px 9px; cursor: help; letter-spacing: 0.2px;
-}
 .ac-card {
   border: 1px solid var(--border); border-radius: var(--radius-3);
   background: var(--bg-elev); padding: 12px 14px;

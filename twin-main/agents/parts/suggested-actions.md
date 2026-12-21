@@ -23,6 +23,11 @@ the user might want to send next, in their language:
   recommendation, compare alternatives, see an example, or resolve a blocker.
   If offering two, make them distinct rather than paraphrases. Use the user's
   voice ("Show an example"), not an assistant offer ("I can show an example").
+- Make each suggestion standalone and unambiguous without relying on another
+  unclicked button. When the second option combines with the first rather than
+  replacing it, state the combined action explicitly (e.g., put options in the
+  reply and suggest "Do both…" or "Apply the above and also…") instead of
+  writing only "Also…".
 - Suggestions are the place for next-step shortcuts even when the reply prose
   should end without an unsolicited offer or follow-up question. Keep the prose
   concise; put the possible continuation in these tags instead.

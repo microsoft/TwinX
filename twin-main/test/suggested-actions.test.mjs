@@ -79,6 +79,42 @@ test('runtime guidance is an optional editable prompt part with a non-authorizin
   assert.equal(section.origin.editRoute, '#/agents/parts/suggested-actions');
 });
 
+test('personal conversations append a non-empty suffix to suggested-actions without altering other scopes', () => {
+  const sentinel = 'SENTINEL_SUGGESTED_ACTIONS_BODY';
+  const sentinelPart = { ...loadPart('suggested-actions'), raw: sentinel };
+  const input = {
+    mainDef: loadMainAgent('default'), subRegistry: [],
+    ownerUpn: 'owner@example.com', ownerAadId: 'owner',
+    twinCtxPart: loadPart('twin-ctx'), accessControlPart: loadPart('access-control'),
+    responseFormatPart: loadPart('response-format'),
+  };
+
+  assert.equal(
+    composeMainPrompt({ ...input, currentConversation: { kind: 'personal', conversationId: 'conv-1on1' } })
+      .sections.some(s => s.id === 'suggested-actions'),
+    false,
+  );
+
+  for (const currentConversation of [
+    undefined,
+    { kind: 'channel', conversationId: 'conv-channel' },
+    { kind: 'groupChat', conversationId: 'conv-group' },
+  ]) {
+    const prompt = composeMainPrompt({ ...input, currentConversation, suggestedActionsPart: sentinelPart });
+    const section = prompt.sections.find(s => s.id === 'suggested-actions');
+    assert.equal(section.body, sentinel);
+  }
+
+  const personalPrompt = composeMainPrompt({
+    ...input,
+    currentConversation: { kind: 'personal', conversationId: 'conv-1on1' },
+    suggestedActionsPart: sentinelPart,
+  });
+  const personalSection = personalPrompt.sections.find(s => s.id === 'suggested-actions');
+  assert.ok(personalSection.body.startsWith(`${sentinel}\n`));
+  assert.ok(personalSection.body.slice(sentinel.length + 1).trim().length > 0);
+});
+
 test('sandbox mirrors mode/scope and never leaks suggestion markup into visible text', () => {
   for (const mode of ['off', 'at', 'ai']) {
     for (const kind of ['personal', 'groupChat', 'channel']) {

@@ -15,7 +15,6 @@ export const SETTING_LABELS = Object.freeze({
   taskProgress: 'Task progress',
   fleet: 'Twin Fleet',
   agent: 'Copilot agent',
-  guild: 'Guild events',
 });
 
 export const SETTINGS_GROUPS = [
@@ -342,9 +341,6 @@ export function conversationSettingState(key, config) {
       : config.allowedSubAgents === null ? { kind: 'inherited', detail: 'All enabled Twin sub-agents' }
         : explicit(list(config.allowedSubAgents));
     state.effective = { kind: 'unknown', detail: 'Mandatory agents and loaded session inventory are not checked here' };
-  } else if (key === 'skill') {
-    state.saved = config.guildWebhookEnabled === undefined ? STATE_DEFAULTS.saved : explicit(onOff(config.guildWebhookEnabled));
-    state.effective = config.guildWebhookEnabled === undefined ? STATE_DEFAULTS.effective : resolved(onOff(config.guildWebhookEnabled));
   }
   if (state.saved?.kind === 'unknown' && !state.source) state.source = STATE_DEFAULTS.source;
   return state;

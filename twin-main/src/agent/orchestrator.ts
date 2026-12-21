@@ -4849,7 +4849,7 @@ export class Orchestrator {
     // channel/group message, not just @mentions. A message that does NOT address
     // the bot is OBSERVED (recorded for thread context) but must NOT run the model
     // or post a reply — it's flushed into the NEXT @mention's turn in this thread.
-    // "Addressed" = any 1:1 / web-ui / schedule / sub-agent / guild turn, OR a
+    // "Addressed" = any 1:1 / web-ui / schedule / sub-agent turn, OR a
     // channel/group message that @-mentions THIS bot. (event.botMentioned is only
     // set on the Teams path; elsewhere it's undefined → always addressed.)
     const isChannelOrGroup = conv.kind === 'channel' || conv.kind === 'groupChat';
@@ -4978,7 +4978,7 @@ export class Orchestrator {
 
     // Per-chat enable/disable gate (v18). A disabled chat must NOT run the LLM.
     // For a Teams turn we reply with a canned notice so the user knows why; for
-    // every other source (web-ui, schedule, sub-agent, guild, …) we just drop
+    // every other source (web-ui, schedule, sub-agent, …) we just drop
     // the turn silently. conv.enabled is read fresh each turn (the SELECT
     // above), so flipping the switch in the console takes effect on the next
     // message with NO worker restart. Placed before the event is recorded /

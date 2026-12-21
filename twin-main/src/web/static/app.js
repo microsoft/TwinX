@@ -4235,20 +4235,6 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
     return h('div', { class: 'text' }, renderMarkdownNodes(ev.text));
   }
 
-  // A botPosted event delivered by the per-chat Guild webhook carries
-  // raw.postedFrom === 'guildWebhook'. These cards are shown in the chat page
-  // for the owner but are NEVER added to the agent/Copilot context. Returns the
-  // adaptive card object (or null for a text-only delivery) when this event came
-  // from Guild, or null when it's a normal event.
-  function guildCardFromEvent(ev) {
-    let raw = ev.raw;
-    if (!raw && typeof ev.rawJson === 'string') { try { raw = JSON.parse(ev.rawJson); } catch { raw = null; } }
-    if (!raw || typeof raw !== 'object' || raw.postedFrom !== 'guildWebhook') return null;
-    const att = raw.activity && Array.isArray(raw.activity.attachments) ? raw.activity.attachments[0] : null;
-    const card = att && /adaptive/i.test(att.contentType || '') ? att.content : null;
-    return { card };
-  }
-
   // Plain image attachments (contentType image/*) on a botPosted activity —
   // the outbound "image is its own message" path. Returns [] for text/card
   // events so they render normally.
@@ -4268,9 +4254,9 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
     return convIsland.createImageAttachmentElement(images);
   }
 
-  // Minimal Adaptive Card renderer — enough for the elements Guild emits
-  // (TextBlock, FactSet, Container, ColumnSet, Image) plus Action.OpenUrl. Not a
-  // full AdaptiveCards implementation; unknown elements degrade to their text.
+  // Minimal Adaptive Card renderer (TextBlock, FactSet, Container, ColumnSet,
+  // Image, ActionSet, Action.OpenUrl, Action.ToggleVisibility). Not a full
+  // AdaptiveCards implementation; unknown elements degrade to their text.
   function renderAdaptiveCard(card) {
     if (!card || !Array.isArray(card.body)) return null;
     const els = card.body.map(renderAcElement).filter(Boolean);
@@ -4354,7 +4340,6 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
     const km = eventKindMeta(ev);
     const cls = km.cls;
     if (cls === 'reaction') return renderReactionEvent(ev);
-    const guild = guildCardFromEvent(ev);
     // Only show a kind badge when it adds information (edits, dispatches,
     // failures, schedules) — plain user/bot/sub-agent messages are obvious from
     // the role colour and icon.
@@ -4367,15 +4352,8 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
       h('span', { class: 'when muted', title: fmtTs(ev.ts) }, formatRelative(ev.ts)),
     );
     const footer = (cls === 'bot' || cls === 'edit' || cls === 'user') ? buildBotFooter(ev, km) : null;
-    const body = guild
-      ? h('div', { class: 'guild-event-body' },
-          h('div', {
-            class: 'guild-banner',
-            title: 'Delivered by the Guild webhook for this chat. Shown here for you, but NOT added to the agent/Copilot context — the model never sees these cards.',
-          }, '📋 From Guild · Copilot can’t see this message'),
-          guild.card ? renderAdaptiveCard(guild.card) : renderEventText(ev, cls))
-      : renderEventText(ev, cls);
-    return h('div', { class: `event ${cls}${guild ? ' guild-event' : ''}`, 'data-event-id': ev.id, 'data-ts': String(ev.ts) },
+    const body = renderEventText(ev, cls);
+    return h('div', { class: `event ${cls}`, 'data-event-id': ev.id, 'data-ts': String(ev.ts) },
       meta,
       body,
       footer,
@@ -7723,9 +7701,8 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
   renderMainCardControls();
 
   // The Config tab is a single scrollable column of collapsible accordion
-  // sections — MCP, Skills (Guild webhook, inserted later for production
-  // chats), Twin Sub-Agent (allowlist + tracker + dispatch history). Opening one collapses
-  // the others.
+  // sections — Model, Agent, MCP, Twin Sub-Agent (allowlist + tracker +
+  // dispatch history). Opening one collapses the others.
   const configSections = h('div', { class: 'config-sections' },
     modelBlock,
     agentBlock,
@@ -7943,117 +7920,6 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
   const transcriptProps = { apiUrl: withBase(`${sdkApiBase}/transcript`), renderMarkdown };
   const nativeTranscript = isSettingsPage ? null : convIsland.createTranscriptElement({ ...transcriptProps, active: false });
   const transcriptBody = nativeTranscript ? h('div', { class: 'tab-pane transcript-pane' }, nativeTranscript) : null;
-
-  // ----- Skills (per-chat) — production only. Currently one skill: a Guild
-  //       webhook. Enabling generates an unguessable token-bearing URL; the
-  //       agent gets a guild_webhook_url tool + instruction on the next worker
-  //       restart. Guild events POSTed to the URL render as cards in this chat
-  //       WITHOUT entering the agent's context. Mirrors the MCP / Sub-agents
-  //       sections: local toggle state + per-section Save / Save & Restart.
-  if (!settingsLocked && !isChatSettings) {
-    let guildEnabledLocal = !!conv.guildWebhookEnabled;
-    const isGuildDirty = () => guildEnabledLocal !== !!conv.guildWebhookEnabled;
-    const guildDirtyDot = h('span', { class: 'small muted', style: 'margin-left:6px' }, '');
-
-    const guildToggle = h('input', {
-      type: 'checkbox',
-      id: 'guild-webhook-toggle',
-      ...(guildEnabledLocal ? { checked: '' } : {}),
-    });
-    const guildStatusLine = h('div', { class: 'small muted', style: 'margin-top:4px' }, '');
-    const guildUrlInput = h('input', {
-      type: 'text', readonly: '',
-      style: 'width:100%;font-family:monospace;font-size:11px;margin-top:6px',
-    });
-    const guildCopyBtn = h('button', { class: 'ghost small' }, 'Copy URL');
-    const guildRotateBtn = h('button', { class: 'ghost small' }, 'Rotate token');
-    const guildSaveBtn = h('button', { class: 'ghost small', disabled: 'disabled' }, 'Save');
-    const guildSaveRestartBtn = h('button', { class: 'primary small' }, isChannelRoot ? saveRestartLabel() : 'Save & Restart this session');
-    let guildSaving = false;
-
-    function refreshGuildButtons() {
-      const dirty = isGuildDirty();
-      guildDirtyDot.textContent = dirty ? '● unsaved' : '';
-      guildToggle.disabled = guildSaving;
-      guildRotateBtn.disabled = guildSaving;
-      guildSaveBtn.disabled = !dirty || guildSaving;
-      guildSaveRestartBtn.disabled = guildSaving;
-    }
-    function renderGuildWebhook() {
-      const saved = !!conv.guildWebhookEnabled;
-      guildToggle.checked = guildEnabledLocal;
-      guildUrlInput.value = conv.guildWebhookUrl || '';
-      guildUrlInput.style.display = saved ? '' : 'none';
-      guildCopyBtn.style.display = saved ? '' : 'none';
-      guildRotateBtn.style.display = saved ? '' : 'none';
-      guildStatusLine.textContent = saved
-        ? 'Subscribe: guild events subscribe --issue <id> --via-daemon --platform teams --webhook-url <this URL>'
-        : (guildEnabledLocal
-          ? 'Save & Restart to create the webhook and load its tool.' : '');
-      refreshGuildButtons();
-      refreshConfigNotes();
-    }
-    // Enabling is idempotent server-side (keeps the existing token). Only the
-    // Rotate button passes { rotate: true } to force a fresh token — that is the
-    // sole path that changes an already-enabled chat's token.
-    async function setGuild(enabled, rotate = false) {
-      const body = rotate ? { guildWebhook: enabled, rotate: true } : { guildWebhook: enabled };
-      const r = await patch(`/api/twin/conversations/${encodeURIComponent(conv.id)}`, body);
-      conv.guildWebhookEnabled = !!r.guildWebhookEnabled;
-      conv.guildWebhookUrl = r.guildWebhookUrl || null;
-      guildEnabledLocal = conv.guildWebhookEnabled;
-      renderGuildWebhook();
-    }
-    guildToggle.addEventListener('change', () => {
-      guildEnabledLocal = guildToggle.checked;
-      renderGuildWebhook();
-    });
-    guildSaveBtn.onclick = async () => {
-      guildSaving = true; refreshGuildButtons();
-      try { if (isGuildDirty()) await setGuild(guildEnabledLocal); showToast('Guild events saved. Restart existing sessions to apply.'); }
-      catch (err) { showToast(err.message, { error: true }); }
-      finally { guildSaving = false; refreshGuildButtons(); }
-    };
-    guildSaveRestartBtn.onclick = async () => {
-      guildSaving = true; refreshGuildButtons();
-      try {
-        if (isGuildDirty()) await setGuild(guildEnabledLocal);
-        showToast(`Guild events saved; ${restartOutcome(await restartActiveBranch(isChannelRoot))}`);
-      } catch (err) { showToast(err.message, { error: true }); }
-      finally { guildSaving = false; refreshGuildButtons(); }
-    };
-    guildCopyBtn.onclick = async () => {
-      try { await navigator.clipboard.writeText(conv.guildWebhookUrl || ''); showToast('URL copied'); }
-      catch { guildUrlInput.select(); }
-    };
-    guildRotateBtn.onclick = async () => {
-      if (!await confirmDialog('Rotate the token? The current webhook URL stops working immediately.')) return;
-      guildSaving = true; refreshGuildButtons();
-      try { await setGuild(true, true); showToast('token rotated — update the Guild subscription'); }
-      catch (err) { showToast(err.message, { error: true }); }
-      finally { guildSaving = false; refreshGuildButtons(); }
-    };
-
-    const skillBlock = makeConfigSection({
-      key: 'skill',
-      title: SETTING_LABELS.guild,
-      dirtyDot: guildDirtyDot,
-      children: [
-        h('p', { class: 'small muted' }, 'Shows Guild issue cards here. Copilot does not see them.'),
-        h('label', { class: 'allowlist-use-all', for: guildToggle.id },
-          guildToggle,
-          h('span', {}, ' Receive Guild events'),
-        ),
-        guildStatusLine,
-        guildUrlInput,
-        h('div', { class: 'context-actions', style: 'margin-top:6px' }, guildCopyBtn, guildRotateBtn),
-      ],
-      footer: h('div', { class: 'config-section-footer' }, guildSaveBtn, guildSaveRestartBtn),
-    });
-    registerUnsavedForm(skillBlock, () => !settingsLocked && isGuildDirty());
-    configSections.append(skillBlock);
-    renderGuildWebhook();
-  }
 
   if (conv.kind === 'channel') {
     const metadata = conv.channelMetadata ?? scopeConv.channelMetadata;

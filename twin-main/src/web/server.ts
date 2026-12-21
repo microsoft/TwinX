@@ -799,7 +799,6 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
       return;
     }
     const stats = opts.orchestrator.describe(conv.id);
-    const guildWebhookUrl: string | null = null;
     const latestMessage = opts.events.latestMessages?.([conv.id])?.[0];
     const isOwnerPersonal = conv.kind === 'personal'
       && !!conv.tenantId
@@ -848,8 +847,6 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
       authorizationLedgerCheck: opts.orchestrator.authorizationCheckingEligible?.(conv.id) === false
         ? 'legacy-session-skipped' : 'eligible',
       isChatSettings: isPersonalChatScopeId(conv.id),
-      guildWebhookEnabled: !!conv.guildWebhookToken,
-      guildWebhookUrl,
       eventCount: opts.events.countByConversation(conv.id),
       pendingDepth: stats.pendingDepth,
       hasSession: conv.hasSession,
@@ -1116,10 +1113,6 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
         message: 'Edit the parent chat settings, not an individual message thread.' });
       return;
     }
-    if (isPersonalChatScopeId(conv.id) && req.body.guildWebhook !== undefined) {
-      res.status(400).json({ error: 'NO_DELIVERY_TARGET', message: 'A webhook must target a real session.' });
-      return;
-    }
     const body = req.body as {
       displayName?: string | null;
       contextPrompt?: string | null;
@@ -1133,13 +1126,11 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
       enabledBuiltinMcp?: string[] | null;
       enabledBuiltinMcpTools?: Record<string, string[]> | null;
       copilotConnectorsEnabled?: boolean | null;
-      guildWebhook?: boolean;
       subagentTracker?: boolean;
       mainAgentTrackerEnabled?: boolean | null;
       mainAgentTrackerVisibility?: 'owner' | 'public' | null;
       channelWorkspaceEnabled?: boolean | null;
       channelMemoryEnabled?: boolean | null;
-      rotate?: boolean;
       enabled?: boolean;
       messageProcessingMode?: 'sequential' | 'steering';
       steeringProfile?: 'open' | 'guarded';
@@ -1437,10 +1428,6 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
       res.status(400).json({ error: 'INVALID_COPILOT_CONNECTORS_ENABLED' });
       return;
     }
-    if (body.guildWebhook !== undefined && typeof body.guildWebhook !== 'boolean') {
-      res.status(400).json({ error: 'INVALID_GUILD_WEBHOOK' });
-      return;
-    }
     if (body.enabled !== undefined && typeof body.enabled !== 'boolean') {
       res.status(400).json({ error: 'INVALID_ENABLED' });
       return;
@@ -1511,7 +1498,6 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
     const updated = opts.conversations.getEffective(conv.id);
     const updatedModelConfig = resolveConversationModelConfig(botMainFrontmatter(), updated);
     const updatedEffectiveAgentMode = updated?.agentMode ?? botMainFrontmatter().agentMode;
-    const guildWebhookUrl: string | null = null;
     const updatedOwnerPersonal = updated ? opts.conversations.isOwnerPersonalChat?.(updated.id, {
       tenantId: updated.tenantId ?? undefined,
       botAppId: opts.botAppId,
@@ -1528,8 +1514,6 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
       botMainAgentTrackerVisibility: opts.orchestrator?.getProgressVisibility?.('main-agent-tracker') ?? 'owner',
       effectiveMainAgentTrackerEnabled: opts.orchestrator?.getMainAgentTrackerEnabled?.(conv.id) ?? false,
       effectiveMainAgentTrackerVisibility: opts.orchestrator?.getProgressVisibility?.('main-agent-tracker', conv.id) ?? 'owner',
-      guildWebhookEnabled: !!updated?.guildWebhookToken,
-      guildWebhookUrl,
     });
   });
 

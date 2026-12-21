@@ -6,7 +6,7 @@
 // No repos, no I/O, no clock of its own (the caller passes `now`).
 //
 // NAMING: "workload", never "busy"/"activity" — "activity" already means Bot
-// Framework inbound in this codebase (see buildGuildActivity). Do not rename.
+// Framework inbound in this codebase. Do not rename.
 //
 // Diagnostic callers may exclude conversations or sessions before `idle` is
 // computed. The stop/restart CLI deliberately sends no exclusions.

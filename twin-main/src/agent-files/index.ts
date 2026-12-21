@@ -764,7 +764,6 @@ export type PromptSectionId =
   | 'sub-agent-tools'
   | 'schedule-tools'
   | 'chat-threads'
-  | 'guild-webhook'
   | 'bot-message-tools'
   | 'response-format'
   | 'response-format-edit'
@@ -831,9 +830,6 @@ export interface ComposeMainInput {
    *  only knows `send`/`silent`, so it always posts a new message. */
   responseFormatEditPart?: PartDef;
   suggestedActionsPart?: PartDef;
-  /** Guild-webhook instruction part, injected only when the owner has enabled
-   *  the Guild webhook for this chat (conversations.guild_webhook_token set). */
-  guildWebhookPart?: PartDef;
   /** Replaces only the marked default introduction, never the platform rules. */
   botPersona?: { text?: string | null; placeholderForPreview?: boolean };
   /** Owner-editable overlay appended after the bot identity and persona.

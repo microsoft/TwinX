@@ -569,7 +569,7 @@ export class ConversationMessageDispatcher<TMeta, TAttachment> {
 
 }
 
-/** LLM-driving ingress only. Guild and Track-2 paths bypass the dispatcher. */
+/** LLM-driving ingress only. Track-2 paths bypass the dispatcher. */
 export function classifyLlmMessage(source: string): MessageClassification {
   return source === 'teams' || source === 'web-ui' || source === 'test-chat'
     ? 'normal'

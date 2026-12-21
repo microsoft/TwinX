@@ -88,7 +88,7 @@ export type OwnerPersonalSetupState = 'pending' | 'applied' | 'ignored' | 'not_r
 // `19:<channel>@thread.<tacv2|skype>;messageid=<root>` — one id per thread. The bare
 // channel ID (no `;messageid=`) is the CHANNEL-SCOPE id: a
 // single config-holder row per channel. Per-chat config (allowlist, tracker,
-// context, MCP, enable, agent, guild) is controlled at the channel scope and
+// context, MCP, enable, agent) is controlled at the channel scope and
 // inherited by every thread; threads carry conversation/session, not config.
 // Owner 1:1 message threads use a Twin-owned logical suffix on the opaque
 // Bot Framework conversation id. The suffix is never accepted from Teams as
@@ -252,13 +252,6 @@ export interface ConversationRow {
    *  TestChatRegistry resolve this against `listSubAgents()` at worker
    *  spawn time. */
   allowedSubAgents: string[] | null;
-  /** Per-chat Guild webhook secret (since v15). NULL = the Guild webhook is
-   *  disabled for this chat. A non-null random hex token means it is enabled
-   *  and is embedded in the receiver URL
-   *  (`/api/twin/integrations/guild/<token>`) so the token both authorizes the
-   *  POST and resolves which conversation the Guild event card goes to.
-   *  Toggled on the chat detail page; rotating = re-generating the token. */
-  guildWebhookToken: string | null;
   /** Per-chat opt-in (since v21, default false): when true, a LOCAL sub-agent
    *  dispatch in this chat posts a standalone code-driven Teams card that tracks
    *  the sub-agent's Copilot session. See ConversationsRepo.setSubagentTrackerEnabled. */
@@ -378,7 +371,6 @@ interface RawConversationRow {
   agentName: string | null;
   sessionAgentName: string | null;
   allowedSubAgentsJson: string | null;
-  guildWebhookToken: string | null;
   subagentTrackerEnabled: number;
   mainAgentTrackerEnabled: number | null;
   mainAgentTrackerVisibility: string | null;
@@ -466,7 +458,6 @@ function hydrateConversation(row: RawConversationRow): ConversationRow {
     agentName: row.agentName,
     sessionAgentName: row.sessionAgentName,
     allowedSubAgents,
-    guildWebhookToken: row.guildWebhookToken,
     subagentTrackerEnabled: Number(row.subagentTrackerEnabled) === 1,
     mainAgentTrackerEnabled: row.mainAgentTrackerEnabled === null ? null : Number(row.mainAgentTrackerEnabled) === 1,
     mainAgentTrackerVisibility: row.mainAgentTrackerVisibility === 'owner' || row.mainAgentTrackerVisibility === 'public'
@@ -512,7 +503,6 @@ const SELECT_COLUMNS = `id, chat_parent_id as chatParentId, teams_chat_id as tea
        collaboration_parent_id as collaborationParentId,
        session_config_directory as sessionConfigDirectory,
        allowed_sub_agents_json as allowedSubAgentsJson,
-       guild_webhook_token as guildWebhookToken,
        subagent_tracker_enabled as subagentTrackerEnabled,
        main_agent_tracker_enabled as mainAgentTrackerEnabled,
        main_agent_tracker_visibility as mainAgentTrackerVisibility,
@@ -1357,7 +1347,7 @@ export class ConversationsRepo {
    * fields (id, serviceUrl, tenantId, kind, displayName) stay the THREAD's so
    * replies/sessions target the right thread, while every CONFIG field (enabled,
    * agentId, contextPrompt, workspaceDir, agentName, allowedSubAgents, subagentTrackerEnabled,
-   * enabledBuiltinMcp, guildWebhookToken, messageProcessingMode, steeringProfile)
+   * enabledBuiltinMcp, messageProcessingMode, steeringProfile)
    * comes from the channel scope. sessionAgentName remains on the thread. Non-thread
    * conversations (1:1 / group / channel root) are returned unchanged. Mirrors
    * how a test chat inherits its base conversation's config.
@@ -1428,8 +1418,6 @@ export class ConversationsRepo {
       tenantId: conv.tenantId ?? scope.tenantId,
       teamsTeamId: scope.teamsTeamId ?? conv.teamsTeamId,
       channelMetadata: scope.channelMetadata,
-      // A webhook is a delivery address, not a shared permission.
-      guildWebhookToken: conv.chatParentId || conv.personalScopeId ? conv.guildWebhookToken : scope.guildWebhookToken,
       messageProcessingMode: scope.messageProcessingMode,
       outboundRaiEnabled: scope.outboundRaiEnabled,
       steeringProfile: scope.steeringProfile,
@@ -1661,15 +1649,6 @@ export class ConversationsRepo {
       .run(enabled === null ? null : (enabled ? 1 : 0), this.configScopeId(conversationId));
   }
 
-  /** Enable/disable (or rotate) the per-chat Guild webhook. Pass a fresh
-   *  random token to enable/rotate, or `null` to disable (the receiver URL
-   *  then 404s). See ConversationRow.guildWebhookToken. */
-  setGuildWebhookToken(conversationId: string, token: string | null): void {
-    this.db
-      .prepare(`UPDATE conversations SET guild_webhook_token = ? WHERE id = ?`)
-      .run(token, conversationId);
-  }
-
   /** Enable/disable the per-chat local sub-agent tracker cards (since v21). */
   setSubagentTrackerEnabled(conversationId: string, enabled: boolean): void {
     this.db
@@ -1724,17 +1703,6 @@ export class ConversationsRepo {
       .run(Number(enabled ?? true), enabled === null ? null : Number(enabled),
         this.configScopeId(conversationId));
     this.onKnowledgeChanged?.();
-  }
-
-  /** Reverse lookup used by the Guild webhook receiver to resolve which chat
-   *  a delivered event card belongs to. Backed by the partial UNIQUE index
-   *  idx_conversations_guild_token. */
-  getByGuildWebhookToken(token: string): ConversationRow | null {
-    if (!token) return null;
-    const row = this.db
-      .prepare(`SELECT ${SELECT_COLUMNS} FROM conversations WHERE guild_webhook_token = ?`)
-      .get(token) as RawConversationRow | undefined;
-    return row ? hydrateConversation(row) : null;
   }
 
   /** Per-chat on/off switch (since v18). When disabled (enabled=0) the

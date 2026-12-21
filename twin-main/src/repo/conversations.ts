@@ -1309,6 +1309,13 @@ export class ConversationsRepo {
     return row !== undefined;
   }
 
+  listCollaborationChildIds(parentId: string): string[] {
+    const rows = this.db.prepare(
+      'SELECT id FROM conversations WHERE collaboration_parent_id = ? AND collaboration_peer_id IS NOT NULL',
+    ).all(parentId) as Array<{ id: string }>;
+    return rows.map(row => row.id);
+  }
+
   setSessionConfigDirectory(id: string, directory: string | null): void {
     this.db.prepare('UPDATE conversations SET session_config_directory = ? WHERE id = ?').run(directory, id);
   }

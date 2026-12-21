@@ -111,6 +111,7 @@ export function buildNativeSessionMessageTool(options: {
   allowed: (caller: TurnMeta | undefined) => boolean;
   isAllowedTarget: (sessionId: string) => boolean;
   savedTargets?: () => SavedPeerSession[];
+  withTargetOperation?: <T>(sessionId: string, fn: () => Promise<T>) => Promise<T>;
   prepareTarget?: (sessionId: string) => Promise<void>;
   deliver: (session: CopilotSession, args: SessionMessageArgs, invocation: ToolInvocation,
     caller: TurnMeta, originalReference: string) => Promise<SessionMessageResult>;
@@ -208,25 +209,31 @@ export function buildNativeSessionMessageTool(options: {
           remember(args.session_id, targetId);
           named = true;
         } else targetId = targetId.toLowerCase();
-        if (options.prepareTarget && policy.scope === 'in-process' && options.isAllowedTarget(targetId)) {
-          await options.prepareTarget(targetId);
-        }
-        invocation.signal?.throwIfAborted();
-        if (options.session() !== session) throw new Error('The sending session changed.');
-        if (!options.allowed(caller)) throw new Error('The current tool policy does not allow this session message.');
-        if (!options.isAllowedTarget(targetId)) {
-          log.warn('session message blocked by soft isolation', {
-            sessionId: invocation.sessionId, toolCallId: invocation.toolCallId, targetSessionId: targetId,
-          });
-          throw new Error('The target session is outside this conversation\'s allowed collaboration scope.');
-        }
-        if (!options.enabled() || options.unrestricted() || !caller || policy.scope !== 'in-process') {
-          const result = await session.rpc.management.message({ targetSessionId: targetId, message: args.message });
-          return { ...result, sessionId: targetId };
-        }
-        const result = await options.deliver(session, { ...args, session_id: targetId }, invocation,
-          structuredClone(caller), args.session_id);
-        return { ...result, sessionId: targetId };
+        const resolvedTargetId = targetId;
+        const runDelivery = async () => {
+          if (options.prepareTarget && policy.scope === 'in-process' && options.isAllowedTarget(resolvedTargetId)) {
+            await options.prepareTarget(resolvedTargetId);
+          }
+          invocation.signal?.throwIfAborted();
+          if (options.session() !== session) throw new Error('The sending session changed.');
+          if (!options.allowed(caller)) throw new Error('The current tool policy does not allow this session message.');
+          if (!options.isAllowedTarget(resolvedTargetId)) {
+            log.warn('session message blocked by soft isolation', {
+              sessionId: invocation.sessionId, toolCallId: invocation.toolCallId, targetSessionId: resolvedTargetId,
+            });
+            throw new Error('The target session is outside this conversation\'s allowed collaboration scope.');
+          }
+          if (!options.enabled() || options.unrestricted() || !caller || policy.scope !== 'in-process') {
+            const result = await session.rpc.management.message({ targetSessionId: resolvedTargetId, message: args.message });
+            return { ...result, sessionId: resolvedTargetId };
+          }
+          const result = await options.deliver(session, { ...args, session_id: resolvedTargetId }, invocation,
+            structuredClone(caller), args.session_id);
+          return { ...result, sessionId: resolvedTargetId };
+        };
+        return options.withTargetOperation && options.isAllowedTarget(resolvedTargetId)
+          ? await options.withTargetOperation(resolvedTargetId, runDelivery)
+          : await runDelivery();
       } catch (error) {
         log.error('session message failed', { sessionId: invocation.sessionId,
           toolCallId: invocation.toolCallId, error: error instanceof Error ? error.stack : String(error) });

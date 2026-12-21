@@ -3864,10 +3864,11 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
   });
 
   async function peerV2Status() {
+    const eligible = opts.orchestrator.getTwinPeerNetworkEligible();
     const enabled = await readTwinPeerV2Enabled(opts.configPaths);
     const runningEnabled = opts.orchestrator.getTwinPeerV2Enabled();
     const peerNetworkEnabled = opts.orchestrator.getTwinPeerNetworkEnabled();
-    return { enabled, runningEnabled, peerNetworkEnabled,
+    return { eligible, enabled, runningEnabled, peerNetworkEnabled,
       active: runningEnabled && peerNetworkEnabled, restartRequired: enabled !== runningEnabled };
   }
   app.get('/api/twin/peer-v2/status', async (_req, res) => {

@@ -58,6 +58,7 @@ async function makeServer(t, options = {}) {
     registryDbPath: join(dir, 'registry.json'), cookieSecret: COOKIE_SECRET,
     uamiClientId: '', admins: [ADMIN], creatorBootstrap: [],
     settingsPath: join(dir, 'portal-settings.json'), offlineNotice: true,
+    peerEnabled: true,
   };
   const adminSettings = AdminSettingsStore.local(cfg.settingsPath);
   await adminSettings.init();

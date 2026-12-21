@@ -134,6 +134,7 @@ async function startPortal(repo, overrides = {}) {
     creatorBootstrap: [],
     settingsPath: '',
     offlineNotice: true,
+    peerEnabled: true,
   };
   const app = express();
   // Match index.ts: the global JSON parser sees the request first, but must

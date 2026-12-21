@@ -188,6 +188,7 @@ async function startPortal({
     settingsPath: '',
     offlineNotice: true,
     creatorSelfEnrollmentEnabled,
+    peerEnabled: true,
   };
   const app = express();
   app.use('/portal', buildPortalRouter({

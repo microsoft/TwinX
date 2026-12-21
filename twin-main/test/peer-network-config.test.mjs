@@ -87,24 +87,48 @@ test('startup restores an eligible cache without enabling a client that never op
   });
   const token = { accessToken: 'stub-token', expiresOnTimestamp: Date.now() + 3600_000 };
   const restored = Promise.withResolvers();
+  let capturedOrchestrator;
+  const portProbe = createServer();
+  await new Promise(resolve => portProbe.listen(0, '127.0.0.1', resolve));
+  const port = portProbe.address().port;
+  await new Promise(resolve => portProbe.close(resolve));
   const handle = await startServer({
-    port: 0,
+    port,
     paths,
     tokenSourceFactory: () => ({
       async getToken() { return token; },
       async ensureToken() { return token; },
       async clearCache() {},
     }),
-    onLocalOrchestratorReady: orchestrator => restored.resolve({
-      eligible: orchestrator.getTwinPeerNetworkEligible(),
-      enabled: orchestrator.getTwinPeerNetworkEnabled(),
-    }),
+    onLocalOrchestratorReady: orchestrator => {
+      capturedOrchestrator = orchestrator;
+      restored.resolve({
+        eligible: orchestrator.getTwinPeerNetworkEligible(),
+        enabled: orchestrator.getTwinPeerNetworkEnabled(),
+      });
+    },
   });
   const timer = setTimeout(() => restored.reject(new Error('Peer startup observer was not called')), 10_000);
   try {
     assert.deepEqual(await restored.promise, { eligible: true, enabled: false });
+    const v2Eligible = await (await fetch(`http://127.0.0.1:${handle.port}/api/twin/peer-v2/status`)).json();
+    assert.equal(v2Eligible.eligible, true);
+    capturedOrchestrator.setTwinPeerNetworkEligible(false);
+    const v2Ineligible = await (await fetch(`http://127.0.0.1:${handle.port}/api/twin/peer-v2/status`)).json();
+    assert.equal(v2Ineligible.eligible, false);
   } finally {
     clearTimeout(timer);
     await handle.close();
+  }
+});
+
+test('Console UI hides peer and peer-v2 cards initially and when ineligible', async () => {
+  const appSource = await readFile(new URL('../src/web/static/app.js', import.meta.url), 'utf8');
+  for (const title of ['Twin Peer Network', 'Channel Peer collaboration (2.0 PoC)']) {
+    const idx = appSource.indexOf(`settingsCard('${title}'`);
+    assert.ok(idx > 0, `${title} settings card exists`);
+    const slice = appSource.slice(idx, idx + 450);
+    assert.match(slice, /card\.hidden\s*=\s*true;/);
+    assert.match(slice, /card\.hidden\s*=\s*s\.eligible\s*!==\s*true;/);
   }
 });

@@ -12660,6 +12660,7 @@ async function renderSettings() {
   // --- TWIN PEER NETWORK (BOT-GLOBAL OPT-IN) --------------------------
   {
     const card = settingsCard('Twin Peer Network', 'Loading...', false, 'peer');
+    card.hidden = true;
     const body = h('div', {}, h('p', { class: 'muted' }, 'Loading…'));
     card.appendChild(body);
     page.appendChild(card);
@@ -12693,7 +12694,7 @@ async function renderSettings() {
       body.replaceChildren(h('p', { class: 'muted' }, 'Loading…'));
       try { render(await get('/api/twin/peer-network/status')); }
       catch (err) {
-        card.hidden = false;
+        card.hidden = true;
         setSettingsValue(card, 'Unavailable');
         body.replaceChildren(h('p', { role: 'alert' }, `Peer Network settings unavailable: ${err.message}`),
           h('button', { type: 'button', onclick: load }, 'Retry'));
@@ -12704,10 +12705,13 @@ async function renderSettings() {
 
   {
     const card = settingsCard('Channel Peer collaboration (2.0 PoC)', 'Loading...', false, 'peer-v2');
+    card.hidden = true;
     const body = h('div', {}, h('p', { class: 'muted' }, 'Loading...'));
     card.appendChild(body);
     page.appendChild(card);
     const render = (s) => {
+      card.hidden = s.eligible !== true;
+      if (card.hidden) return;
       setSettingsValue(card, s.restartRequired ? 'Restart Twin to apply' : !s.peerNetworkEnabled ? 'Peer Network off' : s.runningEnabled ? '2.0' : '1.0', {
         effective: { kind: 'resolved', value: !s.peerNetworkEnabled ? 'Inactive' : s.enabled ? '2.0' : '1.0', detail: 'Peer Network is the master switch' },
         source: { kind: 'unknown', detail: 'The service reports the selected version, but not explicit/default provenance' },

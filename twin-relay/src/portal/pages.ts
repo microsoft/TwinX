@@ -1758,6 +1758,7 @@ export function renderCollaborationGuidePage(opts: {
 export function renderAdminBots(opts: {
   session: PortalSession;
   showNetwork?: boolean;
+  peerEnabled?: boolean;
   bots: BotRecord[];
   fleetConnections: Record<string, FleetConnectionInfo>;
   botProviders?: Record<string, string | null>;
@@ -1767,6 +1768,7 @@ export function renderAdminBots(opts: {
   flash?: { type: 'ok' | 'error'; msg: string };
 }): string {
   const { session, bots, fleetConnections, botProviders = {}, list, latestAgentVersion = null, latestPreviewVersion = null, flash } = opts;
+  const showPeer = opts.peerEnabled !== false;
   const flashBlock = flash ? html`<div class="flash ${flash.type}">${esc(flash.msg)}</div>` : '';
 
   const table = html`<table class="fleet dense-admin">
@@ -1776,7 +1778,7 @@ export function renderAdminBots(opts: {
           <th class="nowrap">Status ${columnFilter('/portal/admin/bots', list, 'status')}</th>
           <th class="nowrap">Agent ${columnFilter('/portal/admin/bots', list, 'connection')} ${columnFilter('/portal/admin/bots', list, 'version')}</th>
           <th class="nowrap">Details</th>
-          <th class="nowrap">Peer</th>
+          ${showPeer ? '<th class="nowrap">Peer</th>' : ''}
           <th class="col-actions" scope="col">Manage</th>
         </tr></thead>
         <tbody>
@@ -1811,7 +1813,7 @@ export function renderAdminBots(opts: {
                 <button type="submit" aria-label="Refresh managed-identity activity">&#8635;</button>
               </form>
             </details></td>
-            <td class="nowrap">
+            ${showPeer ? html`<td class="nowrap">
               ${(['send', 'receive'] as const).map(direction => html`<form method="post" action="/portal/admin/bots/${esc(b.botAppId)}/peer/${direction}" class="inline-form">
                 ${csrfInput(session.csrfToken)}
                 <input type="hidden" name="revision" value="${esc(b.revision)}">
@@ -1821,9 +1823,9 @@ export function renderAdminBots(opts: {
                   ${direction === 'send' ? 'Send' : 'Receive'}
                 </label>
               </form>`).join('')}
-            </td>
+            </td>` : ''}
             <td class="col-actions"><a href="/portal/bots/${esc(b.botAppId)}">manage</a></td>
-          </tr>`).join('') || '<tr><td colspan="7" class="muted">No bots match these filters.</td></tr>'}
+          </tr>`).join('') || `<tr><td colspan="${showPeer ? 7 : 6}" class="muted">No bots match these filters.</td></tr>`}
         </tbody>
       </table>`;
 
@@ -2892,11 +2894,13 @@ oid:   ${esc(oid)}</pre>
 export function renderAdminCreators(opts: {
   session: PortalSession;
   showNetwork?: boolean;
+  peerEnabled?: boolean;
   allowedCreators: readonly string[];
   networkUsers?: readonly string[];
   flash?: { type: 'ok' | 'error'; msg: string };
 }): string {
   const { session, allowedCreators, networkUsers = [], flash } = opts;
+  const showPeer = opts.peerEnabled !== false;
   const flashBlock = flash
     ? html`<div class="flash ${flash.type}">${esc(flash.msg)}</div>`
     : '';
@@ -2931,7 +2935,7 @@ export function renderAdminCreators(opts: {
         <div style="margin-top: 20px;"><button type="submit">Save Creator allowlist</button></div>
       </form>
     </div>
-    <div class="card">
+    ${showPeer ? html`<div class="card">
       <h2>Network eligibility allowlist</h2>
       <form method="POST" action="/portal/admin/creators">
         ${csrfInput(session.csrfToken)}
@@ -2942,7 +2946,7 @@ export function renderAdminCreators(opts: {
           <button type="submit">Save Network allowlist</button>
         </div>
       </form>
-    </div>
+    </div>` : ''}
   `;
   return shell('Admin · Creators', session, body, { isAdmin: true, role: 'admin', showNetwork: opts.showNetwork });
 }
@@ -2989,6 +2993,7 @@ export function renderAdminAdmins(opts: {
 export function renderAdminSettings(opts: {
   session: PortalSession;
   showNetwork?: boolean;
+  peerEnabled?: boolean;
   botOfflineAutoReply: string;
   teamsManifestTemplate?: string;
   presenceNotificationsEnabled?: boolean;
@@ -3009,6 +3014,7 @@ export function renderAdminSettings(opts: {
     session, botOfflineAutoReply, revision, maxOfflineReplyLength, flash,
     presenceRetention = { retentionDays: 7, maxRecordsPerBot: 100 },
   } = opts;
+  const showPeer = opts.peerEnabled !== false;
   const flashBlock = flash
     ? html`<div class="flash ${flash.type}" role="status">${esc(flash.msg)}</div>`
     : '';
@@ -3028,9 +3034,9 @@ export function renderAdminSettings(opts: {
           <h3>Self-service enrollment</h3>
           <input type="hidden" name="creatorSelfEnrollmentEnabled" value="off">
           <label class="settings-toggle"><input type="checkbox" name="creatorSelfEnrollmentEnabled" value="on"${opts.creatorSelfEnrollmentEnabled ? ' checked' : ''}> Let users become creators</label>
-          <input type="hidden" name="peerSelfEnrollmentEnabled" value="off">
+          ${showPeer ? html`<input type="hidden" name="peerSelfEnrollmentEnabled" value="off">
           <label class="settings-toggle"><input type="checkbox" name="peerSelfEnrollmentEnabled" value="on"${opts.peerSelfEnrollmentEnabled !== false ? ' checked' : ''}> Let creators join Peer Network</label>
-          <p class="help">Applies to this Portal without a restart. Closing enrollment does not revoke existing access or disable Peer traffic.</p>
+          <p class="help">Applies to this Portal without a restart. Closing enrollment does not revoke existing access or disable Peer traffic.</p>` : '<p class="help">Applies to this Portal without a restart. Closing enrollment does not revoke existing access.</p>'}
         </div>
         <div class="settings-row">
           <h3>Bot offline auto-reply</h3>
@@ -3039,7 +3045,7 @@ export function renderAdminSettings(opts: {
           <div id="botOfflineAutoReplyHelp" class="help">Plain message text. Use <code>{{twinName}}</code> once for the bot's display name; unknown or repeated placeholders remain literal.</div>
           <span id="botOfflineAutoReplyCount" class="help settings-count" aria-live="polite">${botOfflineAutoReply.length} / ${maxOfflineReplyLength} characters</span>
         </div>
-        <div class="settings-row">
+        ${showPeer ? html`<div class="settings-row">
           <h3>Twin Peer messages</h3>
           <input type="hidden" name="peerMessagesEnabled" value="off">
           <label class="settings-toggle"><input type="checkbox" name="peerMessagesEnabled" value="on"${opts.peerMessagesEnabled ? ' checked' : ''}> Allow Peer message and task traffic</label>
@@ -3049,7 +3055,7 @@ export function renderAdminSettings(opts: {
           <label for="peerMessageRateLimitPerHour">Messages per bot per thread/chat per rolling hour</label>
           <input id="peerMessageRateLimitPerHour" name="peerMessageRateLimitPerHour" type="number" min="1" step="1" required value="${opts.peerMessageRateLimitPerHour ?? DEFAULT_PEER_MESSAGE_RATE_LIMIT_PER_HOUR}" aria-describedby="peerMessageRateLimitHelp">
           <p id="peerMessageRateLimitHelp" class="help">Rate limiting is on by default at 60/hour. Applies to every bot on this relay after Save, without a restart; the traffic switch above still takes precedence. Over-limit messages remain visible in Teams but do not trigger peers. Counters and notice suppression are memory-only and reset on relay restart.</p>
-        </div>
+        </div>` : ''}
         <div class="settings-row">
           <h3>Connector 401 fallback</h3>
           <input type="hidden" name="connectorFallbackEnabled" value="off">

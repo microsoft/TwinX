@@ -112,6 +112,7 @@ async function fixture(t, jwk) {
     publicBaseUrl: 'https://zero.example.test', cookieSecret: secret,
     admins: [ADMIN], uamiClientId: '',
     azureSubscriptionId: 'subscription', azureResourceGroup: 'rg-test', azureRegion: 'eastus2',
+    peerEnabled: true,
   };
   const routingStore = new Proxy({
     getSettings: async () => ({ enabled: state.enabled, defaultInstanceId: '1', revision: 'r1' }),

@@ -355,10 +355,11 @@ export function buildPortalRouter(deps: PortalDeps): Router {
   const sessionCanCreate = (s: PortalSession): boolean =>
     canCreate(s, cfg, allowedNow(), matchesCreatorEntry);
   const roleOf = (s: PortalSession) => userRole(s, cfg, allowedNow(), dbAdminsNow());
+  const peerEnabled = cfg.peerEnabled === true;
   const networkEligible = (s: PortalSession): boolean =>
-    networkUsersNow().some((entry) => matchesCreatorEntry(entry, s.upn, s.oid));
+    peerEnabled && networkUsersNow().some((entry) => matchesCreatorEntry(entry, s.upn, s.oid));
   const showNetwork = (s: PortalSession, optIn?: boolean): boolean =>
-    (optIn ?? adminSettings?.getCached?.()?.peerSelfEnrollmentEnabled ?? true) || networkEligible(s);
+    peerEnabled && ((optIn ?? adminSettings?.getCached?.()?.peerSelfEnrollmentEnabled ?? true) || networkEligible(s));
   const ownerWorkspace = (s: PortalSession, res: express.Response) => ({
     bots: (repo.listByOwnerOid ? repo.listByOwnerOid(s.oid) : []).map(bot => ({ bot, connection: getConnectionInfo(bot.botAppId) })),
     canCreate: sessionCanCreate(s),
@@ -673,10 +674,16 @@ export function buildPortalRouter(deps: PortalDeps): Router {
       return;
     }
     if (!sessionCanCreate(session)) await settings.addAllowedCreators([session.upn]);
-    res.redirect(303, req.body?.from === 'register' ? '/portal/register' : req.body?.from === 'network' ? '/portal/peer/join' : '/portal');
+    res.redirect(303, req.body?.from === 'register' ? '/portal/register' : req.body?.from === 'network' && peerEnabled ? '/portal/peer/join' : '/portal');
   });
   router.get('/peer/join', portalRouting.page, (req, res) => {
     const session = (req as { session?: PortalSession }).session!;
+    if (!peerEnabled) {
+      res.status(404).set('Cache-Control', 'private, no-store').send(renderErrorPage({
+        session, status: 404, message: 'Twin Peer Network is not enabled on this Portal.', ...errArgs(session),
+      }));
+      return;
+    }
     res.set('Cache-Control', 'private, no-store').send(renderPeerJoinPage({
       session, ...errArgs(session), eligible: networkEligible(session), canJoin: sessionCanCreate(session), creatorOptIn: res.locals.creatorOptIn, peerOptIn: res.locals.peerOptIn,
     }));
@@ -684,6 +691,7 @@ export function buildPortalRouter(deps: PortalDeps): Router {
   router.post('/peer/join', express.urlencoded({ extended: false }), async (req, res) => {
     const session = (req as { session?: PortalSession }).session!;
     res.set('Cache-Control', 'private, no-store');
+    if (!peerEnabled) { res.sendStatus(404); return; }
     if (!res.locals.peerOptIn) { res.sendStatus(403); return; }
     if (req.get('origin') !== new URL(cfg.publicBaseUrl).origin) {
       res.status(403).send('A same-origin submission is required.');
@@ -736,6 +744,12 @@ export function buildPortalRouter(deps: PortalDeps): Router {
       myBotsConnections[b.botAppId] = getConnectionInfo(b.botAppId);
     }
     if (scalar(req.query.tab) === 'network') {
+      if (!peerEnabled) {
+        res.status(404).set('Cache-Control', 'private, no-store').send(renderErrorPage({
+          session, status: 404, message: 'Twin Peer Network is not enabled on this Portal.', ...errArgs(session),
+        }));
+        return;
+      }
       if (!networkEligible(session)) {
         if (!res.locals.peerOptIn) {
           res.status(403).send(renderErrorPage({ session, status: 403, message: 'Twin Peer Network is not enabled for this account.', ...errArgs(session) }));
@@ -1309,7 +1323,7 @@ export function buildPortalRouter(deps: PortalDeps): Router {
       myBotsConnections: {},
       canCreate: false,
       creatorOptIn: res.locals.creatorOptIn,
-      showNetwork: res.locals.peerOptIn,
+      showNetwork: peerEnabled && res.locals.peerOptIn,
       isAdmin: false,
       role: 'viewer',
     }));
@@ -2710,6 +2724,7 @@ export function buildPortalRouter(deps: PortalDeps): Router {
     res.send(renderAdminCreators({
       session,
       showNetwork: showNetwork(session),
+      peerEnabled,
       allowedCreators: settings.get().allowedCreators,
       networkUsers: settings.get().networkUsers ?? [],
       flash,
@@ -2969,6 +2984,7 @@ export function buildPortalRouter(deps: PortalDeps): Router {
     session,
     ...snapshot,
     showNetwork: showNetwork(session, snapshot.peerSelfEnrollmentEnabled ?? true),
+    peerEnabled,
     creatorSelfEnrollmentEnabled: snapshot.creatorSelfEnrollmentEnabled ?? cfg.creatorSelfEnrollmentEnabled ?? false,
     peerSelfEnrollmentEnabled: snapshot.peerSelfEnrollmentEnabled ?? true,
     maxOfflineReplyLength: BOT_OFFLINE_AUTO_REPLY_MAX_LENGTH,
@@ -3284,6 +3300,7 @@ export function buildPortalRouter(deps: PortalDeps): Router {
     res.send(renderAdminBots({
       session,
       showNetwork: showNetwork(session),
+      peerEnabled,
       bots,
       fleetConnections,
       botProviders,

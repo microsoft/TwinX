@@ -168,7 +168,7 @@ test('Peer setup and help distinguish enablement, reception, authority and avail
   assert.match(routesSource, /router\.(?:get|post)\('\/peer\/join'/);
   assert.ok(portalSource.includes('Join Peer Network for my account'), 'the join button exists');
   assert.match(portalSource, /Creator access is required to join/);
-  for (const text of ['/portal/peer/join', 'Join Peer Network for my account', 'Creator access',
+  for (const text of ['TWIN_PEER_ENABLED=true', '/portal/peer/join', 'Join Peer Network for my account', 'Creator access',
     'off by default', 'Peer 1.0', 'Peer 2.0 remains opt-in',
     'Twin Peer Network', 'Accept Peer messages',
     'context, tools and permissions', 'not proof it reached the other Twin',

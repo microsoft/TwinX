@@ -562,7 +562,18 @@ test('inline scripts avoid Trusted Types DOM XSS sinks and inline event handlers
   const rendered = JSON.parse(readFileSync(new URL('../dist/public/handbook/book.json', import.meta.url), 'utf8')).home;
   assert.doesNotMatch(rendered, /\son[a-z]+\s*=/i, 'no inline event handlers');
   assert.doesNotMatch(rendered, /\sstyle\s*=/i, 'no inline style attributes');
-  const scripts = [...rendered.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+  const lower = rendered.toLowerCase();
+  const scripts = [];
+  for (let pos = 0; ;) {
+    const start = lower.indexOf('<script', pos);
+    if (start === -1) break;
+    const bodyStart = lower.indexOf('>', start);
+    assert.ok(bodyStart !== -1, 'script open tag closed');
+    const end = lower.indexOf('</script', bodyStart + 1);
+    assert.ok(end !== -1, 'script closing tag present');
+    scripts.push(rendered.slice(bodyStart + 1, end));
+    pos = end + '</script'.length;
+  }
   assert.equal(scripts.length, 3, 'scenario-autoplay, motion-choreography, and customization-demo');
   for (const body of scripts) {
     assert.doesNotMatch(body, /\b(?:innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval|Function)\b/);

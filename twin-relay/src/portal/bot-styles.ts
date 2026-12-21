@@ -224,6 +224,7 @@ export const botStyles = `
 .owner-ui :is(.open-console,.setup-link):active { transform:translateY(.5px) scale(.985) }
 .owner-ui :is(.open-console,.setup-link) .glyph { width:16px; height:16px }
 .owner-ui .owner-bots .actions :is(.row-icon-btn,.presence-bell) {
+  display:inline-flex; align-items:center; justify-content:center;
   width:32px; height:32px; min-height:0; margin:0; padding:0; background:none; border:0; border-radius:var(--ctl-r-sm); color:var(--sub);
   transition:background-color var(--t),color var(--t),transform 90ms var(--ease);
 }

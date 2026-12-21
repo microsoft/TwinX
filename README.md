@@ -55,7 +55,7 @@ Alex is preparing a ten-minute demo for her team in Suzhou. Here is how she work
 Before getting started, make sure you have:
 
 1. **Microsoft 365 & Teams:** A commercial Microsoft Entra ID organization with Microsoft Teams licenses and **Upload custom apps** enabled (a personal consumer Microsoft account alone is not supported; individuals or small teams can self-host using a 1-seat commercial tenant such as Microsoft 365 Business Basic or Entra-backed Teams Essentials — no custom domain required — or an eligible Microsoft 365 Developer E5 sandbox).
-2. **Azure (Admin, once per tenant):** An Azure subscription attached to that same Entra tenant (for the shared `twin-relay` App Service and OAuth Storage) plus Azure CLI (`az`) on the admin's machine. End users do **not** need an Azure subscription or Azure CLI.
+2. **Azure (Admin, once per tenant):** An Azure subscription attached to that same Entra tenant (for the shared `twin-relay` App Service and OAuth Storage) plus Azure CLI (`az`) on the admin's machine. The default core deployment is roughly **~$14/month** shared across the tenant (see [estimated Azure cost](docs/deployment.md#estimated-azure-cost)); end users do **not** need an Azure subscription or Azure CLI.
 3. **Workstation & Copilot (each user):** [Git](https://git-scm.com/downloads), [Node.js 24+](https://nodejs.org/), and a **GitHub Copilot subscription** (or a Copilot CLI-supported BYOK model provider).
 
 ## Quick Start

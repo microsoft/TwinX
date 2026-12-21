@@ -15,7 +15,7 @@
 
 <br>
 
-**[Capabilities ↓](#key-capabilities)** &nbsp;·&nbsp; **[Scenarios ↓](#everyday-scenarios)** &nbsp;·&nbsp; **[Quick Start ↓](#quick-start)** &nbsp;·&nbsp; **[Architecture ↓](#architecture)** &nbsp;·&nbsp; **[Documentation ↓](#documentation)** &nbsp;·&nbsp; **[Security ↓](#security-responsible-ai--support)** &nbsp;·&nbsp; **[Contributing ↓](#contributing)**
+**[Capabilities ↓](#key-capabilities)** &nbsp;·&nbsp; **[Scenarios ↓](#everyday-scenarios)** &nbsp;·&nbsp; **[Prerequisites ↓](#prerequisites)** &nbsp;·&nbsp; **[Quick Start ↓](#quick-start)** &nbsp;·&nbsp; **[Architecture ↓](#architecture)** &nbsp;·&nbsp; **[Documentation ↓](#documentation)** &nbsp;·&nbsp; **[Security ↓](#security-responsible-ai--support)** &nbsp;·&nbsp; **[Contributing ↓](#contributing)**
 
 </div>
 
@@ -28,7 +28,7 @@
 - **AI twins in shared Teams spaces:** Join 1:1 chats, group chats, and channels to answer questions from shared context, draft deliverables, run scheduled reports, and handle routine requests while you focus on deeper work.
 - **Twin-to-Twin collaboration (optional Peer A2A):** Connect Twins owned by different teammates through `twin-peer-service` (A2A v1.0). Every inter-bot exchange is posted to Teams first so humans stay in the loop, and each Twin keeps its own identity and permissions.
 - **Local Copilot runtime & extensibility:** Run GitHub Copilot CLI/SDK sessions on your workstation with reusable `SKILL.md` workflows, opt-in MCP servers (including WorkIQ), local SQLite history, and OS command sandboxing (**MXC**, **Seatbelt**, or **`bwrap`**).
-- **Safe defaults & owner guardrails:** Fresh installs start with non-owner `allowlist` admission, `Chat only` non-owner tool access, outbound AI reply review on, WorkIQ off, and a loopback-only Console (`http://127.0.0.1:7321`).
+- **Safe defaults & owner guardrails:** Fresh installs start with non-owner `allowlist` admission, `Chat only` non-owner tool access, outbound AI reply review on, WorkIQ off, and a loopback-only local Console.
 
 ## Everyday Scenarios
 
@@ -50,40 +50,52 @@ Alex is preparing a ten-minute demo for her team in Suzhou. Here is how she work
    > **Alex's Twin → Support Twin:** Is the account ready? Anything Alex should check?  
    > **Support Twin → Alex's Twin:** It's ready. The first sign-in prompts for a password change.
 
+## Prerequisites
+
+Before getting started, make sure you have:
+
+1. **Microsoft 365 & Teams:** A commercial Microsoft Entra ID organization with Microsoft Teams licenses and **Upload custom apps** enabled (a personal Microsoft account alone is not supported).
+2. **Azure (Admin, once per organization):** An Azure subscription attached to that same Entra tenant (for the shared `twin-relay` App Service and OAuth Storage) plus Azure CLI (`az`) on the admin's machine. End users do **not** need an Azure subscription or Azure CLI.
+3. **Workstation & Copilot (each user):** [Git](https://git-scm.com/downloads), [Node.js 24+](https://nodejs.org/), and a **GitHub Copilot subscription** (or a Copilot CLI-supported BYOK model provider).
+
 ## Quick Start
 
-An **Organization Admin** deploys the shared Relay and Portal once for the tenant; each **End User** then connects their own workstation.
+### Step 1: Deploy TwinX for Your Organization (Admin, Once per Tenant)
 
-### Option A: Organization Admin (Once per Tenant)
+*(Skip to Step 2 if your organization already runs a TwinX Portal.)*
 
-Requires a Global Commercial Cloud Microsoft Entra ID tenant with Teams, an attached Azure subscription, Node.js 24+, and Azure CLI (`az`).
+1. **Enable custom apps in Teams:** In [Teams Admin Center](https://admin.teams.microsoft.com), turn on **Upload custom apps** under **Teams apps → Setup policies → Global**.
+2. **Sign in to Azure and provision resources:**
+   ```bash
+   az login --tenant "<TENANT_ID>"
+   node twin-relay/scripts/provision-external.mjs --tenant-id "<TENANT_ID>" --subscription-id "<SUBSCRIPTION_ID>" --region "eastus2" --resource-group "rg-twinx-prod" --web-app-name "<your-relay>" --admins "admin@contoso.example" --state-file "../relay-target.json" --plan-only
+   ```
+   Review the printed plan, then re-run without `--plan-only`.
+3. **Deploy `twin-relay`:**
+   ```bash
+   cd twin-relay && npm ci && cd ..
+   node twin-relay/scripts/deploy-external.mjs --state-file "../relay-target.json"
+   ```
+   Verify `/api/health` and `/portal` on your new Web App URL.
+4. **Authorize bot creators:** Sign in to `/portal` as an admin, open **Admin → Creators** (`/portal/admin/creators`), and add allowed employees (email, `*@domain`, or Entra OID).
 
-1. **Enable custom apps in Teams:** In [Teams Admin Center](https://admin.teams.microsoft.com), turn on **Upload custom apps** under **Teams apps → Setup policies**.
-2. **Provision Azure & Entra resources:** Preview with `--plan-only`, then run `node twin-relay/scripts/provision-external.mjs ...`.
-3. **Deploy `twin-relay`:** Run `node twin-relay/scripts/deploy-external.mjs ...` and verify `/api/health` and `/portal`.
-4. **Authorize initial creators:** Add allowed employees in **Portal → Admin → Creators** (`/portal/admin/creators`).
+See the [Deployment Guide](docs/deployment.md) for outbound firewall destinations, [estimated Azure cost](docs/deployment.md#estimated-azure-cost), Day-2 operations, and clean-up.
 
-See the [Deployment Guide](docs/deployment.md) for full commands, outbound firewall destinations, [estimated Azure cost](docs/deployment.md#estimated-azure-cost), Day-2 operations, and clean-up.
-
-### Option B: End User (Connect Your Workstation)
+### Step 2: Connect Your Workstation & Add to Teams (Each User)
 
 ![Register your Twin, connect your computer, then add the bot to Teams.](docs/images/setup.svg)
 
-**Prerequisites:** Your organization's TwinX Portal URL, [Git](https://git-scm.com/downloads), and [Node.js 24+](https://nodejs.org/). Setup installs `@github/copilot` locally (requires a GitHub Copilot subscription or BYOK provider). No Azure CLI or Azure subscription is required.
-
-1. **Register your Twin in Portal:** Sign in to your organization's `/portal`, select **Register bot**, choose a name and icon, and select **Create bot → Download zip**. Keep the `.zip` private and do not unzip it.
-2. **Build, start, and sign in locally:**
-
-```bash
-git clone https://github.com/microsoft/TwinX.git
-cd TwinX/twin-main
-npm run setup
-node dist/index.js start
-```
-
-   - If `npm run setup` reports you are signed out of Copilot, run `node dist/index.js login` and confirm with `node dist/index.js login --check`.
-   - Open the Console URL printed in the terminal (default `http://127.0.0.1:7321`), import the `.zip` from step 1, and click **Sign in** with your work account (or run `node dist/index.js auth login` in another terminal) until status shows **Connected**.
-3. **Add your Twin to Teams:** In Microsoft Teams, go to **Apps → Manage your apps → Upload an app → Upload a custom app**, upload the same `.zip`, click **Add → Open**, and send your first message.
+1. **Register your Twin in Portal:** Open your organization's `/portal`, sign in with your work account, select **Register bot**, choose a name and icon, and select **Create bot → Download zip**. Keep the `.zip` private and do not unzip it.
+2. **Build and start `twin-main` locally:**
+   ```bash
+   git clone https://github.com/microsoft/TwinX.git
+   cd TwinX/twin-main
+   npm run setup
+   node dist/index.js start
+   ```
+   - `npm run setup` installs dependencies, builds `twin-main`, and checks GitHub Copilot CLI sign-in. If signed out, run `node dist/index.js login` and confirm with `node dist/index.js login --check`.
+3. **Import your bot `.zip` and sign in to Relay:** Open the local Console URL printed in your terminal, import the `.zip` from step 1, and click **Sign in** with your work account (or run `node dist/index.js auth login` in another terminal) until status shows **Connected**.
+4. **Add your Twin to Teams:** In Microsoft Teams, go to **Apps → Manage your apps → Upload an app → Upload a custom app**, upload the same `.zip`, click **Add → Open**, and send your first message.
 
 <details>
 <summary>Screenshots: Portal registration & Local Console</summary>
@@ -91,7 +103,7 @@ node dist/index.js start
 <p><strong>Portal bot registration:</strong></p>
 <img src="docs/images/portal-bot-register.png" alt="TwinX Portal: enter a display name, choose an icon and select Create bot." width="720">
 
-<p><strong>Local Console (<code>http://127.0.0.1:7321</code>):</strong></p>
+<p><strong>Local Console:</strong></p>
 
 ![Local Console showing Connected and a list of chats and channels.](docs/images/local-console.png)
 
@@ -128,7 +140,7 @@ Validate your rules in a private [test chat](twin-relay/handbook/test-chats.md) 
 TwinX runs entirely inside your organization's own Microsoft Entra tenant, Azure subscription, and user workstations (single-tenant, self-hosted, with zero client secrets and zero storage account keys):
 
 - **Gateway & Portal (`twin-relay`):** Bridges Microsoft Teams Bot Framework traffic to each user's outbound `/twin` WebSocket and hosts self-service bot management. Cloud Azure Tables store routing metadata only, never Teams message bodies.
-- **Local Runtime (`twin-main`):** Runs Copilot SDK sessions on the owner's workstation with native Entra MSAL auth, OS command sandboxing, local SQLite storage, and a loopback-only Console (`127.0.0.1`).
+- **Local Runtime (`twin-main`):** Runs Copilot SDK sessions on the owner's workstation with native Entra MSAL auth, OS command sandboxing, local SQLite storage, and a loopback-only local Console.
 - **Optional Extensions:** Deploy `twin-peer-service` for A2A Twin-to-Twin collaboration or `twin-identity-provider` to scale Managed Identity attachments beyond a single App Service.
 
 Read the full **[Architecture Overview](docs/architecture.md)** for deployment diagrams, ordered message flows, secretless auth chain, local security boundaries, and protocol compatibility.

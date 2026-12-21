@@ -28,7 +28,6 @@ import {
   TEAMS_ICON_UPLOAD_MAX_BYTES,
 } from '../shared/teams-icon.js';
 import {
-  CSP_REPORT_URI_MAX_LENGTH,
   DEFAULT_PEER_MESSAGE_RATE_LIMIT_PER_HOUR,
   type StrongCspMode,
 } from './admin-settings.js';
@@ -3056,17 +3055,6 @@ export function renderAdminSettings(opts: {
           <input type="hidden" name="connectorFallbackEnabled" value="off">
           <label class="settings-toggle"><input type="checkbox" name="connectorFallbackEnabled" value="on"${opts.connectorFallbackEnabled ? ' checked' : ''}> Retry Connector 401 on alternate endpoints</label>
           <p class="help">Experimental, off by default. Applies to every bot on this relay immediately after Save, without a restart. Up to three alternate host/region attempts; only explicit 401 responses are retried. Turning this off stops subsequent attempts, not an HTTP request already in flight.</p>
-        </div>
-        <div class="settings-row">
-          <h3>Strong CSP (M1 / M2 / M3)</h3>
-          <p class="muted">Controls Script Nonces and Trusted Types on Portal, homepage, auth, and API responses. Applies without a restart.</p>
-          <label><input type="radio" name="strongCspMode" value="off"${(opts.strongCspMode ?? 'off') === 'off' ? ' checked' : ''}> Off (baseline CSP)</label>
-          <label><input type="radio" name="strongCspMode" value="report-only"${opts.strongCspMode === 'report-only' ? ' checked' : ''}> Report-Only (M1: Nonces + Trusted Types report-only)</label>
-          <label><input type="radio" name="strongCspMode" value="enforce-nonce"${opts.strongCspMode === 'enforce-nonce' ? ' checked' : ''}> Enforce Script Nonces (M2: Nonces enforced, Trusted Types report-only)</label>
-          <label><input type="radio" name="strongCspMode" value="enforce-all"${opts.strongCspMode === 'enforce-all' ? ' checked' : ''}> Enforce All (M2 + M3: Nonces + Trusted Types enforced)</label>
-          <label for="cspReportUri">CSP report URI (optional, HTTPS)</label>
-          <input id="cspReportUri" name="cspReportUri" type="url" maxlength="${CSP_REPORT_URI_MAX_LENGTH}" value="${esc(opts.cspReportUri ?? '')}" placeholder="https://csp-reports.contoso.example/report/<workload>">
-          <p class="help">Optional CSP reporting endpoint appended as <code>report-uri</code> when Strong CSP is not Off. Leave blank to fall back to <code>TWIN_CSP_REPORT_URI</code> or omit reporting.</p>
         </div>
         <div class="settings-row">
           <h3>Presence notifications</h3>

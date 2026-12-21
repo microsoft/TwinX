@@ -113,18 +113,17 @@ function setOnline(botAppId) {
   getBotState(botAppId).socket = { connected: true };
 }
 
-test('offline default preserves durable copy without internal shortlink unless configured', () => {
+test('offline default preserves clean copy without Powered by or shortlink footer', () => {
   assert.match(DEFAULT_BOT_OFFLINE_AUTO_REPLY, /\{\{twinName\}\}/);
   assert.match(DEFAULT_BOT_OFFLINE_AUTO_REPLY, /offline/i, 'says offline');
   assert.match(DEFAULT_BOT_OFFLINE_AUTO_REPLY, /wasn't delivered/i, 'says not delivered');
   assert.match(DEFAULT_BOT_OFFLINE_AUTO_REPLY, /auto-retry/i, 'mentions auto-retry');
   assert.match(DEFAULT_BOT_OFFLINE_AUTO_REPLY, /10 minutes/, 'advertises the 10-minute window (default BUFFER_TTL_MS)');
-  assert.doesNotMatch(DEFAULT_BOT_OFFLINE_AUTO_REPLY, /aka\.ms\/twinbot/, 'no Microsoft-internal shortlink when unset');
+  assert.doesNotMatch(DEFAULT_BOT_OFFLINE_AUTO_REPLY, /aka\.ms\/twinbot|Powered by/, 'no internal shortlink or branding footer');
   assert.match(renderOfflineAutoReply(DEFAULT_BOT_OFFLINE_AUTO_REPLY, "Alice's Twin"), /\*\*Alice's Twin\*\*/);
 
-  const branded = defaultBotOfflineAutoReply({ TWIN_PORTAL_SHORTLINK: 'https://twin.contoso.example/' });
-  assert.match(branded, /^---$/m, 'has a boundary divider line when shortlink is configured');
-  assert.match(branded, /\[twin\.contoso\.example\]\(https:\/\/twin\.contoso\.example\)/, 'configured shortlink footer present');
+  const withShortlinkEnv = defaultBotOfflineAutoReply({ TWIN_PORTAL_SHORTLINK: 'https://twin.contoso.example/' });
+  assert.equal(withShortlinkEnv, DEFAULT_BOT_OFFLINE_AUTO_REPLY, 'never appends Powered by footer');
 });
 
 test('offline variable replaces one occurrence safely and leaves unknown or repeated placeholders literal', () => {

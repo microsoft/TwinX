@@ -149,7 +149,7 @@ export function buildRelayCspHeaders(
 }
 
 export function applyRelayCsp(res: Response, kind: RelayCspKind): void {
-  const cfg = (res.locals.strongCspConfig as StrongCspConfig | undefined) ?? { mode: 'off' };
+  const cfg = (res.locals.strongCspConfig as StrongCspConfig | undefined) ?? { mode: 'enforce-all' };
   const nonce = typeof res.locals.cspNonce === 'string' ? res.locals.cspNonce : undefined;
   const { csp, reportOnly } = buildRelayCspHeaders(kind, {
     mode: cfg.mode,
@@ -243,7 +243,7 @@ export function configureRelayHttp(app: Express, options?: RelayHttpOptions): vo
   // COOP: same-origin and COEP: require-corp are intentionally omitted to keep Teams
   // iframe embedding, AAD SSO popup window.opener handoff, and Dev Tunnel fetches working.
   app.use((_req, res, next) => {
-    const strongCspConfig = options?.getStrongCspConfig?.() ?? { mode: 'off' as const };
+    const strongCspConfig = options?.getStrongCspConfig?.() ?? { mode: 'enforce-all' as const };
     res.locals.strongCspConfig = strongCspConfig;
     res.locals.cspNonce = randomBytes(16).toString('base64');
     res.set({

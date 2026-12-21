@@ -7,10 +7,11 @@ informational purposes.
 ------------------------------------------------------------------------
 
 1. Microsoft Fluent Emoji (MIT License)
-   https://github.com/microsoft/fluentui-system-icons / https://github.com/microsoft/fluentui-emoji
+   https://github.com/microsoft/fluentui-emoji
    Copyright (c) Microsoft Corporation.
-   Used for the curated preset bot icons under twin-relay/public/preset-icons/
-   and fetched on demand by twin-relay/scripts/fetch-preset-icons.mjs.
+   Used for the bundled Microsoft Fluent Emoji preset bot icons under
+   twin-relay/public/preset-icons/ (refreshable via
+   twin-relay/scripts/fetch-preset-icons.mjs).
 
 2. GitHub Octicons (MIT License)
    https://github.com/primer/octicons

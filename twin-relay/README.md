@@ -57,7 +57,7 @@ Teams processing or changing the saved preference.
 
 ## Bot icons & registration limits
 
-Registration supports 32 bundled Fluent Emoji presets (`public/preset-icons/`, expandable via `node scripts/fetch-preset-icons.mjs`) or custom PNG/JPEG/WebP uploads (default outline generated from `public/favicon.svg`). Automatic registration uploads the color icon to Azure Bot Service as an inline `iconUrl`. Default per-user bot cap is **10** (configurable per-user `0–1000` in **Portal > Admin > Users**).
+Registration supports the full bundled Microsoft Fluent Emoji preset library (`public/preset-icons/`, 1,595 icons — refreshable via `node scripts/fetch-preset-icons.mjs`) or custom PNG/JPEG/WebP uploads (default outline generated from `public/favicon.svg`). Automatic registration uploads the color icon to Azure Bot Service as an inline `iconUrl`. Default per-user bot cap is **10** (configurable per-user `0–1000` in **Portal > Admin > Users**).
 
 ## Product page & Handbook
 

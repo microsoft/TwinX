@@ -232,7 +232,6 @@ Core Teams chat requires only `twin-relay`, `twin-main`, `protocol`, and `@micro
 | **TwinX Peer Service** (`twin-peer-service`) | Deploy via `twin-peer-service/scripts/provision.mjs` & `deploy.mjs`; set `TWIN_PEER_AUDIENCE` + `TWIN_PEER_RELAY_AUDIENCE` on Relay; enable in Relay Admin & Client Console | Peer traffic and Twin Peer Network default **OFF**; single-bot chats and channels operate normally. |
 | **TwinX Identity Provider** (`twin-identity-provider`) | Deploy via `twin-identity-provider/scripts/provision.mjs` & `deploy.mjs`; register in Portal Admin > Identities | Not needed for standard single-Relay bot scale; only needed when scaling past single-App-Service UAMI attachment limits. |
 | **WorkIQ built-in MCP** (`@microsoft/workiq`) | Per-chat MCP toggle in local Console (defaults **OFF**) | Not injected into Copilot sessions; installed on demand from SHA-512 lockfile only when enabled. |
-| **Full Fluent Emoji preset icons** | Run `node twin-relay/scripts/fetch-preset-icons.mjs` | 32 curated icons ship in-repo under `twin-relay/public/preset-icons/`; custom uploads also work out of the box. |
 | **Application Insights** | Set `APPLICATIONINSIGHTS_CONNECTION_STRING` on your Azure Relay | No-op when unset; structured stdout logs remain active. Microsoft collects zero telemetry. |
 
 ---

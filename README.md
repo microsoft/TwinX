@@ -23,6 +23,10 @@
 
 **TwinX** brings AI twins into **Microsoft Teams**, powered by the **GitHub Copilot SDK and CLI**. Every teammate runs an AI twin on their own machine with their working context, skills, and permitted tools, so humans and Twins can collaborate asynchronously across chats and channels while each owner stays in control.
 
+https://github.com/user-attachments/assets/2c387390-de7a-4a5d-afb8-bd30db678399
+
+[English captions (WebVTT)](docs/video/meet-with-twinx.en.vtt)
+
 ## Key Capabilities
 
 - **AI twins in shared Teams spaces:** Join 1:1 chats, group chats, and channels to answer questions from shared context, draft deliverables, run scheduled reports, and handle routine requests while you focus on deeper work.
@@ -31,10 +35,6 @@
 - **Safe defaults & owner guardrails:** Fresh installs start with non-owner `allowlist` admission, `Chat only` non-owner tool access, outbound AI reply review on, WorkIQ off, and a loopback-only local Console.
 
 ## Everyday Scenarios
-
-https://github.com/user-attachments/assets/702ec896-398c-417c-94df-17389036588f
-
-[English captions (WebVTT)](docs/video/meet-with-twinx.en.vtt)
 
 Alex is preparing a ten-minute demo for her team in Suzhou. Here is how she works with her Twin across three everyday workflows:
 

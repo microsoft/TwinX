@@ -481,3 +481,103 @@ test('grace-expiry timer defers to active guarded stop and settleImmediateSend r
   await settle();
   assert.equal(workerB.dispatcher.currentGeneration(), undefined);
 });
+
+test('queued immediate user.message arriving during slow task_complete reply delivery prevents premature autopilot_stopped finalization', async t => {
+  const steeringGuarded = { mode: 'steering', classification: 'normal', steeringProfile: 'guarded' };
+  const session = makeFakeSession();
+  const replyGate = deferred();
+  let holdFirstReply = true;
+  const { worker, calls } = makeWorker(session, {
+    ownerAadId: 'owner',
+    agentMode: 'autopilot',
+    onReply: async (text, replyMeta) => {
+      calls.replies.push({ text, meta: replyMeta });
+      if (holdFirstReply) {
+        holdFirstReply = false;
+        await replyGate.promise;
+      }
+    },
+  });
+  t.after(async () => {
+    replyGate.resolve();
+    await worker.shutdownAndWait();
+  });
+
+  // Generation 1 opens for participant A (sdk-message-1); participant B queues in FIFO under guarded steering.
+  worker.pushUserTurn('Participant A question', meta('part-a', 'teams', { actorAadId: 'user-a' }), undefined, steeringGuarded);
+  await settle();
+  session.emit({ type: 'user.message', data: { messageId: 'sdk-message-1', delivery: 'idle', content: 'Participant A question' } });
+  session.emit({ type: 'assistant.turn_start', data: { turnId: '0' } });
+  await settle();
+
+  worker.pushUserTurn('Participant B question', meta('part-b', 'teams', { actorAadId: 'user-b' }), undefined, steeringGuarded);
+  await settle();
+  assert.equal(worker.dispatcher.queueDepth(), 1);
+
+  // Owner steers immediately into generation 1 (sdk-message-2), queued by CLI behind the finishing turn.
+  worker.pushUserTurn('Owner follow-up', meta('owner-steer', 'teams', { actorAadId: 'owner' }), undefined, steeringGuarded);
+  await settle();
+  assert.equal(session.sends.length, 2);
+  assert.equal(session.sends[1].mode, 'immediate');
+
+  // Turn 1 emits task_complete whose reply delivery blocks managedEventTail.
+  session.emit({
+    type: 'session.task_complete',
+    id: 'tc-part-a',
+    data: { summary: '<reply>Answer for Participant A</reply>' },
+  });
+  await settle();
+
+  // While deliverReply is still awaiting Teams, CLI stops Turn 1 and starts Turn 2 for sdk-message-2.
+  session.emit({
+    type: 'session.autopilot_stopped',
+    id: 'stop-part-a',
+    data: { requestId: 'sdk-message-1', reason: 'task_complete' },
+  });
+  session.emit({
+    type: 'user.message',
+    data: { messageId: 'sdk-message-2', delivery: 'queued', content: 'Owner follow-up' },
+  });
+  session.emit({ type: 'assistant.turn_start', data: { turnId: '0' } });
+
+  // Release the blocked Teams reply so managedEventTail drains stop-part-a, user.message, and turn_start.
+  replyGate.resolve();
+  await settle();
+
+  // Generation 1 MUST remain active for Owner follow-up; it must NOT prematurely mark owner-steer answered or drop nativeSdkTurnInFlight.
+  assert.deepEqual(calls.completed, [], 'must not prematurely finalize generation 1 before queued immediate turn finishes');
+  assert.equal(worker.dispatcher.currentGeneration(), 1, 'generation 1 must stay active through the queued immediate follow-up');
+  assert.equal(worker.nativeSdkTurnInFlight, true, 'earlier autopilot_stopped must not clobber newer assistant.turn_start sync state');
+  assert.equal(worker.dispatcher.queueDepth(), 1, 'participant B remains queued until generation 1 completes');
+
+  // Queued Owner follow-up finishes -> generation 1 finalizes cleanly and dequeues Participant B as generation 2.
+  session.emit({
+    type: 'session.task_complete',
+    id: 'tc-owner-steer',
+    data: { summary: '<reply>Answer for Owner</reply>' },
+  });
+  session.emit({
+    type: 'session.autopilot_stopped',
+    id: 'stop-owner-steer',
+    data: { requestId: 'sdk-message-2', reason: 'task_complete' },
+  });
+  session.emit({ type: 'session.idle', data: {} });
+  await settle();
+
+  assert.deepEqual(calls.completed, [['part-a', 'owner-steer']]);
+  assert.equal(worker.dispatcher.currentGeneration(), 2, 'FIFO-queued Participant B must dequeue into generation 2');
+  assert.equal(worker.dispatcher.queueDepth(), 0);
+  assert.equal(session.sends.length, 3);
+  assert.equal(session.sends[2].prompt, 'Participant B question');
+
+  // Clean up generation 2.
+  session.emit({ type: 'user.message', data: { messageId: 'sdk-message-3', delivery: 'idle', content: 'Participant B question' } });
+  session.emit({ type: 'assistant.turn_start', data: { turnId: '0' } });
+  session.emit({ type: 'session.task_complete', id: 'tc-part-b', data: { summary: '<reply>Answer for Participant B</reply>' } });
+  session.emit({ type: 'session.autopilot_stopped', id: 'stop-part-b', data: { requestId: 'sdk-message-3', reason: 'task_complete' } });
+  session.emit({ type: 'session.idle', data: {} });
+  await settle();
+
+  assert.deepEqual(calls.completed, [['part-a', 'owner-steer'], ['part-b']]);
+  assert.equal(worker.isBusy(), false);
+});

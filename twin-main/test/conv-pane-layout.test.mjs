@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   DEFAULT_PANE_LAYOUT,
   LEFT_PANE_DEFAULT,
@@ -258,4 +259,16 @@ test('loadPaneLayout and savePaneLayout catch throwing window.localStorage gette
     if (hadWindow) globalThis.window = prevWindow;
     else delete globalThis.window;
   }
+});
+
+test('styles-pages.css keeps desktop .chat-header sidebar toggles hidden on tablet and mobile viewports', () => {
+  const css = readFileSync(new URL('../src/web/static/styles-pages.css', import.meta.url), 'utf8');
+  const max1279Idx = css.indexOf('@media (max-width: 1279px)');
+  assert.ok(max1279Idx >= 0, 'expected @media (max-width: 1279px) block');
+  const headerFlexRule = '.chat-header > :not(.conv-title):not(.pane-toggle-btn)';
+  const hideToggleRule = '.chat-header > .pane-toggle-btn { display: none; }';
+  const headerFlexIdx = css.indexOf(headerFlexRule, max1279Idx);
+  const hideToggleIdx = css.indexOf(hideToggleRule, max1279Idx);
+  assert.ok(headerFlexIdx > max1279Idx, 'expected mobile/tablet .chat-header flex rule to exclude .pane-toggle-btn');
+  assert.ok(hideToggleIdx > headerFlexIdx, 'expected .chat-header > .pane-toggle-btn { display: none; } after the .chat-header flex rule inside @media (max-width: 1279px)');
 });

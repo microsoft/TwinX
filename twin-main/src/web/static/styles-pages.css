@@ -4714,7 +4714,8 @@ code.err {
   .chat-main > :nth-child(3) { grid-column: 1 / -1; grid-row: 2; }
   .chat-main > :nth-child(4) { grid-column: 1 / -1; grid-row: 3; }
   .chat-header .conv-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .chat-header > :not(.conv-title) { min-width: 0; overflow: hidden; white-space: nowrap; display: flex; align-items: center; }
+  .chat-header > :not(.conv-title):not(.pane-toggle-btn) { min-width: 0; overflow: hidden; white-space: nowrap; display: flex; align-items: center; }
+  .chat-header > .pane-toggle-btn { display: none; }
   /* The long id shrinks with an ellipsis so the rename button stays reachable. */
   .chat-header .copy-id-btn { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .chat-header .copy-id-btn:last-child { flex: 0 0 auto; }
@@ -4799,7 +4800,6 @@ code.err {
   .chat-shell.left-collapsed > .pane-resizer-left,
   .chat-shell.no-navigation > .pane-resizer-left { display: none; }
   .chat-shell > .pane-resizer-right { display: none; }
-  .chat-header .pane-toggle-btn { display: none; }
   .pane-switch {
     display: flex; grid-column: 1 / -1; grid-row: 1; gap: 4px; padding: 6px 8px;
     align-items: center;

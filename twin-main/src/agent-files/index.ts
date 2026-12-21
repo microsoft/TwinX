@@ -1119,6 +1119,10 @@ export function composeMainPrompt(input: ComposeMainInput): ComposedPrompt {
   }
 
   if (input.suggestedActionsPart) {
+    const baseBody = partRaw(input.suggestedActionsPart).trim();
+    const body = input.currentConversation?.kind === 'personal'
+      ? `${baseBody}\n- In 1:1 chats, Teams hides single-row buttons wider than ~70 characters; put longer verbatim commands (such as \`/setting confirm\` with \`--scope\`) as plain text in the reply body instead of \`<suggested-action>\`.`
+      : baseBody;
     sections.push({
       id: 'suggested-actions',
       title: PART_REGISTRY['suggested-actions'].title,
@@ -1128,7 +1132,7 @@ export function composeMainPrompt(input: ComposeMainInput): ComposedPrompt {
         path: input.suggestedActionsPart.filePath,
         editRoute: '#/agents/parts/suggested-actions',
       },
-      body: partRaw(input.suggestedActionsPart).trim(),
+      body,
     });
   }
 

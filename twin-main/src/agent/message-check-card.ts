@@ -46,7 +46,7 @@ export function messageCheckCard(input: {
   }
   const lifecycle = input.lifecycle === 'superseded' || input.lifecycle === 'discarded' ? input.lifecycle : undefined;
   const card = {
-    type: 'AdaptiveCard', version: '1.4', originator: input.botAppId, msteams: { width: 'Full' },
+    type: 'AdaptiveCard', version: '1.4', msteams: { width: 'Full' },
     body: [
       { type: 'TextBlock', text: lifecycle ? `Output check: temporary draft ${lifecycle}` : 'Output check: draft not sent',
         weight: 'Bolder', wrap: true },

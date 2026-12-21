@@ -675,7 +675,6 @@ function parseHash() {
       const slug = segs.length > 2 ? safeDecode(segs.slice(2).join('/')) : '';
       if (slug) return { name: 'agent-main', params: { slug } };
     }
-    if (segs[1] === 'sub-contract') return { name: 'agent-sub-contract', params: {} };
     if (segs[1] === 'bindings') return { name: 'agent-bindings', params: {} };
     if (segs[1] === 'custom-main-prompt') return { name: 'agent-custom-main', params: {} };
     if (segs[1] === 'parts') {
@@ -9368,8 +9367,7 @@ function buildAgentsShell(monaco, renderSourceMarkdown) {
   // ---- workspace context and preview options ----
   const sidebar = h('aside', { class: 'agents-sidebar' });
   const agentSelect = h('select', { 'aria-label': 'Agent prompt context' },
-    h('option', { value: '#/agents/custom-main-prompt' }, 'Twin main prompt'),
-    h('option', { value: '#/agents/sub-contract' }, 'Sub-agent contract'));
+    h('option', { value: '#/agents/custom-main-prompt' }, 'Twin main prompt'));
   agentSelect.onchange = () => { location.hash = agentSelect.value; };
   const contractOptions = h('div');
   const previewOptions = h('details', { class: 'frontmatter-help agents-preview-options' },
@@ -9622,7 +9620,7 @@ function buildAgentsShell(monaco, renderSourceMarkdown) {
   function validate() {
     const raw = editor.getValue();
     const scope = agentsShell?.current?.scope;
-    if (scope === 'sub-contract' || scope === 'part' || scope === 'custom-main') {
+    if (scope === 'part' || scope === 'custom-main') {
       setValidity('ok', `${raw.length} chars`);
       return;
     }
@@ -9725,11 +9723,7 @@ function buildAgentsShell(monaco, renderSourceMarkdown) {
     }
     if (!cur.previewUrl) {
       middleSummary.textContent = '';
-      if (cur.scope === 'sub-contract') {
-        setRightMessage('This is the shared contract prepended to every sub-agent. No local sub-agent is available to compose it into. Add a definition under agents/sub/ to preview, or edit the contract in the source editor. External bindings are managed in Machines.');
-      } else {
-        setRightMessage('This file is a shared part injected into other prompts. Open a main or sub-agent to see its full composed prompt.');
-      }
+      setRightMessage('This file is a shared part injected into the main prompt. Open the main agent to see its full composed prompt.');
       renderFileTree([]);
       return;
     }
@@ -9750,28 +9744,6 @@ function buildAgentsShell(monaco, renderSourceMarkdown) {
     const mainPreview = ['main', 'part', 'custom-main'].includes(cur.scope);
     if (mainPreview) rightBody.appendChild(h('p', { class: 'prompt-preview-note small muted' },
       'Example output from the runtime composer. Addressing IDs are fictional; actual sessions use their own metadata. Save edits, then Refresh to preview them.'));
-
-    // Sub-agent contract is shared rules with no standalone composition — show
-    // it folded into one concrete sub-agent so the author has context, and let
-    // them switch which exemplar without reloading (and discarding) their edits.
-    if (cur.scope === 'sub-contract' && agentsShell.contractSubs?.length) {
-      const sel = h('select', { class: 'contract-exemplar-select' });
-      agentsShell.contractSubs.forEach((s) => {
-        const o = h('option', { value: s.slug }, s.displayName || s.slug);
-        if (s.slug === agentsShell.contractExemplarSlug) o.selected = true;
-        sel.appendChild(o);
-      });
-      sel.onchange = () => {
-        agentsShell.contractExemplarSlug = sel.value;
-        cur.previewUrl = `/api/twin/agents/sub/${encodeURIComponent(sel.value)}/preview`;
-        agentsShell.handlers?.refreshPreview?.();
-      };
-      contractOptions.appendChild(h('div', { class: 'contract-exemplar-row' },
-        h('label', { class: 'small muted' }, 'Previewed inside'),
-        sel,
-        h('div', { class: 'small muted', style: 'margin-top:4px' },
-          'You\'re editing the shared contract; this shows how it composes into one sub-agent.')));
-    }
 
     sections.forEach((sec, idx) => {
       const sectionTitle = sec.id === 'custom-overlay' ? `✏️ ${sec.title}` : sec.title;
@@ -10035,8 +10007,7 @@ function buildAgentsShell(monaco, renderSourceMarkdown) {
   function syncSelection() {
     const cur = agentsShell?.current;
     if (!cur) return;
-    const route = cur.scope === 'sub' ? cur.editRoute
-      : cur.scope === 'sub-contract' ? '#/agents/sub-contract' : '#/agents/custom-main-prompt';
+    const route = cur.scope === 'sub' ? cur.editRoute : '#/agents/custom-main-prompt';
     for (const option of Array.from(agentSelect.options)) {
       if (option.value.startsWith('#/agents/sub/')) option.remove();
     }
@@ -10163,10 +10134,6 @@ async function loadAgentEditor({ section, slug }) {
     scope = 'main';
     getUrl = `/api/twin/agents/main/${encodeURIComponent(slug)}`;
     highlightSectionId = 'persona';
-  } else if (section === 'sub-contract') {
-    scope = 'sub-contract';
-    getUrl = '/api/twin/agents/sub-contract';
-    highlightSectionId = 'sub-contract';
   } else if (section === 'custom-main' || section === 'index') {
     scope = 'custom-main';
     getUrl = '/api/twin/agents/custom-main-prompt';
@@ -10197,26 +10164,6 @@ async function loadAgentEditor({ section, slug }) {
     previewUrl = mainSlug ? `/api/twin/agents/main/${encodeURIComponent(mainSlug)}/preview` : null;
   } else if (scope === 'sub') {
     previewUrl = `/api/twin/agents/sub/${encodeURIComponent(slug)}/preview`;
-  } else if (scope === 'sub-contract') {
-    // The contract is shared rules with no standalone composition — preview it
-    // folded into one concrete sub-agent. Sub-agents normally live as external
-    // bound profiles (resolved via scan), so the exemplar list is the resolved
-    // bindings; local file-based subs (legacy) are included too if present.
-    const [localSubs, bindings] = await Promise.all([
-      get('/api/twin/agents/sub').catch(() => []),
-      get('/api/twin/agents/bindings').catch(() => []),
-    ]);
-    if (!isCurrent()) return;
-    const subs = [
-      ...localSubs.map((s) => ({ slug: s.slug, displayName: s.displayName || s.slug })),
-      ...bindings
-        .filter((b) => b.scanState === 'resolved')
-        .map((b) => ({ slug: b.id, displayName: b.displayName || b.name })),
-    ];
-    shell.contractSubs = subs;
-    const exemplar = subs.find((s) => s.slug === shell.contractExemplarSlug) || subs[0];
-    shell.contractExemplarSlug = exemplar?.slug ?? null;
-    previewUrl = exemplar ? `/api/twin/agents/sub/${encodeURIComponent(exemplar.slug)}/preview` : null;
   } else {
     shell.contractSubs = [];
   }

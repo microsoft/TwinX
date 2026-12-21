@@ -15,7 +15,7 @@
 
 <br>
 
-**[Capabilities ↓](#key-capabilities)** &nbsp;·&nbsp; **[Scenarios ↓](#everyday-scenarios)** &nbsp;·&nbsp; **[Prerequisites ↓](#prerequisites)** &nbsp;·&nbsp; **[Quick Start ↓](#quick-start)** &nbsp;·&nbsp; **[Architecture ↓](#architecture)** &nbsp;·&nbsp; **[Documentation ↓](#documentation)** &nbsp;·&nbsp; **[Security ↓](#security-responsible-ai--support)** &nbsp;·&nbsp; **[Contributing ↓](#contributing)**
+**[Website · aka.ms/MSTwinX ↗](https://aka.ms/MSTwinX)** &nbsp;·&nbsp; **[Capabilities ↓](#key-capabilities)** &nbsp;·&nbsp; **[Scenarios ↓](#everyday-scenarios)** &nbsp;·&nbsp; **[Prerequisites ↓](#prerequisites)** &nbsp;·&nbsp; **[Quick Start ↓](#quick-start)** &nbsp;·&nbsp; **[Architecture ↓](#architecture)** &nbsp;·&nbsp; **[Documentation ↓](#documentation)** &nbsp;·&nbsp; **[Security ↓](#security-responsible-ai--support)** &nbsp;·&nbsp; **[Contributing ↓](#contributing)**
 
 </div>
 
@@ -151,7 +151,7 @@ Read the full **[Architecture Overview](docs/architecture.md)** for deployment d
 | --- | --- |
 | **Organization Admins** | [Deployment Guide](docs/deployment.md) · [Day-2 Admin Operations](docs/deployment.md#day-2-admin-operations) · [Optional Services](docs/deployment.md#optional-services) · [Troubleshooting](docs/troubleshooting.md) |
 | **Architects & Security Reviewers** | [Architecture Overview](docs/architecture.md) · [Security Policy & Sandbox Scope](SECURITY.md) · [Responsible AI Transparency FAQs](TRANSPARENCY_FAQ.md) · [Wire Protocol](protocol/README.md) |
-| **End Users** | [User Handbook](twin-relay/handbook/feature-guide.md) · [Get Started](twin-relay/handbook/get-started.md) · [Access & Credits](twin-relay/handbook/access-and-credits.md) · [Skills](twin-relay/handbook/skills.md) · [Connected Tools](twin-relay/handbook/extend-your-twin.md) · [Updates](twin-relay/handbook/updates-and-maintenance.md) |
+| **End Users** | [Project Website](https://aka.ms/MSTwinX) · [User Handbook](twin-relay/handbook/feature-guide.md) · [Get Started](twin-relay/handbook/get-started.md) · [Access & Credits](twin-relay/handbook/access-and-credits.md) · [Skills](twin-relay/handbook/skills.md) · [Connected Tools](twin-relay/handbook/extend-your-twin.md) · [Updates](twin-relay/handbook/updates-and-maintenance.md) |
 | **Contributors** | [Contributing & Local Development](CONTRIBUTING.md) · [Local Agent CLI (`twin-main`)](twin-main/README.md) · [Cloud Relay (`twin-relay`)](twin-relay/README.md) |
 
 ### Repository Structure

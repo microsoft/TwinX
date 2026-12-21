@@ -1,6 +1,8 @@
-![TwinX: Another digital you. Your knowledge. Your way of working. You beside your AI twin.](docs/images/summary.png)
+<div align="center">
 
 # TwinX
+
+### Open-source, single-tenant, self-hosted AI assistant for Microsoft Teams
 
 [![CI](https://github.com/microsoft/TwinX/actions/workflows/ci.yml/badge.svg)](https://github.com/microsoft/TwinX/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/microsoft/TwinX/actions/workflows/codeql.yml/badge.svg)](https://github.com/microsoft/TwinX/actions/workflows/codeql.yml)
@@ -8,9 +10,17 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Node.js 24+](https://img.shields.io/badge/Node.js-24%2B-339933.svg)](.node-version)
 
-**TwinX** is an open-source, single-tenant, self-hosted AI assistant for **Microsoft Teams** backed by the **GitHub Copilot SDK and CLI**. Each organization deploys its own cloud Gateway and Portal inside its own Microsoft Entra ID tenant and Azure subscription, while every user runs their personal Twin locally on their own workstation — keeping full control over context, tools, and permissions.
+<br>
 
-[Key Capabilities](#key-capabilities) · [Scenarios](#everyday-scenarios) · [Quick Start](#quick-start) · [Architecture](#architecture) · [Documentation](#documentation) · [Security](#security-responsible-ai--support) · [Contributing](#contributing)
+**[Key Capabilities ↓](#key-capabilities)** &nbsp;·&nbsp; **[Scenarios ↓](#everyday-scenarios)** &nbsp;·&nbsp; **[Quick Start ↓](#quick-start)** &nbsp;·&nbsp; **[Architecture ↓](#architecture)** &nbsp;·&nbsp; **[Documentation ↓](#documentation)** &nbsp;·&nbsp; **[Security ↓](#security-responsible-ai--support)** &nbsp;·&nbsp; **[Contributing ↓](#contributing)**
+
+</div>
+
+---
+
+**TwinX** connects **Microsoft Teams** to a personal AI assistant backed by the **GitHub Copilot SDK and CLI**. Each organization deploys its own cloud Gateway and Portal inside its own Microsoft Entra ID tenant and Azure subscription, while every user runs their personal Twin locally on their own workstation — keeping full control over context, tools, and permissions.
+
+> Everything runs in your own Microsoft Entra tenant, Azure subscription, and local workstation. No telemetry or message content is ever sent to Microsoft.
 
 ---
 

@@ -25,6 +25,15 @@ In personal and group chats, ordinary top-level messages can continue a context,
 
 Tool access is separate: Capabilities & behavior > MCP tools. See [Connected tools](./extend-your-twin.md).
 
+## Conversation layout
+
+In Console > Conversations, you can resize or collapse the side panels to give more room to the transcript or details:
+
+- **Resize**: Drag the vertical divider next to the left Navigation panel (`200–480 px`, default `280 px` on desktop and `240 px` on tablet) or the right Details panel (`300–720 px`, default `440 px` on desktop). With a divider focused, press `ArrowLeft` / `ArrowRight` (`Shift` for larger steps) or `Home` / `End`. Double-click a divider to reset that panel to its default width.
+- **Collapse and expand**: On desktop (`1280 px` and wider), use the left and right sidebar buttons in the conversation header to hide or show Navigation and Details independently. On tablets (`769–1279 px`), use the top-left sidebar button to hide or show Navigation while switching between **Conversation** and **Details**. On phones (`768 px` and narrower), switch one pane at a time across **Navigation**, **Conversation**, and **Details**. Collapsing hides a panel without discarding filter text or unsaved edits.
+- **Wrapped tabs and narrow windows**: Details tabs wrap onto multiple rows so every tab stays clickable at any panel width. Narrowing the window temporarily clamps open side panels to keep the conversation readable without overwriting your saved wide-screen widths.
+- **Scope and persistence**: Panel widths and collapsed states are saved per browser (`localStorage`), take effect immediately without restarting the bot, and do not sync across devices or change bot configuration.
+
 ## Keep unsaved changes
 
 Manual-save forms show an unsaved indication and ask before you leave with

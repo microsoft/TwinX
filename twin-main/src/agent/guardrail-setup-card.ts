@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { isValidIanaTimeZone } from '../working-hours.js';
 import { AAD_OBJECT_ID_PATTERN } from '../repo/global-users.js';
+import type { ConversationAgentMode } from '../repo/conversations.js';
 
 export const GUARDRAIL_SETUP_ACTION = 'guardrailSetup';
 export const GUARDRAIL_SETUP_RELAY_CAP = 'guardrail-setup-cards-v1';
@@ -34,6 +35,7 @@ export interface GuardrailSetupCardEntry {
   inPersonalChat?: boolean;
   chatThread?: { chatId: string; rootMessageId: string };
   shownGuardrails: GuardrailKey[];
+  initialAgentModeChoice?: 'inherit' | 'interactive' | 'autopilot';
   lang: 'en' | 'zh-CN';
 }
 
@@ -56,6 +58,7 @@ const cardEntrySchema = z.object({
   shownGuardrails: z.array(z.enum([
     'aiReplyCheck', 'toolPolicy', 'riskProtection', 'workingHours', 'externalCreditLimit',
   ])),
+  initialAgentModeChoice: z.enum(['inherit', 'interactive', 'autopilot']).optional(),
   lang: z.enum(['en', 'zh-CN']).default('en'),
 });
 
@@ -107,6 +110,7 @@ const guardrailSetupActionSchema = z.object({
   enableWorkingHours: z.union([z.literal('true'), z.literal('false'), z.boolean()]).optional(),
   creditLimitPreset: z.string().max(32).optional(),
   creditLimitCustom: z.string().max(64).optional(),
+  agentModeChoice: z.enum(['inherit', 'interactive', 'autopilot']).optional(),
 }).passthrough();
 
 export type ParsedGuardrailSetupAction = z.infer<typeof guardrailSetupActionSchema>;
@@ -180,6 +184,8 @@ export interface BuildGuardrailSetupCardInput {
   channelWorkspace?: { available: boolean; enabled: boolean };
   channelMemory?: { available: boolean; enabled: boolean };
   userAccessMode?: 'open' | 'allowlist';
+  defaultAgentMode?: string;
+  currentAgentMode?: ConversationAgentMode | null;
   hostTimeZone: string;
   consoleBaseUrl?: string;
   localConsoleUrl?: string;
@@ -311,6 +317,54 @@ export function buildGuardrailSetupCard(input: BuildGuardrailSetupCardInput): Re
       value: input.channelMemory.enabled ? 'true' : 'false',
     });
   }
+  const resolvedDefaultMode = input.defaultAgentMode?.trim();
+  const defaultModeLabel = resolvedDefaultMode === 'autopilot' ? 'Autopilot'
+    : resolvedDefaultMode === 'interactive' ? 'Interactive'
+      : resolvedDefaultMode === 'plan' ? 'Plan'
+        : resolvedDefaultMode === 'shell' ? 'Shell'
+          : resolvedDefaultMode || undefined;
+  const inheritModeTitle = defaultModeLabel
+    ? `Inherit bot default (${defaultModeLabel})`
+    : 'Inherit bot default';
+  spaceItems.push(
+    {
+      type: 'ActionSet',
+      spacing: spaceItems.length ? 'Small' : 'None',
+      actions: [{
+        type: 'Action.ToggleVisibility',
+        title: 'Advanced: Agent mode (optional)',
+        targetElements: ['agentModeAdvanced'],
+      }],
+    },
+    {
+      type: 'Container',
+      id: 'agentModeAdvanced',
+      isVisible: false,
+      spacing: 'Small',
+      items: [
+        {
+          type: 'Input.ChoiceSet',
+          id: 'agentModeChoice',
+          label: `Agent mode (this ${spaceLabel} only)`,
+          style: 'compact',
+          value: input.currentAgentMode ?? 'inherit',
+          choices: [
+            { title: inheritModeTitle, value: 'inherit' },
+            { title: `Interactive — step-by-step confirmation (this ${spaceLabel})`, value: 'interactive' },
+            { title: `Autopilot — autonomous multi-step execution (this ${spaceLabel})`, value: 'autopilot' },
+          ],
+        },
+        {
+          type: 'TextBlock',
+          text: `Applies only to this ${spaceLabel} (never changes bot-wide defaults). Autopilot runs multi-step tool/action sequences without step-by-step confirmation — in shared spaces, allowed non-owners can trigger autonomous execution and higher credit use (still bounded by External Tool Policy, Caller Access Mode, Sandbox, and approval rules).`,
+          size: 'Small',
+          isSubtle: true,
+          wrap: true,
+          spacing: 'None',
+        },
+      ],
+    },
+  );
   if (spaceItems.length > 0) {
     body.push({
       type: 'Container',

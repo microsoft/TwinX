@@ -1368,7 +1368,7 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
       if (body.agentMode !== null && !isConversationAgentMode(body.agentMode)) {
         res.status(400).json({
           error: 'INVALID_AGENT_MODE',
-          message: "agentMode must be 'interactive', 'autopilot', 'plan', or null",
+          message: "agentMode must be 'interactive', 'autopilot', or null",
         });
         return;
       }

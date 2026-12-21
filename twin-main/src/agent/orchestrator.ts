@@ -68,6 +68,7 @@ import {
   peerDirectoryConversationId,
   pendingThreadOccurrenceId,
   threadTopicSnippet,
+  type ConversationAgentMode,
   type ConversationRow,
 } from '../repo/conversations.js';
 import {
@@ -1377,6 +1378,8 @@ export class Orchestrator {
       channelWorkspace: isChannel ? { available: channelWorkspaceAvailable, enabled: conv.channelWorkspaceEnabled } : undefined,
       channelMemory: isChannel ? { available: channelMemoryAvailable, enabled: conv.channelMemoryEnabled } : undefined,
       userAccessMode,
+      defaultAgentMode: this.getDefaultMainAgentMode(),
+      currentAgentMode: conv.agentMode,
       consoleBaseUrl: this.resolveGuardrailConsoleBaseUrl(),
     };
   }
@@ -1500,6 +1503,7 @@ export class Orchestrator {
             cardMessageId: res.messageId,
             inPersonalChat: true,
             shownGuardrails: unconfigured,
+            initialAgentModeChoice: latestConv.agentMode ?? 'inherit',
             lang: 'en',
           });
           this.opts.conversations.updateGuardrailReviewCard(scopeId, serializeGuardrailReviewCardState(cardState));
@@ -1635,6 +1639,7 @@ export class Orchestrator {
                 cardMessageId: res.messageId,
                 ...(chatThread ? { chatThread } : {}),
                 shownGuardrails: unconfigured,
+                initialAgentModeChoice: latestConv.agentMode ?? 'inherit',
                 lang: 'en',
               });
               if (hasGuardrailReminderCap && canPingNow) {
@@ -2604,24 +2609,34 @@ export class Orchestrator {
 
       const conversationKind: 'groupChat' | 'channel' = latestConv.kind === 'channel' ? 'channel' : 'groupChat';
       const conversationLabel = this.resolveGuardrailConversationLabel(latestConv);
-      const updateCardsInPlace = async (card: Record<string, unknown>, targets = cardState.cards): Promise<void> => {
-        if (!this.opts.relay?.updateOwnerTargetedCard) return;
+      const updateCardsInPlace = async (card: Record<string, unknown>, targets = cardState.cards): Promise<boolean> => {
+        if (!this.opts.relay?.updateOwnerTargetedCard || targets.length === 0) return false;
+        let allSucceeded = true;
         for (const entry of targets) {
           try {
-            await this.opts.relay.updateOwnerTargetedCard({
+            const res = await this.opts.relay.updateOwnerTargetedCard({
               conversationId: entry.deliveryConversationId,
               ...(entry.chatThread ? { chatThread: entry.chatThread } : {}),
               messageId: entry.cardMessageId,
               card,
               notifyOwner: false,
             });
+            if (res?.error) {
+              allSucceeded = false;
+              olog.warn('[guardrail-setup] in-place card update returned error', {
+                scopeId: actualScopeId, messageId: entry.cardMessageId,
+                errorCode: res.error.code, errorMessage: res.error.message,
+              });
+            }
           } catch (err) {
+            allSucceeded = false;
             olog.warn('[guardrail-setup] in-place card update failed', {
               scopeId: actualScopeId, messageId: entry.cardMessageId,
               err: err instanceof Error ? err.message : String(err),
             });
           }
         }
+        return allSucceeded;
       };
 
       if (latestConv.guardrailReviewState !== 'pending') {
@@ -2699,10 +2714,49 @@ export class Orchestrator {
               lang: matchedCard.lang,
               validationError: 'External AI credit limit must be a non-negative number (for example, 50000 or 200000).',
             });
-            await updateCardsInPlace(errorCard, [matchedCard]);
+            if (await updateCardsInPlace(errorCard, [matchedCard])) {
+              matchedCard.initialAgentModeChoice = latestConv.agentMode ?? 'inherit';
+              this.opts.conversations.updateGuardrailReviewCard(
+                actualScopeId,
+                serializeGuardrailReviewCardState(cardState),
+              );
+            }
             return { ok: false, code: 'INVALID_CREDIT_LIMIT', message: 'Invalid external credit limit value.' };
           }
         }
+      }
+
+      // Check per-space Agent mode snapshot BEFORE mutating any guardrail:
+      // - If the submitted value matches the card's initial snapshot, leave any newer Console choice untouched.
+      // - If the user explicitly picked a conflicting choice after Console updated Agent mode, refresh the card first.
+      const initialAgentModeChoice = matchedCard.initialAgentModeChoice ?? 'inherit';
+      const currentAgentModeChoice = latestConv.agentMode ?? 'inherit';
+      let applyAgentModeChoice: ConversationAgentMode | null | undefined;
+      if (parsed.agentModeChoice !== undefined && parsed.agentModeChoice !== initialAgentModeChoice) {
+        if (currentAgentModeChoice !== initialAgentModeChoice && parsed.agentModeChoice !== currentAgentModeChoice) {
+          const refreshedCard = buildGuardrailSetupCard({
+            scopeId: actualScopeId,
+            deliveryConversationId: matchedCard.deliveryConversationId,
+            botAppId: expectedBotAppId,
+            conversationKind,
+            conversationLabel,
+            deliveredInPersonalChat: matchedCard.inPersonalChat === true,
+            unconfigured: matchedCard.shownGuardrails,
+            ...this.buildGuardrailCardContext(latestConv),
+            hostTimeZone: resolveHostTimeZone(),
+            lang: matchedCard.lang,
+            validationError: 'Agent mode was updated in Console after this card was sent. Review the refreshed choice and click Apply selected again.',
+          });
+          if (await updateCardsInPlace(refreshedCard, [matchedCard])) {
+            matchedCard.initialAgentModeChoice = currentAgentModeChoice;
+            this.opts.conversations.updateGuardrailReviewCard(
+              actualScopeId,
+              serializeGuardrailReviewCardState(cardState),
+            );
+          }
+          return { ok: false, code: 'STALE_AGENT_MODE', message: 'Agent mode was updated in Console since this card was sent.' };
+        }
+        applyAgentModeChoice = parsed.agentModeChoice === 'inherit' ? null : parsed.agentModeChoice;
       }
 
       const applied: string[] = [];
@@ -2803,6 +2857,33 @@ export class Orchestrator {
       if (parsed.userAccessMode === 'allowlist' && this.opts.users && this.opts.users.getAccessMode() !== 'allowlist') {
         this.opts.users.setAccessMode('allowlist');
         applied.push('Caller Access Mode: switched to Allow list (bot-wide)');
+      }
+
+      // 9. Per-space Agent mode override (optional collapsed Advanced section; never mutates bot-wide default)
+      if (applyAgentModeChoice !== undefined && applyAgentModeChoice !== latestConv.agentMode) {
+        this.opts.conversations.setAgentMode(actualScopeId, applyAgentModeChoice);
+        let workerReload: 'reloaded' | 'deferred_busy' | 'not_loaded' | 'failed' = 'not_loaded';
+        try {
+          workerReload = await this.reloadIdlePersonalWorker(actualScopeId, { preserveMode: false });
+        } catch (err) {
+          olog.warn('[guardrail-setup] idle scope worker reload failed after applying agentMode', {
+            scopeId: actualScopeId,
+            err: err instanceof Error ? err.message : String(err),
+          });
+          workerReload = 'failed';
+        }
+        const spaceDesc = conversationKind === 'channel' ? 'this channel' : 'this group chat';
+        const modeLabel = applyAgentModeChoice === 'autopilot'
+          ? 'Autopilot'
+          : applyAgentModeChoice === 'interactive'
+            ? 'Interactive'
+            : 'Inherit bot default';
+        const reloadNote = workerReload === 'deferred_busy'
+          ? '; reload queued for next idle turn'
+          : workerReload === 'failed'
+            ? '; reload failed — restart in Console to apply'
+            : '';
+        applied.push(`Agent mode: ${modeLabel} (${spaceDesc}${reloadNote})`);
       }
 
       const nextState: GuardrailReviewCardState = {
@@ -3471,8 +3552,8 @@ export class Orchestrator {
             return 'deferred_busy' as const;
           }
           const effectivePreserve = (this.deferredPersonalSetupReloadWorkers.get(convId)?.preserveMode ?? true) && preserveMode;
-          this.deferredPersonalSetupReloadWorkers.delete(convId);
           await this.detachPersonalSetupWorker(convId, entry, effectivePreserve);
+          this.deferredPersonalSetupReloadWorkers.delete(convId);
           return 'reloaded' as const;
         });
         if (outcome === 'reloaded') reloadedCount += 1;
@@ -3482,7 +3563,18 @@ export class Orchestrator {
           this.queueDeferredPersonalSetupReload(convId, preserveMode);
           deferredCount += 1;
         } else {
-          throw err;
+          olog.warn('idle setup worker reload failed; queuing deferred reload if still attached', {
+            scopeId,
+            conversationId: convId,
+            err: err instanceof Error ? err.message : String(err),
+          });
+          if (this.workers.has(convId)) {
+            this.queueDeferredPersonalSetupReload(convId, preserveMode);
+            deferredCount += 1;
+          } else {
+            this.deferredPersonalSetupReloadWorkers.delete(convId);
+            reloadedCount += 1;
+          }
         }
       }
     }
@@ -3510,12 +3602,12 @@ export class Orchestrator {
           return;
         }
         if (this.isWorkerBusyForPersonalSetupReload(conversationId, entry)) return;
-        this.deferredPersonalSetupReloadWorkers.delete(conversationId);
         await this.detachPersonalSetupWorker(conversationId, entry, deferred.preserveMode);
+        this.deferredPersonalSetupReloadWorkers.delete(conversationId);
       });
     } catch (err) {
       if (!(err instanceof ConversationLifecycleError && err.code === 'CONVERSATION_BUSY')) {
-        olog.warn('deferred owner 1:1 setup worker reload failed', {
+        olog.warn('deferred setup worker reload failed', {
           conversationId,
           err: err instanceof Error ? err.message : String(err),
         });
@@ -6403,8 +6495,8 @@ export class Orchestrator {
         if (!deferredEntry) {
           this.deferredPersonalSetupReloadWorkers.delete(key);
         } else if (!this.isWorkerBusyForPersonalSetupReload(key, deferredEntry)) {
-          this.deferredPersonalSetupReloadWorkers.delete(key);
           await this.detachPersonalSetupWorker(key, deferredEntry, deferredReload.preserveMode);
+          this.deferredPersonalSetupReloadWorkers.delete(key);
         }
       }
       const worker = this.getOrCreateWorker(current, { lifecycleLockHeld: true });

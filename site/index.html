@@ -4,7 +4,7 @@
   <meta charset="utf-8"><meta name="MSRAI_Label_c3feb43e-95d4-42a1-ae97-85d136991a95_AI_Disclosure" content="Made with AI">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#fafcff">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; script-src 'sha256-HIZT8soVnCtzGeld/pfWw/tntrcbxpt5lBnRwM35TV8=' 'sha256-rx8nUW1TshfSdYQ0vFh0xAy5vOyPzx1sFBtyluk8KP8=' 'sha256-StwqgpK06GJTgSJwf8FK0ptANkYjSi3P7NNi4DwHCKY='; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; script-src 'sha256-HIZT8soVnCtzGeld/pfWw/tntrcbxpt5lBnRwM35TV8=' 'sha256-rx8nUW1TshfSdYQ0vFh0xAy5vOyPzx1sFBtyluk8KP8=' 'sha256-KZpT14iQuGpwTVdcA1JOyv/xSrrX0ttUbgKuvm30aK4='; base-uri 'none'; form-action 'none'">
   <meta name="description" content="TwinX is an open-source AI teammate for Microsoft Teams. Self-host it in your own Microsoft Entra tenant and Azure subscription, secretless by default, with your machine running the agents and you in command.">
   <meta name="referrer" content="strict-origin-when-cross-origin">
   <meta property="og:title" content="TwinX | Multiplayer AI, right in Teams.">
@@ -535,8 +535,16 @@
     .film-vtt { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border: 1px solid rgba(196, 181, 253, .36); border-radius: 999px; background: rgba(255, 255, 255, .06); color: #e2e8ff; font-size: 12.5px; font-weight: 600; transition: background .2s, border-color .2s; }
     .film-vtt:hover { background: rgba(196, 181, 253, .16); border-color: rgba(255, 255, 255, .55); text-decoration: none; }
     .film-vtt:focus-visible { outline-color: #c9b2ff; }
+    .film-tools { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+    .film-subs { display: inline-flex; align-items: center; gap: 3px; padding: 3px; border: 1px solid rgba(196, 181, 253, .36); border-radius: 999px; background: rgba(255, 255, 255, .06); }
+    .film-subs[hidden] { display: none; }
+    .film-sub-btn { padding: 4px 10px; border: 0; border-radius: 999px; background: transparent; color: #dbe3ff; font-size: 12.5px; font-weight: 600; cursor: pointer; transition: background .18s, color .18s; }
+    .film-sub-btn:hover { background: rgba(196, 181, 253, .16); color: #ffffff; }
+    .film-sub-btn:focus-visible { outline: 2px solid #c9b2ff; outline-offset: 2px; }
+    .film-sub-btn[aria-pressed="true"] { background: linear-gradient(135deg, #4b61d1, #7a46cf); color: #ffffff; box-shadow: 0 2px 10px rgba(112, 57, 199, .45); }
     .film-frame { position: relative; width: 100%; max-width: 1120px; margin-inline: auto; aspect-ratio: 16 / 9; border-radius: 16px; overflow: hidden; background: #090c22; box-shadow: 0 0 0 1px rgba(255, 255, 255, .18), 0 30px 64px -22px rgba(6, 8, 34, .88); }
     .film-video { display: block; width: 100%; height: 100%; object-fit: contain; background: #090c22; }
+    .film-video::cue { background: rgba(8, 16, 39, .82); color: #fbf8f0; font-family: "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif; line-height: 1.45; }
     .film-overlay { position: absolute; inset: 0; display: flex; align-items: flex-end; justify-content: center; width: 100%; height: 100%; padding: clamp(16px, 2.8vw, 30px); border: 0; background: linear-gradient(to top, rgba(9, 12, 34, .78) 0%, rgba(9, 12, 34, .18) 32%, transparent 58%); color: #ffffff; cursor: pointer; transition: background .25s; }
     .film-overlay[hidden] { display: none; }
     .film-overlay:hover { background: linear-gradient(to top, rgba(9, 12, 34, .84) 0%, rgba(9, 12, 34, .22) 38%, transparent 64%); }
@@ -971,15 +979,24 @@
         <div class="film-head">
           <div class="film-title-row">
             <span class="film-label">Overview film</span>
-            <span class="film-badge">HD 720p &middot; 2:18 &middot; English captions</span>
+            <span class="film-badge">Full HD 1080p &middot; 2:18 &middot; EN / 中英双语字幕</span>
           </div>
-          <a class="film-vtt" href="./meet-with-twinx.en.vtt" target="_blank" rel="noopener">English captions (WebVTT)</a>
+          <div class="film-tools">
+            <div class="film-subs" id="film-subs" hidden role="group" aria-label="Captions language">
+              <button type="button" class="film-sub-btn" data-sub="en" aria-pressed="true">English</button>
+              <button type="button" class="film-sub-btn" data-sub="zh-en" aria-pressed="false">中英双语</button>
+              <button type="button" class="film-sub-btn" data-sub="off" aria-pressed="false">Off</button>
+            </div>
+            <a class="film-vtt" href="./meet-with-twinx.en.vtt" target="_blank" rel="noopener">EN .vtt</a>
+            <a class="film-vtt" href="./meet-with-twinx.zh-en.vtt" target="_blank" rel="noopener">中英 .vtt</a>
+          </div>
         </div>
         <div class="film-frame">
-          <video id="twinx-film" class="film-video" controls playsinline preload="metadata" poster="./film-poster.webp" width="1280" height="720">
+          <video id="twinx-film" class="film-video" controls playsinline preload="metadata" poster="./film-poster.webp" width="1920" height="1080">
             <source src="./meet-with-twinx.mp4" type="video/mp4">
-            <track kind="captions" src="./meet-with-twinx.en.vtt" srclang="en" label="English">
-            Your browser does not support HTML5 video. <a href="./meet-with-twinx.mp4">Download the MP4</a> or open the <a href="./meet-with-twinx.en.vtt">English captions (WebVTT)</a>.
+            <track id="film-track-en" kind="captions" src="./meet-with-twinx.en.vtt" srclang="en" label="English" default>
+            <track id="film-track-zh" kind="captions" src="./meet-with-twinx.zh-en.vtt" srclang="zh-Hans" label="中英双语 (ZH / EN)">
+            Your browser does not support HTML5 video. <a href="./meet-with-twinx.mp4">Download the MP4</a> or open the <a href="./meet-with-twinx.en.vtt">English</a> / <a href="./meet-with-twinx.zh-en.vtt">Chinese-English</a> captions (WebVTT).
           </video>
           <button type="button" class="film-overlay" id="film-play-btn" hidden aria-label="Play the 2-minute TwinX overview film">
             <span class="film-play-pill">
@@ -1744,11 +1761,61 @@ node dist/index.js start</code></pre>
         });
       }
 
-      /* Product film poster overlay & chapter jump controls */
+      /* Product film poster overlay, subtitle switcher & chapter jump controls */
       const film = document.getElementById('twinx-film');
       const filmPlayBtn = document.getElementById('film-play-btn');
       const filmChaptersWrap = document.getElementById('film-chapters');
+      const filmSubsWrap = document.getElementById('film-subs');
       if (film) {
+        const subBtns = filmSubsWrap ? [...filmSubsWrap.querySelectorAll('.film-sub-btn[data-sub]')] : [];
+        const zhZones = new Set(['Asia/Shanghai', 'Asia/Chongqing', 'Asia/Harbin', 'Asia/Urumqi', 'Asia/Hong_Kong', 'Asia/Taipei', 'Asia/Macau']);
+        const detectDefaultSub = () => {
+          try {
+            const langs = (navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language || '']);
+            if (langs.some(l => /^zh\b/i.test(String(l)))) return 'zh-en';
+            const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+            if (zhZones.has(tz)) return 'zh-en';
+          } catch (e) {}
+          return 'en';
+        };
+        let desiredSub = detectDefaultSub();
+        const syncSubButtons = mode => {
+          for (const btn of subBtns) btn.setAttribute('aria-pressed', String(btn.dataset.sub === mode));
+        };
+        const applySubMode = mode => {
+          desiredSub = mode;
+          const tracks = film.textTracks;
+          if (tracks && tracks.length) {
+            for (let i = 0; i < tracks.length; i++) {
+              const lang = String(tracks[i].language || '').toLowerCase();
+              const isZh = lang.startsWith('zh');
+              const show = (mode === 'zh-en' && isZh) || (mode === 'en' && !isZh);
+              tracks[i].mode = show ? 'showing' : 'disabled';
+            }
+          }
+          syncSubButtons(mode);
+        };
+        if (filmSubsWrap && subBtns.length) {
+          filmSubsWrap.hidden = false;
+          for (const btn of subBtns) {
+            btn.addEventListener('click', () => applySubMode(btn.dataset.sub));
+          }
+          applySubMode(desiredSub);
+          film.addEventListener('loadedmetadata', () => applySubMode(desiredSub));
+          if (film.textTracks && typeof film.textTracks.addEventListener === 'function') {
+            film.textTracks.addEventListener('change', () => {
+              let active = 'off';
+              for (let i = 0; i < film.textTracks.length; i++) {
+                if (film.textTracks[i].mode === 'showing') {
+                  active = String(film.textTracks[i].language || '').toLowerCase().startsWith('zh') ? 'zh-en' : 'en';
+                  break;
+                }
+              }
+              desiredSub = active;
+              syncSubButtons(active);
+            });
+          }
+        }
         const chBtns = filmChaptersWrap ? [...filmChaptersWrap.querySelectorAll('.film-chapter[data-seek]')] : [];
         const syncChapter = () => {
           if (!chBtns.length) return;

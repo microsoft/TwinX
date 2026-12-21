@@ -67,6 +67,7 @@ import { resolveSessionSandbox, type ResolvedSandboxPolicy } from './sandbox.js'
 import { ExternalToolGate, externalToolId, isHostBookkeepingTool, type ExternalToolChoice } from './external-tool-gate.js';
 import { NATIVE_SCHEDULE_SCENARIO, NativeScheduleOrigins, type NativeScheduleOrigin, type NativeScheduleInputOrigin } from './native-schedule-origins.js';
 import { isNativeSessionToolOverride, SESSION_MESSAGE_INPUT_SOURCE } from './native-session-message.js';
+import { SDK_SNAPSHOT_EVENT_TYPES } from '../web/sdk-event-log.js';
 import { isDefaultConfigDirectory, isSameConfigDirectory } from './session-store-migration.js';
 import { GeminiToolTurnReplayTracker } from './gemini-tool-turn-replay.js';
 import { parseAssistantMessages } from './response-envelope.js';
@@ -5878,19 +5879,30 @@ export class ConversationWorker {
     }
   }
 
-  private async *readSessionEventBatches(session: CopilotSession): AsyncGenerator<SessionEvent[]> {
+  private async *readSessionEventBatches(
+    session: CopilotSession,
+    types: readonly [string, ...string[]],
+    purpose: string,
+  ): AsyncGenerator<SessionEvent[]> {
     if (!session.rpc?.eventLog?.read) {
       this.flog.warn('SDK adapter has no paged event API; using its legacy history reader', { sessionId: session.sessionId });
       yield await session.getEvents();
       return;
     }
+    const filterTypes: [string, ...string[]] = [...types];
     let cursor: string | undefined;
     while (true) {
       const page = await session.rpc.eventLog.read({
-        view: 'history', max: TOOL_ORIGIN_PAGE_SIZE, includeEphemeral: false, ...(cursor ? { cursor } : {}),
+        view: 'history',
+        direction: 'forward',
+        types: filterTypes,
+        agentScope: 'primary',
+        max: TOOL_ORIGIN_PAGE_SIZE,
+        includeEphemeral: false,
+        ...(cursor ? { cursor } : {}),
       });
-      if (page.cursorStatus !== 'ok') throw new Error('SDK history cursor expired during recovery; authority restoration is incomplete.');
-      if (page.hasMore && page.cursor === cursor) throw new Error('SDK history cursor did not advance during recovery.');
+      if (page.cursorStatus !== 'ok') throw new Error(`SDK history cursor expired during ${purpose}.`);
+      if (page.hasMore && page.cursor === cursor) throw new Error(`SDK history cursor did not advance during ${purpose}.`);
       yield page.events;
       if (!page.hasMore) return;
       cursor = page.cursor;
@@ -5919,10 +5931,17 @@ export class ConversationWorker {
   private backfillSnapshotFromSdk(session: CopilotSession): void {
     if (!this.opts.onSdkBackfill) return;
     void (async () => {
+      const startedAt = this.now();
       try {
         let count = 0;
-        for await (const events of this.readSessionEventBatches(session)) {
+        let pages = 0;
+        for await (const events of this.readSessionEventBatches(
+          session,
+          SDK_SNAPSHOT_EVENT_TYPES,
+          'snapshot backfill',
+        )) {
           if (this.done || this.session !== session) return;
+          pages += 1;
           const usable = events.filter(
             (e): e is SessionEvent => !!e && typeof (e as { type?: unknown }).type === 'string',
           );
@@ -5942,7 +5961,9 @@ export class ConversationWorker {
             this.flog.warn('skill catalog backfill failed', { err: (err as Error).stack });
           }
         }
-        this.flog.info('snapshot backfill complete', { sessionId: session.sessionId, count });
+        this.flog.info('snapshot backfill complete', {
+          sessionId: session.sessionId, count, pages, durationMs: this.now() - startedAt,
+        });
       } catch (err) {
         // Non-fatal — the live stream will populate the snapshot once
         // the first turn fires. Log only at info level.

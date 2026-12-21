@@ -1161,6 +1161,30 @@ export class SdkEventLog {
 
 // ── snapshot reducer ─────────────────────────────────────────────────────
 
+/** Exact primary-agent event types consumed by `applyEventToSnapshot`. */
+export const SDK_SNAPSHOT_EVENT_TYPES: readonly [string, ...string[]] = [
+  'session.start',
+  'session.resume',
+  'session.model_change',
+  'session.title_changed',
+  'session.skills_loaded',
+  'session.mcp_servers_loaded',
+  'session.mcp_server_status_changed',
+  'session.custom_agents_updated',
+  'session.usage_info',
+  'assistant.turn_start',
+  'assistant.idle',
+  'session.idle',
+  'session.shutdown',
+  'assistant.usage',
+  'tool.execution_start',
+  'tool.execution_complete',
+  'session.error',
+  'model.call_failure',
+  'session.compaction_start',
+  'session.compaction_complete',
+];
+
 export function applyEventToSnapshot(snap: SdkSnapshot, ev: unknown): void {
   if (!ev || typeof ev !== 'object') return;
   const e = ev as { type?: string; data?: Record<string, unknown>; agentId?: string };

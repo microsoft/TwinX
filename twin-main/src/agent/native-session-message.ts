@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-import type { CopilotSession, Tool, ToolInvocation } from '@microsoft/copilot-sdk';
+import type { CopilotSession, SessionEvent, Tool, ToolInvocation } from '@microsoft/copilot-sdk';
 import { z } from 'zod';
 import { getLogger } from '../log.js';
 import type { TurnMeta } from './worker.js';
@@ -9,6 +9,11 @@ import type { TurnMeta } from './worker.js';
 const log = getLogger('native-session-message');
 const overrides = new WeakSet<object>();
 const fullSessionId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const SESSION_NAME_RESTORE_EVENT_TYPES: readonly [string, ...string[]] = [
+  'tool.execution_start',
+  'tool.execution_complete',
+];
+const SESSION_NAME_RESTORE_PAGE_SIZE = 200;
 export const SESSION_MESSAGE_INPUT_SOURCE = 'agent-twin-session-message' as const;
 export const SESSION_MESSAGE_TOOL_ID = 'builtin:send_session_message';
 export const LIST_SESSIONS_TOOL_ID = 'builtin:list_sessions';
@@ -129,6 +134,31 @@ export function buildNativeSessionMessageTool(options: {
     if (previous && previous !== id) throw new Error('A previously used session name now identifies a different session. Use its full ID.');
     names.set(name, id);
   };
+  const readToolEvents = async function* (session: CopilotSession): AsyncGenerator<SessionEvent[]> {
+    if (!session.rpc?.eventLog?.read) {
+      yield await session.getEvents();
+      return;
+    }
+    const types: [string, ...string[]] = [...SESSION_NAME_RESTORE_EVENT_TYPES];
+    let cursor: string | undefined;
+    while (true) {
+      const page = await session.rpc.eventLog.read({
+        view: 'history',
+        direction: 'forward',
+        types,
+        max: SESSION_NAME_RESTORE_PAGE_SIZE,
+        includeEphemeral: false,
+        ...(cursor ? { cursor } : {}),
+      });
+      if (page.cursorStatus !== 'ok')
+        throw new Error('SDK history cursor expired during session-name restoration.');
+      if (page.hasMore && page.cursor === cursor)
+        throw new Error('SDK history cursor did not advance during session-name restoration.');
+      yield page.events;
+      if (!page.hasMore) return;
+      cursor = page.cursor;
+    }
+  };
   const restoreNames = (session: CopilotSession): Promise<void> => {
     if (addressSession !== session) {
       addressSession = session;
@@ -136,30 +166,34 @@ export function buildNativeSessionMessageTool(options: {
       unprovenNames.clear();
       restoredNames = (async () => {
         const requests = new Map<string, string>();
-        const events = await session.getEvents();
-        if (addressSession !== session) throw new Error('The session changed during address restoration.');
-        for (const event of events) {
-          if (event.type === 'tool.execution_start') {
-            const { toolName, toolCallId, arguments: args, mcpServerName, mcpConfigServerName, mcpToolName } = event.data;
-            if (mcpServerName || mcpConfigServerName || mcpToolName
-              || !['send_session_message', 'close_session'].includes(toolName)) continue;
-            if (args && typeof args === 'object' && !Array.isArray(args)
-              && typeof args.session_id === 'string' && !fullSessionId.test(args.session_id))
-              requests.set(toolCallId, args.session_id);
-          } else if (event.type === 'tool.execution_complete') {
-            const name = requests.get(event.data.toolCallId);
-            if (!name) continue;
-            const text = event.data.success ? event.data.result?.content : event.data.error?.message;
-            if (typeof text !== 'string') { unprovenNames.add(name); continue; }
-            let value: unknown;
-            try { value = JSON.parse(text); }
-            catch { unprovenNames.add(name); continue; } // Old errors do not prove a resolved target.
-            const parsed = (event.data.success ? resolvedResult : resolvedFailure).safeParse(value);
-            if (parsed.success) remember(name, parsed.data.sessionId);
-            else unprovenNames.add(name);
+        for await (const events of readToolEvents(session)) {
+          if (addressSession !== session) throw new Error('The session changed during address restoration.');
+          for (const event of events) {
+            if (event.type === 'tool.execution_start') {
+              const { toolName, toolCallId, arguments: args, mcpServerName, mcpConfigServerName, mcpToolName } = event.data;
+              if (mcpServerName || mcpConfigServerName || mcpToolName
+                || !['send_session_message', 'close_session'].includes(toolName)) continue;
+              if (args && typeof args === 'object' && !Array.isArray(args)
+                && typeof args.session_id === 'string' && !fullSessionId.test(args.session_id))
+                requests.set(toolCallId, args.session_id);
+            } else if (event.type === 'tool.execution_complete') {
+              const name = requests.get(event.data.toolCallId);
+              if (!name) continue;
+              const text = event.data.success ? event.data.result?.content : event.data.error?.message;
+              if (typeof text !== 'string') { unprovenNames.add(name); continue; }
+              let value: unknown;
+              try { value = JSON.parse(text); }
+              catch { unprovenNames.add(name); continue; } // Old errors do not prove a resolved target.
+              const parsed = (event.data.success ? resolvedResult : resolvedFailure).safeParse(value);
+              if (parsed.success) remember(name, parsed.data.sessionId);
+              else unprovenNames.add(name);
+            }
           }
         }
-      })();
+      })().catch(error => {
+        if (addressSession === session) addressSession = undefined;
+        throw error;
+      });
     }
     return restoredNames!;
   };

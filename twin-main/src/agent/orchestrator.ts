@@ -704,6 +704,119 @@ export interface UpdateIdleBlocker {
   canStop: boolean;
 }
 
+const BUILTIN_MCP_FALLBACK_REASON_MAX_CHARS = 600;
+const BUILTIN_MCP_FALLBACK_STDERR_PREFIX_MAX_CHARS = 180;
+const BUILTIN_MCP_NPM_ERROR_RE = /\b(?:npx|npm|TWIN_NPM_REGISTRY)\b|registry\.npmjs\.org|\b(?:npm|package)\s+registry\b/i;
+const BUILTIN_MCP_SANDBOX_REASON_RE = /\b(?:inside|by|in)\s+(?:the\s+)?(?:os\s+|command\s+|mxc\s+)?sandbox\b|\bmxc\b|processcontainer|appcontainer|sandboxMcpServers/i;
+const WORKIQ_CONSOLE_LOCATION = 'this conversation\'s **MCP tools** (or **Twin Console → Settings → WorkIQ default** for new conversations)';
+
+function truncateMiddle(text: string, maxLength: number, headRatio: number): string {
+  if (text.length <= maxLength) return text;
+  const separator = ' ... ';
+  if (maxLength <= separator.length + 2) return text.slice(0, maxLength);
+  const available = maxLength - separator.length;
+  const headLen = Math.max(1, Math.floor(available * headRatio));
+  const tailLen = Math.max(1, available - headLen);
+  return `${text.slice(0, headLen).trimEnd()}${separator}${text.slice(text.length - tailLen).trimStart()}`;
+}
+
+export function formatBuiltinMcpFallbackReason(
+  rawInput: string,
+  defaultReason: string,
+  maxLength = BUILTIN_MCP_FALLBACK_REASON_MAX_CHARS,
+): string {
+  const sanitized = redactReviewError(rawInput)
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  if (!sanitized) return defaultReason;
+  if (sanitized.length <= maxLength) return sanitized;
+
+  const stderrMatch = /\bServer stderr\b\s*:?\s*/i.exec(sanitized);
+  if (stderrMatch) {
+    const rawPrefix = sanitized.slice(0, stderrMatch.index).trim();
+    const stderrBody = sanitized.slice(stderrMatch.index + stderrMatch[0].length).trim();
+    if (stderrBody.length > 0) {
+      const prefixLimit = Math.min(BUILTIN_MCP_FALLBACK_STDERR_PREFIX_MAX_CHARS, Math.floor(maxLength * 0.3));
+      const prefix = rawPrefix.length > prefixLimit
+        ? `${rawPrefix.slice(0, Math.max(0, prefixLimit - 3)).trimEnd()}...`
+        : rawPrefix;
+      const joiner = prefix ? ' Server stderr: ' : 'Server stderr: ';
+      const stderrBudget = maxLength - prefix.length - joiner.length;
+      if (stderrBudget >= 32) {
+        return `${prefix}${joiner}${truncateMiddle(stderrBody, stderrBudget, 0.55)}`;
+      }
+    }
+  }
+  return truncateMiddle(sanitized, maxLength, 0.45);
+}
+
+export function buildBuiltinMcpFallbackNotice(info: BuiltinMcpFallbackInfo): {
+  reason: string;
+  notice: string;
+  sandboxConfined: boolean;
+  mcpSandboxed: boolean;
+  sandboxOutboundBlocked: boolean;
+  fingerprint: string;
+} {
+  const defaultReason = info.phase === 'runtime-disconnected'
+    ? 'WorkIQ MCP connection closed unexpectedly.'
+    : 'WorkIQ MCP server failed to start.';
+  const sanitizedRaw = redactReviewError(info.reason)
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  const reason = formatBuiltinMcpFallbackReason(info.reason, defaultReason);
+  const mcpSandboxed = info.sandbox?.mcpSandboxed === true;
+  const sandboxOutboundBlocked = mcpSandboxed && info.sandbox?.allowOutbound === false;
+  const sandboxOutboundAllowed = mcpSandboxed && info.sandbox?.allowOutbound === true;
+  const sandboxSignalInReason = info.sandbox === undefined && BUILTIN_MCP_SANDBOX_REASON_RE.test(sanitizedRaw);
+  const sandboxConfined = info.phase !== 'runtime-disconnected' && (mcpSandboxed || sandboxSignalInReason);
+
+  const headline = sandboxConfined
+    ? (info.retried
+      ? '⚠️ **WorkIQ timed out while starting inside the OS sandbox** (even after retrying once) and was temporarily disabled for this session so your conversation can continue normally.'
+      : '⚠️ **WorkIQ could not start inside the OS sandbox** and was temporarily disabled for this session so your conversation can continue normally.')
+    : info.retried
+      ? '⚠️ **WorkIQ timed out while starting** (even after retrying once) and was temporarily disabled for this session so your conversation can continue normally.'
+      : info.phase === 'runtime-disconnected'
+        ? '⚠️ **WorkIQ disconnected unexpectedly** and was temporarily disabled for this session so your conversation can continue normally.'
+        : '⚠️ **WorkIQ could not start** and was temporarily disabled for this session so your conversation can continue normally.';
+
+  const observedSandboxPolicy = sandboxOutboundBlocked
+    ? 'Observed sandbox policy: MCP servers are sandboxed (`sandboxMcpServers: true`) with outbound network disabled (`allowOutbound: false`).'
+    : sandboxOutboundAllowed
+      ? 'Observed sandbox policy: MCP servers are sandboxed (`sandboxMcpServers: true`) with outbound network allowed (`allowOutbound: true`).'
+      : mcpSandboxed
+        ? 'Observed sandbox policy: MCP servers are sandboxed (`sandboxMcpServers: true`).'
+        : 'Observed failure references OS sandbox confinement.';
+
+  const sandboxConfigGuidance = 'To keep current sandbox restrictions, manage WorkIQ in '
+    + `${WORKIQ_CONSOLE_LOCATION}. If you intentionally want to change sandbox rules, review the security impact and edit global \`sandbox\` or per-conversation \`sandbox.conversations\` in \`<bot-data-dir>/local-overrides.json\`, then restart \`twin-main\`.`;
+
+  const nextSteps = sandboxConfined
+    ? (sandboxOutboundBlocked && !info.retried
+      ? `Next steps: ${observedSandboxPolicy} If the error above is caused by sandbox network or path restrictions, restarting this conversation or clicking **Save & Restart** will repeat the failure under the same policy. ${sandboxConfigGuidance}`
+      : `Next steps: ${observedSandboxPolicy} If the failure was transient, send \`/restart\` to reload only this conversation's worker; if the error above is caused by sandbox path or network restrictions, restarting will repeat it until the policy changes. ${sandboxConfigGuidance}`)
+    : info.phase === 'runtime-disconnected'
+      ? `Next steps: send \`/restart\` to reload only this conversation's worker (no need to restart Twin or Copilot), or manage WorkIQ in ${WORKIQ_CONSOLE_LOCATION}.`
+      : BUILTIN_MCP_NPM_ERROR_RE.test(sanitizedRaw)
+        ? `Next steps: send \`/restart\` to reload only this conversation's worker (no need to restart Twin or Copilot), or check \`npx\` / npm network access (\`TWIN_NPM_REGISTRY\` on corporate networks) and manage WorkIQ in ${WORKIQ_CONSOLE_LOCATION}.`
+        : `Next steps: send \`/restart\` to reload only this conversation's worker (no need to restart Twin or Copilot), check local Twin logs for full diagnostics, or manage WorkIQ in ${WORKIQ_CONSOLE_LOCATION}.`;
+
+  const notice = [headline, `Reason: ${reason}`, nextSteps].join('\n\n');
+  const fingerprint = JSON.stringify({
+    phase: info.phase,
+    retried: info.retried === true,
+    mcpSandboxed,
+    sandboxOutboundBlocked,
+    sandboxOutboundAllowed,
+    sandboxConfined,
+    reason,
+  });
+  return { reason, notice, sandboxConfined, mcpSandboxed, sandboxOutboundBlocked, fingerprint };
+}
+
 export class Orchestrator {
   lastUpdateActivityAt = Date.now();
   private updatePaused = false;
@@ -711,6 +824,7 @@ export class Orchestrator {
   private lastCrossSessionStallKey: string | null = null;
   private recentSessionInitTimeouts: SessionInitTimeoutInfo[] = [];
   private lastSessionInitTimeoutWarningKey: string | null = null;
+  private readonly lastBuiltinMcpFallbackNotice = new Map<string, string>();
 
   tryPauseForUpdate(): boolean {
     if (this.updatePaused || !this.isIdleForUpdate()) return false;
@@ -5763,6 +5877,7 @@ export class Orchestrator {
       if (pending) cleanup.push(pending);
     }
     this.workers.clear();
+    this.lastBuiltinMcpFallbackNotice?.clear();
     if (this.pendingWorkerRetirements?.size) cleanup.push(...this.pendingWorkerRetirements);
     if (cleanup.length) await settleLifecycleOperations(cleanup);
     await this.opts.messageChecks?.shutdown();
@@ -7867,30 +7982,39 @@ export class Orchestrator {
 
   private handleBuiltinMcpFallback(conv: ConversationRow, info: BuiltinMcpFallbackInfo): void {
     if (this.closed) return;
-    const rawReason = redactReviewError(info.reason).replace(/[\r\n\t]+/g, ' ').trim();
-    const defaultReason = info.phase === 'runtime-disconnected'
-      ? 'WorkIQ MCP connection closed unexpectedly.'
-      : 'WorkIQ MCP server failed to start.';
-    const reason = rawReason.length > 240 ? `${rawReason.slice(0, 237)}...` : (rawReason || defaultReason);
-    const headline = info.retried
-      ? '⚠️ **WorkIQ timed out while starting** (even after retrying once) and was temporarily disabled for this session so your conversation can continue normally.'
-      : info.phase === 'runtime-disconnected'
-        ? '⚠️ **WorkIQ disconnected unexpectedly** and was temporarily disabled for this session so your conversation can continue normally.'
-        : '⚠️ **WorkIQ could not start** and was temporarily disabled for this session so your conversation can continue normally.';
-    const nextSteps = info.phase === 'runtime-disconnected'
-      ? 'Next steps: send `/restart` to reload only this conversation\'s worker (no need to restart Twin or Copilot), or manage WorkIQ in **Twin Console → Settings → MCP tools**.'
-      : 'Next steps: check npm registry access (`TWIN_NPM_REGISTRY` on corporate networks) and use **Save & Restart** in **Twin Console → Settings → MCP tools**.';
-    const notice = [
-      headline,
-      `Reason: ${reason}`,
-      nextSteps,
-    ].join('\n\n');
+    const {
+      reason,
+      notice,
+      sandboxConfined,
+      mcpSandboxed,
+      sandboxOutboundBlocked,
+      fingerprint,
+    } = buildBuiltinMcpFallbackNotice(info);
+    const noticeKey = `${conv.id}\0${info.serverId}`;
+    if (this.lastBuiltinMcpFallbackNotice?.get(noticeKey) === fingerprint) {
+      olog.info('mcp.builtin.fallback_notice_suppressed', {
+        conversationId: conv.id,
+        kind: conv.kind,
+        serverId: info.serverId,
+        phase: info.phase,
+        retried: info.retried === true,
+        sandboxConfined,
+        mcpSandboxed,
+        ...(sandboxOutboundBlocked ? { sandboxOutboundBlocked: true } : {}),
+        reason,
+      });
+      return;
+    }
+    this.lastBuiltinMcpFallbackNotice?.set(noticeKey, fingerprint);
     olog.warn('mcp.builtin.fallback_notice', {
       conversationId: conv.id,
       kind: conv.kind,
       serverId: info.serverId,
       phase: info.phase,
       retried: info.retried === true,
+      sandboxConfined,
+      mcpSandboxed,
+      ...(sandboxOutboundBlocked ? { sandboxOutboundBlocked: true } : {}),
       reason,
     });
     const raw = {
@@ -7898,6 +8022,9 @@ export class Orchestrator {
       serverId: info.serverId,
       phase: info.phase,
       ...(info.retried ? { retried: true } : {}),
+      ...(sandboxConfined ? { sandboxConfined: true } : {}),
+      ...(mcpSandboxed ? { mcpSandboxed: true } : {}),
+      ...(sandboxOutboundBlocked ? { sandboxOutboundBlocked: true } : {}),
       reason,
     };
     const canDeliverTeams = this.isOwnerPersonalChat(conv.id)
@@ -8912,6 +9039,9 @@ export class Orchestrator {
     const peerTaskResultTexts = new Map<string, string>();
 
     const enabledBuiltinMcp = conv.enabledBuiltinMcp ?? [];
+    if (!enabledBuiltinMcp.includes(WORKIQ_MCP_ID)) {
+      this.lastBuiltinMcpFallbackNotice?.delete(`${conv.id}\0${WORKIQ_MCP_ID}`);
+    }
     const mcp = resolveMcpServers(enabledBuiltinMcp, conv.enabledBuiltinMcpTools);
     if (mcp.ids.length > 0 || mcp.unknownIds.length > 0) {
       olog.info('mcp.builtin', {
@@ -9226,6 +9356,10 @@ export class Orchestrator {
       onBuiltinMcpFallback: (info) => {
         if (!isCurrent()) return;
         this.handleBuiltinMcpFallback(conv, info);
+      },
+      onBuiltinMcpConnected: (serverId) => {
+        if (!isCurrent()) return;
+        this.lastBuiltinMcpFallbackNotice?.delete(`${conv.id}\0${serverId}`);
       },
       disabledMcpServers: effectiveMcp.disabledMcpServers,
       isOwnerPersonal: this.isOwnerPersonalChat(conv.id),

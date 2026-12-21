@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import type { AgentStopHandler } from '@microsoft/copilot-sdk';
 
 export const OUTBOUND_RETRY_SIGNAL =

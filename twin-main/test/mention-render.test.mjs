@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Unit tests for outbound @-mention rendering (mention-render.ts).
 //
 // The renderer turns the handles the LLM writes into Bot Framework `<at>Name</at>`

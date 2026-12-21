@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { HttpError } from './errors.js';
 import { messageKey } from './keys.js';
 import type {

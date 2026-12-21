@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Per-conversation SDK event log.
 //
 // Every SessionEvent the worker bridges from `@microsoft/copilot-sdk` is mirrored

@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // One ConversationWorker per Teams conversation.
 //
 // Owns a single long-lived `CopilotSession` from `@microsoft/copilot-sdk`. The

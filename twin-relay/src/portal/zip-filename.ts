@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Safe, user-facing names for Teams package downloads.
 
 export const ZIP_FILENAME_FALLBACK = 'Twin-App';

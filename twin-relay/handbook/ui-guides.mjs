@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { peerGuide } from './peer-guide.mjs';
 
 // UI maps use the current labels in pages.ts and twin-main/src/web/static/app.js.

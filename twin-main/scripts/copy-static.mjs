@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Copies src/web/static/, Monaco and the existing Markdown parser -> dist/web/static/ so the
 // Express static middleware can serve the UI from the same relative path in
 // dev (tsx) and prod (node dist/index.js).

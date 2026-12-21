@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Builds the `twin-config.json` manifest that the local agent reads on
 // onboarding. The manifest is embedded INSIDE the teams.zip download
 // (alongside manifest.json + icons) so users only ever deal with one zip —

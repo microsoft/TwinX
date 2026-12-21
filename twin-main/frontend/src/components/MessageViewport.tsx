@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // MessageViewport — the scrollable transcript frame.
 //
 // This owns the CONTAINMENT contract that fixes the reported layout bugs:

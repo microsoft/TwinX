@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Package a built `twin-main` checkout into a portable `.zip` archive for
 // offline organization-internal sharing and `node dist/index.js upgrade --from`.
 //

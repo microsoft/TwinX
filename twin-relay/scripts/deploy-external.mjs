@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // twin-relay/scripts/deploy-external.mjs
 //
 // Cross-platform (Windows/macOS/Linux) secretless deployment for external /

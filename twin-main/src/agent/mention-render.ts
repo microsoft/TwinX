@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Outbound @-mention rendering.
 //
 // The LLM addresses someone using the SAME structure it sees inbound:

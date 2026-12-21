@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { CommandQuickAction, TeamsCommandReply } from '../../../protocol/relay.js';

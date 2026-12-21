@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import type { PeerRelayService } from '../peer/service.js';
 import { getConversationRef } from '../relay/state.js';
 import type { PortalDeps } from './routes.js';

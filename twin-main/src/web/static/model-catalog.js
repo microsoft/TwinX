@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 export const FALLBACK_REASONING_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 const FALLBACK_CONTEXT_TIERS = ['default', 'long_context'];
 export const FALLBACK_MODEL_CAPABILITIES = {

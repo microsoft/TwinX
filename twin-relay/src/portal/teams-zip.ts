@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Teams app package builder — also the local agent bundle.
 //
 // Renders a manifest template + bundles color.png/outline.png into a zip

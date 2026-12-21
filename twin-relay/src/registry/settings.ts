@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Portal settings store.
 //
 // Reads stay synchronous through an in-memory cache. Mutations are async to

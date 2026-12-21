@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Deterministic fixture data for the layout-contract harness
 // (conv-layout-fixture.html / fixture-entry.tsx). No network calls, no
 // randomness — every render of the fixture produces byte-identical

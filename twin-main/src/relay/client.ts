@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // socket.io-client to the shared-relay /twin namespace.
 //
 // Speaks the 5-event protocol (twin-relay/src/relay/types.ts):

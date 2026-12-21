@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { z } from 'zod';
 import { isChannelScopeId } from './teams-channel-id.js';
 

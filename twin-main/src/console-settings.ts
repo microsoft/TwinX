@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import {

@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { randomBytes } from 'node:crypto';
 import express, { type Express, type RequestHandler, type Response } from 'express';
 import compression from 'compression';

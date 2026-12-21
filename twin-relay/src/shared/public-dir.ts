@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Resolve the base `public/` directory across every build layout. The relay is
 // consumed three ways, each with a different depth from the module to `public/`:
 //

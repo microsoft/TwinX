@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import type { ConnectorClient } from '@microsoft/agents-hosting';
 import type { TeamsLayer } from './teams.js';
 import { resolveMemberRef } from './members.js';

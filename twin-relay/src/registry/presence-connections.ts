@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import type { PresenceStateRow, RegistryBackend } from './backend.js';
 import type { PresenceEvent } from './presence-history.js';
 import { log } from '../shared/log.js';

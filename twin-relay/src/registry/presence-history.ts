@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { DefaultAzureCredential } from '@azure/identity';
 import { TableClient, TableServiceClient, odata, type TableEntity } from '@azure/data-tables';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';

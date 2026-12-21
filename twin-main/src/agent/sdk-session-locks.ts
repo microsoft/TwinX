@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // The CLI checks the PID in an occupancy marker, not ownership of the
 // companion .hold. A dead PID can therefore become a false positive later.
 

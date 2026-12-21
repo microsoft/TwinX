@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import type { SessionEvent } from '@microsoft/copilot-sdk';
 import type { TurnMeta } from './worker.js';
 

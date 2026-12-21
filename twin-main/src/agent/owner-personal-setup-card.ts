@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { z } from 'zod';
 import { getLogger } from '../log.js';
 import { AAD_OBJECT_ID_PATTERN } from '../repo/global-users.js';

@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { EventsRepo, EventRow } from '../repo/events.js';

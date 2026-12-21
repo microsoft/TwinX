@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Minimal detached process entrypoint for per-dataRoot twin-daemon.
 // Deliberately avoids importing Copilot SDK, Express Console, or better-sqlite3.
 

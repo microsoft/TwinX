@@ -1,3 +1,6 @@
+/* Copyright (c) Microsoft Corporation.
+ * Licensed under the MIT License. */
+
 .ct { container-type: inline-size; }
 .ct-heading { flex-wrap: wrap; gap: 16px 24px; }
 .ct-heading > p { max-width: 420px; line-height: 1.75; }

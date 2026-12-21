@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { execFile } from 'node:child_process';
 import { hostname } from 'node:os';
 import { win32 } from 'node:path';

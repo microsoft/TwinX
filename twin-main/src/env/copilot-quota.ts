@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { execFile } from 'node:child_process';
 
 const CACHE_MS = 2 * 60_000;

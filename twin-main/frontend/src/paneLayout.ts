@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Pure state, responsive clamping, and persistence for ConversationLayout's
 // resizable and collapsible left (Navigation) and right (Details) rails.
 

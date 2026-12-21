@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Shared core wire contracts exchanged over the `/twin` Socket.IO namespace
 // between twin-main (laptop agent) and twin-relay (shared Relay).
 //

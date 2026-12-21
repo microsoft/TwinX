@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // bot_messages — one row per outbound Teams message the bot posts.
 //
 // Captures the Teams `messageId` returned by sendActivity so we can later:

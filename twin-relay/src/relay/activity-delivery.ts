@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import type { Socket } from 'socket.io';
 import { log } from '../shared/log.js';
 import { getBotBuffer, getBotState, MAX_BUFFERED_ACTIVITIES } from './state.js';

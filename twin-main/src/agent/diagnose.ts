@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { AGENTS_DIR } from '../agent-files/index.js';

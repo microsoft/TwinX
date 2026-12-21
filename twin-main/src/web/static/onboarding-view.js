@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // TwinX Local Console — Self-hosted 4-step onboarding checklist.
 // Pure-DOM rendering via presentation.js aligned with Fluent 2 tokens in styles-base.css.
 

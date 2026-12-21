@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Adapter that exposes twin-main's `RelayClient` API surface on top of
 // `relay/client.ts` (the shared-agent's per-bot socket.io client).
 //

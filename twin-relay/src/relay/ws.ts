@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // socket.io /twin namespace: per-bot laptop connections.
 //
 // Differs from twin-relay/ws.ts:

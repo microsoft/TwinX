@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { getLogger } from '../log.js';
 
 const log = getLogger('session-lifecycle');

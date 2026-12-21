@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Privacy-preserving id helpers for usage telemetry (issue #111).
 //
 // Rules:

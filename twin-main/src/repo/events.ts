@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // events table — append-only log of normalized events.
 //
 // Phase 2 uses this for: trigger UI showing recent activity, future

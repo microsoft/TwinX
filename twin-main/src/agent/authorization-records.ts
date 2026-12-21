@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { createHash } from 'node:crypto';
 import { defineTool, type Tool, type ToolResultObject } from '@microsoft/copilot-sdk';
 import { z } from 'zod';

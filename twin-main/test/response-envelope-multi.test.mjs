@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Unit tests for multi-envelope parsing (`parseAssistantMessages`) and the
 // monologue-filter decision (`isFilteredByMonologueFilter`).
 //

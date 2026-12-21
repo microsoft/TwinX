@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { h } from './presentation.js';
 
 let nextDialogId = 0;

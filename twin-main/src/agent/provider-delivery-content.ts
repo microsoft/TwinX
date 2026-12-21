@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { z } from 'zod';
 
 export const PROVIDER_DELIVERY_MAX_BYTES = 28_000;

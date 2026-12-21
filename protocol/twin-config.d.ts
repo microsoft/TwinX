@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Shared onboarding configuration manifest (`twin-config.json`, format version 1)
 // exchanged between twin-relay (producer) and twin-main (consumer).
 //

@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { CodeBlock } from '../components/ai-elements/CodeBlock';
 import { Conversation, ConversationContent } from '../components/ai-elements/Conversation';

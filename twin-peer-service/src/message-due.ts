@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { odata, type TableClient } from '@azure/data-tables';
 import type { DurableMessage } from './types.js';
 import { peerLog } from './log.js';

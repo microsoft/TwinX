@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { currentConversationContext } from '../conversation-context.js';
 import type { ConversationRow } from '../repo/conversations.js';
 

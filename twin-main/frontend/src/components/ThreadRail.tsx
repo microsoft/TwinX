@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // ThreadRail — selected-parent navigation for one Chat or Channel.
 import { useEffect, useMemo, useState, type ReactElement } from 'react';
 import { Tooltip, type TooltipProps } from '@fluentui/react-components';

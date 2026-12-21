@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Inbound activity enrichment (issue #54).
 //
 // twin-main has no Bot Framework dependency — it only sees the forwarded

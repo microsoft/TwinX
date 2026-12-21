@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 /** Native URL-encoded forms retain their no-JavaScript submission path. */
 export function csrfInput(token: string | undefined): string {
   return token && /^[A-Za-z0-9_-]{43}$/.test(token) ? `<input type="hidden" name="_csrf" value="${token}">` : '';

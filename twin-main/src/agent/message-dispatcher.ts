@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import type { MessageProcessingMode, SteeringProfile } from '../repo/conversations.js';
 import { getLogger, type Logger } from '../log.js';
 

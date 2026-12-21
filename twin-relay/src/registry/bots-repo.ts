@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Bots repository — type-safe CRUD with an in-memory cache.
 //
 // Reads stay synchronous (cache lookups). Mutations are async because the

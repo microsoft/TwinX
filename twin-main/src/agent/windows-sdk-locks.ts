@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { load } from 'koffi';
 import { join, parse, toNamespacedPath } from 'node:path';
 import { pidLiveness } from './sdk-session-locks.js';

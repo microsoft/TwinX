@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { getLogger } from './log.js';
 import { channelScopeId, channelMetadataSchema, type ConversationsRepo } from './repo/conversations.js';
 import type { ChannelMetadataResult } from '../../protocol/relay.js';

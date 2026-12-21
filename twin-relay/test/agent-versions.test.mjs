@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { classifyAgentVersion, compareAgentVersions } from '../dist/agent-versions.js';

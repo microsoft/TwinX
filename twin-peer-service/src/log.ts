@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 type LogFields = Record<string, unknown>;
 
 const serviceVersion = process.env.npm_package_version ?? '0.1.0';

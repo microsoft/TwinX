@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import type { SessionHooks, SessionEvent } from '@microsoft/copilot-sdk';
 import { z } from 'zod';
 import { getLogger } from '../log.js';

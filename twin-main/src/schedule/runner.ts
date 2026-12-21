@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Local script execution for schedules.
 //
 // Phase 3 supports script_runner='local' only. The 'subAgent:<id>' runner is

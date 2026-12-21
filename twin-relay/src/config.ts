@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Centralized env config. All envs read here so callers see a single, typed view.
 
 import { log } from './shared/log.js';

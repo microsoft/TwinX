@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // TWIN-CTX provenance block — every prompt to the SDK is wrapped with this
 // so the agent always knows where the message came from and who the actor is.
 //

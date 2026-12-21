@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import type { BotRecord } from '../registry/bots-repo.js';
 import type { PortalSession } from './auth.js';
 import { csrfInput } from './csrf.js';

@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Local agent's HTTP server bound to 127.0.0.1.
 //
 // Two route groups on ONE Express app + ONE listening port:

@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // In-memory registry of ConversationWorkers for persistent test chats.
 //
 // Each test chat is a sandbox conversation that:

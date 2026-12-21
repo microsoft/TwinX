@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { DefaultAzureCredential } from '@azure/identity';
 import { TableClient, odata, type TransactionAction } from '@azure/data-tables';
 import { networkTableOptions } from '../shared/network-diagnostics.js';

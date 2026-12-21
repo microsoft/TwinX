@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 export type TranscriptBlock =
   | { id: string; kind: 'user'; timestamp?: string; text: string; attachments: unknown[] }
   | { id: string; kind: 'assistant'; timestamp?: string; text: string; incomplete?: boolean }

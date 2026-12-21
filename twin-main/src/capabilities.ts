@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Capability tokens twin-main advertises to the relay on the WS handshake
 // (reported as `auth.caps` in src/relay/client.ts, alongside `version`).
 //

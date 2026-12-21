@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import type { Message, Task, TaskState } from '@a2a-js/sdk';
 
 export interface RelayPrincipal {

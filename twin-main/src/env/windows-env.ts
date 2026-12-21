@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Refresh Windows Machine + User environment variables from the 64-bit Registry
 // when Twin self-restarts or self-updates, so restarted node.exe and spawned
 // copilot.exe processes pick up newly added or updated Windows env vars instead

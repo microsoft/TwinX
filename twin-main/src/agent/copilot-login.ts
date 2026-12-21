@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import type { CopilotClient, CopilotSession } from '@microsoft/copilot-sdk';
 import type { CommandQuickAction } from '../../../protocol/relay.js';
 import type { CommandReply } from '../teams-commands.js';

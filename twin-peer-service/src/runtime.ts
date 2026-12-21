@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { createAgentCard } from './a2a-handler.js';
 import { createApp } from './app.js';
 import { EntraBearerAuthenticator } from './auth.js';

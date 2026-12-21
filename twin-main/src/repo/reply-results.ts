@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import type { Database } from 'better-sqlite3';
 import { z } from 'zod';
 import { createHash } from 'node:crypto';

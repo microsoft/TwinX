@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Users repository — tracks every AAD principal who has signed in to the
 // portal. Powers the admin "All users" table and lets admins promote anyone
 // who's signed in once.

@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { randomInt } from 'node:crypto';
 import type { AppConfig } from '../config.js';
 import type { AzureOps, UamiRefreshResult } from '../portal/azure-ops.js';

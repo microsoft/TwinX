@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Markdown image extraction + last-mile splitting for Teams delivery.
 //
 // Teams renders a HOSTED (http/s) markdown image (`![](https://…)`) inline in a

@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Server-side HTML rendering for portal pages.
 // Plain string templates aligned with TwinX Console's Fluent 2 design tokens
 // (Light/Dark ready, Strong CSP & WCAG 2.1 AA compliant).

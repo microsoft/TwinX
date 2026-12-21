@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Regression tests for the relay handshake `auth` builder.
 //
 // Dependency-free: Node's built-in test runner against the COMPILED output in

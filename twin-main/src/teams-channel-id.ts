@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 /** Address syntax only, not membership or authorization. Explicit chat kinds win. */
 export function isChannelScopeId(id: string, kind?: string): boolean {
   return (kind === undefined || kind === 'unknown' || kind === 'channel')

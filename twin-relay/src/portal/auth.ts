@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // AAD OIDC sign-in for the management portal.
 //
 // Auth-code with PKCE against the shared app reg (same one used by /twin WS).

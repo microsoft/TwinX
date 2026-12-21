@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Twin Local Console — vanilla JS SPA.
 import { inferRelayEnvFromUrl, portalUrlFromStatus, portalBotUrlFromStatus, updatePortalLink, wireExternalLink } from './external-links.js';
 import { mountSettingsNavigation, previewDefaultBadge, configurationNote, updateConfigurationNote, setSettingState, setSettingOverview, conversationSettingState, settingsHash, SETTING_LABELS, SETTINGS_ENTRIES } from './settings-navigation.js';

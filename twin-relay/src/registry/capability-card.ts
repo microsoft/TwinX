@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 export const CAPABILITY_CARD_ITEM_LIMIT = 8;
 export const CAPABILITY_CARD_ITEM_MAX_LENGTH = 80;
 

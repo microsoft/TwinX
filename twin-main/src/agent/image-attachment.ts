@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Outbound image support — shared between the real Teams send path
 // (orchestrator.buildActivity) and the test-chat simulator (test-chats/registry).
 //

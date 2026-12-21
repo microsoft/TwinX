@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // twin-peer-service/scripts/deploy.mjs
 //
 // Cross-platform (Windows/macOS/Linux) token-only Run-From-Package deployment

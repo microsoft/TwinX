@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 /** User-visible conversational transcript rows eligible for hierarchy previews.
  *  This is deliberately narrower than the transcript's message tier: audit,
  *  system, filtered-monologue, delivery, and auto-delete interim rows stay out. */

@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import type { SkillProvider } from '@microsoft/copilot-sdk';
 import { loadPart } from '../agent-files/index.js';
 import { getLogger } from '../log.js';

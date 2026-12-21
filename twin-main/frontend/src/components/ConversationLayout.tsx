@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // ConversationLayout — the top-level shell for the Conversation detail
 // route: selected-parent navigation + main pane (header, transcript, composer)
 // + details rail (Config/SDK/Context tabs), plus resizable/collapsible side

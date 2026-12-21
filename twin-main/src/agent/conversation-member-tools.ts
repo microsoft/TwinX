@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { z } from 'zod';
 import type { Tool, ToolInvocation } from '@microsoft/copilot-sdk';
 import type { ConversationMember } from '../repo/conversation-members.js';

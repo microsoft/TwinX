@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Lightweight sleep / hibernation wake detector based on wall-clock and
 // monotonic timer drift. Pure Node stdlib, unref'd interval so it never
 // blocks process exit, and exposes `checkNow()` so callers like the schedule

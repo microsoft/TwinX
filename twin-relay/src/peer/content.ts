@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { Task as TaskCodec } from '@a2a-js/sdk';
 
 export const TASK_CONTENT_TTL_MS = 24 * 60 * 60_000;

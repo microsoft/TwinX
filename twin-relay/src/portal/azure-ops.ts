@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Azure Management REST calls for bot provisioning.
 //
 // Authenticated via DefaultAzureCredential — picks up the Web App's assigned

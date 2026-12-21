@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { h, fmtTs, truncate } from './presentation.js';
 import { createModelCatalogLoader } from './model-catalog.js';
 import { SETTING_LABELS } from './settings-navigation.js';

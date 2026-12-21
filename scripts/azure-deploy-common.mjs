@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Shared zero-dependency helper for cross-platform Azure provisioning and
 // deployment scripts (.mjs) across twin-relay, twin-peer-service, and
 // twin-identity-provider. Uses only Node.js built-ins and token-only `az` CLI

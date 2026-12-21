@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Local tool providers.
 //
 // The owner can install extra in-process SDK tools by listing local ES modules

@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import './env/copilot-launcher.js';
 import express from 'express';
 import { createHash, randomUUID } from 'node:crypto';

@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import type { SessionManagementCreateHostRequest } from '@microsoft/copilot-sdk';
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';

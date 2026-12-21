@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // twin-main's own package version, read once and memoized.
 //
 // Reported to the relay on the WS handshake (src/relay/client.ts) so the

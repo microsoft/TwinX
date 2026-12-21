@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { z } from 'zod';
 import { createAzureCliCredential, getAzureCliToken, invalidateAzureCliToken } from './auth/azure-cli-path.js';
 import { getLogger } from './log.js';

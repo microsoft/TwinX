@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // PUT replaces the whole document. Coordinate this page's read/modify/write
 // operations; other browser windows and non-Console clients are not locked.
 export function createMainOverridesUpdater({ get, put }) {

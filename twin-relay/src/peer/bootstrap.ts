@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import type { AppConfig } from '../config.js';
 import { log } from '../shared/log.js';
 import { openPeerInboxStore } from './inbox-store.js';

@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import type { CopilotSession } from '@microsoft/copilot-sdk';
 
 export type NativeAgentTask = Extract<

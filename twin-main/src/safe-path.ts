@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 
 const WINDOWS_DRIVE_ROOTS = Array.from({ length: 26 }, (_, i) => `${String.fromCharCode(65 + i)}:\\`);

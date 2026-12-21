@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // tests/e2e/live/relay-probe.mjs
 //
 // Zero-hardcoded live probe for any deployed self-hosted TwinX Relay and

@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Multi-tenant in-memory state.
 //
 // Partitioned by **botAppId** (each bot is a distinct connection target — one

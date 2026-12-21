@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { Router, json, urlencoded, type Request, type Response } from 'express';
 import type { PortalSession } from '../portal/auth.js';
 import { csrfInput } from '../portal/csrf.js';

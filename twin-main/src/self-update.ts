@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Process lifecycle helpers for restarting the local Twin client and launching
 // new-bot onboarding. Source-only TwinX disables binary self-update by default.
 

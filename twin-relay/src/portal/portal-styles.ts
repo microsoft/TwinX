@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 export const portalStyles = `
 .owner-ui .portal-content { margin:26px auto 36px; padding:0 var(--pad); max-width:calc(var(--max-w) + 2 * var(--pad)); overflow-wrap:anywhere }
 .portal-content:has(.nt-tl,.nt-empty,article.card) { max-width:calc(940px + 2 * var(--pad)) }

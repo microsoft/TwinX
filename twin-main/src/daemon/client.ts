@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Lightweight v1 IPC client + auto-spawner for twin-daemon.
 //
 // Used by twin-main bots (startup registration, Shared DevTunnel adapter,

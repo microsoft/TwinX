@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { randomUUID } from 'node:crypto';
 import type { TableClient } from '@azure/data-tables';
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';

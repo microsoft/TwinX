@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { Task as TaskCodec } from '@a2a-js/sdk';
 import { HttpError } from './errors.js';
 

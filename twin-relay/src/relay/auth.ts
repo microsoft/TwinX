@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // AAD token authorization for the legacy socket namespace (multi-bot variant).
 //
 // Differs from twin-relay/auth.ts in TWO ways:

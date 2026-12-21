@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Multi-bot Bot Framework adapter + /api/messages handler.
 //
 // Key difference from twin-relay/teams.ts:

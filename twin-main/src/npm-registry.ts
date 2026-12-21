@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 export const NPM_REGISTRY_ENV = 'TWIN_NPM_REGISTRY';
 
 const SAFE_REGISTRY_URL = /^https?:\/\/[A-Za-z0-9[][A-Za-z0-9._~:/[\]-]*$/;

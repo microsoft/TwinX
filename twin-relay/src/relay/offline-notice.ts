@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Relay-originated "your bot is offline" reply.
 //
 // The gap this fills: when the owner's laptop agent is disconnected, an inbound

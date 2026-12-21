@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { unescape } from 'node:querystring';
 import { Transform } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';

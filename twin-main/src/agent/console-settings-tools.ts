@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { randomUUID } from 'node:crypto';
 import type { Tool, ToolInvocation } from '@microsoft/copilot-sdk';
 import { z } from 'zod';

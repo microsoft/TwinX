@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // One durable generation per user, not a cache of sessions. Revocation is an
 // ETag-conditional replacement; reads always go to the primary backing store.
 import { createHash, randomBytes } from 'node:crypto';

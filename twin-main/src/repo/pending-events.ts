@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // pending_events — exact-id durable index for inbound messages whose Copilot
 // turn has not reached local finalization.
 //

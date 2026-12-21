@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { h } from './presentation.js';
 
 export const SETTING_LABELS = Object.freeze({

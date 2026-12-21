@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { execFile } from 'node:child_process';
 import { dirname, isAbsolute } from 'node:path';
 import { promisify } from 'node:util';

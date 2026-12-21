@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // twin-identity-provider/scripts/provision.mjs
 //
 // Cross-platform (Windows/macOS/Linux) fully parameterized, create-only

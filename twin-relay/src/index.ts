@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // twin-relay entry point.
 //
 // Combines the multi-bot relay (per-owner WS + per-bot Bot Framework

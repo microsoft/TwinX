@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Singleton Microsoft Copilot SDK client wrapper.
 //
 // Owns a single `CopilotClient` for the whole twin-main process: the SDK

@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Headless tests for the UAMI activity-refresh identity guard.
 //
 // Dependency-free: exercises decodeTokenAppId (used by

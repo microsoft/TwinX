@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Offline tests import prepareRouting with fake clients. Only main authenticates.
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';

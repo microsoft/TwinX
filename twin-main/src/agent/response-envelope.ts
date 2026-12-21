@@ -156,8 +156,6 @@ export type CardContent = z.infer<typeof CardContentSchema>;
 
 export interface ParseResult {
   envelope: Envelope;
-  /** Optional Main bookkeeping metadata, never reply content or publication authority. */
-  captureWiki?: true;
   /** How we arrived at this envelope — useful for events log + debugging. */
   parseMode: 'envelope' | 'prose-fallback' | 'repaired';
 }
@@ -536,8 +534,6 @@ function extractXmlEnvelopeTokens(raw: string, xmlEditing: boolean): ParsedEnvel
   for (const m of masked.matchAll(xmlEditing ? XML_WITH_EDITS_RE : XML_ENVELOPE_RE)) {
     lastIndex = m.index + m[0].length;
     const rawMatch = raw.slice(m.index, lastIndex);
-    const capture = /^<(?:reply|silent)\s+capture-wiki="true"\s*\/?>/i.test(rawMatch)
-      ? { captureWiki: true as const } : {};
     if (m[3] !== undefined) {
       const innerStart = m.index + m[3].length;
       const innerEnd = innerStart + m[4]!.length;
@@ -561,8 +557,8 @@ function extractXmlEnvelopeTokens(raw: string, xmlEditing: boolean): ParsedEnvel
         start: m.index,
         end: lastIndex,
         result: content
-          ? { envelope: { type: 'send', content, ...(ref ? { ref } : {}) }, parseMode: 'envelope', ...capture }
-          : { envelope: { type: 'silent' }, parseMode: 'envelope', ...capture },
+          ? { envelope: { type: 'send', content, ...(ref ? { ref } : {}) }, parseMode: 'envelope' }
+          : { envelope: { type: 'silent' }, parseMode: 'envelope' },
       });
     } else if (m[5] !== undefined) {
       const start = m[5].length + 1;
@@ -576,7 +572,7 @@ function extractXmlEnvelopeTokens(raw: string, xmlEditing: boolean): ParsedEnvel
       results.push({
         start: m.index,
         end: lastIndex,
-        result: { envelope: { type: 'silent' }, parseMode: 'envelope', ...capture },
+        result: { envelope: { type: 'silent' }, parseMode: 'envelope' },
       });
     }
   }

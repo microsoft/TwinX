@@ -620,11 +620,7 @@ function safeDecode(s) {
 }
 
 function parseHash() {
-  const searchParams = window.location.search && typeof URLSearchParams === 'function'
-    ? new URLSearchParams(window.location.search) : null;
   let raw = window.location.hash.replace(/^#/, '');
-  const viewParam = searchParams?.get('view');
-  if (!raw && (viewParam === 'wiki-review' || viewParam === 'dream-review')) raw = `/${viewParam}`;
   if (!raw) raw = '/conversations';
   // Strip off ?key=value query params on the hash, parsed into `query`.
   const query = {};
@@ -637,30 +633,6 @@ function parseHash() {
   const segs = raw.split('/').filter(Boolean);
   if (segs.length === 0) return { name: 'conversations', params: {} };
   const root = segs[0];
-  if (root === 'wiki-review') {
-    return {
-      name: 'wiki-review',
-      params: {
-        conversationId: query.conversationId || searchParams?.get('conversationId') || '',
-        sourceId: query.sourceId || searchParams?.get('sourceId') || '',
-        proposalId: query.proposalId || searchParams?.get('proposalId') || '',
-        lang: query.lang || searchParams?.get('lang') || '',
-      },
-    };
-  }
-  if (root === 'dream-review') {
-    return {
-      name: 'dream-review',
-      params: {
-        scope: query.scope || searchParams?.get('scope') || '',
-        conversationId: query.conversationId || searchParams?.get('conversationId') || '',
-        kind: query.kind || searchParams?.get('kind') || '',
-        id: query.id || searchParams?.get('id') || '',
-        lang: query.lang || searchParams?.get('lang') || '',
-      },
-    };
-  }
-  if (root === 'super-session') return { name: 'super-session', params: {} };
   // Anything after the root is treated as the id and decoded once — link
   // generators encode with encodeURIComponent, fetch calls encode again, so
   // without this decode the server gets a double-encoded path and 404s.
@@ -745,37 +717,13 @@ function syncTasksVisibility(enabled) {
   return state.personalForkEnabled;
 }
 
-function syncSuperSessionVisibility(updateChannel) {
-  const nextChannel = updateChannel === 'preview' ? 'preview' : 'stable';
-  const available = nextChannel === 'preview';
-  const changed = state.updateChannel !== nextChannel;
-  state.updateChannel = nextChannel;
-  document.querySelectorAll('header a[data-route="super-session"]').forEach((link) => {
-    link.hidden = !available;
-  });
-  if (routeNavGroup(parseHash().name) === 'super-session') {
-    if (!available) {
-      conversationDetailCleanup?.();
-      conversationDetailCleanup = null;
-      main.replaceChildren();
-      window.location.replace('#/conversations');
-    }
-  }
-  return available;
-}
-
 function isHomeTabAvailable(route) {
   if (!route || !HOME_TAB_ROUTES.has(route)) return false;
   if (route === 'tasks') return state.personalForkEnabled === true;
-  if (route === 'super-session') return state.updateChannel === 'preview';
   return true;
 }
 
 function isBareHomeLocation() {
-  const searchParams = window.location.search && typeof URLSearchParams === 'function'
-    ? new URLSearchParams(window.location.search) : null;
-  const viewParam = searchParams?.get('view');
-  if (viewParam === 'wiki-review' || viewParam === 'dream-review') return false;
   const raw = window.location.hash.replace(/^#/, '');
   return !raw || raw === '/';
 }
@@ -848,9 +796,6 @@ async function navigate() {
     return;
   }
   if (routeNavGroup(r.name) === 'tasks' && !syncTasksVisibility(state.personalForkEnabled)) return;
-  if (routeNavGroup(r.name) === 'super-session' && !syncSuperSessionVisibility(state.updateChannel)) return;
-  document.documentElement?.classList?.toggle('wiki-review-standalone',
-    r.name === 'wiki-review' || r.name === 'dream-review');
   state.route = r;
   if (prev?.name === 'conversation-detail' && r.name !== 'conversation-detail') {
     conversationShellHandle?.destroy();
@@ -1259,7 +1204,6 @@ async function refreshStatus() {
     }
     if (typeof setUnconfiguredChrome === 'function') setUnconfiguredChrome(false);
     syncTasksVisibility(status.personalForkEnabled);
-    syncSuperSessionVisibility(status.updateChannel);
     if (typeof syncHomeTab === 'function' && (typeof homeTabSaveSeq !== 'number' || homeVersion === homeTabSaveSeq)) {
       syncHomeTab(status.consoleHomeTab);
     }
@@ -7883,7 +7827,7 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
       if (calls.length === 0) {
         subagentsList.appendChild(h('div', { class: 'subagents-empty' },
           'No sub-agent dispatches yet.',
-          h('div', { class: 'small muted', style: 'margin-top:4px' }, 'Run a prompt that triggers dispatch_sub_agent and rows will appear here.'),
+          h('div', { class: 'small muted', style: 'margin-top:4px' }, 'Run a prompt that spawns a Copilot sub-agent and rows will appear here.'),
         ));
         if (opts.toast) showToast('no sub-agent sessions');
         return;
@@ -13409,7 +13353,6 @@ async function renderSettings() {
         savedUpdateSettings = { enabled: result.enabled, channel: result.channel, supported: savedUpdateSettings?.supported !== false };
         autoUpdateBox.checked = result.enabled;
         updateChannel.value = result.channel;
-        syncSuperSessionVisibility(result.channel);
         showToast('Automatic update settings saved');
         await Promise.all([refreshAutomaticUpdate(false), refreshLocalHistory(), refreshMainAgentTracker()]);
       } catch (error) {

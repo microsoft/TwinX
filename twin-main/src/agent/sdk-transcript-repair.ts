@@ -247,7 +247,7 @@ function makeSyntheticCompletion(callId: string, info: OpenToolInfo): SdkEvent {
           '[twin-recover] tool result lost — the original result was not recorded before a later conversation boundary or session end ' +
           '(likely cause: twin-main restarted mid-tool, or an SDK turn raced ahead of a long-blocking handler). ' +
           'The execution outcome is unknown; actions may already have occurred. If the tool was something stateful ' +
-          '(dispatch_sub_agent, etc.), reconcile its actual status and effects before retrying.',
+          '(a file write, external API call, etc.), reconcile its actual status and effects before retrying.',
       },
       toolTelemetry: {},
       _twinRecover: true,

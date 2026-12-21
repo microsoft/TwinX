@@ -365,8 +365,7 @@ main {
 .teams-app-banner {
   margin: var(--sp-3) var(--sp-4) 0;
 }
-.teams-app-banner[hidden],
-.super-session-dialog .teams-app-banner { display: none; }
+.teams-app-banner[hidden] { display: none; }
 .tz-banner {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto auto;

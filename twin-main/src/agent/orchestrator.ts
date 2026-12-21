@@ -785,7 +785,7 @@ export class Orchestrator {
       out.push({
         kind: 'system',
         id: key,
-        title: key === 'internal:super-session' ? 'Super Session' : key,
+        title: key,
         detail: 'Restoring',
         teamsThreadUrl: null,
         consolePath: null,

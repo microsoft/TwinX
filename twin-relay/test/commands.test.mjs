@@ -456,7 +456,7 @@ test('image commands require a capable owner client; text-only commands and unre
 });
 
 test('owner settings use the native 1:1, targeted, or @mentioned channel command routes', async () => {
-  const text = '/setting set fleet-permissions {"view":true} --scope 19:test@thread.tacv2';
+  const text = '/setting set suggested-actions true --scope 19:test@thread.tacv2';
   for (const variant of ['personal', 'targeted', 'mention']) {
     const f = variant === 'personal' ? fixture({
       conversation: { id: 'a:owner', tenantId: TENANT, conversationType: 'personal' }, text,
@@ -601,7 +601,7 @@ test('mention-slash commands retain owner, envelope, availability and capability
 test('group @mention settings forward only the owner and send a targeted reply in the group', async () => {
   const id = '19:console-settings-group@thread.v2';
   const conversation = { id, tenantId: TENANT, conversationType: 'groupChat' };
-  const command = '/setting set fleet-permissions {"view":true}';
+  const command = '/setting set suggested-actions true';
   const mention = '<at>Twin</at>';
   for (const actor of [OWNER, OTHER]) {
     const from = { id: `29:${actor}`, aadObjectId: actor };
@@ -637,7 +637,7 @@ test('group @mention settings forward only the owner and send a targeted reply i
 });
 
 test('Relay does not admit settings from non-owners, bots, cards, or quoted or formatted code', async () => {
-  const text = '/setting set twin-fleet true';
+  const text = '/setting set suggested-actions true';
   for (const patch of [
     { from: { id: '29:other', aadObjectId: OTHER } },
     { from: { id: `28:${BOT}`, aadObjectId: OWNER } },

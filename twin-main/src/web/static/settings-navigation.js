@@ -302,20 +302,6 @@ export function conversationSettingState(key, config) {
     state.saved = config.enabledBuiltinMcp === undefined ? STATE_DEFAULTS.saved : explicit(list(config.enabledBuiltinMcp));
     state.effective = config.enabledBuiltinMcp === undefined ? STATE_DEFAULTS.effective
       : resolved(`Next worker: ${list(config.enabledBuiltinMcp)}`);
-  } else if (key === 'channel-memory') {
-    state.saved = config.channelMemoryOverride === undefined ? STATE_DEFAULTS.saved
-      : config.channelMemoryOverride === null ? { kind: 'inherited', detail: 'Follow Auto memory' }
-        : explicit(onOff(config.channelMemoryOverride));
-    state.effective = config.channelMemoryEnabled === undefined ? STATE_DEFAULTS.effective : resolved(onOff(config.channelMemoryEnabled));
-    state.source = config.channelMemoryOverride === undefined ? STATE_DEFAULTS.source
-      : config.channelMemoryOverride === null || config.channelMemoryOverride === true && config.channelMemoryEnabled === false
-        ? { kind: 'bot', detail: 'Auto memory policy' } : { kind: 'channel' };
-  } else if (key === 'channel-workspace') {
-    state.saved = config.channelWorkspaceOverride === null ? { kind: 'inherited' }
-      : config.channelWorkspaceOverride === undefined ? STATE_DEFAULTS.saved : explicit(onOff(config.channelWorkspaceOverride));
-    state.effective = config.channelWorkspaceEnabled === undefined ? STATE_DEFAULTS.effective : resolved(onOff(config.channelWorkspaceEnabled));
-    if (config.workspaceMasterEnabled === false || config.channelWorkspaceOverride === null) state.source = { kind: 'bot' };
-    else if (config.channelWorkspaceOverride !== undefined) state.source = { kind: 'channel' };
   } else if (key === 'agent') {
     state.saved = config.agentName === undefined ? STATE_DEFAULTS.saved
       : config.agentName === null ? { kind: 'inherited', detail: 'Default agent' } : explicit(config.agentName);

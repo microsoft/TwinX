@@ -753,10 +753,6 @@ export type PromptSectionId =
   | 'bot-communication'
   | 'workiq'
   | 'local-history'
-  | 'workspace-wiki-entry'
-  | 'workspace-wiki-capture'
-  | 'channel-memory'
-  | 'channel-memory-learning'
   | 'twin-ctx'
   | 'peer-network'
   | 'access-control'
@@ -803,10 +799,6 @@ export interface ComposeMainInput {
   diagnosePart?: PartDef;
   workiqPart?: PartDef;
   localHistoryPart?: PartDef;
-  wikiEntryPart?: PartDef;
-  wikiCapturePart?: PartDef;
-  channelMemoryPart?: PartDef;
-  channelMemoryLearningPart?: PartDef;
   currentConversation?: import('../conversation-context.js').CurrentConversationContext;
   hardContextOnly?: boolean;
   mainDef: MainAgentDef;
@@ -999,38 +991,6 @@ export function composeMainPrompt(input: ComposeMainInput): ComposedPrompt {
     });
   }
 
-  if (input.channelMemoryPart) {
-    sections.push({
-      id: 'channel-memory', title: input.channelMemoryPart.title,
-      description: input.channelMemoryPart.description,
-      origin: { kind: 'file', path: input.channelMemoryPart.filePath, editRoute: `#/agents/parts/${input.channelMemoryPart.name}` },
-      body: partRaw(input.channelMemoryPart).trim(),
-    });
-  }
-  if (input.channelMemoryLearningPart) {
-    const part = input.channelMemoryLearningPart;
-    sections.push({
-      id: 'channel-memory-learning', title: part.title, description: part.description,
-      origin: { kind: 'file', path: part.filePath, editRoute: '#/agents/parts/channel-memory-learning' },
-      body: partRaw(part).trim(),
-    });
-  }
-  if (input.wikiEntryPart) {
-    const part = input.wikiEntryPart;
-    sections.push({
-      id: 'workspace-wiki-entry', title: part.title, description: part.description,
-      origin: { kind: 'file', path: part.filePath, editRoute: '#/agents/parts/workspace-wiki-entry' },
-      body: partRaw(part).trim(),
-    });
-  }
-  if (input.wikiCapturePart) {
-    const part = input.wikiCapturePart;
-    sections.push({
-      id: 'workspace-wiki-capture', title: part.title, description: part.description,
-      origin: { kind: 'file', path: part.filePath, editRoute: '#/agents/parts/workspace-wiki-capture' },
-      body: partRaw(part).trim(),
-    });
-  }
   if (input.localHistoryPart) {
     const part = input.localHistoryPart;
     sections.push({

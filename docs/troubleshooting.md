@@ -11,6 +11,22 @@ This guide covers common issues when deploying `twin-relay` in your Entra tenant
 - **Cause:** Provisioning requires one-time Azure `Owner` (or `Contributor` + `User Access Administrator`) on the target subscription/RG, and Entra `Application Administrator` or `Cloud Application Administrator`.
 - **Fix:** Confirm your active `az login` tenant and account with `az account show`, verify role assignments, and rerun `provision-external.mjs` (the script is idempotent; preview first with `--plan-only`).
 
+### `MissingSubscriptionRegistration` on a fresh Azure subscription
+- **Symptom:** Provisioning or Portal bot creation fails with `The subscription is not registered to use namespace 'Microsoft.BotService'` (or `Microsoft.Web` / `Microsoft.Storage` / `Microsoft.ManagedIdentity`).
+- **Cause:** Newly created Azure subscriptions do not have all required resource providers registered by default.
+- **Fix:** `provision-external.mjs` checks and registers the four required providers automatically when run with subscription-level permissions. If you are provisioning with Resource Group–scoped access only, ask a subscription `Owner` or `Contributor` to run:
+  ```bash
+  az provider register --namespace Microsoft.ManagedIdentity --wait
+  az provider register --namespace Microsoft.Web --wait
+  az provider register --namespace Microsoft.Storage --wait
+  az provider register --namespace Microsoft.BotService --wait
+  ```
+
+### App Service Plan `B1` quota is 0 in the chosen region
+- **Symptom:** `az appservice plan create` fails with `SubscriptionIsOverQuotaForSku` or `Basic VMs quota is 0` on a new or trial Azure subscription.
+- **Cause:** Fresh Azure subscriptions often start with zero Basic (`B1`) App Service quota in high-demand regions (such as `eastus2`).
+- **Fix:** Re-run `provision-external.mjs` with a different `--region` (for example `westus2`, `eastus`, `westeurope`, or `southeastasia`), or request a Basic (`B1`) App Service quota increase in **Azure Portal → Quotas**.
+
 ### Storage Table access denied on Relay startup
 - **Symptom:** `403` / `AuthorizationPermissionMismatch` on `registry`, `adminsettings`, or `conversationrefs`.
 - **Cause:** TwinX enforces OAuth-only Azure Storage (`allowSharedKeyAccess=false`, `defaultToOAuthAuthentication=true`). RBAC propagation for `Storage Table Data Contributor` on the Web App's System-Assigned Managed Identity can take several minutes on a fresh deployment.

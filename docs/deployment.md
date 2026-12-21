@@ -26,7 +26,9 @@ This guide explains how an organization deploys **TwinX** end-to-end in its own 
 
 ### Organization & Cloud (Admin)
 - **Microsoft Entra ID tenant** (Global Commercial Cloud) with **Microsoft 365 / Microsoft Teams** licenses.
+  - **Solo / small-team self-hosting:** A single-seat commercial tenant works without a custom domain (`*.onmicrosoft.com` is supported) — for example **Microsoft 365 Business Basic** (full Teams chats, channels, and Admin Center) or **Entra-backed Teams Essentials**, or an eligible **Microsoft 365 Developer Program E5 sandbox** for development/testing.
 - **Azure subscription** attached to that **same Entra tenant** with quota for at least 1 Linux App Service Plan (`B1` or higher).
+  - If your personal Azure subscription currently lives in a consumer Microsoft Account directory instead of your commercial Entra tenant, create the subscription under the commercial tenant's admin account or transfer its directory (**Azure Portal → Subscriptions → Change directory**) before running provisioning.
 - **One-time admin roles:**
   - **Azure:** `Owner` (or `Contributor` + `User Access Administrator`) on the target subscription or resource group.
   - **Entra ID:** `Application Administrator` or `Cloud Application Administrator`.
@@ -69,6 +71,8 @@ Sign in to [Teams Admin Center](https://admin.teams.microsoft.com) as your tenan
 1. Go to **Teams apps → Setup policies → Global (Org-wide default)**.
 2. Set **Upload custom apps** to **On** and click **Save**.
 
+> On a newly created tenant, Teams setup policy changes can take up to a few hours to propagate before **Upload a custom app** appears in the Teams client.
+
 ---
 
 ## Step A2 — Provision Azure & Entra Resources (Secretless, Cross-Platform)
@@ -106,6 +110,7 @@ node twin-relay/scripts/provision-external.mjs \
 ```
 
 ### What `provision-external.mjs` creates
+- **Azure Resource Providers** (`Microsoft.ManagedIdentity`, `Microsoft.Web`, `Microsoft.Storage`, `Microsoft.BotService`): checks registration state and registers any missing provider on fresh subscriptions (already-registered providers are skipped without subscription-level writes).
 - **Resource Group** and **Portal UAMI** (`<web-app-name>-portal-id`), granted `Contributor` on the RG so the Portal can provision per-user Azure Bot resources automatically.
 - **Linux App Service Plan** (`B1` default) + **Web App** (`NODE:22-lts`, HTTPS-only, TLS 1.2+, FTPS disabled) with both **System-Assigned Identity** and the **Portal UAMI**.
 - **OAuth-only Storage Account** (`allowSharedKeyAccess=false`, `defaultToOAuthAuthentication=true`) + 4 Azure Tables (`registry`, `adminsettings`, `conversationrefs`, `presenceevents`) via AAD RBAC.
@@ -147,7 +152,7 @@ Verify health at `https://contoso-twinx-relay.azurewebsites.net/api/health` and 
 
 ## Step A4 — Authorize Initial Bot Creators
 
-By default, only Portal admins listed in `TWIN_ADMINS` can register bots. Before inviting employees to run Part B:
+By default, only Portal admins listed in `TWIN_ADMINS` can register bots. *(If you are deploying for solo use and your own account is in `--admins`, you can skip this step and register your bot directly in Part B.)* Before inviting other users to run Part B:
 
 1. Sign in to `https://contoso-twinx-relay.azurewebsites.net/portal` as a Portal admin.
 2. Open **Admin → Creators** (`/portal/admin/creators`) and add allowed users (exact work email, `*@contoso.example` domain wildcard, or Entra OID), then click **Save**.

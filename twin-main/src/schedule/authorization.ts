@@ -40,6 +40,41 @@ export function scheduleAuthorizationTaskVersion(row: ScheduleAuthorizationTask)
   ])).digest('hex');
 }
 
+function scheduleAuthorizationDestinations(
+  row: Pick<ScheduleAuthorizationTask, 'conversationId' | 'postMode'>,
+  conversations?: ScheduleConversations,
+) {
+  const kind = conversations?.get(row.conversationId)?.kind;
+  const channel = channelScopeId(row.conversationId, kind ?? 'channel') ?? row.conversationId;
+  const channelDestination = row.postMode !== 'new_thread' && isChannelScopeId(channel, kind) && scheduleFireTarget(
+    { conversationId: row.conversationId, postMode: row.postMode ?? 'default' }, kind ?? 'channel') === channel;
+  const chatDestination = row.postMode === 'new_thread'
+    && chatScheduleMain(conversations, row.conversationId)?.id === row.conversationId;
+  return { channel, channelDestination, chatDestination };
+}
+
+export function supportsScheduleAuthorizationSource(
+  row: Pick<ScheduleAuthorizationTask, 'conversationId' | 'postMode' | 'script'>,
+  conversations?: ScheduleConversations,
+): boolean {
+  const { channelDestination, chatDestination } = scheduleAuthorizationDestinations(row, conversations);
+  return channelDestination || (chatDestination && !row.script?.trim());
+}
+
+export function isCurrentConversationUnboundSchedule(
+  stores: Pick<ScheduledAuthorizationStores, 'schedules' | 'conversations'>,
+  conversationId: string,
+  scheduleId: string,
+): boolean {
+  const row = stores.schedules.get(scheduleId);
+  if (!row || row.authorizationSource || row.postMode !== 'default' || row.conversationId !== conversationId) {
+    return false;
+  }
+  const kind = stores.conversations?.get(row.conversationId)?.kind;
+  return !supportsScheduleAuthorizationSource(row, stores.conversations)
+    && scheduleFireTarget(row, kind) === conversationId;
+}
+
 export function captureScheduleAuthorizationSource(
   events: EventsRepo, botAppId: string | undefined, ownerAadId: string,
   currentEventId: string | undefined, row: ScheduleAuthorizationTask, sourceEventId?: string,
@@ -47,11 +82,7 @@ export function captureScheduleAuthorizationSource(
 ): ScheduleAuthorizationSource | null {
   const actor = currentEventId ? events.get(currentEventId) : undefined;
   const source = sourceEventId ? events.get(sourceEventId) : actor;
-  const channel = channelScopeId(row.conversationId, 'channel') ?? row.conversationId;
-  const channelDestination = row.postMode !== 'new_thread' && isChannelScopeId(channel) && scheduleFireTarget(
-    { conversationId: row.conversationId, postMode: row.postMode ?? 'default' }, 'channel') === channel;
-  const chatDestination = row.postMode === 'new_thread'
-    && chatScheduleMain(conversations, row.conversationId)?.id === row.conversationId;
+  const { channel, channelDestination, chatDestination } = scheduleAuthorizationDestinations(row, conversations);
   if (sourceEventId && !channelDestination && !chatDestination) {
     throw new ScheduleAuthorizationError(
       'Optional Owner-source binding supports only channel new-post or chat new-thread delivery. '

@@ -12,10 +12,12 @@ import { buildScheduleTools } from '../dist/agent/schedule-tools.js';
 import { ScheduleScanner } from '../dist/schedule/scanner.js';
 import { scheduleContentVersion } from '../dist/schedule/operations.js';
 import { ExternalToolPolicy, ExternalToolGate } from '../dist/agent/external-tool-gate.js';
-import { buildAuthorizationRecordTool } from '../dist/agent/authorization-records.js';
 import {
-  captureScheduleAuthorizationSource, scheduledAuthorizationContext, scheduledAuthorizationEvidence,
-  scheduledAuthorizationSnapshot,
+  authorizationSnapshot, buildAuthorizationRecordTool, captureOwnerAuthorizationConfiguration,
+} from '../dist/agent/authorization-records.js';
+import {
+  captureScheduleAuthorizationSource, isCurrentConversationUnboundSchedule, scheduledAuthorizationContext,
+  scheduledAuthorizationEvidence, scheduledAuthorizationSnapshot,
 } from '../dist/schedule/authorization.js';
 
 const CHANNEL = '19:scope-test@thread.tacv2';
@@ -1084,4 +1086,206 @@ test('new-thread authorization inherits its original Owner source only within th
   assert.deepEqual(f.schedules.get(row.id).authorizationSource, row.authorizationSource);
   f.schedules.update(row.id, { prompt: 'Changed task' });
   assert.throws(() => scheduledAuthorizationSnapshot(stores, f.sibling.id, context));
+});
+
+test('verified Owner can record schedule_id changes for an unbound same-thread schedule without weakening cross-thread, destination, or origin checks', async () => {
+  const db = openDb(':memory:');
+  migrate(db);
+  try {
+    const owner = '11111111-1111-4111-8111-111111111111';
+    const other = '22222222-2222-4222-8222-222222222222';
+    const bot = 'aaaaaaaa-1111-4111-8111-111111111111';
+    const conversations = new ConversationsRepo(db);
+    const events = new EventsRepo(db);
+    const schedules = new SchedulesRepo(db);
+    const mainId = 'a:personal-main';
+    const chatId = '19:owner_bot@unq.gbl.spaces';
+    conversations.upsertOnActivity({ id: mainId, kind: 'personal', serviceUrl: SERVICE_URL });
+    conversations.recordChatAddress(mainId, chatId);
+    const thread = conversations.createChatThread(mainId, chatId, '100', 'Daily report thread');
+    const sibling = conversations.createChatThread(mainId, chatId, '200', 'Sibling thread');
+    conversations.upsertOnActivity({ id: CHANNEL, kind: 'channel', serviceUrl: SERVICE_URL });
+    conversations.upsertOnActivity({ id: POST_1, kind: 'channel', serviceUrl: SERVICE_URL });
+    conversations.upsertOnActivity({ id: POST_2, kind: 'channel', serviceUrl: SERVICE_URL });
+
+    const localTask = schedules.insert({ id: 'sch.local-thread', conversationId: thread.id, cron: '0 18 * * 1-5', prompt: 'Cutoff 5pm' });
+    const siblingTask = schedules.insert({ id: 'sch.sibling-thread', conversationId: sibling.id, cron: '0 18 * * 1-5', prompt: 'Sibling report' });
+    const mainTask = schedules.insert({ id: 'sch.main-chat', conversationId: mainId, cron: '0 18 * * 1-5', prompt: 'Main chat report' });
+    const unboundNewThread = schedules.insert({ id: 'sch.unbound-new-thread', conversationId: mainId, cron: '0 18 * * 1-5', prompt: 'New thread report', postMode: 'new_thread' });
+    const scriptedNewThread = schedules.insert({ id: 'sch.scripted-new-thread', conversationId: mainId, cron: '0 18 * * 1-5', prompt: 'Scripted report', postMode: 'new_thread', script: 'Write-Output hi' });
+    const channelRootTask = schedules.insert({ id: 'sch.channel-root', conversationId: CHANNEL, cron: '0 9 * * *', prompt: 'Channel root post' });
+    const unboundNewPost = schedules.insert({ id: 'sch.unbound-new-post', conversationId: POST_1, cron: '0 9 * * *', prompt: 'Legacy new post', postMode: 'new_post' });
+
+    const stores = { events, schedules, conversations, botAppId: bot, ownerAadId: owner };
+    assert.equal(isCurrentConversationUnboundSchedule(stores, thread.id, localTask.id), true);
+    assert.equal(isCurrentConversationUnboundSchedule(stores, thread.id, siblingTask.id), false);
+    assert.equal(isCurrentConversationUnboundSchedule(stores, thread.id, mainTask.id), false);
+    assert.equal(isCurrentConversationUnboundSchedule(stores, mainId, unboundNewThread.id), false);
+    assert.equal(isCurrentConversationUnboundSchedule(stores, mainId, scriptedNewThread.id), false);
+    assert.equal(isCurrentConversationUnboundSchedule(stores, CHANNEL, channelRootTask.id), false);
+    assert.equal(isCurrentConversationUnboundSchedule(stores, POST_1, unboundNewPost.id), false);
+
+    let current = 'owner-change';
+    const quote = 'Change the reporting cutoff on this recurring schedule to 6pm.';
+    events.append({ id: current, conversationId: thread.id, source: 'user', actorKind: 'user', actorId: owner, kind: 'message', text: quote, ts: 200, raw: {} });
+    const configuration = captureOwnerAuthorizationConfiguration(events, thread.id, owner, quote);
+    const [tool] = buildAuthorizationRecordTool({
+      events, conversationId: thread.id, ownerAadId: owner,
+      getCurrentActor: () => ({ turnId: current }),
+      getOwnerConfiguration: () => configuration,
+      getScheduleOrigin: sid => scheduledAuthorizationContext(stores, thread.id, sid),
+      isCurrentConversationSchedule: sid => isCurrentConversationUnboundSchedule(stores, thread.id, sid),
+    });
+
+    const ok = await tool.handler({ kind: 'change', quote, schedule_id: localTask.id }, {});
+    assert.equal(ok.resultType, 'success');
+    const body = JSON.parse(ok.textResultForLlm);
+    assert.equal(body.recorded, true);
+    assert.equal(body.record.scheduleId, localTask.id);
+    assert.equal(body.record.sourceEventId, current);
+    assert.equal(authorizationSnapshot(events, thread.id, owner).records.length, 1);
+
+    const dup = await tool.handler({ kind: 'change', quote, schedule_id: localTask.id }, {});
+    assert.equal(dup.resultType, 'success');
+    assert.equal(JSON.parse(dup.textResultForLlm).recorded, false);
+
+    for (const input of [
+      { kind: 'change', quote, schedule_id: siblingTask.id },
+      { kind: 'change', quote, schedule_id: mainTask.id },
+      { kind: 'change', quote, schedule_id: unboundNewThread.id },
+      { kind: 'change', quote, schedule_id: 'sch.does-not-exist' },
+      { source: 'schedule-origin', kind: 'change', quote, schedule_id: localTask.id },
+      { source: 'owner-config', kind: 'change', quote, schedule_id: localTask.id },
+    ]) {
+      const rejected = await tool.handler(input, {});
+      assert.equal(rejected.resultType, 'failure');
+      assert.equal(JSON.parse(rejected.textResultForLlm).error.code, 'OWNER_SOURCE_REQUIRED');
+    }
+
+    events.append({ id: 'non-owner', conversationId: thread.id, source: 'user', actorKind: 'user', actorId: other, kind: 'message', text: quote, ts: 210, raw: {} });
+    events.append({ id: 'bot-msg', conversationId: thread.id, source: 'bot', actorKind: 'bot', actorId: owner, kind: 'message', text: quote, ts: 220, raw: {} });
+    events.append({ id: 'sched-turn', conversationId: thread.id, source: 'schedule', actorKind: 'system', actorId: owner, kind: 'message', text: quote, ts: 230, raw: {} });
+    events.append({ id: 'foreign-owner', conversationId: sibling.id, source: 'user', actorKind: 'user', actorId: owner, kind: 'message', text: quote, ts: 240, raw: {} });
+    for (const actorId of ['non-owner', 'bot-msg', 'sched-turn', 'foreign-owner']) {
+      current = actorId;
+      const rejected = await tool.handler({ kind: 'change', quote, schedule_id: localTask.id }, {});
+      assert.equal(rejected.resultType, 'failure');
+      assert.equal(JSON.parse(rejected.textResultForLlm).error.code, 'OWNER_SOURCE_REQUIRED');
+    }
+
+    events.append({ id: 'bound-grant', conversationId: POST_1, source: 'user', actorKind: 'user', actorId: owner, kind: 'message', text: 'Publish daily.', ts: 100, raw: {} });
+    const boundBase = { id: 'sch.bound-post', conversationId: POST_1, cron: '0 9 * * *', prompt: 'Publish daily', postMode: 'new_post' };
+    const boundRow = schedules.insert({
+      ...boundBase,
+      authorizationSource: captureScheduleAuthorizationSource(events, bot, owner, 'bound-grant', boundBase, undefined, conversations),
+    });
+    events.append({ id: 'bound-input', conversationId: POST_2, source: 'schedule', actorKind: 'system', actorId: owner, kind: 'message', text: boundRow.prompt, raw: { event: { scheduleId: boundRow.id, scheduleAuthorization: boundRow.authorizationSource } } });
+    const localReplyInOutput = schedules.insert({ id: 'sch.output-reply', conversationId: POST_2, cron: '0 10 * * *', prompt: 'Local follow-up' });
+    events.append({ id: 'output-owner', conversationId: POST_2, source: 'user', actorKind: 'user', actorId: owner, kind: 'message', text: 'Update local follow-up cutoff.', ts: 300, raw: {} });
+    const [outputTool] = buildAuthorizationRecordTool({
+      events, conversationId: POST_2, ownerAadId: owner,
+      getCurrentActor: () => ({ turnId: 'output-owner' }),
+      getScheduleOrigin: sid => scheduledAuthorizationContext(stores, POST_2, sid),
+      isCurrentConversationSchedule: sid => isCurrentConversationUnboundSchedule(stores, POST_2, sid),
+    });
+    const outputLocalOk = await outputTool.handler({ kind: 'change', quote: 'Update local follow-up cutoff.', schedule_id: localReplyInOutput.id }, {});
+    assert.equal(outputLocalOk.resultType, 'success');
+    assert.equal(JSON.parse(outputLocalOk.textResultForLlm).record.scheduleId, localReplyInOutput.id);
+    assert.equal(authorizationSnapshot(events, POST_2, owner).records[0].scheduleId, localReplyInOutput.id);
+
+    schedules.update(boundRow.id, { prompt: 'Changed out of band' });
+    assert.equal(isCurrentConversationUnboundSchedule(stores, POST_1, boundRow.id), false);
+    events.append({ id: 'orig-owner', conversationId: POST_1, source: 'user', actorKind: 'user', actorId: owner, kind: 'message', text: 'Edit tampered task.', ts: 310, raw: {} });
+    const [origTool] = buildAuthorizationRecordTool({
+      events, conversationId: POST_1, ownerAadId: owner,
+      getCurrentActor: () => ({ turnId: 'orig-owner' }),
+      getScheduleOrigin: sid => scheduledAuthorizationContext(stores, POST_1, sid),
+      isCurrentConversationSchedule: sid => isCurrentConversationUnboundSchedule(stores, POST_1, sid),
+    });
+    const tamperedRejected = await origTool.handler({ kind: 'change', quote: 'Edit tampered task.', schedule_id: boundRow.id }, {});
+    assert.equal(tamperedRejected.resultType, 'failure');
+    assert.equal(JSON.parse(tamperedRejected.textResultForLlm).error.code, 'OWNER_SOURCE_REQUIRED');
+  } finally { db.close(); }
+});
+
+test('Owner records a same-thread schedule change and updates the personal-chat schedule in place without changing destination', async t => {
+  const f = chatFixture(t, 'personal');
+  const owner = '11111111-1111-4111-8111-111111111111';
+  const bot = 'aaaaaaaa-1111-4111-8111-111111111111';
+  const events = new EventsRepo(f.db);
+  const stores = { events, schedules: f.schedules, conversations: f.conversations, botAppId: bot, ownerAadId: owner };
+  let current = 'personal-create';
+  events.append({ id: current, conversationId: f.child.id, source: 'user', actorKind: 'user', actorId: owner,
+    kind: 'message', text: 'Create a daily summary here with a 5pm cutoff.', ts: 100, raw: {} });
+  const tool = f.toolFor(f.child.id, {
+    getToolCaller: () => ({ source: 'teams', actorAadId: owner }),
+    getAuthorizationSource: (task, sourceId) => captureScheduleAuthorizationSource(
+      events, bot, owner, current, task, sourceId, f.conversations),
+  });
+  const recorder = buildAuthorizationRecordTool({
+    events, conversationId: f.child.id, ownerAadId: owner,
+    getCurrentActor: () => ({ turnId: current }),
+    getScheduleOrigin: id => scheduledAuthorizationContext(stores, f.child.id, id),
+    isCurrentConversationSchedule: id => isCurrentConversationUnboundSchedule(stores, f.child.id, id),
+  })[0];
+
+  const created = await call(tool, { action: 'create', cron: '0 18 * * 1-5', prompt: 'Daily report (5pm cutoff)' });
+  assert.equal(created.result.resultType, 'success');
+  assert.equal(created.json.chatPostMode, 'current');
+  assert.equal(created.json.authorizationSourceEventId, null);
+
+  current = 'personal-cutoff-change';
+  const quote = 'Change the reporting cutoff on this schedule to 6pm.';
+  events.append({ id: current, conversationId: f.child.id, source: 'user', actorKind: 'user', actorId: owner,
+    kind: 'message', text: quote, ts: 200, raw: {} });
+
+  const recorded = await recorder.handler({ kind: 'change', quote, schedule_id: created.json.id }, {});
+  assert.equal(recorded.resultType, 'success');
+  assert.equal(JSON.parse(recorded.textResultForLlm).record.scheduleId, created.json.id);
+
+  const explicit = await call(tool, {
+    action: 'update', id: created.json.id, prompt: 'Daily report (6pm cutoff)', authorizationSourceEventId: current,
+  });
+  assert.equal(explicit.result.resultType, 'failure');
+  assert.equal(explicit.json.error.code, 'AUTHORIZATION_BINDING_UNSUPPORTED');
+
+  const updated = await call(tool, { action: 'update', id: created.json.id, prompt: 'Daily report (6pm cutoff)' });
+  assert.equal(updated.result.resultType, 'success');
+  assert.equal(updated.json.prompt, 'Daily report (6pm cutoff)');
+  assert.equal(updated.json.conversationId, f.child.id);
+  assert.equal(updated.json.chatPostMode, 'current');
+  assert.equal(updated.json.authorizationSourceEventId, null);
+});
+
+test('recording a schedule_id change for a co-located unbound reply schedule does not pause a bound channel script task', {
+  skip: !hasWindowsPwsh && 'requires PowerShell on Windows',
+}, async t => {
+  const f = scriptAuthorizationFixture(t);
+  const boundScript = await f.create();
+  const replyCreated = await call(f.tool, {
+    action: 'create', cron: '0 10 * * *', enabled: false, prompt: 'Reply cutoff 5pm', channelPostMode: 'reply',
+  });
+  assert.equal(replyCreated.result.resultType, 'success');
+  const replyRow = f.schedules.get(replyCreated.json.id);
+  assert.equal(replyRow.authorizationSource, null);
+
+  f.append('reply-cutoff-change', 'Change the reply schedule cutoff to 6pm.');
+  const recorder = buildAuthorizationRecordTool({
+    events: f.events, conversationId: POST_1, ownerAadId: f.stores.ownerAadId,
+    getCurrentActor: () => ({ turnId: 'reply-cutoff-change' }),
+    getScheduleOrigin: id => scheduledAuthorizationContext(f.stores, POST_1, id),
+    isCurrentConversationSchedule: id => isCurrentConversationUnboundSchedule(f.stores, POST_1, id),
+  })[0];
+  const recorded = await recorder.handler({
+    kind: 'change', schedule_id: replyRow.id, quote: 'Change the reply schedule cutoff to 6pm.',
+  }, {});
+  assert.equal(recorded.resultType, 'success');
+  assert.equal(JSON.parse(recorded.textResultForLlm).record.scheduleId, replyRow.id);
+
+  const updatedReply = await call(f.tool, { action: 'update', id: replyRow.id, prompt: 'Reply cutoff 6pm' });
+  assert.equal(updatedReply.result.resultType, 'success');
+
+  const fired = await f.scanner.fireNow(boundScript.id);
+  assert.equal(fired.status, 'fired', fired.result?.stderr);
+  assert.equal(fired.result.stdout, 'SCRIPT1101-RESULT');
 });

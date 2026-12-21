@@ -1,0 +1,125 @@
+WEBVTT
+
+00:00:00.490 --> 00:00:05.100
+孙悟空能拔一根毫毛，变出无数个自己。
+The Monkey King could turn a single hair into countless copies of himself.
+
+00:00:06.100 --> 00:00:08.230
+在工作中，你也可以这样吗？
+Could you do that at work?
+
+00:00:08.630 --> 00:00:11.080
+当然可以！用 TwinX 就行。
+Yes, you can! With TwinX.
+
+00:00:11.270 --> 00:00:16.070
+为不同工作场景，给每个 Twin 配上专属技能与知识。
+Give each Twin the skills and knowledge you need for a different part of your work.
+
+00:00:19.100 --> 00:00:23.826
+TwinX 是一个开源平台，帮你打造专属的 AI 分身。
+TwinX is an open-source platform for creating your own AI counterpart.
+
+00:00:24.210 --> 00:00:28.823
+你或组织可在 Azure 自托管服务，Twin 在本机运行。
+You or your organization can host on Azure. Your Twin runs locally.
+
+00:00:28.940 --> 00:00:31.298
+接入你已有的技能与知识。
+Connect with your skills and knowledge.
+
+00:00:31.580 --> 00:00:35.707
+共享什么知识、开放哪些工具、保留哪些决策权，都由你掌控。
+You choose the knowledge, the tools, and the decisions you want to keep.
+
+00:00:37.200 --> 00:00:40.249
+在一对一私聊中，直接说出你的需求。
+In a one-on-one chat, just say what you need.
+
+00:00:41.600 --> 00:00:46.319
+Twin 能直接调用你的既有技能，按你的方式工作。
+Your Twin can call your existing skills directly, so it works the way you do.
+
+00:00:46.550 --> 00:00:48.680
+来看一个真实使用场景。
+Let's look at a user example.
+
+00:00:48.940 --> 00:00:52.240
+Alex 是苏州的一位产品开发者。
+Meet Alex, a product builder in Suzhou.
+
+00:00:52.280 --> 00:00:55.670
+她正在为西雅图客户准备一场游戏实时演示。
+She's preparing a live game demo for a Seattle customer.
+
+00:00:55.800 --> 00:00:59.700
+当西雅图的 Sam 开始上班时，苏州已是午夜时分。
+As Sam starts work in Seattle, it’s past midnight in Suzhou.
+
+00:00:59.780 --> 00:01:00.940
+Alex 已经睡了。
+Alex is asleep.
+
+00:01:01.040 --> 00:01:04.160
+别担心，Alex 的 Twin 可以响应 Sam 的需求。
+No worries, Alex's Twin can handle Sam's asks.
+
+00:01:04.260 --> 00:01:07.220
+Alex 已把她的 Twin 加入了 Demo Crew 群聊。
+Alex has added her Twin to the Demo Crew group chat.
+
+00:01:07.400 --> 00:01:09.710
+Sam 想了解演示如何开场。
+Sam wants to know how the demo starts.
+
+00:01:09.820 --> 00:01:13.170
+Alex 的 Twin 可直接依据共享计划给出回答。
+Alex’s Twin can answer from the shared plan.
+
+00:01:13.600 --> 00:01:19.000
+但如果问题超出了 Alex 的 Twin 的上下文或能力范围呢？
+But what if Alex's Twin doesn't have the context or the skills to answer?
+
+00:01:19.100 --> 00:01:25.448
+这时 Twin Peer 就派上用场：经主人授权，Twin 可向另一个 Twin 求助。
+That's where Twin Peer comes in. With its owner's permission, a Twin can ask another Twin for help.
+
+00:01:26.070 --> 00:01:29.660
+接着，Sam 需要查找 Beta 测试结果。
+Next, Sam needs to find the beta test results.
+
+00:01:29.940 --> 00:01:35.730
+这项信息不在计划里，于是 Alex 的 Twin 向队友的 Twin 求助。
+That detail isn’t in the plan, so Alex’s Twin asks a teammate’s Twin for help.
+
+00:01:35.900 --> 00:01:39.440
+现在群里每个人都能直接定位到原始测试结果。
+Now everyone in the chat can find the results at the source.
+
+00:01:39.830 --> 00:01:46.640
+共享工作空间把集体智慧转化为反馈闭环，让每个 Twin 持续进化。
+A shared workspace turns collective intelligence into a feedback loop that helps every Twin improve.
+
+00:01:47.180 --> 00:01:51.850
+人与各自的智能体携手，组成智能体团队。
+Together, people and their agents form an agentic team.
+
+00:01:51.950 --> 00:01:56.033
+将这些团队连接起来，就构成了智能体组织。
+Connect those teams, and you build an agentic organization.
+
+00:01:56.260 --> 00:01:59.650
+你为每个 Twin 设定规则：哪些可以共享，
+You set the rules for each Twin: what it can share,
+
+00:01:59.790 --> 00:02:03.847
+哪些保持私密，以及它在每个会话中能用哪些工具。
+what stays private, and which tools it can use in each chat.
+
+00:02:04.030 --> 00:02:09.438
+现在我们正式开源 TwinX，欢迎带上你的技能共同塑造未来。
+Now we're opening up TwinX. Bring your skills and help shape what comes next.
+
+00:02:10.400 --> 00:02:13.840
+从一个 Twin 开始，共同成长！
+Start with one Twin. Grow together!

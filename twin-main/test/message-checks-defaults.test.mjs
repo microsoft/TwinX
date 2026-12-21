@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import { openDb, migrate } from '../dist/db.js';
 import { EventsRepo } from '../dist/repo/events.js';
 import { MessageChecks } from '../dist/agent/message-checks.js';
+import { messageCheckCard } from '../dist/agent/message-check-card.js';
 import { patchLocalOverridesMessageChecks, readLocalOverrides } from '../dist/config.js';
 import { mountMessageChecks } from '../src/web/static/message-checks.js';
 
@@ -140,4 +141,25 @@ test('mountMessageChecks renders product-default copy without Preview-channel wo
     globalThis.document = prevDocument;
     globalThis.Node = prevNode;
   }
+});
+
+test('messageCheckCard omits Outlook originator on base and owner-detail Teams cards', () => {
+  const botAppId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const baseCard = messageCheckCard({
+    noticeId: 'notice-base',
+    summary: 'Draft held for review.',
+    botAppId,
+    ownerMri: '29:owner',
+  });
+  assert.equal('originator' in baseCard, false);
+  assert.equal(baseCard.refresh?.action?.verb, 'twinMessageCheckView');
+
+  const ownerCard = messageCheckCard({
+    noticeId: 'notice-owner',
+    summary: 'Draft held for review.',
+    botAppId,
+    details: { draft: 'Draft text', reason: 'Policy check', status: 'needs_review' },
+  });
+  assert.equal('originator' in ownerCard, false);
+  assert.equal(ownerCard.refresh, undefined);
 });

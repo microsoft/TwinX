@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 export const COLUMN_FILTER_SCRIPT = `<script>
 (() => {
   document.querySelectorAll('[data-column-filter]').forEach(button => {

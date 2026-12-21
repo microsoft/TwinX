@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Response-format v8 — dual XML/JSON envelope parser + dispatcher.
 //
 // Preferred escaping-free syntax:

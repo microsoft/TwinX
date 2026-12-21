@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Same-origin Monaco Web Worker entrypoint for Strict CSP + Trusted Types.
 const base = new URL('./', self.location.href).href;
 const assetsPrefix = '/portal/admin/manifest-templates/assets/';

@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Multi-bot discovery, selection, legacy migration, and per-bot runtime lock.
 //
 // Identity is the bot's AAD app id (`botAppId`), NOT the HTTP port. Each bot

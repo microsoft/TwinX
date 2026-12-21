@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Application Insights wiring + a single structured usage event (issue #111).
 //
 // Two layers:

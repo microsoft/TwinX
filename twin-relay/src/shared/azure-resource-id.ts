@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 export const UAMI_RESOURCE_TYPE = 'Microsoft.ManagedIdentity/userAssignedIdentities';
 export const BOT_RESOURCE_TYPE = 'Microsoft.BotService/botServices';
 export const SITE_RESOURCE_TYPE = 'Microsoft.Web/sites';

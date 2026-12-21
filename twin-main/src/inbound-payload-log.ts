@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Opt-in diagnostics for Teams message parsing. Daily files contain unredacted
 // activities and parse summaries. Expiry runs even when capture is off.
 

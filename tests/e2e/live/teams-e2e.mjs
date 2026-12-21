@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // tests/e2e/live/teams-e2e.mjs
 //
 // Zero-hardcoded live Teams round-trip E2E runner using a caller-supplied

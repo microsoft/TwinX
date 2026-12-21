@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { createHash } from 'node:crypto';
 import { SignJWT, jwtVerify } from 'jose';
 import express, { type Express, type Request } from 'express';

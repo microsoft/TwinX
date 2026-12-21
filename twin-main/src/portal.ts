@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Local portal HTML — tiny status page. Loopback only (127.0.0.1).
 //
 // Why server-rendered string instead of static/?

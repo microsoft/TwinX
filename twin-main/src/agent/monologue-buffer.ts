@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Single-slot "last-block" buffer for the monologue filter, shared by every
 // delivery surface (orchestrator + test chats) so the last-block policy lives
 // in exactly one place.

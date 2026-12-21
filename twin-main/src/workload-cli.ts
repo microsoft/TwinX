@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // CLI-side helpers for the one-shot `twin stop|restart --if-idle` gate.
 
 export type { WorkloadResult } from './web/workload.js';

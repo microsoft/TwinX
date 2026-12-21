@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { Marked, Renderer } from './vendor/marked.js';
 import { escapeHtml } from './presentation.js';
 

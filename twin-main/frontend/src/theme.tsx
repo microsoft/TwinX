@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { FluentProvider, teamsDarkTheme, teamsLightTheme, type Theme } from '@fluentui/react-components';
 

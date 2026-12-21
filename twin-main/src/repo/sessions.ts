@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // conversation_sessions table — @microsoft/copilot-sdk session id per conversation.
 //
 // Lets us resume the prior Copilot session on worker restart instead of starting

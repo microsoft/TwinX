@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Reuses the user's existing `az login` session via @azure/identity's
 // AzureCliCredential — the official SDK helper. It handles all the platform
 // quirks (Windows `az.cmd`, token caching, expiry, error messaging) so we

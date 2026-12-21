@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // main_agent_overrides table — per-slug runtime overrides layered on top of
 // the agents/main/<slug>.md frontmatter defaults.
 //

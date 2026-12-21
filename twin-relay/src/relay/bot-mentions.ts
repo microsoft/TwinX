@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Teams drops a mention entity that targets another bot.
 //
 // On a bot-sent message, an entity whose `mentioned.id` is a bot MRI (`28:<appId>`)

@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { realpathSync, statfsSync } from 'node:fs';
 import { getLogger } from './log.js';
 

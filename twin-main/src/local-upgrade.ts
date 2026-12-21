@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Offline local-zip upgrade for source-only TwinX deployments.
 //
 // Accepts ONLY a local `.zip` file produced by `npm run pack:client` (never a

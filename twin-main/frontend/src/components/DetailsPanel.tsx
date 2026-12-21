@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // DetailsPanel — the right-hand rail: Config / SDK / Context tabs.
 //
 // The TABS themselves are a real Fluent v9 `TabList` (typed, keyboard- and

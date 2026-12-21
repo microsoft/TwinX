@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Headless tests for the agent-version / last-online portal feature.
 //
 // Dependency-free: uses Node's built-in test runner (node:test) + node:assert

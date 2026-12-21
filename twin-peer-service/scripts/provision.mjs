@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // twin-peer-service/scripts/provision.mjs
 //
 // Cross-platform (Windows/macOS/Linux) create-only provisioning for

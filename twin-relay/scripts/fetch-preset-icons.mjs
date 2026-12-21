@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Stage the FULL Microsoft Fluent Emoji set under twin-relay/public/preset-icons/.
 // Run once locally and commit the result; the relay never fetches at runtime.
 //

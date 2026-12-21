@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Boot-time repair for orphaned `tool_use` blocks in Copilot SDK session
 // transcripts.
 //

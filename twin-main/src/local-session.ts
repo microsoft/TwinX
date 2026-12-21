@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { realpathSync, mkdirSync, mkdtempSync, rmSync, lstatSync, statSync, symlinkSync, createReadStream, readFileSync } from 'node:fs';

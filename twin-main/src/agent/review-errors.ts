@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { redactDiagnosticText } from '../diagnostic-redaction.js';
 
 const PUBLIC_FAILURES = {

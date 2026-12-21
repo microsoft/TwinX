@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Tiny in-process pub/sub for Server-Sent Events.
 //
 // Two channels:

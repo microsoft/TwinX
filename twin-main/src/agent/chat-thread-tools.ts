@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import type { Tool, ToolInvocation } from '@microsoft/copilot-sdk';
 import { z } from 'zod';
 import { getLogger } from '../log.js';

@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { h, fmtTs } from './presentation.js';
 import { openModal } from './dialogs.js';
 

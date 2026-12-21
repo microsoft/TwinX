@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // test_chats table — persistent sandbox conversations tied to a base
 // production conversation.
 //

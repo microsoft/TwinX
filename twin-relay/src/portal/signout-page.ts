@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { isTestEnvironment } from '../shared/instance-config.js';
 import { csrfBootstrap, csrfInput } from './csrf.js';
 

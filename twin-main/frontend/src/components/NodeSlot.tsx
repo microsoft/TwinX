@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // NodeSlot — mounts one or more pre-built legacy DOM nodes into a React
 // tree without letting React reconcile their children. Used for the small
 // number of regions this migration intentionally leaves on the vanilla

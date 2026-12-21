@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { Message } from '@a2a-js/sdk';
 import { errorMessage } from './errors.js';
 import { errorFields, peerLog } from './log.js';

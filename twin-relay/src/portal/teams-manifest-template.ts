@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { resolvePortalShortlink } from '../shared/instance-config.js';
 
 export const TEAMS_MANIFEST_TEMPLATE_MAX_LENGTH = 16_000;

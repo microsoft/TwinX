@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Schedule scanner — polls the schedules table every 30s for rows with
 // next_fire_at <= now, fires each one through `fireSchedule`, advances
 // next_fire_at. Startup skips overdue enabled occurrences instead of catching up.

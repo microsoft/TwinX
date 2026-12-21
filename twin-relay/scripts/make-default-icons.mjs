@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { readFileSync, writeFileSync } from 'node:fs';
 import sharp from 'sharp';
 import { outlineFromColor, processTeamsIcon } from '../src/shared/teams-icon.ts';

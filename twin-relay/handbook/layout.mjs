@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { escapeHandbook, handbookToc } from '../src/portal/handbook.ts';
 
 export const indexTitle = 'Twin handbook';

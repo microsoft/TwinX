@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // conversations table — registry of Teams chats Twin has seen, plus the
 // Agent binding (since v2). One conversation is bound to exactly one Agent
 // at a time; rebinding archives the prior SDK session id.

@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Orchestrator: the convergence point for all triggers.
 //
 // All inbound events (Teams, POST /trigger, schedule fire) call handle().

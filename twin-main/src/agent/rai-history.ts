@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { randomUUID } from 'node:crypto';
 import type { Database } from 'better-sqlite3';
 import { CopilotClient, RuntimeConnection, type CopilotSession, type SessionEvent } from '@microsoft/copilot-sdk';

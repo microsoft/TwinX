@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Boot-time factory for the registry backend.
 //
 // Selection:

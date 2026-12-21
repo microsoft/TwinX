@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { channelScopeId, type ConversationRow } from '../repo/conversations.js';

@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // conversation_members — chat/channel-root roster: {mri, aadOid?, displayName}.
 // Channel posts (including provisional posts) share their bare root's roster.
 //

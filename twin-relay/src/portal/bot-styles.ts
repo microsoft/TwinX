@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 export const botStyles = `
 .owner-ui {
   --bg:#f5f7fc; --paper:#fff; --text:#16223c; --sub:#516178; --line:#dee6f1; --quiet:#eff3fa; --quiet-hover:#e4ecf8;

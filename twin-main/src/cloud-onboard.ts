@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Cloud onboarding: pick a bot from the relay instead of hand-uploading a zip.
 //
 // The zip flow still works and is untouched. This module adds the alternative:

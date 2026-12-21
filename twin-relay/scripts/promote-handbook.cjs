@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 const { mkdirSync, readFileSync, writeFileSync, renameSync, rmSync, existsSync, statSync } = require('node:fs');
 const { join } = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');

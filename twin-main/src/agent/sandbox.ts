@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Copilot SDK native OS-level command & MCP sandbox configuration (MXC / Seatbelt / bwrap).
 //
 // Twin does NOT implement a custom OS sandbox; it validates and passes through

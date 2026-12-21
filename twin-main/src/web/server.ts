@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Local HTTP server bound to 127.0.0.1.
 //
 // Endpoints (all under /api/twin):

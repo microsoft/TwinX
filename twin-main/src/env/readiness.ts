@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Shared environment-readiness check (#32). One reusable function that reports
 // whether the toolchain twin-main depends on is actually authenticated — not
 // just installed. Surfaced in the Settings Status card today; the same function

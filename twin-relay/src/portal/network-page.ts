@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import type { PortalSession, UserRole } from './auth.js';
 import { esc, shell, type PeerMembershipView } from './pages.js';
 import type { BotRecord } from '../registry/bots-repo.js';

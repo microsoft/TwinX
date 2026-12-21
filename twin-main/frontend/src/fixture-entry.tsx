@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Deterministic layout-contract fixture — NOT part of the product build's
 // route tree. Served as a standalone static page
 // (conv-layout-fixture.html) so the layout contract can be exercised

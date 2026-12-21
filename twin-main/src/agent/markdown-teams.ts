@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { marked, type Token } from 'marked';
 
 // Teams/GFM markdown rendering fixups applied to every outbound bot message.

@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // JSON-file-backed RegistryBackend impl.
 //
 // Three files under the same data dir:

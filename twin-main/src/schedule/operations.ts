@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Scoped schedule operations shared by the HTTP and agent-tool adapters.
 
 import { CronExpressionParser } from 'cron-parser';

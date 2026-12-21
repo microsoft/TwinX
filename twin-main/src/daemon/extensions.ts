@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Single assembly seam for optional twin-daemon capabilities.
 //
 // Core twin-daemon (protocol.ts, client.ts, machine-config.ts, server.ts, entry.ts)

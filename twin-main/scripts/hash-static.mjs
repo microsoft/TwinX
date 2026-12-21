@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { finalizeStaticAssets } from './static-assets.mjs';

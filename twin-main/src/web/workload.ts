@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Pure workload aggregation for the public diagnostic endpoint.
 //
 // `GET /api/twin/workload` reports the broader diagnostic picture: main turns,

@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // JSONL logger — writes structured lines to <logDir>/twin-<YYYYMMDD>.jsonl AND
 // echoes a one-liner to console. The intent is post-mortem grep-ability.
 //

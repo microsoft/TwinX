@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import type { AppConfig } from '../config.js';
 import { openAdminSettings } from '../portal/admin-settings.js';
 import { BotsRepo } from './bots-repo.js';

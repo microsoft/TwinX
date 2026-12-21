@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import type { Request, RequestHandler } from 'express';
 import type { PortalSession } from './auth.js';
 import type { RoutingStore } from './routing-store.js';

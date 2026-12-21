@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import type { Express, Request, Response, NextFunction } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import multer from 'multer';

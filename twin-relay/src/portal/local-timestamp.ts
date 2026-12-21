@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Keep browser code literal: serializing bundled functions can leak server-only helpers.
 export const LOCAL_TIMESTAMP_FORMATTER = `
   function format(value) {

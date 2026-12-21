@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Downloads inbound Teams image attachments to local files using a
 // short-lived connector token the relay handed us (issue #54).
 //

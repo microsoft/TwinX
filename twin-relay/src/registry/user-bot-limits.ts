@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Per-user bot registration limit overrides.
 //
 // Admins can set a custom integer limit (0..1000) for a specific user by exact

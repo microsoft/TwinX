@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // What the composed system prompt is MADE OF: which sections are always
 // present, which are conditional, and that supplying a conditional part adds
 // that section and nothing else.

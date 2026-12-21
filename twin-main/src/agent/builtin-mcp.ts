@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Built-in MCP server registry (issue #43).
 //
 // Twin ships a curated set of MCP servers in `config/builtin-mcp-servers.json`

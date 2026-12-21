@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { getLogger } from '../log.js';
 import type { EventsRepo } from '../repo/events.js';
 import type { PendingEventsRepo } from '../repo/pending-events.js';

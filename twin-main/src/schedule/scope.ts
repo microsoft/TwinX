@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { channelScopeId, isChannelScopeId, isChannelThread } from '../teams-channel-id.js';
 import { isPersonalChatScopeId, isPersonalTaskConversationId, type ConversationsRepo } from '../repo/conversations.js';
 

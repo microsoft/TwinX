@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Headless tests for the relay-side "bot offline" reply (offline-notice.ts).
 //
 // Dependency-free: Node's built-in test runner against the COMPILED output in

@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Unit tests for the global "monologue filter" setting (DEFAULT ON)
 // and its config-layer persistence.
 //

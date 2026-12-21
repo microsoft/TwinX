@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Registry types. Storage drivers live in json-backend.ts and table-backend.ts,
 // selected by boot.ts.
 //

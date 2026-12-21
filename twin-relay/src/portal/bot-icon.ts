@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Canonical Teams icon resolver shared by manifest ZIPs, portal thumbnails and Azure Bots.
 
 import { existsSync, readFileSync } from 'node:fs';

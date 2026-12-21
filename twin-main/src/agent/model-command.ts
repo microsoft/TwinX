@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // `/model` command helpers shared by the Teams command parser, the
 // conversation worker (which talks to the Copilot session) and the
 // orchestrator (which owns the Twin-side runtime settings).

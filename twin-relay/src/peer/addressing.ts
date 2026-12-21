@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { splitConversation } from '../shared/ids.js';
 
 export const PEER_CONVERSATION_ID = 'twin.peer.conversationId';

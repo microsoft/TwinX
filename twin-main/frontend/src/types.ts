@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Shared prop / data types for the Conversation-detail React island.
 //
 // These types describe the CONTRACT between the legacy vanilla SPA

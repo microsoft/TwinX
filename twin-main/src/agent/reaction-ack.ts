@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Pure-code outbound "reaction acknowledge" for inbound Teams messages.
 //
 // When a genuine NEW user message arrives, twin-main immediately adds an emoji

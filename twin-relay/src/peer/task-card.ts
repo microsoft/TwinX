@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import type { PeerTaskDisplay, RosterBot } from './types.js';
 
 const MAX_ACTIVITY_BYTES = 24_000;

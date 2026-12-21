@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import type { ChannelMetadata } from './types.js';
 
 export function parseChannelMetadata(value: unknown, channelId: string): ChannelMetadata {

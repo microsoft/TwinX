@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Laptop -> Teams: handle a sendActivity / updateActivity request.
 //
 // Authentication boundary: this handler trusts `callerBotAppId` from the

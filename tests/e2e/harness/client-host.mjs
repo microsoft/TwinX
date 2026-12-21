@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { availablePort, productUrl } from './env.mjs';
 
 let handle;

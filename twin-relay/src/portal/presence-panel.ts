@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { LOCAL_TIMESTAMP_FORMATTER } from './local-timestamp.js';
 
 export const PRESENCE_TOAST_HTML = '<div class="presence-toast" data-presence-toast role="status" aria-live="polite" aria-atomic="true"></div>';

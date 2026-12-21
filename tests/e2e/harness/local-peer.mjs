@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { mkdir } from 'node:fs/promises';

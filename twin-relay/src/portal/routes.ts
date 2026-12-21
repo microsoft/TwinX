@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // /portal/* routes: bots list, register, detail, deprovision, teams-zip.
 //
 // Calls into AzureOps to provision/deprovision real Azure resources.

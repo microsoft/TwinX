@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Per-instance config loaded from data/config.json (port-keyed via --data flag).
 //
 // Source: either (a) user imports a twin-bundle.zip via /onboard, or (b) user

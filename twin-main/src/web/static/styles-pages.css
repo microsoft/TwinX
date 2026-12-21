@@ -1,3 +1,6 @@
+/* Copyright (c) Microsoft Corporation.
+ * Licensed under the MIT License. */
+
 /* -------- Page: list views (Conversations, Schedules, Agents) */
 
 .page { padding: 16px; height: 100%; overflow: auto; }

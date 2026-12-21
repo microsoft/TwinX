@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Shared helpers for keeping conversation.name non-empty on outbound activities.
 //
 // @microsoft/agents-activity validates conversation.name and

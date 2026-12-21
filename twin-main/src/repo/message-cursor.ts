@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { z } from 'zod';
 
 export const MessageCursorSchema = z.string().max(1024).regex(/^\d+:[\s\S]+$/)

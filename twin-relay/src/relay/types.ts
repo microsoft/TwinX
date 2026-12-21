@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // WS protocol payloads exchanged over the /twin Socket.IO namespace.
 //
 // Core wire declarations live in `protocol/relay.d.ts` and are re-exported

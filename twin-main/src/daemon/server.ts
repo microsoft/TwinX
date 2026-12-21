@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Per-dataRoot twin-daemon HTTP-over-Named-Pipe/UDS v1 server.
 //
 // Strictly lightweight: uses only Node built-ins + pure helpers from bots/devtunnel.

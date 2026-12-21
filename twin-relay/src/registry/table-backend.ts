@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Azure Table Storage backend.
 //
 // One table (`registry` by default), three PartitionKeys:

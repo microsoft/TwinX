@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 const DISABLED_SETTING_VALUES = new Set(['off', 'none', 'false', '0']);
 
 /** Optional memorable HTTPS portal short link (e.g. `https://twin.contoso.example`). */

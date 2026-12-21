@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Optional-dependency manager for the heavy `@github/copilot` CLI.
 //
 // The `@github/copilot` CLI is ~265 MB (tree-sitter wasms, ripgrep, platform

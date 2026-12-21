@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Twin Console — Bot identity (name, persona and avatar) editor for Settings.
 import { h } from './presentation.js';
 

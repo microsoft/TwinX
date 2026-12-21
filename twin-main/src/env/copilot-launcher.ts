@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // A parent Copilot process identifies its own runtime with these variables.
 // Twin must select its SDK-paired installation, including after update/restart.
 export const COPILOT_LAUNCHER_ENV_VARS = [

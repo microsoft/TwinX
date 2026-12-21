@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import type { TableEntity } from '@azure/data-tables';
 
 const CHUNK_BYTES = 32 * 1024;

@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Headless tests for the creator-allowlist APPEND path used by the
 // `POST /portal/admin/creators/add` endpoint (routes.ts) and programmatic
 // creator-allowlist scripts.

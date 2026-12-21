@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { randomUUID } from 'node:crypto';
 import type { Activity, ConversationReference } from '@microsoft/agents-activity';
 import type { ConnectorClient } from '@microsoft/agents-hosting';

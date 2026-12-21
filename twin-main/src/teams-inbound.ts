@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Rich inbound Teams message parsing (issue #54).
 //
 // Teams encodes the interesting parts of a message NOT in `activity.text` but

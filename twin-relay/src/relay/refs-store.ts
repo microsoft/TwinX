@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Durable persistence for Teams ConversationReferences.
 //
 // Cloud uses the dedicated `conversationrefs` Azure Table. On the first

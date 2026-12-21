@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Headless tests for the conversationUpdate `from` enrichment (issue #71).
 //
 // Dependency-free: Node's built-in test runner against the COMPILED output in

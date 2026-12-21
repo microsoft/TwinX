@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import type { SessionEvent } from '@microsoft/copilot-sdk';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';

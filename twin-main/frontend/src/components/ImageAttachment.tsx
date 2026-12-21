@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // ImageAttachment — the image(s) attached to a single message.
 //
 // Fixes the reported bug class: a plain `<img>` with only `max-width:

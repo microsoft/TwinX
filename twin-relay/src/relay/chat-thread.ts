@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import type { ConnectorClient } from '@microsoft/agents-hosting';
 import { boundRef, type MemberRef } from './members.js';
 import { refCacheKey } from './refs-store.js';

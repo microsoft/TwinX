@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 async function waitForRestart(healthUrl, previousPid, ready, timeoutMessage, {
   fetchFn = fetch,
   sleep = ms => new Promise(resolve => setTimeout(resolve, ms)),

@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Bounded, insert-only alternative to the initial all-user bootstrap.
 import { isDeepStrictEqual } from 'node:util';
 import { isValidCreatorEntry } from '../dist/registry/settings.js';

@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Main-owned business output interfaces and data-only request/result types.
 // Business callers depend on these narrow contracts instead of concrete RelayClient.
 

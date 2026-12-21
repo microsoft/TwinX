@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { existsSync } from 'node:fs';
 import type { Express } from 'express';
 import { rateLimit } from 'express-rate-limit';

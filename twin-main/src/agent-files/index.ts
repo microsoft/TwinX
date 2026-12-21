@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // File-system-backed agent store. Source of truth for all agent prompts.
 //
 // Layout (under tools/twin-main/agents/):

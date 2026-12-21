@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // P3 — XML response-envelope tests. `<reply>…</reply>` / `<silent/>` is the new
 // escaping-free ALTERNATIVE to the JSON envelope; the JSON path stays fully
 // working (back-compat). Covers the edge cases the owner flagged: <at> mentions,

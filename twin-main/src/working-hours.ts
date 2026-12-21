@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { AAD_OBJECT_ID_PATTERN } from './repo/global-users.js';
 
 export interface WorkingHoursAllowedPerson {

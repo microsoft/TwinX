@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 export class HttpError extends Error {
   constructor(
     readonly status: number,

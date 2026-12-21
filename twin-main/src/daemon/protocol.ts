@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Shared v1 IPC types and per-dataRoot path/pipe/tunnel derivation for twin-daemon.
 //
 // Isolation rule: 1 dataRoot = 1 independent twin-daemon.

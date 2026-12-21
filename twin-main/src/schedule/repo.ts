@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // schedules table — cron-fired triggers, with optional gating script.
 //
 // The runner column governs WHERE the script executes:

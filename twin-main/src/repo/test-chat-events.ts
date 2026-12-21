@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // test_chat_events — transcript for a sandbox chat. Mirrors EventsRepo shape
 // but lives in its own table so production queries never see test data.
 

@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 (() => {
   const root = document.getElementById('customize');
   const name = root.querySelector('#ct-name');

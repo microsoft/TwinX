@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 const avatar = (initial, tone = '') => `<span class="hb-peer-avatar ${tone}" aria-hidden="true">${initial}</span>`;
 const participants = `<span class="hb-peer-participants" aria-hidden="true">${avatar('I')}${avatar('R', 'hb-peer-green')}${avatar('H', 'hb-peer-blue')}</span>`;
 

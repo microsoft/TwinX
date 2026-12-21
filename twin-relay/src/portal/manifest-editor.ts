@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import express, { type Router } from 'express';
 import { join } from 'node:path';
 import type { AdminSettingsStore } from './admin-settings.js';

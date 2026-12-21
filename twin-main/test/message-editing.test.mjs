@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Unit tests for the global "message editing" setting (default OFF) and its
 // effect on the composed main prompt.
 //

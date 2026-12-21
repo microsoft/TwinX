@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Twin Local Console — Schedules list (table + timeline/calendar), detail, form, and cron helpers.
 import { h, fmtTs } from './presentation.js';
 import { confirmDialog as defaultConfirmDialog } from './dialogs.js';

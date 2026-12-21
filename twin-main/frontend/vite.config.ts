@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Vite build for the Conversation-detail React island.
 //
 // This is a BUILD-ONLY tool (no dev server is used in the product loop —

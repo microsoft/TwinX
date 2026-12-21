@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Conversation-detail React island — public bridge to the vanilla SPA.
 //
 // This is the ONLY module app.js imports (dynamically, via

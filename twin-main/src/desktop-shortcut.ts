@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Windows desktop / Start Menu / Startup shortcuts for an onboarded bot.
 //
 // Clicking a shortcut runs `twin start --bot <id>`, which starts the bot when

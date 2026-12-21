@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // better-sqlite3 connection + up-only migrations.
 //
 // Each migration is a function that takes the db handle and runs any mix of

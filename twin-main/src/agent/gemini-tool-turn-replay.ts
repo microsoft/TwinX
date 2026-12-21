@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Workaround for upstream GitHub Copilot CAPI /chat/completions <-> gemini-4-neon
 // history replay bug (#1435): when an assistant turn contains both text and
 // tool_calls, upstream drops assistant.content on subsequent replay, causing

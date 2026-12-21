@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 export function portalUrlFromStatus(status) {
   const raw = status?.relayPublicBaseUrl;
   if (typeof raw !== 'string' || raw.length === 0) return null;

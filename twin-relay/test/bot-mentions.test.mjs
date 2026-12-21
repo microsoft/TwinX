@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Teams-bound stripping of bot mention entities (#484).
 //
 // Teams rejects a mention entity whose target is a bot and then binds the body's

@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Tests for the two portal confirmation dialogs (create-bot data-collection
 // consent + download-zip sharing warning). Pure render/string tests
 // against the compiled pages.ts helpers — they lock the MANDATED copy (so the

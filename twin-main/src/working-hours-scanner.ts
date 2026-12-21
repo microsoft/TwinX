@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { getLogger, type Logger } from './log.js';
 import { isWithinWorkingHours, type ResolvedWorkingHoursConfig } from './working-hours.js';
 import type { ClaimedWorkingHoursBatch, WorkingHoursQueueRepo } from './repo/working-hours-queue.js';

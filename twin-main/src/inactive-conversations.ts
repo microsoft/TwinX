@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { inactiveConversationsConfigSchema, type InactiveConversationsConfig } from './config.js';
 import { getLogger } from './log.js';
 import type { ConversationsRepo } from './repo/conversations.js';

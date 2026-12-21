@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Per-dataRoot machine-level configuration persisted at `<dataRoot>/machine-config.json`.
 //
 // First-run migration (old per-bot releases upgrading into twin-daemon):

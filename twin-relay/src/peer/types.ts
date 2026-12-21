@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import type { ListTasksResponse, Message, Task, TaskState } from '@a2a-js/sdk';
 import type { PeerCapabilityCard, PeerDirectoryEntry } from '../../../protocol/peer.js';
 export type { PeerCapabilityCard, PeerDirectoryEntry } from '../../../protocol/peer.js';

@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 const MAX_ERROR_LENGTH = 160;
 
 const SAFE_ERROR_CLASSES = new Set([

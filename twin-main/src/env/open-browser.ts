@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { spawn, type ChildProcess } from 'node:child_process';
 
 export interface OpenCommand {

@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { randomUUID } from 'node:crypto';
 import type { Database } from 'better-sqlite3';
 import { AAD_OBJECT_ID_PATTERN } from './global-users.js';

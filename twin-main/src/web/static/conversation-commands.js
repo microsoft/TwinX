@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { h, fmtTs, formatRelative, renderMarkdownNodes } from './presentation.js';
 
 export const COMMAND_SUGGESTIONS = [

@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { MsalTokenProvider, type AuthConfiguration, type CloudAdapter } from '@microsoft/agents-hosting';
 import { providerToken, type ProviderToken } from '../identity/client.js';
 import type { IdentityProvider } from '../identity/store.js';

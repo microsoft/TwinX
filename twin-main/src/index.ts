@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // CLI entry — subcommands:
 //
 //   start    Connect to the relay, run the orchestrator, expose local UI

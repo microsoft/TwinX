@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Durable, singleton settings owned by portal administrators.
 //
 // Cloud uses its own Azure Table (`adminsettings`), deliberately separate from

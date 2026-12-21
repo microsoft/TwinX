@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Static, authenticated Portal guidance. Kept separate from pages.ts so the
 // large Teams scenes do not obscure the operational bot views.
 

@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { log } from './log.js';
 
 type Transport = 'teams' | 'peer';

@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Main-owned narrow Peer transport interface.
 // Peer business callers depend on this contract instead of concrete RelayClient.
 

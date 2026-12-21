@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import type { PresenceStateRow } from '../registry/backend.js';
 import type { PresenceEvent } from '../registry/presence-history.js';
 import { randomUUID } from 'node:crypto';

@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import type { AppConfig } from '../config.js';
 import type { openRelayData } from '../registry/runtime.js';
 import type { TeamsLayer } from '../relay/teams.js';

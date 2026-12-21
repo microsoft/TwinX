@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Headless tests for the remote-update portal feature (capability reporting +
 // the bot-list Update button + sendBotCommand).
 //

@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import { createHash, randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import { stripAttachmentTokens } from '../working-hours.js';

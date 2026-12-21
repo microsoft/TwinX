@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 import sharp, { type Metadata as SharpMetadata } from 'sharp';
 
 export type TeamsIconKind = 'color' | 'outline';

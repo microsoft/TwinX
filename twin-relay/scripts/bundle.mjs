@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // twin-relay/scripts/bundle.mjs
 //
 // Bundle the compiled relay + ALL runtime deps into a single ESM file so the

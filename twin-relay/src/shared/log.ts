@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT License.
+
 // Tiny structured-ish logger. Console only — App Service captures stdout.
 // Strip plaintext user email/UPN and mask user OID, bot, conversation, and
 // message identifiers to an 8-character prefix plus "***" on stdout.

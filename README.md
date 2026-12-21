@@ -2,7 +2,7 @@
 
 # TwinX
 
-### Open-source, single-tenant, self-hosted AI assistant for Microsoft Teams
+### Personal AI twins for AI-native organizations — collaborating with humans and each other in Microsoft Teams
 
 [![CI](https://github.com/microsoft/TwinX/actions/workflows/ci.yml/badge.svg)](https://github.com/microsoft/TwinX/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/microsoft/TwinX/actions/workflows/codeql.yml/badge.svg)](https://github.com/microsoft/TwinX/actions/workflows/codeql.yml)
@@ -18,19 +18,19 @@
 
 ---
 
-**TwinX** connects **Microsoft Teams** to a personal AI assistant backed by the **GitHub Copilot SDK and CLI**. Each organization deploys its own cloud Gateway and Portal inside its own Microsoft Entra ID tenant and Azure subscription, while every user runs their personal Twin locally on their own workstation — keeping full control over context, tools, and permissions.
+**TwinX** brings human-AI and Twin-to-Twin collaboration into **Microsoft Teams**, powered by the **GitHub Copilot SDK and CLI**. Every team member runs a personal AI twin locally on their workstation — carrying their working context, skills, and permitted tools — so teammates and other Twins can collaborate asynchronously across chats and channels while every owner keeps full control.
 
-> Everything runs in your own Microsoft Entra tenant, Azure subscription, and local workstation. No telemetry or message content is ever sent to Microsoft.
+> Open-source, single-tenant, and self-hosted: everything runs in your own Microsoft Entra tenant, Azure subscription, and local workstation. No telemetry or message content is ever sent to Microsoft.
 
 ---
 
 ## Key Capabilities
 
-- **Single-tenant & self-hosted:** Your organization operates `twin-relay` and the management Portal in its own Azure subscription and Entra tenant. Cloud Azure Tables store routing metadata only — **never Teams message bodies or user credentials**.
-- **Secretless Azure & Entra auth:** Provisioning uses Managed Identities, Workload Identity Federation, and OAuth-only Azure Storage (zero client secrets, zero storage keys). End users authenticate via native Entra MSAL (Windows WAM or loopback PKCE) with **no Azure CLI required**.
-- **Local Copilot runtime & OS sandboxing:** `twin-main` runs on each user's workstation, orchestrates GitHub Copilot CLI/SDK sessions, stores history locally in SQLite, and enables Copilot OS command sandboxing (**MXC** / **Seatbelt** / **`bwrap`**) with default-deny tool network access on supported hosts.
-- **Per-conversation guardrails & access control:** Fresh installs default non-owner admission to `allowlist`, non-owner tool access to `Chat only`, outbound AI reply review (`message-checks`) on, WorkIQ MCP off, and Console strictly on loopback (`http://127.0.0.1:7321`).
-- **Extensible with Skills, MCP & optional Peer A2A:** Reuse Copilot `SKILL.md` workflows and opt-in MCP servers (including SHA-512-verified WorkIQ), or deploy optional `twin-peer-service` for Teams-first Twin-to-Twin collaboration across separate owners.
+- **Personal AI twins in shared Teams spaces:** Each person's Twin works alongside humans in 1:1 chats, group chats, and channels — answering routine questions from shared context, running scheduled work, and executing tasks without interrupting the owner.
+- **Twin-to-Twin collaboration (optional Peer A2A):** Twins owned by different teammates coordinate directly via self-hosted `twin-peer-service` (A2A v1.0). Every inter-bot exchange is posted to Teams first so humans stay in the loop, and each Twin keeps its own identity and permissions.
+- **Local Copilot runtime & OS sandboxing:** `twin-main` runs on the owner's workstation with GitHub Copilot CLI/SDK, reusable `SKILL.md` workflows, opt-in MCP servers (including SHA-512-verified WorkIQ), local SQLite state, and OS command sandboxing (**MXC** / **Seatbelt** / **`bwrap`**) with default-deny tool network access.
+- **Owner-controlled guardrails by default:** Fresh installs default non-owner admission to `allowlist`, non-owner tools to `Chat only`, outbound AI reply review on, WorkIQ MCP off, and Console strictly on loopback (`http://127.0.0.1:7321`).
+- **Single-tenant, self-hosted & secretless:** Organizations deploy `twin-relay` and Portal in their own Azure subscription and Entra tenant using Managed Identities, Workload Identity Federation, and OAuth-only Azure Tables (routing metadata only — **never Teams message bodies**). End users sign in via native Entra MSAL with **no Azure CLI required**.
 
 ---
 

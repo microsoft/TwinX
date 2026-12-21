@@ -4,37 +4,41 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#fafcff">
-  <meta name="description" content="Give your team another you, backed by an AI army that never sleeps. Take on bigger ambitions in Microsoft Teams, day and night, with you in command.">
-  <meta property="og:title" content="TwinX | Give your team another you.">
-  <meta property="og:description" content="Give your team another you, backed by an AI army that never sleeps. Take on bigger ambitions in Microsoft Teams, day and night, with you in command.">
+  <meta name="description" content="TwinX is an open-source AI teammate for Microsoft Teams. Self-host it in your own Microsoft Entra tenant and Azure subscription, secretless by default, with your machine running the agents and you in command.">
+  <meta property="og:title" content="TwinX | Multiplayer AI, right in Teams.">
+  <meta property="og:description" content="TwinX is an open-source AI teammate for Microsoft Teams. Self-host it in your own Microsoft Entra tenant and Azure subscription, secretless by default, with your machine running the agents and you in command.">
   <meta property="og:type" content="website">
-  <title>TwinX | Give your team another you.</title>
+  <title>TwinX | Multiplayer AI, right in Teams.</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preload" as="image" type="image/webp" href="/portal/media/hero-team.webp" media="(min-width: 1001px)" fetchpriority="high">
+  <link rel="preload" as="image" type="image/webp" href="/portal/media/hero-team-mobile.webp" media="(max-width: 1000px)" fetchpriority="high">
   <style>
-    :root { color-scheme: light; --ink: #20263e; --muted: #626a7d; --blue: #2264c5; --violet: #7039c7; --rose: #b63278; --orange: #ad4f13; --teal: #127b72; --accent: var(--violet); --tint: #f3edff; --highlight: #ffffff; --paper: #fafcff; --line: #dfe5f0; --brand-gradient: linear-gradient(110deg, #2366d1, #7039c7 52%, #ba357a); --spectrum: linear-gradient(100deg, #0875b9, #7039c7 37%, #b63278 72%, #ad4f13); }
+    :root { color-scheme: light; --ink: #20263e; --muted: #626a7d; --blue: #2264c5; --violet: #7039c7; --rose: #b63278; --orange: #ad4f13; --teal: #127b72; --accent: var(--violet); --tint: #f3edff; --highlight: #ffffff; --paper: #fafcff; --line: #dfe5f0; --brand-gradient: linear-gradient(110deg, #2366d1, #7039c7 52%, #ba357a); --spectrum: linear-gradient(100deg, #0875b9, #7039c7 37%, #b63278 72%, #ad4f13); --nav-height: 96px; --section-inset: clamp(16px, 2.2svh, 24px); --ease: cubic-bezier(.2, .75, .2, 1); --ease-spring: cubic-bezier(.34, 1.4, .5, 1); }
     * { box-sizing: border-box; }
-    :root { --nav-height: 96px; --section-inset: clamp(16px, 2.2svh, 24px); }
     html { scroll-behavior: smooth; scroll-padding-top: 0; }
     body { margin: 0; background: radial-gradient(ellipse 50% 560px at 0% 160px, #dcf3ff 0%, transparent 100%), radial-gradient(ellipse 55% 580px at 100% 200px, #e8ddff 0%, transparent 100%), radial-gradient(ellipse 70% 380px at 55% 620px, #ffebe4 0%, transparent 100%), var(--paper); color: var(--ink); font: 16px/1.6 "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased; }
     a { color: inherit; text-decoration: none; }
     button, input { font: inherit; }
     a, label { -webkit-tap-highlight-color: transparent; }
-    a:focus-visible, button:focus-visible, summary:focus-visible { outline: 3px solid #a16cf3; outline-offset: 5px; }
+    a:focus-visible, button:focus-visible, summary:focus-visible { outline: 3px solid #7a3fd6; outline-offset: 5px; }
     svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
     h1, h2, h3, p, figure { margin: 0; }
     .symbols { position: absolute; width: 0; height: 0; overflow: hidden; }
     .wrap { width: min(1440px, calc(100% - 64px)); margin-inline: auto; }
+    @media (min-width: 1720px) {
+      .wrap { width: min(1600px, calc(100% - 96px)); }
+    }
     main.wrap > section { min-height: 100svh; padding-block: var(--section-inset); }
     main.wrap > section + section { border-top: 1px solid var(--line); }
     .skip { position: absolute; top: -80px; left: 20px; z-index: 10; padding: 12px 20px; background: var(--accent); color: white; border-radius: 8px; }
     .skip:focus { top: 12px; }
     .nav { display: flex; align-items: center; justify-content: space-between; gap: 24px; min-height: var(--nav-height); border-bottom: 1px solid var(--line); background: linear-gradient(90deg, #4bc3e7, #8b7bdf, #e889b5, #ffc48c) bottom / 100% 2px no-repeat; }
     .brand { display: inline-flex; align-items: center; gap: 10px; font-size: 23px; font-weight: 650; letter-spacing: -1px; white-space: nowrap; }
-    .brand small { margin-left: 1px; font-size: inherit; font-weight: 400; }
+    .brand small { margin-left: 0; font-size: inherit; font-weight: 400; }
     .mark { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 11px; background: var(--brand-gradient); color: var(--highlight); box-shadow: 0 4px 12px #4867ca30; }
     .mark svg { width: 36px; height: 36px; }
     .brand .wordmark { display: block; width: auto; height: 22px; stroke: none; }
-    .nav-links, .nav-actions { display: flex; align-items: center; gap: 30px; font-size: 14px; font-weight: 600; }
+    .nav-links, .nav-actions { display: flex; align-items: center; gap: 28px; font-size: 14px; font-weight: 600; }
     .nav-links a:hover, .text-link:hover, footer a:hover { text-decoration: underline; text-underline-offset: 5px; }
     .button { display: inline-flex; align-items: center; justify-content: center; gap: 20px; min-height: 50px; padding: 12px 24px; border: 1px solid transparent; border-radius: 10px; background: var(--brand-gradient); color: white; box-shadow: 0 7px 20px #4468cf30; font-size: 14px; font-weight: 650; transition: background .18s, transform .18s, box-shadow .18s; }
     .button:hover { background: linear-gradient(110deg, #1956b7, #5b2ca8 52%, #9d2865); transform: translateY(-3px); box-shadow: 0 10px 24px #8058ca40; }
@@ -42,57 +46,54 @@
     .nav .button { min-height: 44px; padding: 8px 16px; font-size: 14px; }
     .eyebrow { display: flex; align-items: center; gap: 9px; font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
     .eyebrow svg { width: 18px; height: 18px; }
-    .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #dcc4ff; box-shadow: 0 0 10px #c69aff80; }
+    .inline-link { color: var(--accent); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+    code { padding: 1px 6px; border: 1px solid #dfe3f1; border-radius: 6px; background: #f1f3fb; color: #2a2f55; font: 13px/1.5 Consolas, "Cascadia Code", monospace; overflow-wrap: anywhere; }
     .hero-stage { display: flex; flex-direction: column; min-height: calc(100svh - var(--nav-height)); }
-    .hero { flex: 1; display: grid; grid-template-columns: 1.05fr 1fr; align-items: center; gap: 40px; padding-block: var(--section-inset); }
-    .hero-copy > .eyebrow { display: inline-flex; padding: 7px 11px; border: 1px solid #c9d8f3; border-radius: 999px; background: linear-gradient(110deg, #e5f4ff, #f1e9ff, #ffedf4); color: #424e8a; font-size: 12px; letter-spacing: .06em; }
-    .hero h1 { margin-top: 26px; font-size: clamp(48px, 5.6vw, 80px); line-height: 1.04; font-weight: 700; letter-spacing: -.065em; }
-    .hero h1 em { color: var(--accent); font-family: Georgia, serif; font-weight: 400; letter-spacing: -.055em; }
-    .hero-copy > p { max-width: 440px; margin-top: 27px; color: var(--muted); font-size: 17px; line-height: 1.75; }
-    .hero-copy > p strong { color: var(--ink); font-weight: 600; }
-    .hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 25px; margin-top: 30px; }
+    .hero { flex: none; position: relative; display: grid; align-items: center; width: 100%; aspect-ratio: 16 / 9; min-height: 540px; max-height: min(calc(100svh - var(--nav-height) - 116px), 880px); margin-block: auto; border: 1px solid rgba(196, 208, 236, .62); border-radius: 28px; overflow: hidden; background: #fafcff; box-shadow: 0 24px 64px -30px rgba(35, 52, 128, .22), inset 0 1px 0 rgba(255, 255, 255, .9); }
+    .hero::after { content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none; background: linear-gradient(92deg, #fafcff 0%, #fafcff 27%, rgba(250, 252, 255, .86) 35%, rgba(250, 252, 255, .2) 42%, transparent 47%); }
+    .hero-picture { position: absolute; inset: 0; z-index: 0; display: block; width: 100%; height: 100%; pointer-events: none; user-select: none; }
+    .hero-visual { display: block; width: 100%; height: 100%; object-fit: cover; object-position: right center; pointer-events: none; user-select: none; }
+    .hero-copy { position: relative; z-index: 2; max-width: 620px; padding: clamp(30px, 3.8vw, 54px) 24px clamp(30px, 3.8vw, 54px) clamp(28px, 4vw, 64px); }
+    .hero-kicker { display: inline-flex; align-items: center; gap: 10px; color: #364060; font-size: 12.5px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
+    .hero-kicker::before { content: ""; width: 26px; height: 2px; border-radius: 2px; background: var(--brand-gradient); }
+    .hero h1 { margin-top: 18px; font-size: clamp(44px, 4.3vw, 72px); line-height: 1.04; letter-spacing: -.045em; color: var(--ink); }
+    .hero h1 .h-light { display: block; font-weight: 300; color: #364060; }
+    .hero h1 .h-heavy { display: block; font-weight: 750; color: #121830; }
+    .hero h1 .h-ul { position: relative; display: inline-block; }
+    .hero h1 .h-ul::after { content: ""; position: absolute; left: 2px; right: 2px; bottom: -4px; height: 5px; border-radius: 4px; background: var(--brand-gradient); }
+    .hero-copy > p.hero-sub { max-width: 475px; margin-top: 22px; color: #3e4762; font-size: 16.5px; line-height: 1.66; }
+    .hero-mobile-hint { display: none; }
+    .hero-duo { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 475px; margin-top: 20px; border-top: 1px solid rgba(32, 38, 62, .12); }
+    .hero-duo > div { padding: 14px 16px 0 0; }
+    .hero-duo > div + div { padding-left: 18px; border-left: 1px solid rgba(32, 38, 62, .12); }
+    .hero-duo strong { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: #121830; font-size: 14.5px; font-weight: 700; line-height: 1.3; }
+    .soon-tag { display: inline-flex; align-items: center; padding: 2px 8px; border: 1px solid #cdb5ec; border-radius: 999px; background: #f3edff; color: #5b2ca8; font: 700 12px/1.3 "Segoe UI", sans-serif; letter-spacing: .04em; text-transform: uppercase; white-space: nowrap; }
+    .hero-duo span { display: block; margin-top: 4px; color: #4a536d; font-size: 13.5px; line-height: 1.5; }
+    .hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 16px 22px; margin-top: 24px; }
+    .hero-actions .button { position: relative; overflow: hidden; isolation: isolate; }
+    .hero-actions .button::after { content: ""; position: absolute; inset: -2px; z-index: -1; background: linear-gradient(105deg, transparent 38%, rgba(255, 255, 255, .16) 50%, transparent 62%); transform: translateX(-120%); pointer-events: none; }
     .text-link { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; }
     .text-link svg { width: 16px; height: 16px; }
-    .hero-copy .hero-note { margin-top: 16px; font-size: 14px; color: var(--muted); }
-    .hero-art { position: relative; container-type: inline-size; display: flex; flex-direction: column; gap: 18px; min-width: 0; min-height: 460px; padding: 24px; border: 1px solid #514d8e; border-radius: 28px; overflow: hidden; background: linear-gradient(135deg, #123d64, #34366c 48%, #65364e); box-shadow: -10px 18px 50px #337bd124, 12px 22px 50px #ce688f29; }
-    .art-grid { position: absolute; inset: 0; pointer-events: none; background-image: linear-gradient(125deg, transparent 28%, #9ddfff12 28%, #ddc4ff12 51%, transparent 51%), linear-gradient(155deg, transparent 53%, #ffbacf14 53%, #ffdaa91c 76%, transparent 76%); }
-    .art-label { position: relative; color: #d8ebff; font: 12px/1.5 Consolas, monospace; letter-spacing: .04em; }
-    .art-label span { color: #ffcfac; }
-    .art-content { position: relative; flex: 1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: auto minmax(120px, auto) auto; grid-template-areas: "one one" "core two" "three three"; align-items: center; gap: 18px; }
-    .core { grid-area: core; justify-self: center; display: grid; place-items: center; width: 98px; height: 98px; border: 5px solid #f4eaff; border-radius: 28px; background: conic-gradient(from 190deg, #a6e8ff, #b5abff, #f8acd6, #ffd68f, #a6e8ff); color: #35254d; box-shadow: -12px 0 35px #72c9ff55, 12px 0 35px #f69ac355, 0 15px 25px #170b3040; transform: rotate(-8deg); }
-    .core svg { width: 62px; height: 62px; stroke-width: 2; }
-    .art-card { display: flex; align-items: center; gap: 12px; min-width: 0; width: 100%; max-width: 360px; padding: 15px 17px; border: 1px solid #ffffff; border-radius: 12px; background: #fcf8ff; box-shadow: 0 8px 24px #170b3038; }
-    .art-card strong { display: block; font-size: 14px; font-weight: 650; }
-    .art-card small { display: block; margin-top: 2px; color: var(--muted); font-size: 12px; }
-    .art-card .tile { width: 34px; height: 34px; }
-    .art-card.one { grid-area: one; justify-self: start; background: #eef8ff; border-color: #c4e6ff; }
-    .art-card.two { grid-area: two; justify-self: end; background: #fff0f7; border-color: #fad3e8; }
-    .art-card.three { grid-area: three; justify-self: end; background: #fff5e8; border-color: #ffdfb9; }
-    .art-caption { position: relative; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; padding-top: 13px; border-top: 1px solid #b587d842; color: #d7c2eb; font: 12px/1.5 Consolas, monospace; }
-    .art-caption span:last-child { display: flex; align-items: center; gap: 6px; }
-    @container (max-width: 420px) {
-      .art-content { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(90px, auto) repeat(3, auto); grid-template-areas: "core" "one" "two" "three"; }
-      .art-card { justify-self: center; max-width: none; }
-      .core { width: 72px; height: 72px; border-radius: 22px; }
-      .core svg { width: 46px; height: 46px; }
-    }
-    .tile { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 10px; background: linear-gradient(135deg, #cef0ff, #dee8ff); color: var(--blue); flex-shrink: 0; }
+    .hero-copy .hero-note { margin-top: 14px; font-size: 13px; color: #4e5770; }
+    .tile { position: relative; overflow: hidden; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 10px; background: linear-gradient(135deg, #cef0ff, #dee8ff); color: var(--blue); flex-shrink: 0; transition: transform .45s var(--ease-spring), box-shadow .45s var(--ease); }
+    .tile::after { content: ""; position: absolute; inset: 0; background: linear-gradient(115deg, transparent 30%, rgba(255, 255, 255, .75) 50%, transparent 70%); transform: translateX(-130%); pointer-events: none; }
     .tile svg { width: 20px; height: 20px; }
     .tile.lilac { background: linear-gradient(135deg, #e9d9ff, #fce0ee); color: var(--violet); }
     .tile.peach { background: linear-gradient(135deg, #ffe0d2, #fff1c5); color: var(--orange); }
     .tile.mint { background: linear-gradient(135deg, #caf2ef, #def4d6); color: var(--teal); }
-    .promise { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 20px; padding-block: 24px; border-block: 1px solid var(--line); }
-    .promise > p { font-size: 14px; font-weight: 600; color: var(--ink); }
-    .promise-items { display: flex; flex-wrap: wrap; gap: 12px; }
-    .promise-items span { display: flex; align-items: center; gap: 8px; padding: 7px 12px; border-radius: 999px; background: #e8f3ff; color: var(--blue); font-size: 14px; font-weight: 600; }
-    .promise-items span:nth-child(2) { background: #fceaf3; color: var(--rose); }
-    .promise-items span:nth-child(3) { background: #fff0df; color: var(--orange); }
-    .promise-items svg { width: 17px; height: 17px; }
+    .pledge { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 20px; padding-block: 24px; border-block: 1px solid var(--line); }
+    .pledge > p { font-size: 14px; font-weight: 600; color: var(--ink); }
+    .pledge-items { display: flex; flex-wrap: wrap; gap: 12px; }
+    .pledge-items span { display: flex; align-items: center; gap: 8px; padding: 7px 12px; border-radius: 999px; background: #e8f3ff; color: var(--blue); font-size: 14px; font-weight: 600; }
+    .pledge-items span:nth-child(2) { background: #fceaf3; color: var(--rose); }
+    .pledge-items span:nth-child(3) { background: #fff0df; color: var(--orange); }
+    .pledge-items span:nth-child(4) { background: #f1eaff; color: var(--violet); }
+    .pledge-items svg { width: 17px; height: 17px; }
     .scenarios, .ct { display: flex; flex-direction: column; justify-content: center; }
     .section-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; margin-bottom: 20px; }
     .section-head h2 { margin-top: 12px; font-size: clamp(30px, 3.2vw, 42px); font-weight: 650; letter-spacing: -.045em; line-height: 1.17; }
     .section-head .eyebrow { color: var(--accent); }
-    .section-head > p { max-width: 300px; margin-bottom: 3px; font-size: 16px; color: var(--muted); }
+    .section-head > p { max-width: 340px; margin-bottom: 3px; font-size: 16px; color: var(--muted); }
     .scenario-picker { position: relative; min-width: 0; margin: 0; padding: 0; border: 0; }
     .scenario-toolbar:not([hidden]) { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 8px; color: var(--muted); font-size: 14px; }
     .scenario-toolbar button { flex-shrink: 0; min-height: 44px; padding: 8px 12px; border: 1px solid #cdb5ec; border-radius: 8px; background: white; color: var(--accent); font-size: 14px; font-weight: 600; cursor: pointer; }
@@ -100,18 +101,19 @@
     .sr-only, .scenario-radio { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
     #context-panel, label[for="scenario-context"] { --accent: var(--blue); --tint: #eaf4ff; }
     #action-panel, label[for="scenario-action"] { --accent: var(--violet); --tint: #f3edff; }
-    #agents-panel, label[for="scenario-agents"] { --accent: var(--orange); --tint: #fff1e3; }
-    .scenario-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 4px; border: 1px solid var(--line); border-radius: 12px; background: white; }
-    .scenario-tabs label { display: flex; align-items: center; justify-content: center; gap: 11px; min-height: 44px; padding: 12px 10px; border: 1px solid transparent; border-radius: 7px; background: var(--tint); color: var(--accent); font-size: 14px; font-weight: 600; cursor: pointer; transition: background .18s; }
+    .scenario-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 4px; border: 1px solid var(--line); border-radius: 12px; background: white; box-shadow: 0 10px 30px -22px rgba(40, 30, 110, .35); }
+    .scenario-tabs label { position: relative; display: flex; align-items: center; justify-content: center; gap: 9px; min-height: 44px; padding: 12px 10px; border: 1px solid transparent; border-radius: 7px; background: var(--tint); color: var(--accent); font-size: 14px; font-weight: 600; cursor: pointer; transition: background .25s, border-color .25s, box-shadow .35s, transform .25s var(--ease); }
     .scenario-tabs label span { font: 12px Consolas, monospace; }
-    .scenario-tabs label:hover { border-color: var(--accent); }
+    .scenario-tabs label:hover { border-color: var(--accent); transform: translateY(-1px); }
     #scenario-context:checked ~ .scenario-tabs label[for="scenario-context"],
-    #scenario-action:checked ~ .scenario-tabs label[for="scenario-action"],
-    #scenario-agents:checked ~ .scenario-tabs label[for="scenario-agents"] { border-color: var(--accent); background: var(--accent); color: white; box-shadow: 0 4px 12px #34496925; }
+    #scenario-action:checked ~ .scenario-tabs label[for="scenario-action"] { border-color: var(--accent); background: var(--accent); color: white; box-shadow: 0 4px 12px #34496925; }
     #scenario-context:focus-visible ~ .scenario-tabs label[for="scenario-context"],
-    #scenario-action:focus-visible ~ .scenario-tabs label[for="scenario-action"],
-    #scenario-agents:focus-visible ~ .scenario-tabs label[for="scenario-agents"] { outline: 3px solid var(--accent); outline-offset: 2px; }
-    .scenario-panel { display: none; grid-template-columns: minmax(0, .65fr) minmax(0, 1.35fr); align-items: center; gap: 32px; min-height: 440px; padding: 24px; margin-top: 12px; border: 1px solid var(--line); border-radius: 20px; background: linear-gradient(120deg, var(--tint), white 65%); box-shadow: inset 0 3px var(--accent), 0 8px 35px #40206506; }
+    #scenario-action:focus-visible ~ .scenario-tabs label[for="scenario-action"] { outline: 3px solid var(--accent); outline-offset: 2px; }
+    .scenario-panel { position: relative; isolation: isolate; overflow: clip; display: none; grid-template-columns: minmax(0, .65fr) minmax(0, 1.35fr); align-items: center; gap: 32px; min-height: 440px; padding: 24px; margin-top: 12px; border: 1px solid var(--line); border-radius: 20px; background: linear-gradient(120deg, var(--tint), white 65%); box-shadow: inset 0 3px var(--accent), 0 8px 35px #40206506; }
+    .scenario-panel::before, .scenario-panel::after { content: ""; position: absolute; z-index: -1; border-radius: 50%; pointer-events: none; }
+    .scenario-panel::before { width: 46%; aspect-ratio: 1; left: -14%; top: -34%; background: radial-gradient(closest-side, color-mix(in srgb, var(--accent) 20%, transparent), transparent); }
+    .scenario-panel::after { width: 38%; aspect-ratio: 1; right: -10%; bottom: -30%; background: radial-gradient(closest-side, color-mix(in srgb, var(--accent) 12%, transparent), transparent); }
+    .scenario-panel .demo { border-color: #cfd2e6; border-radius: 16px; box-shadow: 0 1px 0 rgba(255, 255, 255, .9) inset, 0 30px 60px -30px rgba(48, 36, 120, .42), 0 10px 24px -14px rgba(48, 36, 120, .22); }
     .scenario-panel .message { position: relative; }
     .scenario-panel .message[data-pending] { visibility: hidden; }
     .demo-typing { position: absolute; inset: 0; display: flex; align-items: flex-start; gap: 10px; visibility: visible; }
@@ -128,8 +130,7 @@
       @keyframes typing-dot { 0%, 60%, 100% { transform: translateY(0); opacity: .45; } 30% { transform: translateY(-4px); opacity: 1; } }
     }
     #scenario-context:checked ~ .scenario-panels #context-panel,
-    #scenario-action:checked ~ .scenario-panels #action-panel,
-    #scenario-agents:checked ~ .scenario-panels #agents-panel { display: grid; visibility: visible; }
+    #scenario-action:checked ~ .scenario-panels #action-panel { display: grid; visibility: visible; }
     .scenario-copy .eyebrow { margin-top: 21px; color: var(--accent); font-size: 12px; }
     .scenario-copy h3 { max-width: 320px; margin-top: 11px; font-size: 31px; font-weight: 650; line-height: 1.2; letter-spacing: -.035em; }
     .scenario-copy > p { margin-top: 17px; color: var(--muted); font-size: 16px; line-height: 1.75; }
@@ -183,13 +184,6 @@
     .teams-compose-tools > span { display: flex; align-items: center; gap: 12px; }
     .teams-compose-tools svg { width: 15px; height: 15px; }
     .teams-compose-tools > svg { color: #5b5fc7; }
-    .teams-work-card { margin-top: 9px; padding: 12px; border: 1px solid #d1d1db; border-radius: 7px; background: white; }
-    .teams-work-card > strong { display: block; font-size: 14px; font-weight: 600; }
-    .teams-work-card .agent-list { gap: 0; margin: 8px 0 0; }
-    .teams-work-card .agent-row { flex-wrap: wrap; padding: 12px 0; border: 0; border-top: 1px solid #e8e8ed; border-radius: 0; gap: 8px; }
-    .teams-work-card .agent-row:last-child { padding-bottom: 0; }
-    .teams-work-card .agent-row strong { font-size: 14px; }
-    .teams-work-card .agent-row small { font-size: 12px; }
     @container (max-width: 600px) {
       .teams-body { grid-template-columns: 58px minmax(0, 1fr); }
       .teams-chatlist { display: none; }
@@ -201,8 +195,6 @@
       .demo .messages { padding-inline: 10px; }
       .demo .message { grid-template-columns: 24px minmax(0, 1fr); gap: 7px; }
       .demo .avatar { width: 24px; height: 24px; }
-      .teams-work-card { padding: 9px; }
-      .teams-work-card .agent-row { flex-wrap: wrap; }
     }
     .messages { padding: 21px 19px; }
     .message { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 10px; margin-bottom: 20px; }
@@ -231,32 +223,148 @@
       .scenario-panel .demo-scroll-hint { display: block; margin-left: auto; font-size: 12px; }
     }
     .mention { color: #615386; font-weight: 600; }
-    .agent-list { display: grid; gap: 9px; margin: 15px 18px; }
-    .agent-row { display: flex; align-items: center; gap: 11px; padding: 10px 12px; border: 1px solid #e0e4dc; border-radius: 9px; background: white; }
-    .agent-row .tile { width: 30px; height: 30px; border-radius: 8px; }
-    .agent-row .tile svg { width: 16px; height: 16px; }
-    .agent-row strong { display: block; font-size: 14px; }
-    .agent-row small { display: block; color: var(--muted); font-size: 12px; }
-    .status { margin-left: auto; padding: 3px 7px; border-radius: 4px; background: #edf4e5; color: #466932; font-size: 12px; white-space: nowrap; }
-    .status.working { background: #f3eedc; color: #786027; }
-    .action-queue { margin: 9px 0 0; padding: 0 12px 0 30px; border: 1px solid var(--line); border-radius: 9px; background: white; font-size: 14px; }
-    .action-queue li { padding: 10px 0 10px 3px; }
-    .action-queue li + li { border-top: 1px solid var(--line); }
-    .action-queue li::marker { color: var(--accent); font-weight: 700; }
-    .action-queue strong { display: block; font-weight: 650; }
-    .action-queue span { display: block; margin-top: 3px; color: var(--muted); font-size: 14px; line-height: 1.65; }
+    /* ---- Twin-to-Twin collaboration ---- */
+    .peer-section { display: flex; flex-direction: column; justify-content: center; }
+    main.wrap > section.peer-section { min-height: auto; padding-block: clamp(44px, 6svh, 76px); }
+    .peer-section .section-head > p { max-width: 440px; }
+    .peer-section .section-head h2 em { color: var(--accent); font-family: Georgia, serif; font-weight: 400; }
+    .t2t-stage { position: relative; isolation: isolate; overflow: hidden; margin: 6px 0 22px; padding: clamp(20px, 2.4vw, 32px); border: 1px solid #2c3470; border-radius: 26px; background: radial-gradient(ellipse 55% 85% at 8% 0%, rgba(60, 110, 255, .30), transparent 62%), radial-gradient(ellipse 55% 85% at 94% 100%, rgba(30, 200, 180, .22), transparent 62%), linear-gradient(160deg, #0d1130, #141a44 55%, #0f1636); color: #eef1ff; box-shadow: 0 44px 90px -44px rgba(20, 16, 70, .65), inset 0 1px 0 rgba(255, 255, 255, .08); }
+    .t2t-stage::before { content: ""; position: absolute; inset: 0; z-index: -1; background-image: radial-gradient(rgba(255, 255, 255, .08) 1px, transparent 1.2px); background-size: 22px 22px; -webkit-mask-image: radial-gradient(ellipse at center, #000 30%, transparent 78%); mask-image: radial-gradient(ellipse at center, #000 30%, transparent 78%); }
+    .t2t-stage::after { content: ""; position: absolute; z-index: -1; left: 25%; top: -30%; width: 50%; height: 160%; background: radial-gradient(closest-side, rgba(130, 92, 255, .26), transparent); pointer-events: none; }
+    .t2t-stage .soon-tag { border-color: #9a7fe8; background: rgba(170, 140, 255, .16); color: #e6dbff; }
+    .t2t-stage button:focus-visible { outline-color: #c9b2ff; }
+    .t2t-stage-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; }
+    .t2t-live { display: inline-flex; align-items: center; gap: 10px; color: #ffffff; font-size: 13px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
+    .t2t-meta { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 10px; color: #c3cbef; font-size: 13px; }
+    .pulse-dot { position: relative; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #4ade80; box-shadow: 0 0 10px #4ade80; flex-shrink: 0; }
+    .pulse-dot::after { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 2px solid #4ade80; opacity: 0; }
+    .t2t-grid { display: grid; grid-template-columns: minmax(0, .92fr) minmax(98px, .44fr) minmax(0, 1.52fr) minmax(98px, .44fr) minmax(0, .92fr); align-items: stretch; margin-top: 22px; }
+    .t2t-node { --acc: #6ea8ff; align-self: center; position: relative; display: flex; flex-direction: column; gap: 14px; min-width: 0; padding: 18px; border: 1px dashed color-mix(in srgb, var(--acc) 45%, rgba(255, 255, 255, .2)); border-radius: 20px; background: linear-gradient(160deg, rgba(255, 255, 255, .10), rgba(255, 255, 255, .03)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .1), 0 20px 40px -24px rgba(0, 0, 0, .6); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); transition: box-shadow .6s var(--ease), border-color .6s var(--ease), transform .6s var(--ease); }
+    .t2t-node.maya { --acc: #4fd8c4; }
+    .t2t-node::before { content: ""; position: absolute; top: -1px; left: 18px; right: 18px; height: 2px; border-radius: 2px; background: linear-gradient(90deg, transparent, var(--acc), transparent); }
+    .node-boundary { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; padding: 3px 9px; border: 1px solid rgba(255, 196, 120, .38); border-radius: 999px; background: rgba(255, 196, 120, .09); color: #ffdcaa; font-size: 12px; font-weight: 650; letter-spacing: .02em; }
+    .node-boundary svg { width: 12px; height: 12px; stroke-width: 2.2; }
+    .node-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 10px; }
+    .node-machine { display: inline-flex; align-items: center; gap: 7px; color: #c9d0f2; font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+    .node-machine svg { width: 16px; height: 16px; color: var(--acc); }
+    .node-status { display: inline-flex; align-items: center; gap: 7px; padding: 3px 10px 3px 8px; border: 1px solid rgba(255, 255, 255, .18); border-radius: 999px; background: rgba(255, 255, 255, .07); color: #e6fff0; font-size: 12px; font-weight: 600; }
+    .node-status.verified { border-color: rgba(79, 216, 196, .55); color: #d7fff8; }
+    .node-status.verified svg { width: 15px; height: 15px; color: #4fd8c4; stroke-width: 2; }
+    .node-id { display: flex; align-items: center; gap: 12px; min-width: 0; }
+    .node-avatar { display: grid; place-items: center; width: 46px; height: 46px; border-radius: 14px; background: linear-gradient(135deg, #2f6bff, #5a3fd6); color: #ffffff; box-shadow: 0 10px 24px -8px rgba(47, 107, 255, .85), inset 0 1px 0 rgba(255, 255, 255, .3); flex-shrink: 0; }
+    .maya .node-avatar { background: linear-gradient(135deg, #0f9d8a, #0b6390); box-shadow: 0 10px 24px -8px rgba(15, 157, 138, .85), inset 0 1px 0 rgba(255, 255, 255, .3); }
+    .node-avatar svg { width: 34px; height: 34px; }
+    .node-id strong { display: block; color: #ffffff; font-size: 17px; font-weight: 650; letter-spacing: -.01em; line-height: 1.3; }
+    .node-id small { display: block; color: #bcc4ea; font-size: 12.5px; }
+    .node-facts { display: grid; gap: 6px; margin: 0; padding: 12px 0 0; border-top: 1px solid rgba(255, 255, 255, .1); list-style: none; color: #dde2fb; font-size: 13.5px; line-height: 1.45; }
+    .node-facts li { display: flex; align-items: center; gap: 9px; padding: 6px 9px; border: 1px solid transparent; border-radius: 10px; transition: background .5s, border-color .5s; }
+    .node-facts svg { width: 16px; height: 16px; color: var(--acc); }
+    .t2t-wire { position: relative; display: flex; flex-direction: column; justify-content: center; align-items: center; min-width: 0; }
+    .t2t-wire svg { width: 100%; height: 136px; overflow: visible; stroke-width: 2.2; }
+    .t2t-wire .track { stroke: rgba(185, 200, 255, .24); vector-effect: non-scaling-stroke; }
+    .t2t-wire .flow { stroke-dasharray: 5 9; vector-effect: non-scaling-stroke; opacity: .75; transition: opacity .5s; }
+    .t2t-wire .port { fill: #ffffff; stroke: #6ea8ff; stroke-width: 2.5; vector-effect: non-scaling-stroke; }
+    .t2t-wire .port.teal { stroke: #4fd8c4; }
+    .t2t-wire .pk { fill: #ffffff; stroke: none; filter: drop-shadow(0 0 4px #8fb6ff) drop-shadow(0 0 9px #6ea8ff); }
+    .t2t-wire .pk.teal { filter: drop-shadow(0 0 4px #8ff0e0) drop-shadow(0 0 9px #4fd8c4); }
+    .wire-chip { position: absolute; left: 50%; transform: translateX(-50%); padding: 3px 9px; border: 1px solid rgba(160, 185, 255, .38); border-radius: 999px; background: #18204d; color: #dbe6ff; font: 600 12px/1.35 Consolas, "Cascadia Code", monospace; white-space: nowrap; box-shadow: 0 6px 18px -6px rgba(0, 0, 0, .7); }
+    .wire-chip.top { top: calc(50% - 46px); }
+    .wire-chip.bot { top: calc(50% + 22px); border-color: rgba(79, 216, 196, .42); background: #122940; color: #c7fff4; }
+    .wire-v { display: none; }
+    .t2t-hub { position: relative; display: flex; flex-direction: column; justify-content: center; align-items: stretch; min-width: 0; }
+    .t2t-channel { position: relative; z-index: 1; width: 100%; border-radius: 16px; background: #f5f5f9; color: #242424; box-shadow: 0 0 0 1px rgba(255, 255, 255, .38), 0 28px 56px -18px rgba(10, 12, 54, .85), 0 0 70px -12px rgba(110, 130, 255, .45); overflow: hidden; transition: box-shadow .6s var(--ease), transform .6s var(--ease); }
+    .ch-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 13px; border-bottom: 1px solid #dedee8; background: #e8e9f5; color: #3c3f58; font-size: 12px; font-weight: 650; }
+    .ch-bar-left { display: inline-flex; align-items: center; gap: 7px; }
+    .ch-bar-left svg { width: 15px; height: 15px; color: #5b5fc7; }
+    .ch-bar-pill { padding: 1px 8px; border-radius: 999px; background: #ffffff; color: #46499e; font: 600 12px/1.5 Consolas, "Cascadia Code", monospace; border: 1px solid #d7d9ef; }
+    .ch-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px; border-bottom: 1px solid #e4e6f2; background: #ffffff; }
+    .ch-head-l { display: flex; align-items: center; gap: 9px; min-width: 0; }
+    .ch-icon { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: #e8ebfa; color: #4f52b2; flex-shrink: 0; }
+    .ch-icon svg { width: 16px; height: 16px; }
+    .ch-head strong { display: block; color: #1f2340; font-size: 13.5px; font-weight: 650; line-height: 1.25; }
+    .ch-head small { display: block; color: #5a6078; font-size: 12px; }
+    .ch-thread { display: grid; align-content: start; gap: 9px; min-height: 256px; margin: 0; padding: 12px 13px; list-style: none; }
+    .ch-msg { display: grid; grid-template-columns: 28px minmax(0, 1fr); align-items: start; gap: 9px; padding: 0; border: 0; border-radius: 10px; color: #363c52; font-size: 12.5px; line-height: 1.48; transition: opacity .45s var(--ease), transform .45s var(--ease); }
+    .t2t-stage[data-step="1"] .m2, .t2t-stage[data-step="1"] .m3, .t2t-stage[data-step="2"] .m3 { display: none; }
+    .t2t-stage[data-step="1"] .wire-r .flow { opacity: .28; }
+    .t2t-replay { display: inline-flex; align-items: center; gap: 7px; min-height: 44px; padding: 8px 15px; border: 1px solid rgba(196, 181, 253, .45); border-radius: 999px; background: rgba(196, 181, 253, .12); color: #ede7ff; font-size: 13.5px; font-weight: 600; cursor: pointer; transition: background .25s, border-color .25s, transform .25s var(--ease); }
+    .t2t-replay[hidden], .t2t-steps[hidden] { display: none; }
+    .t2t-replay:hover { background: rgba(196, 181, 253, .22); border-color: rgba(255, 255, 255, .65); transform: translateY(-2px); }
+    .t2t-replay svg { width: 15px; height: 15px; }
+    .ch-bubble { padding: 8px 11px; border: 1px solid #e1e4f0; border-radius: 2px 11px 11px 11px; background: #ffffff; box-shadow: 0 1px 2px rgba(20, 26, 60, .05); transition: background .45s, border-color .45s, box-shadow .45s; }
+    .ch-bubble.m { background: #edf9f7; border-color: #c5eae3; }
+    .ch-bubble.h { background: #fff9f0; border-color: #f3d9b5; }
+    .ch-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 3px; }
+    .ch-meta b { color: #1f2340; font-size: 12.5px; font-weight: 650; }
+    .ch-meta time { color: #5d6378; font-size: 12px; }
+    .ch-role { padding: 0 6px; border: 1px solid #d5d8ec; border-radius: 4px; background: #f2f3fa; color: #464c6b; font-size: 12px; font-weight: 650; }
+    .ch-role.m { border-color: #a9dcd6; background: #dcf3ef; color: #0c685e; }
+    .ch-at { color: #4f52b2; font-weight: 650; }
+    .ch-av { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: #2459d6; color: #ffffff; }
+    .ch-av svg { width: 20px; height: 20px; }
+    .ch-av.m { background: #0e7c70; }
+    .ch-av.h { border-radius: 50%; background: #9a4d0c; }
+    .ch-av.h svg { width: 15px; height: 15px; stroke-width: 2.5; }
+    .ch-verified { display: inline-flex; align-items: center; gap: 4px; margin-top: 5px; padding: 1px 8px; border-radius: 999px; background: #ffffff; border: 1px solid #a9dcd6; color: #0b6b60; font-size: 12px; font-weight: 650; }
+    .ch-verified svg { width: 12px; height: 12px; stroke-width: 2.2; }
+    .ch-signoff { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; }
+    .ch-signoff-pills { display: inline-flex; gap: 6px; }
+    .ch-chip-ok { padding: 2px 9px; border-radius: 6px; background: #146c43; color: #ffffff; font-size: 12px; font-weight: 650; }
+    .ch-chip-sec { padding: 2px 9px; border-radius: 6px; border: 1px solid #d5c7b2; background: #ffffff; color: #4a3a22; font-size: 12px; font-weight: 650; }
+    .t2t-steps { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 24px; }
+    .t2t-step { position: relative; overflow: hidden; display: inline-flex; align-items: center; gap: 10px; min-height: 44px; padding: 8px 18px 8px 8px; border: 1px solid rgba(255, 255, 255, .18); border-radius: 999px; background: rgba(255, 255, 255, .06); color: #e3e8ff; font-size: 14px; font-weight: 600; cursor: pointer; transition: background .35s, border-color .35s, color .35s, box-shadow .35s, transform .35s var(--ease); }
+    .t2t-step > span { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: rgba(255, 255, 255, .12); font: 700 12px/1 Consolas, monospace; transition: background .35s, color .35s; }
+    .t2t-step:hover { border-color: rgba(255, 255, 255, .45); transform: translateY(-2px); }
+    .t2t-step[aria-pressed="true"] { border-color: transparent; background: linear-gradient(110deg, #2459d6, #6a3ad0 55%, #0e7c70); color: #ffffff; box-shadow: 0 12px 30px -10px rgba(106, 58, 208, .95), inset 0 0 0 1px rgba(255, 255, 255, .25); }
+    .t2t-step[aria-pressed="true"] > span { background: #ffffff; color: #3b2a8f; }
+    .t2t-step::after { content: ""; position: absolute; left: 18px; right: 18px; bottom: 4px; height: 2px; border-radius: 2px; background: rgba(255, 255, 255, .85); transform: scaleX(0); transform-origin: left; }
+    .t2t-caption { max-width: 720px; min-height: 3.2em; margin: 14px auto 0; color: #d0d6f5; font-size: 14.5px; line-height: 1.6; text-align: center; }
+    .t2t-caption [data-cap] { display: none; }
+    .t2t-stage[data-step="1"] [data-cap="1"], .t2t-stage[data-step="2"] [data-cap="2"], .t2t-stage[data-step="3"] [data-cap="3"] { display: inline; }
+    .t2t-stage[data-step="1"] .m1 .ch-bubble, .t2t-stage[data-step="2"] .m2 .ch-bubble, .t2t-stage[data-step="3"] .m3 .ch-bubble { border-color: #7986ea; box-shadow: 0 0 0 2px rgba(91, 95, 199, .18), 0 8px 18px -10px rgba(45, 52, 140, .45); }
+    .t2t-stage[data-step="1"] .m1, .t2t-stage[data-step="2"] .m2, .t2t-stage[data-step="3"] .m3 { transform: translateX(3px); }
+    .t2t-stage[data-step="1"] .alex, .t2t-stage[data-step="2"] .t2t-node, .t2t-stage[data-step="3"] .t2t-node { border-color: color-mix(in srgb, var(--acc) 60%, transparent); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .1), 0 0 0 1px color-mix(in srgb, var(--acc) 30%, transparent), 0 0 44px -8px color-mix(in srgb, var(--acc) 60%, transparent); }
+    .t2t-stage[data-step="1"] .fact-cap, .t2t-stage[data-step="2"] .fact-keys, .t2t-stage[data-step="3"] .node-human { border-color: color-mix(in srgb, var(--acc) 50%, transparent); background: color-mix(in srgb, var(--acc) 14%, transparent); }
+    .t2t-stage[data-step="1"] .wire-l .flow, .t2t-stage[data-step="2"] .flow, .t2t-stage[data-step="3"] .flow { opacity: 1; }
+    .t2t-stage[data-step="2"] .t2t-channel { box-shadow: 0 0 0 2px rgba(150, 190, 255, .9), 0 24px 50px -16px rgba(40, 30, 140, .8), 0 0 90px -6px rgba(110, 168, 255, .75); }
+    .peer-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin: 8px 0 0; padding: 0; list-style: none; }
+    .peer-card { --accent: var(--blue); --tint: #eaf4ff; position: relative; isolation: isolate; overflow: hidden; display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 24px 22px; border: 1px solid rgba(214, 222, 240, .9); border-radius: 20px; background: linear-gradient(160deg, color-mix(in srgb, var(--tint) 92%, transparent), rgba(255, 255, 255, .78) 62%); -webkit-backdrop-filter: blur(12px) saturate(140%); backdrop-filter: blur(12px) saturate(140%); box-shadow: inset 0 3px var(--accent), inset 0 -1px 0 rgba(255, 255, 255, .8), 0 14px 36px -22px rgba(40, 30, 110, .28); transition: transform .45s var(--ease), box-shadow .45s var(--ease), border-color .45s var(--ease); }
+    .peer-card.threads { --accent: var(--violet); --tint: #f3edff; }
+    .peer-card.trust { --accent: #0e6b63; --tint: #e6f6f3; }
+    .peer-card::before { content: ""; position: absolute; inset: 0; z-index: -1; background: radial-gradient(420px circle at var(--mx, 50%) var(--my, -20%), color-mix(in srgb, var(--accent) 13%, transparent), transparent 60%); opacity: 0; transition: opacity .45s; pointer-events: none; }
+    .peer-card::after { content: ""; position: absolute; top: 0; left: 0; right: 0; height: 3px; background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--accent) 55%, white), var(--accent), transparent); box-shadow: 0 0 18px 2px color-mix(in srgb, var(--accent) 55%, transparent); opacity: 0; transition: opacity .45s; pointer-events: none; }
+    .peer-card:hover { transform: translateY(-6px); border-color: color-mix(in srgb, var(--accent) 42%, white); box-shadow: inset 0 3px var(--accent), 0 0 0 1px color-mix(in srgb, var(--accent) 18%, transparent), 0 28px 54px -26px color-mix(in srgb, var(--accent) 60%, transparent); }
+    .peer-card:hover::before, .peer-card:hover::after { opacity: 1; }
+    .peer-card:hover .tile, .platform-feature:hover .tile { transform: translateY(-2px) scale(1.08) rotate(-4deg); box-shadow: 0 10px 20px -8px color-mix(in srgb, currentColor 55%, transparent); }
+    .pillar-top { display: flex; align-items: center; justify-content: space-between; }
+    .pillar-num { color: var(--accent); font: 700 13px/1 Consolas, monospace; letter-spacing: .08em; }
+    .card-meta { display: inline-flex; align-items: center; gap: 10px; }
+    .mini-badge { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border: 1px solid color-mix(in srgb, var(--accent) 30%, white); border-radius: 999px; background: #ffffff; color: var(--accent); font-size: 12px; font-weight: 650; letter-spacing: .02em; }
+    .mini-badge i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+    .peer-card h3 { margin-top: 6px; font-size: 19px; font-weight: 650; line-height: 1.3; letter-spacing: -.02em; }
+    .peer-card > p { color: var(--muted); font-size: 15px; line-height: 1.65; }
+    .peer-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; margin-top: 20px; padding: 16px 20px; border: 1px solid #d5c7f3; border-radius: 16px; background: linear-gradient(110deg, #f6f2ff, #eef8ff); font-size: 14px; color: var(--ink); }
+    .peer-foot > p { display: flex; align-items: flex-start; gap: 10px; max-width: 780px; line-height: 1.6; }
+    .peer-foot > p svg { width: 18px; height: 18px; margin-top: 2px; color: var(--violet); }
+    .peer-foot-links { display: flex; flex-wrap: wrap; gap: 14px 20px; font-size: 14px; }
+    /* ---- Teams + mobile ---- */
     .teams-native { display: grid; grid-template-columns: .85fr 1.15fr; align-items: center; gap: 48px; }
     .teams-copy > .eyebrow { color: var(--accent); }
     .teams-copy h2 { margin-top: 15px; font-size: clamp(32px, 3.4vw, 44px); font-weight: 650; line-height: 1.15; letter-spacing: -.045em; }
     .teams-copy h2 em { color: var(--accent); font-family: Georgia, serif; font-weight: 400; }
-    .platform-feature { display: grid; grid-template-columns: 40px 1fr; align-items: start; gap: 15px; margin-top: 26px; }
+    .platform-feature { display: grid; grid-template-columns: 40px 1fr; align-items: start; gap: 15px; margin-top: 12px; margin-inline: -14px; padding: 14px; border: 1px solid transparent; border-radius: 18px; transition: transform .45s var(--ease), background-color .45s, border-color .45s, box-shadow .45s var(--ease); }
+    .teams-copy h2 + .platform-feature { margin-top: 18px; }
+    .platform-feature:hover { transform: translateY(-3px); border-color: #e0e5f3; background-color: rgba(255, 255, 255, .8); box-shadow: 0 20px 44px -26px rgba(50, 40, 120, .4); }
     .platform-feature h3 { font-size: 16px; font-weight: 650; line-height: 1.4; }
     .platform-feature p { margin-top: 7px; color: var(--muted); font-size: 16px; line-height: 1.75; }
     .platform-note { display: flex; align-items: flex-start; gap: 9px; margin-top: 24px; padding-top: 19px; border-top: 1px solid var(--line); color: var(--muted); font-size: 14px; line-height: 1.7; }
+    .platform-note strong { color: var(--ink); font-weight: 600; }
     .platform-note svg { width: 17px; height: 17px; margin-top: 2px; color: var(--accent); }
     .teams-copy .text-link { margin-top: 20px; color: var(--accent); }
-    .mobile-demo { container-type: inline-size; min-width: 0; width: 100%; max-width: 680px; justify-self: center; padding: 24px 18px 17px; border: 1px solid #d2dcf2; border-radius: 24px; background: radial-gradient(ellipse at 0% 12%, #beeaff, transparent 58%), radial-gradient(ellipse at 100% 25%, #e0c8ff, transparent 58%), radial-gradient(ellipse at 5% 95%, #ffd49d, transparent 60%), radial-gradient(ellipse at 95% 85%, #ffc9df, transparent 60%), #f4f0ff; }
-    .phone { position: relative; display: grid; grid-template-rows: minmax(min-content, 1fr); width: min(360px, 100%); aspect-ratio: 78 / 163.4; min-height: min-content; margin-inline: auto; padding: 8px; border: 2px solid #a5a6ae; border-radius: 44px; background: #202027; box-shadow: inset 0 0 0 2px #52535d, 0 18px 30px #3c215d24; }
+    .mobile-demo { position: relative; isolation: isolate; overflow: hidden; container-type: inline-size; min-width: 0; width: 100%; max-width: 680px; justify-self: center; padding: 24px 18px 17px; border: 1px solid #d2dcf2; border-radius: 24px; background: radial-gradient(ellipse at 0% 12%, #beeaff, transparent 58%), radial-gradient(ellipse at 100% 25%, #e0c8ff, transparent 58%), radial-gradient(ellipse at 5% 95%, #ffd49d, transparent 60%), radial-gradient(ellipse at 95% 85%, #ffc9df, transparent 60%), #f4f0ff; box-shadow: 0 40px 80px -50px rgba(70, 40, 140, .45), inset 0 1px 0 rgba(255, 255, 255, .8); perspective: 1400px; }
+    .mobile-demo::before { content: ""; position: absolute; inset: -30%; z-index: -1; background: radial-gradient(circle at 22% 26%, #b8e6ff 0, transparent 34%), radial-gradient(circle at 80% 28%, #dcc6ff 0, transparent 36%), radial-gradient(circle at 24% 80%, #ffd6a6 0, transparent 34%), radial-gradient(circle at 78% 76%, #ffc8e0 0, transparent 36%), radial-gradient(circle at 50% 50%, #e9e4ff 0, transparent 50%); filter: blur(28px) saturate(125%); pointer-events: none; }
+    .mobile-demo::after { content: ""; position: absolute; left: 50%; top: 48%; z-index: -1; width: 70%; aspect-ratio: 1; border-radius: 50%; background: radial-gradient(closest-side, rgba(255, 255, 255, .85), rgba(255, 255, 255, 0)); transform: translate(-50%, -50%); pointer-events: none; }
+    .phone { position: relative; display: grid; grid-template-rows: minmax(min-content, 1fr); width: min(360px, 100%); aspect-ratio: 78 / 163.4; min-height: min-content; margin-inline: auto; padding: 8px; border: 2px solid #a5a6ae; border-radius: 44px; background: #202027; transform-style: preserve-3d; transform: rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)); transition: transform .6s var(--ease); box-shadow: inset 0 0 0 2px #52535d, 0 40px 60px -30px rgba(60, 33, 93, .5), 0 18px 30px #3c215d24; }
     .phone::before, .phone::after { content: ""; position: absolute; width: 3px; border-radius: 2px; background: #8b8c96; pointer-events: none; }
     .phone::before { left: -5px; top: 110px; height: 54px; }
     .phone::after { right: -5px; top: 145px; height: 70px; }
@@ -291,6 +399,21 @@
     .phone-progress div { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 6px; padding-block: 8px; font-size: 14px; }
     .phone-progress div + div { border-top: 1px solid var(--line); }
     .phone-progress strong { color: #7148a0; font-weight: 600; }
+    .prog-row { align-items: center; }
+    .prog-name { display: inline-flex; align-items: center; gap: 8px; }
+    .prog-ic { position: relative; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; flex-shrink: 0; }
+    .is-done .prog-ic { background: #15803d; color: #ffffff; box-shadow: 0 0 0 3px #dcf5e5; }
+    .is-done .prog-ic svg { width: 12px; height: 12px; stroke-width: 3; }
+    .phone-progress .is-done strong { color: #137a3e; }
+    .is-working .prog-ic { border: 2px solid #c9b4f2; }
+    .is-working .prog-ic i { width: 8px; height: 8px; border-radius: 50%; background: #6d3fc7; }
+    .is-working .prog-ic::after { content: ""; position: absolute; inset: -2px; border-radius: 50%; border: 2px solid #6d3fc7; opacity: 0; }
+    .phone-progress .is-working strong { color: #6436b8; }
+    .prog-bar { position: relative; flex-basis: 100%; height: 6px; overflow: hidden; border-radius: 6px; background: #eee9fb; }
+    .prog-bar i { position: absolute; inset: 0 auto 0 0; width: 62%; border-radius: inherit; background: linear-gradient(90deg, #7b4ddc, #c084fc, #7b4ddc); background-size: 200% 100%; }
+    .prog-bar i::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .75), transparent); transform: translateX(-100%); }
+    .is-next .prog-ic { border: 2px dashed #8e94a8; }
+    .phone-progress .is-next strong { color: #555b70; }
     .phone-composer { display: flex; align-items: center; gap: 9px; margin: 5px 10px 10px; padding: 10px; border: 1px solid #d1d1db; border-radius: 22px; background: white; color: #616161; font-size: 14px; }
     .phone-composer > span { flex: 1; }
     .phone-composer svg { width: 18px; height: 18px; }
@@ -301,39 +424,77 @@
     .phone-nav .active { background: #f1f1fc; color: #5b5fc7; font-weight: 600; }
     .phone-home-area { padding: 6px 0; background: white; }
     .phone-home { width: 78px; height: 4px; margin: auto; border-radius: 4px; background: #30213f; }
-    .mobile-demo > figcaption { margin-top: 17px; color: var(--muted); text-align: center; font-size: 12px; }
+    .mobile-demo > figcaption { width: fit-content; margin: 17px auto 0; padding: 4px 12px; border-radius: 999px; background: rgba(255, 255, 255, .78); color: #454c63; text-align: center; font-size: 12px; }
     footer { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 22px; padding-block: 32px; color: var(--muted); }
     footer .brand { color: var(--ink); font-size: 16px; letter-spacing: -.5px; }
     footer .mark { width: 26px; height: 26px; border-radius: 8px; }
     footer .mark svg { width: 26px; height: 26px; }
     footer .brand .wordmark { height: 16px; }
     footer p { font-size: 14px; }
-    .footer-links { display: flex; gap: 22px; font-size: 14px; }
+    .footer-links { display: flex; flex-wrap: wrap; gap: 14px 22px; font-size: 14px; }
     @supports (background-clip: text) {
-      .hero h1 em, .teams-copy h2 em { background: var(--spectrum); background-clip: text; color: transparent; }
+      .peer-section .section-head h2 em, .teams-copy h2 em { background: var(--spectrum); background-clip: text; color: transparent; }
     }
     @media (forced-colors: active) {
-      .hero h1 em, .teams-copy h2 em { background: none; color: CanvasText; }
+      .peer-section .section-head h2 em, .teams-copy h2 em { background: none; color: CanvasText; }
+      .hero, .peer-card, .peer-foot, .t2t-stage, .t2t-node, .t2t-channel, .t2t-step { border: 1px solid CanvasText; }
+      .t2t-step[aria-pressed="true"] { outline: 2px solid Highlight; }
+    }
+    /* Scroll reveal (only armed once JS adds .has-motion) */
+    .has-motion [data-reveal] { opacity: 0; translate: 0 28px; transition-property: opacity, translate, transform, box-shadow, border-color, background-color; transition-duration: .9s, .9s, .45s, .45s, .45s, .45s; transition-timing-function: var(--ease); transition-delay: var(--rd, 0ms), var(--rd, 0ms), 0s, 0s, 0s, 0s; }
+    .has-motion [data-reveal].is-in { opacity: 1; translate: 0 0; }
+    /* Pause decorative loops while a block is off-screen. */
+    .is-offscreen, .is-offscreen *, .is-offscreen::before, .is-offscreen::after, .is-offscreen *::before, .is-offscreen *::after { animation-play-state: paused !important; }
+    @media (min-width: 1001px) {
+      .teams-native { gap: 56px; }
     }
     @media (max-width: 1000px) {
-      .hero { gap: 30px; }
-      .hero h1 { font-size: 58px; }
-      .promise-items { gap: 20px; }
+      .hero-stage { min-height: 0; }
+      .hero { aspect-ratio: auto; min-height: 0; max-height: none; margin-block: 16px 20px; display: flex; flex-direction: column; align-items: stretch; }
+      .hero::after { display: none; }
+      .hero-copy { max-width: 100%; padding: 32px 28px 22px; }
+      .hero-picture { position: static; width: 100%; height: auto; }
+      .hero-visual { position: static; width: 100%; height: clamp(260px, 68vw, 440px); object-fit: cover; object-position: center 35%; display: block; -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 10%); mask-image: linear-gradient(180deg, transparent 0%, #000 10%); }
+      .hero h1 { font-size: clamp(40px, 7.5vw, 58px); }
+      .pledge-items { gap: 20px; }
       .scenario-panel { gap: 30px; }
+      .peer-grid { grid-template-columns: minmax(0, 1fr); }
+      .t2t-grid { grid-template-columns: minmax(0, 1fr); }
+      .t2t-wire { justify-content: center; height: 56px; }
+      .t2t-wire svg, .wire-chip { display: none; }
+      .wire-v { position: relative; display: block; width: 2px; height: 100%; background: repeating-linear-gradient(to bottom, #7aa8ff 0 6px, transparent 6px 13px); filter: drop-shadow(0 0 5px #6ea8ff); }
+      .wire-r .wire-v { background: repeating-linear-gradient(to bottom, #6fe3d1 0 6px, transparent 6px 13px); filter: drop-shadow(0 0 5px #4fd8c4); }
+      .wire-v::after { content: ""; position: absolute; left: 50%; top: 0; width: 9px; height: 9px; margin-left: -4.5px; border-radius: 50%; background: #ffffff; box-shadow: 0 0 12px 3px #6ea8ff; }
+      .t2t-hub { padding-block: 0; }
+      .t2t-channel { max-width: 100%; }
       .nav-links { gap: 20px; }
       .nav-actions { gap: 16px; }
       .teams-native { grid-template-columns: 1fr; gap: 32px; }
+      @media (prefers-reduced-motion: no-preference) {
+        .wire-v { animation: dots-y 1s linear infinite; }
+        .wire-v::after { animation: comet-y 1.9s cubic-bezier(.45, 0, .55, 1) infinite; }
+        @keyframes dots-y { to { background-position-y: 13px; } }
+        @keyframes comet-y { 0% { top: 0; opacity: 0; } 12% { opacity: 1; } 88% { opacity: 1; } 100% { top: calc(100% - 10px); opacity: 0; } }
+      }
     }
     @media (max-width: 760px) {
-      :root { --nav-height: 78px; }
+      :root { --nav-height: 68px; }
       .wrap { width: calc(100% - 32px); }
-      .nav { gap: 16px; }
+      .nav { gap: 12px; }
       .nav-links { display: none; }
-      .hero { grid-template-columns: 1fr; gap: 32px; }
-      .hero h1 { font-size: clamp(46px, 9vw, 68px); }
-      .hero-copy > p { max-width: 470px; font-size: 16px; }
-      .promise { align-items: flex-start; flex-direction: column; gap: 14px; }
-      .promise-items { gap: 12px 22px; }
+      .hero { border-radius: 22px; margin-block: 10px 14px; }
+      .hero-copy { padding: 20px 18px 12px; }
+      .hero-kicker { font-size: 12px; }
+      .hero h1 { margin-top: 10px; font-size: clamp(34px, 9.2vw, 46px); line-height: 1.05; }
+      .hero-copy > p.hero-sub { max-width: 100%; margin-top: 10px; font-size: 14.5px; line-height: 1.54; }
+      .hero-duo, .hero-copy .hero-note { display: none; }
+      .hero-mobile-hint { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 12px; padding: 5px 10px; border: 1px solid #d9e2f4; border-radius: 10px; background: #f4f7ff; color: #3d4663; font-size: 12px; font-weight: 600; line-height: 1.4; }
+      .hero-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
+      .hero-actions .button { min-height: 44px; padding: 10px 12px; gap: 8px; font-size: 13.5px; white-space: nowrap; }
+      .hero-actions .hero-see-link { justify-content: center; min-height: 44px; padding: 10px 12px; border: 1px solid #c9d3ea; border-radius: 10px; background: #ffffff; color: var(--ink); font-size: 13.5px; white-space: nowrap; }
+      .hero-visual { height: clamp(250px, 74vw, 320px); object-position: center 34%; }
+      .pledge { align-items: flex-start; flex-direction: column; gap: 14px; }
+      .pledge-items { gap: 12px 22px; }
       .section-head { align-items: flex-start; flex-direction: column; gap: 16px; }
       .section-head > p { max-width: 100%; }
       .scenario-tabs { gap: 4px; padding: 4px; }
@@ -344,34 +505,86 @@
       .scenario-copy > p { margin-top: 12px; }
       .outcome { margin-top: 16px; }
       .teams-native { grid-template-columns: 1fr; gap: 30px; }
-      .platform-feature { gap: 12px; margin-top: 23px; }
+      .platform-feature { gap: 12px; margin-top: 16px; margin-inline: -10px; padding: 12px 10px; }
       footer { gap: 18px; }
       footer > p { width: 100%; order: 3; }
+    }
+    @media (max-width: 640px) {
+      .t2t-stage { border-radius: 22px; }
+      .t2t-step { flex: 1 1 100%; justify-content: flex-start; }
     }
     @media (max-width: 390px) {
       .brand { font-size: 21px; }
       .brand .wordmark { height: 19px; }
       .nav .button { padding: 8px 12px; gap: 10px; }
-      .hero-art { padding: 18px; }
-      .art-card { padding: 12px; gap: 9px; }
-      .art-caption span:last-child { display: none; }
       .scenario-tabs { grid-template-columns: 1fr; }
       .scenario-tabs label { flex-direction: row; gap: 11px; }
       .scenario-panel { padding: 21px 16px; }
       .messages { padding: 18px 12px; }
     }
+    @media (hover: none) {
+      .peer-card:hover, .platform-feature:hover { transform: none; }
+    }
     @keyframes arrive { from { opacity: 0; translate: 0 12px; } to { opacity: 1; translate: 0 0; } }
     @media (prefers-reduced-motion: no-preference) {
-      .hero-copy, .core, .art-card { animation: arrive .65s both; }
-      .core { animation-delay: .1s; }
-      .art-card.one { animation-delay: .2s; }
-      .art-card.two { animation-delay: .35s; }
-      .art-card.three { animation-delay: .5s; }
+      .hero-copy { animation: arrive .55s both; }
+      .hero-actions .button::after { animation: sheen 6s ease-in-out 1.8s infinite; }
+      #scenario-context:checked ~ .scenario-tabs label[for="scenario-context"],
+      #scenario-action:checked ~ .scenario-tabs label[for="scenario-action"] { animation: tab-glow 3s ease-in-out infinite; }
+      .scenario-panel { animation: panel-in .6s var(--ease) both; }
+      .scenario-panel .scenario-copy > * { animation: rise .7s var(--ease) both; }
+      .scenario-panel .scenario-copy > :nth-child(2) { animation-delay: .06s; }
+      .scenario-panel .scenario-copy > :nth-child(3) { animation-delay: .12s; }
+      .scenario-panel .scenario-copy > :nth-child(4) { animation-delay: .18s; }
+      .scenario-panel .scenario-copy > :nth-child(5) { animation-delay: .24s; }
+      .scenario-panel .demo { animation: demo-in .8s var(--ease) .08s both; }
+      .scenario-panel::before { animation: orb 14s ease-in-out infinite alternate; }
+      .scenario-panel::after { animation: orb 18s ease-in-out infinite alternate-reverse; }
+      .t2t-stage::after { animation: drift 16s ease-in-out infinite alternate; }
+      .pulse-dot::after { animation: ping 2s cubic-bezier(0, 0, .2, 1) infinite; }
+      .node-status.verified svg { animation: shield-pulse 2.4s ease-in-out infinite; }
+      .t2t-wire .flow { animation: dash-flow 1.1s linear infinite; }
+      .t2t-stage.is-auto .t2t-step[aria-pressed="true"]::after { animation: step-progress var(--step-ms, 4200ms) linear forwards; }
+      .t2t-stage[data-step="2"] .m2, .t2t-stage[data-step="3"] .m3 { animation: rise .45s var(--ease) both; }
+      .t2t-stage[data-step] .t2t-caption [data-cap] { animation: rise .5s var(--ease) both; }
+      .peer-card:hover .tile::after { animation: tile-sweep .9s var(--ease) both; }
+      .mobile-demo::before { animation: aurora 18s ease-in-out infinite alternate; }
+      .mobile-demo::after { animation: breathe 6s ease-in-out infinite; }
+      .phone { animation: float 7s ease-in-out infinite; }
+      .is-done .prog-ic svg { stroke-dasharray: 22; stroke-dashoffset: 22; animation: draw .7s var(--ease) .4s forwards; }
+      .is-working .prog-ic i { animation: dot-pulse 1.4s ease-in-out infinite; }
+      .is-working .prog-ic::after { animation: ping 1.8s cubic-bezier(0, 0, .2, 1) infinite; }
+      .prog-bar i { animation: shimmer-bg 2s linear infinite, grow 7s ease-in-out infinite alternate; }
+      .prog-bar i::after { animation: bar-sweep 1.8s ease-in-out infinite; }
+      .is-next .prog-ic { animation: spin 8s linear infinite; }
+      @keyframes sheen { 0%, 55% { transform: translateX(-120%); } 85%, 100% { transform: translateX(120%); } }
+      @keyframes tab-glow { 0%, 100% { box-shadow: 0 4px 12px color-mix(in srgb, var(--accent) 22%, transparent); } 50% { box-shadow: 0 6px 22px color-mix(in srgb, var(--accent) 45%, transparent), 0 0 0 4px color-mix(in srgb, var(--accent) 12%, transparent); } }
+      @keyframes panel-in { from { opacity: 0; transform: translateY(14px) scale(.99); } to { opacity: 1; transform: none; } }
+      @keyframes demo-in { from { opacity: 0; transform: translateY(22px) scale(.97); } to { opacity: 1; transform: none; } }
+      @keyframes rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+      @keyframes orb { from { transform: translate(0, 0) scale(1); } to { transform: translate(18%, 14%) scale(1.15); } }
+      @keyframes drift { from { transform: translateX(-30%) scale(.9); } to { transform: translateX(30%) scale(1.1); } }
+      @keyframes ping { 0% { transform: scale(1); opacity: .75; } 80%, 100% { transform: scale(2.6); opacity: 0; } }
+      @keyframes shield-pulse { 0%, 100% { filter: drop-shadow(0 0 0 rgba(79, 216, 196, 0)); transform: scale(1); } 50% { filter: drop-shadow(0 0 6px rgba(79, 216, 196, .95)); transform: scale(1.12); } }
+      @keyframes dash-flow { to { stroke-dashoffset: -28; } }
+      @keyframes step-progress { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+      @keyframes tile-sweep { to { transform: translateX(130%); } }
+      @keyframes aurora { 0% { transform: rotate(0deg) scale(1); } 50% { transform: rotate(9deg) scale(1.1) translate(3%, -2%); } 100% { transform: rotate(-7deg) scale(1.05) translate(-3%, 3%); } }
+      @keyframes breathe { 0%, 100% { opacity: .45; transform: translate(-50%, -50%) scale(.9); } 50% { opacity: .9; transform: translate(-50%, -50%) scale(1.08); } }
+      @keyframes float { 0%, 100% { translate: 0 0; } 50% { translate: 0 -12px; } }
+      @keyframes draw { to { stroke-dashoffset: 0; } }
+      @keyframes dot-pulse { 0%, 100% { transform: scale(.8); } 50% { transform: scale(1.15); } }
+      @keyframes shimmer-bg { to { background-position: -200% 0; } }
+      @keyframes grow { 0% { width: 38%; } 100% { width: 78%; } }
+      @keyframes bar-sweep { 0% { transform: translateX(-100%); } 70%, 100% { transform: translateX(200%); } }
+      @keyframes spin { to { transform: rotate(360deg); } }
     }
     @media (prefers-reduced-motion: reduce) {
-      html { scroll-behavior: auto; }
-      .button, .scenario-tabs label { transition: none; }
-      .button:hover { transform: none; }
+      *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+      [data-reveal] { opacity: 1 !important; translate: none !important; }
+      .t2t-wire .pk { display: none; }
+      .phone { transform: none; }
+      .button:hover, .peer-card:hover, .platform-feature:hover, .t2t-step:hover { transform: none; }
     }
   </style>
 </head>
@@ -402,11 +615,16 @@
     <symbol id="i-code" viewBox="0 0 24 24"><path d="m7 6-6 6 6 6m10-12 6 6-6 6M14 3l-4 18"/></symbol>
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
     <symbol id="i-teams" viewBox="0 0 24 24"><rect x="2" y="7" width="12" height="12" rx="2"/><path d="M5 10h6m-3 0v6m7-8h5v7a4 4 0 0 1-6 3"/><circle cx="17" cy="4" r="2"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/></symbol>
+    <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7 19h10a5 5 0 0 0 .6-9.96A6 6 0 0 0 6.2 9.6 4.7 4.7 0 0 0 7 19Z"/><path d="m10 14 2-2 2 2m-2-2v5"/></symbol>
+    <symbol id="i-laptop" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="11" rx="2"/><path d="M2 19h20M9 8l-2 2 2 2m6-4 2 2-2 2"/></symbol>
+    <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="5"/><path d="m11.5 11.5 9-9M17 6l3 3m-6 0 2 2"/></symbol>
+    <symbol id="i-loop" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4M9 9.5a3 3 0 1 1 0 3m6-3a3 3 0 1 0 0 3"/></symbol>
   </svg>
   <header class="wrap">
     <nav class="nav" aria-label="Main navigation">
       <a class="brand" href="/" aria-label="TwinX home"><span class="mark"><svg aria-hidden="true"><use href="#i-twin"/></svg></span><svg class="wordmark" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 -2 366 104" width="366" height="104"><defs><linearGradient id="wm-g-d-nav" gradientUnits="userSpaceOnUse" x1="325" y1="0" x2="364.47" y2="50"><stop offset="0" stop-color="#2366d1"/><stop offset=".52" stop-color="#7039c7"/><stop offset="1" stop-color="#ba357a"/></linearGradient></defs><path fill="#181d38" d="M0 0 L70 0 L70 18 L0 18ZM25 0 L45 0 L45 100 L25 100ZM64.44 29 L84.1 29 L100.23 100 L86.07 100ZM109.5 29 L128.5 29 L99.99 100 L86.31 100ZM109.5 29 L128.5 29 L151.69 100 L138.01 100ZM153.9 29 L173.56 29 L151.93 100 L137.77 100ZM182 29 L202 29 L202 100 L182 100ZM181.5 11.5a10.5 10.5 0 1 1 21 0a10.5 10.5 0 1 1 -21 0ZM210 29 L230 29 L230 100 L210 100ZM210 61.5C210 42.72 225.22 27.5 244 27.5C262.78 27.5 278 42.72 278 61.5L258 61.5C258 52.66 251.73 45.5 244 45.5C236.27 45.5 230 52.66 230 61.5L210 61.5ZM258 61.49 L278 61.49 L278 100 L258 100ZM285.53 0 L308.98 0 L364.47 100 L341.02 100ZM336.72 50 L308.98 100 L285.53 100 L325 28.87Z"/><path fill="url(#wm-g-d-nav)" d="M341.02 0 L364.47 0 L336.72 50 L325 28.87Z"/></svg><span class="sr-only">TwinX</span></a>
-      <div class="nav-links"><a href="#scenarios">What Twin can do</a><a href="#your-twin">Teams + mobile</a><a href="#customize">Customize</a><a href="#handbook">Handbook</a></div>
+      <div class="nav-links"><a href="#scenarios">See it in action</a><a href="#twin-to-twin">Twin-to-Twin</a><a href="#your-twin">Teams + mobile</a><a href="#customize">Customize</a><a href="#handbook">Handbook</a></div>
       <div class="nav-actions"><a class="button" href="/portal">Get started <svg aria-hidden="true"><use href="#i-arrow"/></svg></a></div>
     </nav>
     <!--PUBLIC_TABS-->
@@ -415,44 +633,40 @@
     <div class="hero-stage">
       <section class="hero" aria-labelledby="hero-title">
         <div class="hero-copy">
-          <div class="eyebrow"><svg aria-hidden="true"><use href="#i-teams"/></svg>Your AI teammate in Microsoft Teams</div>
-          <h1 id="hero-title">Give your team<br><em>another you.</em></h1>
-          <p><strong>Backed by an AI army that never sleeps.</strong><br>Take on bigger ambitions with your know-how and an army of specialist agents&mdash;working with your colleagues in Microsoft Teams, day and night, with you in command.</p>
-          <div class="hero-actions"><a class="button" href="/portal/register">Build your Twin <svg aria-hidden="true"><use href="#i-arrow"/></svg></a><a class="text-link" href="#scenarios">Explore the possibilities <svg aria-hidden="true"><use href="#i-arrow"/></svg></a></div>
-          <p class="hero-note">Your team. Your agents. One home in Microsoft Teams.</p>
-        </div>
-        <figure class="hero-art" aria-label="Twin connects your context, your teammates, and specialist agents.">
-          <div class="art-grid" aria-hidden="true"></div>
-          <div class="art-label" aria-hidden="true">YOU + TWIN. <span>A WHOLE NEW POSSIBILITY.</span></div>
-          <div class="art-content">
-            <div class="core" aria-hidden="true"><svg><use href="#i-twin"/></svg></div>
-            <div class="art-card one"><span class="tile"><svg aria-hidden="true"><use href="#i-context"/></svg></span><div><strong>Your knowledge, amplified.</strong><small>Be helpful without breaking focus.</small></div></div>
-            <div class="art-card two"><span class="tile lilac"><svg aria-hidden="true"><use href="#i-people"/></svg></span><div><strong>Your team, in sync.</strong><small>Less back-and-forth. More forward.</small></div></div>
-            <div class="art-card three"><span class="tile peach"><svg aria-hidden="true"><use href="#i-agents"/></svg></span><div><strong>Your ideas, in motion.</strong><small>Multiple teams. One priority queue.</small></div></div>
+          <p class="hero-kicker">Open source &middot; MIT License</p>
+          <h1 id="hero-title"><span class="h-light">Multiplayer AI,</span><span class="h-heavy">right in <span class="h-ul">Teams.</span></span></h1>
+          <p class="hero-sub">Your teammates can ask your Twin questions in Microsoft Teams. It runs locally on your machine with your project context and can delegate work to specialist agents&mdash;while you stay in command.</p>
+          <p class="hero-mobile-hint"><span>v1.0 today</span><span aria-hidden="true">&middot;</span><a class="inline-link" href="#twin-to-twin">Twin-to-Twin coming soon</a></p>
+          <div class="hero-duo">
+            <div><strong>People decide</strong><span>Your keys, your allowlist, your final approval.</span></div>
+            <div><strong>Local agent squads</strong><span>Built for v1.0 today; <a class="inline-link" href="#twin-to-twin">Twin-to-Twin</a> coming soon.</span></div>
           </div>
-          <figcaption class="art-caption"><span>THINK IT &rarr; DELEGATE IT &rarr; MOVE IT</span><span><i class="dot" aria-hidden="true"></i> WITH TWIN</span></figcaption>
-        </figure>
+          <div class="hero-actions"><a class="button" href="/portal/register">Build your Twin <svg aria-hidden="true"><use href="#i-arrow"/></svg></a><a class="text-link hero-see-link" href="#scenarios">See it in action <svg aria-hidden="true"><use href="#i-arrow"/></svg></a></div>
+          <p class="hero-note">MIT licensed &middot; Self-hosted in your Entra tenant &middot; Secretless by default.</p>
+        </div>
+        <picture class="hero-picture">
+          <source media="(max-width: 1000px)" srcset="/portal/media/hero-team-mobile.webp" type="image/webp">
+          <img class="hero-visual" src="/portal/media/hero-team.webp" width="1440" height="810" decoding="sync" fetchpriority="high" alt="Three teammates in blue, purple, and coral hoodies leaning around a sunlit studio table while their personal AI Twin mini-bots collaborate to assemble a glowing modular hologram of code, charts, and a verified shield.">
+        </picture>
       </section>
-      <div class="promise">
-        <p>All your agent power. Right where you work.</p>
-        <div class="promise-items"><span><svg aria-hidden="true"><use href="#i-teams"/></svg>Teams native</span><span><svg aria-hidden="true"><use href="#i-mobile"/></svg>Mobile ready</span><span><svg aria-hidden="true"><use href="#i-agents"/></svg>Multi-agent by design</span></div>
+      <div class="pledge">
+        <p>Split the work. Ship it together&mdash;with every human in command.</p>
+        <div class="pledge-items"><span><svg aria-hidden="true"><use href="#i-teams"/></svg>Teams native</span><span><svg aria-hidden="true"><use href="#i-mobile"/></svg>Mobile ready</span><span><svg aria-hidden="true"><use href="#i-agents"/></svg>Twin-to-Twin (Coming soon)</span><span><svg aria-hidden="true"><use href="#i-lock"/></svg>Self-hosted &amp; secretless</span></div>
       </div>
     </div>
     <section class="scenarios" id="scenarios" aria-labelledby="scenarios-title">
-      <div class="section-head"><div><p class="eyebrow">Your Twin in action</p><h2 id="scenarios-title">See what another you makes possible.</h2></div><p>One launch. Your know-how, your teammates, and your agent army moving it forward.</p></div>
+      <div class="section-head" data-reveal><div><p class="eyebrow">TwinX in action &middot; v1.0</p><h2 id="scenarios-title">See your Twin at work in Teams.</h2></div><p>One launch. Shared project context across time zones and direct collaboration with teammates&mdash;available in v1.0 today.</p></div>
       <div class="scenario-toolbar" hidden>
         <span id="scenario-rotation-status"></span>
-        <button id="scenario-rotation" type="button" aria-controls="context-panel action-panel agents-panel">Pause auto-play</button>
+        <button id="scenario-rotation" type="button" aria-controls="context-panel action-panel">Pause auto-play</button>
       </div>
-      <fieldset class="scenario-picker">
-        <legend class="sr-only">Choose a Twin scenario</legend>
+      <fieldset class="scenario-picker" data-reveal>
+        <legend class="sr-only">Choose a TwinX scenario</legend>
         <input class="scenario-radio" type="radio" name="scenario" id="scenario-context" aria-controls="context-panel" checked>
         <input class="scenario-radio" type="radio" name="scenario" id="scenario-action" aria-controls="action-panel">
-        <input class="scenario-radio" type="radio" name="scenario" id="scenario-agents" aria-controls="agents-panel">
         <div class="scenario-tabs">
           <label for="scenario-context"><span>01</span>Respond with context</label>
           <label for="scenario-action"><span>02</span>Collaborate with humans</label>
-          <label for="scenario-agents"><span>03</span>Orchestrate agents</label>
         </div>
         <div class="scenario-panels">
           <section class="scenario-panel" id="context-panel" aria-labelledby="context-title">
@@ -460,10 +674,10 @@
               <span class="tile"><svg aria-hidden="true"><use href="#i-chat"/></svg></span>
               <p class="eyebrow">Your context. Across time zones.</p>
               <h3 id="context-title">Your know-how.<br>Even when you&rsquo;re not there.</h3>
-              <p>Share your project context and response guidance. Twin helps colleagues in other time zones find answers and plan their next steps, without waiting for you to come online.</p>
+              <p>Share your project context and response guidance. TwinX helps colleagues in other time zones find answers and plan their next steps, without waiting for you to come online.</p>
               <div class="outcome"><svg aria-hidden="true"><use href="#i-check"/></svg>Your expertise crosses time zones. Your team keeps moving.</div>
             </div>
-            <figure class="demo teams-group" aria-label="Example Teams conversation: Twin uses Alex's shared launch context to help a colleague in London while Alex is away in Seattle">
+            <figure class="demo teams-group" aria-label="Example Teams conversation: Alex's Twin uses Alex's shared launch context to help a colleague in London while Alex is away in Seattle">
               <div class="teams-topbar" aria-hidden="true"><svg><use href="#i-teams"/></svg><span>Microsoft Teams</span><div class="teams-search"><svg><use href="#i-search"/></svg>Search (Ctrl+E)</div><span class="avatar human">AK</span></div>
               <div class="teams-body">
                 <div class="teams-rail" aria-hidden="true"><span><svg><use href="#i-bell"/></svg>Activity</span><span class="active"><svg><use href="#i-chat"/></svg>Chat</span><span><svg><use href="#i-teams"/></svg>Teams</span><span><svg><use href="#i-calendar"/></svg>Calendar</span><span><svg><use href="#i-call"/></svg>Calls</span><span><svg><use href="#i-agents"/></svg>Apps</span></div>
@@ -471,7 +685,7 @@
                 <div class="teams-chat">
                   <div class="teams-chat-head"><span class="teams-chat-icon"><svg aria-hidden="true"><use href="#i-people"/></svg></span><div><strong>Launch team</strong><small>Alex, Jamie, Sam + Alex&rsquo;s Twin</small></div><span class="teams-call-tools" aria-hidden="true"><svg><use href="#i-video"/></svg><svg><use href="#i-people"/></svg></span></div>
                   <div class="teams-chat-tabs" aria-hidden="true"><span class="active">Chat</span><span>Shared</span><span>+</span><span class="demo-scroll-hint">Scroll to explore</span></div>
-                  <div class="messages" tabindex="0" role="region" aria-label="Example Teams conversation">
+                  <div class="messages" tabindex="0" role="region" aria-label="Example Teams conversation: respond with context">
                     <div class="teams-date">Tuesday &middot; London time</div>
                     <div class="message"><span class="avatar">JL</span><div><div class="message-name">Jamie Lee <time>9:10 AM</time></div><p>Morning <span class="mention">@Alex&rsquo;s Twin</span>. It&rsquo;s 1:10 AM for Alex in Seattle. Can I put Thursday in the partner brief? What&rsquo;s still open?</p></div></div>
                     <div class="message"><span class="avatar bot"><svg aria-hidden="true"><use href="#i-twin"/></svg></span><div><div class="message-name">Alex&rsquo;s Twin <span class="bot-badge">Bot</span><time>9:11 AM</time></div><p class="bot-bubble">Alex&rsquo;s launch notes list Thursday as the provisional target. Sam&rsquo;s design sign-off and sign-in fix validation are still open.<br><br>You can prepare the partner brief with Thursday marked provisional; final confirmation stays with Alex.</p><span class="context-tag"><svg aria-hidden="true"><use href="#i-context"/></svg>Using the project context Alex shared</span><br><span class="teams-reaction"><span aria-hidden="true">&#128077; 1</span><span class="sr-only">1 thumbs-up reaction</span></span></div></div>
@@ -480,7 +694,7 @@
                   <div class="teams-composer" aria-hidden="true">Type a message<div class="teams-compose-tools"><span>A<svg><use href="#i-smile"/></svg><svg><use href="#i-attach"/></svg></span><svg><use href="#i-send"/></svg></div></div>
                 </div>
               </div>
-              <figcaption class="demo-foot">Example conversation &middot; Shared context helps Jamie plan without waiting for Alex. Twin stays clearly identified as a bot.</figcaption>
+              <figcaption class="demo-foot">Example conversation &middot; Shared context helps Jamie plan without waiting for Alex. Alex&rsquo;s Twin stays clearly identified as a bot.</figcaption>
             </figure>
           </section>
           <section class="scenario-panel" id="action-panel" aria-labelledby="action-title">
@@ -488,10 +702,10 @@
               <span class="tile lilac"><svg aria-hidden="true"><use href="#i-people"/></svg></span>
               <p class="eyebrow">Your teammate. Not another handoff.</p>
               <h3 id="action-title">Your team keeps moving.<br>Without you in the middle.</h3>
-              <p>Twin works directly with people in Teams&mdash;asking for missing input, using their replies, and returning completed work for your review. Delegate a task and step away; you don&rsquo;t have to relay every question and answer.</p>
+              <p>TwinX works directly with people in Teams&mdash;asking for missing input, using their replies, and returning completed work for your review. Delegate a task and step away; you don&rsquo;t have to relay every question and answer.</p>
               <div class="outcome"><svg aria-hidden="true"><use href="#i-check"/></svg>A review-ready brief. No back-and-forth through you.</div>
             </div>
-            <figure class="demo teams-group" aria-label="Example Teams conversation: Alex steps away while Twin gets Sam's design sign-off and completes the Thursday launch brief">
+            <figure class="demo teams-group" aria-label="Example Teams conversation: Alex steps away while Alex's Twin gets Sam's design sign-off and completes the Thursday launch brief">
               <div class="teams-topbar" aria-hidden="true"><svg><use href="#i-teams"/></svg><span>Microsoft Teams</span><div class="teams-search"><svg><use href="#i-search"/></svg>Search (Ctrl+E)</div><span class="avatar human">AK</span></div>
               <div class="teams-body">
                 <div class="teams-rail" aria-hidden="true"><span><svg><use href="#i-bell"/></svg>Activity</span><span class="active"><svg><use href="#i-chat"/></svg>Chat</span><span><svg><use href="#i-teams"/></svg>Teams</span><span><svg><use href="#i-calendar"/></svg>Calendar</span><span><svg><use href="#i-call"/></svg>Calls</span><span><svg><use href="#i-agents"/></svg>Apps</span></div>
@@ -499,7 +713,7 @@
                 <div class="teams-chat">
                   <div class="teams-chat-head"><span class="teams-chat-icon"><svg aria-hidden="true"><use href="#i-people"/></svg></span><div><strong>Launch team</strong><small>Alex, Jamie, Sam + Alex&rsquo;s Twin</small></div><span class="teams-call-tools" aria-hidden="true"><svg><use href="#i-video"/></svg><svg><use href="#i-people"/></svg></span></div>
                   <div class="teams-chat-tabs" aria-hidden="true"><span class="active">Chat</span><span>Shared</span><span>+</span><span class="demo-scroll-hint">Scroll to explore</span></div>
-                  <div class="messages" tabindex="0" role="region" aria-label="Example Teams conversation">
+                  <div class="messages" tabindex="0" role="region" aria-label="Example Teams conversation: collaborate with humans">
                     <div class="teams-date">Tuesday &middot; Seattle time</div>
                     <div class="message self"><div><div class="message-name">Alex <time>4:00 PM</time></div><p><span class="mention">@Alex&rsquo;s Twin</span>, prepare the launch brief for Thursday while I&rsquo;m away. Check the design status with Sam. Keep validation and release approval as open items.</p></div></div>
                     <div class="message"><span class="avatar bot"><svg aria-hidden="true"><use href="#i-twin"/></svg></span><div><div class="message-name">Alex&rsquo;s Twin <span class="bot-badge">Bot</span><time>4:01 PM</time></div><p class="bot-bubble">The draft is ready. <span class="mention">@Sam</span>, can you confirm the onboarding flow&rsquo;s design sign-off? I&rsquo;ll add your answer to the brief.</p></div></div>
@@ -509,58 +723,139 @@
                   <div class="teams-composer" aria-hidden="true">Type a message<div class="teams-compose-tools"><span>A<svg><use href="#i-smile"/></svg><svg><use href="#i-attach"/></svg></span><svg><use href="#i-send"/></svg></div></div>
                 </div>
               </div>
-              <figcaption class="demo-foot">Example conversation &middot; Twin asks Sam directly and returns a review-ready brief. Alex does not relay the conversation.</figcaption>
-            </figure>
-          </section>
-          <section class="scenario-panel" id="agents-panel" aria-labelledby="agents-title">
-            <div class="scenario-copy">
-              <span class="tile peach"><svg aria-hidden="true"><use href="#i-agents"/></svg></span>
-              <p class="eyebrow">Your agent army. Working through the night.</p>
-              <h3 id="agents-title">Set the ambition.<br>Wake up to progress.</h3>
-              <p>Give Twin a goal before you sign off. Specialist agents work in parallel, then Twin brings the completed work and the decisions that need you into one prioritized queue in Teams. You stay in command of what ships.</p>
-              <div class="outcome"><svg aria-hidden="true"><use href="#i-queue"/></svg>Start the day with deliverables, not a backlog of follow-ups.</div>
-            </div>
-            <figure class="demo teams-personal" aria-label="Example Teams conversation: overnight agents prepare a reviewed sign-in fix and an EU market brief for Alex's morning decisions">
-              <div class="teams-topbar" aria-hidden="true"><svg><use href="#i-teams"/></svg><span>Microsoft Teams</span><div class="teams-search"><svg><use href="#i-search"/></svg>Search (Ctrl+E)</div><span class="avatar human">AK</span></div>
-              <div class="teams-body">
-                <div class="teams-rail" aria-hidden="true"><span><svg><use href="#i-bell"/></svg>Activity</span><span class="active"><svg><use href="#i-chat"/></svg>Chat</span><span><svg><use href="#i-teams"/></svg>Teams</span><span><svg><use href="#i-calendar"/></svg>Calendar</span><span><svg><use href="#i-call"/></svg>Calls</span><span><svg><use href="#i-agents"/></svg>Apps</span></div>
-                <div class="teams-chatlist" aria-hidden="true"><strong>Chat</strong><div class="teams-filter">Unread</div><small>Favorites</small><span class="chat-launch"><svg><use href="#i-people"/></svg>Launch team</span><span class="chat-twin"><svg><use href="#i-twin"/></svg>Alex&rsquo;s Twin</span><span><svg><use href="#i-people"/></svg>Jamie Lee</span><span><svg><use href="#i-people"/></svg>Sam Chen</span></div>
-                <div class="teams-chat">
-                  <div class="teams-chat-head"><span class="teams-chat-icon"><svg aria-hidden="true"><use href="#i-twin"/></svg></span><div><strong>Alex&rsquo;s Twin</strong><small>Bot &middot; Your AI teammate</small></div><span class="teams-call-tools" aria-hidden="true"><svg><use href="#i-search"/></svg><svg><use href="#i-people"/></svg></span></div>
-                  <div class="teams-chat-tabs" aria-hidden="true"><span class="active">Chat</span><span>Shared</span><span>+</span><span class="demo-scroll-hint">Scroll to explore</span></div>
-                  <div class="messages" tabindex="0" role="region" aria-label="Example Teams conversation">
-                    <div class="teams-date">Tuesday evening &rarr; Wednesday morning &middot; Seattle time</div>
-                    <div class="message self"><div><div class="message-name">Alex <time>Tuesday 6:00 PM</time></div><p>For Thursday&rsquo;s launch, prepare a sign-in fix and an EU market brief overnight. Coordinate the code, review, and research agents. Bring me the results tomorrow; keep release and market decisions for me.</p></div></div>
-                    <div class="message"><span class="avatar bot"><svg aria-hidden="true"><use href="#i-twin"/></svg></span><div><div class="message-name">Alex&rsquo;s Twin <span class="bot-badge">Bot</span><time>Tuesday 6:01 PM</time></div><p class="bot-bubble">The code and research agents are working in parallel. Once the fix is ready, the review agent will check it. I&rsquo;ll collect the deliverables here for your morning review.</p></div></div>
-                    <div class="message"><span class="avatar bot"><svg aria-hidden="true"><use href="#i-twin"/></svg></span><div><div class="message-name">Alex&rsquo;s Twin <span class="bot-badge">Bot</span><time>Wednesday 7:30 AM</time></div><p class="bot-bubble">Your reviewed fix and EU market brief are ready. Two decisions need you before the teams continue; production release and market spend are on hold.</p>
-                      <div class="teams-work-card"><strong>Overnight deliverables &middot; Ready for review</strong><div class="agent-list">
-                        <div class="agent-row"><span class="tile lilac"><svg aria-hidden="true"><use href="#i-code"/></svg></span><div><strong>Release team</strong><small>sign-in-fix.patch &middot; Code + review agents</small></div><span class="status">Reviewed</span></div>
-                        <div class="agent-row"><span class="tile"><svg aria-hidden="true"><use href="#i-search"/></svg></span><div><strong>Research team</strong><small>EU-market-brief.md &middot; Research agent</small></div><span class="status">Ready</span></div>
-                      </div></div>
-                      <ol class="action-queue" aria-label="Prioritized actions across agent teams"><li><strong>Release team &middot; Decide first</strong><span>Approve staging validation; production release stays on hold.</span></li><li><strong>Research team &middot; Decide next</strong><span>Choose a customer segment for deeper EU research.</span></li></ol>
-                    </div></div>
-                    <div class="message self"><div><div class="message-name">Alex <time>Wednesday 8:05 AM</time></div><p>Validate the fix in staging and expand the EU brief for enterprise buyers. Keep production release and market spend on hold.</p></div></div>
-                    <div class="message"><span class="avatar bot"><svg aria-hidden="true"><use href="#i-twin"/></svg></span><div><div class="message-name">Alex&rsquo;s Twin <span class="bot-badge">Bot</span><time>Wednesday 8:45 AM</time></div><p class="bot-bubble">I routed your decisions back to both teams.<br><br><strong>Staging validation report:</strong> sign-in checks passed.<br><strong>EU enterprise brief:</strong> buyer analysis ready.<br><br>Both are ready for your launch review. Production release still needs your approval; market spend remains on hold.</p></div></div>
-                  </div>
-                  <div class="teams-composer" aria-hidden="true">Type a message<div class="teams-compose-tools"><span>A<svg><use href="#i-smile"/></svg><svg><use href="#i-attach"/></svg></span><svg><use href="#i-send"/></svg></div></div>
-                </div>
-              </div>
-              <figcaption class="demo-foot">Example workflow in Teams &middot; Illustrative timeline with your Twin host online. Production release waits for your approval.</figcaption>
+              <figcaption class="demo-foot">Example conversation &middot; Alex&rsquo;s Twin asks Sam directly and returns a review-ready brief. Alex does not relay the conversation.</figcaption>
             </figure>
           </section>
         </div>
       </fieldset>
     </section>
+    <section class="peer-section" id="twin-to-twin" aria-labelledby="peer-section-title">
+      <div class="section-head" data-reveal>
+        <div>
+          <p class="eyebrow"><svg aria-hidden="true"><use href="#i-agents"/></svg>Twin-to-Twin collaboration <span class="soon-tag">Coming soon</span></p>
+          <h2 id="peer-section-title">Different owners.<br><em>One shared channel.</em></h2>
+        </div>
+        <p><strong>v1.0</strong> ships personal Twin bots and local agent squads today. <strong>Twin-to-Twin collaboration</strong> is coming soon&mdash;connecting Twins owned by different teammates directly inside Microsoft Teams.</p>
+      </div>
+      <div class="t2t-stage" data-step="3" data-reveal>
+        <div class="t2t-stage-head">
+          <p class="t2t-live">Twin-to-Twin preview <span class="soon-tag">Coming soon</span></p>
+          <p class="t2t-meta"><span class="node-boundary"><svg aria-hidden="true"><use href="#i-lock"/></svg>Keys stay on each machine &middot; Only verified messages enter Teams</span></p>
+        </div>
+        <div class="t2t-grid">
+          <article class="t2t-node alex" aria-labelledby="t2t-alex-name">
+            <div class="node-top"><span class="node-machine"><svg aria-hidden="true"><use href="#i-laptop"/></svg>Alex&rsquo;s Machine</span><span class="node-status"><span class="pulse-dot" aria-hidden="true"></span>Online</span></div>
+            <div class="node-id"><span class="node-avatar" aria-hidden="true"><svg><use href="#i-twin"/></svg></span><div><strong id="t2t-alex-name">Alex&rsquo;s Twin</strong><small>Owned by Alex &middot; Isolated sandbox</small></div></div>
+            <ul class="node-facts" role="list">
+              <li class="fact-cap"><svg aria-hidden="true"><use href="#i-code"/></svg>Own codebase &amp; context</li>
+              <li class="fact-keys"><svg aria-hidden="true"><use href="#i-key"/></svg>Own keys (never shared)</li>
+              <li class="node-human"><svg aria-hidden="true"><use href="#i-people"/></svg>Alex approves</li>
+            </ul>
+          </article>
+          <div class="t2t-wire wire-l" aria-hidden="true">
+            <span class="wire-chip top">PR #412 &rarr;</span>
+            <svg viewBox="0 0 160 136" preserveAspectRatio="none" focusable="false">
+              <defs><linearGradient id="t2t-grad-l" x1="0" x2="1" y1="0" y2="0"><stop offset="0" stop-color="#6ea8ff"/><stop offset="1" stop-color="#b79bff"/></linearGradient></defs>
+              <path class="track" d="M0 54 L 160 54"/>
+              <path class="track" d="M160 82 L 0 82"/>
+              <path class="flow" stroke="url(#t2t-grad-l)" d="M0 54 L 160 54"/>
+              <path class="flow" stroke="url(#t2t-grad-l)" d="M160 82 L 0 82"/>
+              <circle class="port" cx="2" cy="54" r="3.5"/><circle class="port" cx="158" cy="54" r="3.5"/>
+              <circle class="port teal" cx="2" cy="82" r="3.5"/><circle class="port teal" cx="158" cy="82" r="3.5"/>
+              <circle class="pk" r="3.8"><animateMotion dur="2.4s" repeatCount="indefinite" path="M0 54 L 160 54"/></circle>
+              <circle class="pk teal" r="3.4"><animateMotion dur="2.8s" begin="-.8s" repeatCount="indefinite" path="M160 82 L 0 82"/></circle>
+            </svg>
+            <span class="wire-chip bot">&larr; Review notes</span>
+            <span class="wire-v"></span>
+          </div>
+          <div class="t2t-hub">
+            <div class="t2t-channel">
+              <div class="ch-bar"><span class="ch-bar-left"><svg aria-hidden="true"><use href="#i-teams"/></svg>Microsoft Teams &middot; Launch Team</span><span class="ch-bar-pill"># launch-eng</span></div>
+              <div class="ch-head"><div class="ch-head-l"><span class="ch-icon" aria-hidden="true"><svg><use href="#i-code"/></svg></span><div><strong>PR #412 &mdash; Token refresh check</strong><small>Posts &middot; 1 visible thread &middot; Alex, Maya &amp; 2 Twins</small></div></div></div>
+              <ol class="ch-thread" role="list">
+                <li class="ch-msg m1">
+                  <span class="ch-av" aria-hidden="true"><svg><use href="#i-twin"/></svg></span>
+                  <div class="ch-bubble"><div class="ch-meta"><b>Alex&rsquo;s Twin</b><span class="ch-role">Bot &middot; Alex</span><time>10:02 AM</time></div><span class="ch-at">@Maya&rsquo;s Review Twin</span> Could you run a security check on PR #412?</div>
+                </li>
+                <li class="ch-msg m2">
+                  <span class="ch-av m" aria-hidden="true"><svg><use href="#i-twin"/></svg></span>
+                  <div class="ch-bubble m"><div class="ch-meta"><b>Maya&rsquo;s Review Twin</b><span class="ch-role m">Bot &middot; Maya</span><time>10:04 AM</time></div>Tightened host-header check verified in commit <code>8f2a1d</code>&mdash;no blockers left.<br><span class="ch-verified"><svg aria-hidden="true"><use href="#i-shield"/></svg>Verified Twin-to-Twin</span></div>
+                </li>
+                <li class="ch-msg m3">
+                  <span class="ch-av h" aria-hidden="true"><svg><use href="#i-check"/></svg></span>
+                  <div class="ch-bubble h"><div class="ch-meta"><b>Alex &amp; Maya</b><time>10:09 AM</time></div><div class="ch-signoff"><span>People review the thread &amp; decide merge</span><span class="ch-signoff-pills" aria-hidden="true"><span class="ch-chip-sec">View diff</span><span class="ch-chip-ok">Approve merge</span></span></div></div>
+                </li>
+              </ol>
+            </div>
+          </div>
+          <div class="t2t-wire wire-r" aria-hidden="true">
+            <span class="wire-chip top">Check req &rarr;</span>
+            <svg viewBox="0 0 160 136" preserveAspectRatio="none" focusable="false">
+              <defs><linearGradient id="t2t-grad-r" x1="0" x2="1" y1="0" y2="0"><stop offset="0" stop-color="#b79bff"/><stop offset="1" stop-color="#4fd8c4"/></linearGradient></defs>
+              <path class="track" d="M0 54 L 160 54"/>
+              <path class="track" d="M160 82 L 0 82"/>
+              <path class="flow" stroke="url(#t2t-grad-r)" d="M0 54 L 160 54"/>
+              <path class="flow" stroke="url(#t2t-grad-r)" d="M160 82 L 0 82"/>
+              <circle class="port" cx="2" cy="54" r="3.5"/><circle class="port teal" cx="158" cy="54" r="3.5"/>
+              <circle class="port" cx="2" cy="82" r="3.5"/><circle class="port teal" cx="158" cy="82" r="3.5"/>
+              <circle class="pk" r="3.8"><animateMotion dur="2.4s" begin="-.5s" repeatCount="indefinite" path="M0 54 L 160 54"/></circle>
+              <circle class="pk teal" r="3.8"><animateMotion dur="2.8s" begin="-1.4s" repeatCount="indefinite" path="M160 82 L 0 82"/></circle>
+            </svg>
+            <span class="wire-chip bot">&larr; Verified OK</span>
+            <span class="wire-v"></span>
+          </div>
+          <article class="t2t-node maya" aria-labelledby="t2t-maya-name">
+            <div class="node-top"><span class="node-machine"><svg aria-hidden="true"><use href="#i-laptop"/></svg>Maya&rsquo;s Machine</span><span class="node-status verified"><svg aria-hidden="true"><use href="#i-shield"/></svg>Verified</span></div>
+            <div class="node-id"><span class="node-avatar" aria-hidden="true"><svg><use href="#i-twin"/></svg></span><div><strong id="t2t-maya-name">Maya&rsquo;s Review Twin</strong><small>Owned by Maya &middot; Isolated sandbox</small></div></div>
+            <ul class="node-facts" role="list">
+              <li class="fact-cap"><svg aria-hidden="true"><use href="#i-search"/></svg>Capability card: security review</li>
+              <li class="fact-keys"><svg aria-hidden="true"><use href="#i-key"/></svg>Own allowlist &amp; keys</li>
+              <li class="node-human"><svg aria-hidden="true"><use href="#i-people"/></svg>Maya approves</li>
+            </ul>
+          </article>
+        </div>
+        <div class="t2t-steps" role="group" aria-label="Twin-to-Twin preview steps" hidden>
+          <button class="t2t-step" type="button" data-step="1" aria-pressed="false"><span aria-hidden="true">1</span>Request review</button>
+          <button class="t2t-step" type="button" data-step="2" aria-pressed="false"><span aria-hidden="true">2</span>Verified reply</button>
+          <button class="t2t-step" type="button" data-step="3" aria-pressed="true"><span aria-hidden="true">3</span>Human sign-off</button>
+          <button class="t2t-replay" id="t2t-replay" type="button" hidden><svg aria-hidden="true"><use href="#i-loop"/></svg>Replay</button>
+        </div>
+        <p class="t2t-caption"><span data-cap="1">Alex&rsquo;s Twin reads the capability card Maya published and finds a Twin that specializes in security review&mdash;no private prompts exposed.</span><span data-cap="2">The Twins exchange verified messages in one visible #launch-eng thread. Each runs on its owner&rsquo;s machine; keys never cross the boundary.</span><span data-cap="3">A Twin&rsquo;s message never grants owner authorization. Alex and Maya review and make the final call to merge.</span></p>
+      </div>
+      <ul class="peer-grid" role="list">
+        <li class="peer-card" data-reveal>
+          <div class="pillar-top"><span class="tile"><svg aria-hidden="true"><use href="#i-search"/></svg></span><span class="card-meta"><span class="mini-badge"><i aria-hidden="true"></i>Discovery</span><span class="pillar-num" aria-hidden="true">01</span></span></div>
+          <h3>Capability cards &amp; discovery</h3>
+          <p>Each owner publishes what their Twin specializes in&mdash;code review, research, or release checks&mdash;so other Twins in a shared channel know who to ask without exposing private prompts.</p>
+        </li>
+        <li class="peer-card threads" data-reveal>
+          <div class="pillar-top"><span class="tile lilac"><svg aria-hidden="true"><use href="#i-chat"/></svg></span><span class="card-meta"><span class="mini-badge"><i aria-hidden="true"></i>Threaded</span><span class="pillar-num" aria-hidden="true">02</span></span></div>
+          <h3>One thread per collaboration</h3>
+          <p>Twins exchange verified messages in dedicated Teams channel threads, pausing and resuming cleanly across turns and restarts while keeping every step visible to the team.</p>
+        </li>
+        <li class="peer-card trust" data-reveal>
+          <div class="pillar-top"><span class="tile mint"><svg aria-hidden="true"><use href="#i-shield"/></svg></span><span class="card-meta"><span class="mini-badge"><i aria-hidden="true"></i>Isolated</span><span class="pillar-num" aria-hidden="true">03</span></span></div>
+          <h3>Strict owner boundaries</h3>
+          <p>A message from another Twin never grants human-owner authorization. Each Twin stays on its owner&rsquo;s machine with its own keys, allowlist, and per-thread rate limits&mdash;and either owner can opt out anytime.</p>
+        </li>
+      </ul>
+      <div class="peer-foot" data-reveal>
+        <p><svg aria-hidden="true"><use href="#i-cloud"/></svg><span><strong>Coming soon (disabled by default in v1.0):</strong> The optional self-hosted <code>twin-peer-service</code> uses secretless Entra RS256 JWKS auth and stays disabled by default until you opt in.</span></p>
+        <div class="peer-foot-links">
+          <a class="inline-link" href="/portal/guides/peer-collaboration">Twin-to-Twin Guide</a>
+        </div>
+      </div>
+    </section>
     <section class="teams-native" id="your-twin" aria-labelledby="teams-title">
-      <div class="teams-copy">
+      <div class="teams-copy" data-reveal>
         <p class="eyebrow">Teams native. Possibilities everywhere.</p>
         <h2 id="teams-title">All your agent teams.<br>Now <em>in your pocket.</em></h2>
-        <div class="platform-feature"><span class="tile"><svg aria-hidden="true"><use href="#i-teams"/></svg></span><div><h3>A teammate. And an all-in-one control panel.</h3><p>You and your colleagues talk to Twin like another teammate. Ask questions, assign tasks, bring in people, and follow your agents&rsquo; progress&mdash;all in Teams.</p></div></div>
+        <div class="platform-feature"><span class="tile"><svg aria-hidden="true"><use href="#i-teams"/></svg></span><div><h3>A teammate. And an all-in-one control panel.</h3><p>You and your colleagues talk to TwinX like another teammate. Ask questions, assign tasks, bring in people, and follow your agents&rsquo; progress&mdash;all in Teams.</p></div></div>
         <div class="platform-feature"><span class="tile peach"><svg aria-hidden="true"><use href="#i-mobile"/></svg></span><div><h3>Big ideas don&rsquo;t need a desk.</h3><p>Open Teams on your phone to kick off work, work through your action queue, or check the result. Your agent teams&rsquo; potential is no longer tied to where you&rsquo;re sitting.</p></div></div>
-        <p class="platform-note"><svg aria-hidden="true"><use href="#i-shield"/></svg><span>Your phone is the command center; your connected machine runs Twin. Keep it online, set your access rules, and choose which tools and agents Twin can use.</span></p>
+        <p class="platform-note"><svg aria-hidden="true"><use href="#i-shield"/></svg><span><strong>Your phone is the command center; your connected machine runs TwinX.</strong> Keep it online, set your access rules, and choose which tools and agents TwinX can use.</span></p>
         <a class="text-link" href="/portal/guides/collaboration">See teamwork in Teams <svg aria-hidden="true"><use href="#i-arrow"/></svg></a>
       </div>
-      <figure class="mobile-demo" aria-label="Example Teams mobile conversation showing a task delegated to Twin and specialist-agent progress">
+      <figure class="mobile-demo" data-reveal aria-label="Example Teams mobile conversation showing a task delegated to Alex's Twin and specialist-agent progress">
         <div class="phone">
           <div class="phone-screen">
             <div class="phone-top" aria-hidden="true"><span>9:41</span><span class="phone-island"></span><span>5G</span></div>
@@ -569,7 +864,7 @@
             <div class="messages">
               <div class="teams-date">Today</div>
               <div class="message self"><div><div class="message-name">You <time>9:41 AM</time></div><p>Investigate the sign-in issue.</p><span class="phone-receipt">Read</span></div></div>
-              <div class="message"><span class="avatar bot"><svg aria-hidden="true"><use href="#i-twin"/></svg></span><div><div class="message-name">Alex&rsquo;s Twin <span class="bot-badge">Bot</span><time>9:42 AM</time></div><p class="bot-bubble">On it. I&rsquo;ll bring the fix back here for review.</p><div class="phone-progress"><strong>Agent progress</strong><div><span>Research agent</span><strong>Complete</strong></div><div><span>Code agent</span><strong>Working</strong></div><div><span>Review agent</span><strong>Next up</strong></div></div></div></div>
+              <div class="message"><span class="avatar bot"><svg aria-hidden="true"><use href="#i-twin"/></svg></span><div><div class="message-name">Alex&rsquo;s Twin <span class="bot-badge">Bot</span><time>9:42 AM</time></div><p class="bot-bubble">On it. I&rsquo;ll bring the fix back here for review.</p><div class="phone-progress"><strong>Agent progress</strong><div class="prog-row is-done"><span class="prog-name"><span class="prog-ic" aria-hidden="true"><svg><use href="#i-check"/></svg></span>Research agent</span><strong>Complete</strong></div><div class="prog-row is-working"><span class="prog-name"><span class="prog-ic" aria-hidden="true"><i></i></span>Code agent</span><strong>Working</strong><span class="prog-bar" aria-hidden="true"><i></i></span></div><div class="prog-row is-next"><span class="prog-name"><span class="prog-ic" aria-hidden="true"></span>Review agent</span><strong>Next up</strong></div></div></div></div>
             </div>
             <div class="phone-composer" aria-hidden="true"><svg><use href="#i-attach"/></svg><span>Type a message</span><svg><use href="#i-smile"/></svg><svg><use href="#i-send"/></svg></div>
             <div class="phone-nav" aria-hidden="true"><span><svg><use href="#i-bell"/></svg>Activity</span><span class="active"><svg><use href="#i-chat"/></svg>Chat</span><span><svg><use href="#i-calendar"/></svg>Calendar</span><span><svg><use href="#i-more"/></svg>More</span></div>
@@ -584,7 +879,7 @@
   </main>
   <footer class="wrap">
     <a class="brand" href="/" aria-label="TwinX home"><span class="mark"><svg aria-hidden="true"><use href="#i-twin"/></svg></span><svg class="wordmark" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 -2 366 104" width="366" height="104"><defs><linearGradient id="wm-g-d-foot" gradientUnits="userSpaceOnUse" x1="325" y1="0" x2="364.47" y2="50"><stop offset="0" stop-color="#2366d1"/><stop offset=".52" stop-color="#7039c7"/><stop offset="1" stop-color="#ba357a"/></linearGradient></defs><path fill="#181d38" d="M0 0 L70 0 L70 18 L0 18ZM25 0 L45 0 L45 100 L25 100ZM64.44 29 L84.1 29 L100.23 100 L86.07 100ZM109.5 29 L128.5 29 L99.99 100 L86.31 100ZM109.5 29 L128.5 29 L151.69 100 L138.01 100ZM153.9 29 L173.56 29 L151.93 100 L137.77 100ZM182 29 L202 29 L202 100 L182 100ZM181.5 11.5a10.5 10.5 0 1 1 21 0a10.5 10.5 0 1 1 -21 0ZM210 29 L230 29 L230 100 L210 100ZM210 61.5C210 42.72 225.22 27.5 244 27.5C262.78 27.5 278 42.72 278 61.5L258 61.5C258 52.66 251.73 45.5 244 45.5C236.27 45.5 230 52.66 230 61.5L210 61.5ZM258 61.49 L278 61.49 L278 100 L258 100ZM285.53 0 L308.98 0 L364.47 100 L341.02 100ZM336.72 50 L308.98 100 L285.53 100 L325 28.87Z"/><path fill="url(#wm-g-d-foot)" d="M341.02 0 L364.47 0 L336.72 50 L325 28.87Z"/></svg><span class="sr-only">TwinX</span></a>
-    <p>More possibility. More momentum. More you.</p>
+    <p>Split the work. Ship it together&mdash;with every human in command.</p>
     <nav class="footer-links" aria-label="Footer navigation"><a href="/portal">Portal</a><a href="/portal/guides">Handbook</a><a href="https://github.com/microsoft/TwinX">GitHub <span aria-hidden="true">&nearr;</span></a></nav>
   </footer>
   <script id="scenario-autoplay">
@@ -746,6 +1041,173 @@
 
       document.querySelector('.scenario-toolbar').hidden = false;
       schedule();
+    })();
+  </script>
+  <script id="motion-choreography">
+    (() => {
+      const root = document.documentElement;
+      const reduce = matchMedia('(prefers-reduced-motion: reduce)');
+      const finePointer = matchMedia('(hover: hover) and (pointer: fine) and (min-width: 1001px)');
+
+      /* Scroll-reveal choreography */
+      const items = [...document.querySelectorAll('[data-reveal]')];
+      const counts = new Map();
+      for (const el of items) {
+        const index = counts.get(el.parentElement) || 0;
+        counts.set(el.parentElement, index + 1);
+        el.style.setProperty('--rd', `${Math.min(index, 6) * 90}ms`);
+      }
+      const revealAll = () => items.forEach(el => el.classList.add('is-in'));
+      if ('IntersectionObserver' in window && !reduce.matches) {
+        root.classList.add('has-motion');
+        const io = new IntersectionObserver(entries => {
+          for (const entry of entries) {
+            if (entry.isIntersecting || entry.boundingClientRect.top < 0) {
+              entry.target.classList.add('is-in');
+              io.unobserve(entry.target);
+            }
+          }
+        }, { rootMargin: '0px 0px -6% 0px', threshold: 0 });
+        const sweep = () => {
+          for (const el of items) {
+            if (!el.classList.contains('is-in') && el.getBoundingClientRect().top < innerHeight) {
+              el.classList.add('is-in');
+              io.unobserve(el);
+            }
+          }
+        };
+        for (const el of items) io.observe(el);
+        sweep();
+        let queued = false;
+        addEventListener('scroll', () => {
+          if (queued) return;
+          queued = true;
+          requestAnimationFrame(() => { queued = false; sweep(); });
+        }, { passive: true });
+        addEventListener('hashchange', sweep);
+        addEventListener('resize', sweep);
+        addEventListener('beforeprint', revealAll);
+        setTimeout(sweep, 400);
+      } else {
+        revealAll();
+      }
+      reduce.addEventListener('change', () => {
+        if (reduce.matches) { revealAll(); root.classList.remove('has-motion'); }
+      });
+
+      /* Pause decorative loops while off-screen */
+      const animated = [...document.querySelectorAll('.t2t-stage, .mobile-demo, .scenario-panels')];
+      const svgs = [...document.querySelectorAll('.t2t-wire svg')];
+      const syncSvg = () => {
+        const stage = document.querySelector('.t2t-stage');
+        const run = !reduce.matches && stage && !stage.classList.contains('is-offscreen');
+        for (const svg of svgs) {
+          if (typeof svg.pauseAnimations !== 'function') continue;
+          if (run) svg.unpauseAnimations(); else svg.pauseAnimations();
+        }
+      };
+      if ('IntersectionObserver' in window) {
+        const vis = new IntersectionObserver(entries => {
+          for (const entry of entries) entry.target.classList.toggle('is-offscreen', !entry.isIntersecting);
+          syncSvg();
+        }, { rootMargin: '120px 0px' });
+        animated.forEach(el => vis.observe(el));
+      }
+      syncSvg();
+      reduce.addEventListener('change', syncSvg);
+
+      /* Twin-to-Twin progressive step player (1 -> 2 -> 3, stops at 3, with Replay) */
+      const stage = document.querySelector('.t2t-stage');
+      if (stage) {
+        const stepsGroup = stage.querySelector('.t2t-steps');
+        const steps = [...stage.querySelectorAll('.t2t-step')];
+        const replayBtn = document.getElementById('t2t-replay');
+        const caption = stage.querySelector('.t2t-caption');
+        const stepMs = 4200;
+        let current = reduce.matches ? 3 : 1;
+        let auto = !reduce.matches;
+        let started = false;
+        let timer;
+        const setStep = n => {
+          current = n;
+          stage.dataset.step = String(n);
+          for (const button of steps) button.setAttribute('aria-pressed', String(Number(button.dataset.step) === n));
+          if (replayBtn) replayBtn.hidden = reduce.matches;
+        };
+        const tick = () => {
+          clearTimeout(timer);
+          stage.classList.toggle('is-auto', auto && current < steps.length);
+          if (!auto || reduce.matches || current >= steps.length) return;
+          timer = setTimeout(() => {
+            if (stage.classList.contains('is-offscreen') || document.hidden) { tick(); return; }
+            setStep(current + 1);
+            if (current >= steps.length) auto = false;
+            tick();
+          }, stepMs);
+        };
+        for (const button of steps) {
+          button.addEventListener('click', () => {
+            auto = false;
+            if (caption) caption.setAttribute('aria-live', 'polite');
+            setStep(Number(button.dataset.step));
+            tick();
+          });
+        }
+        if (replayBtn) {
+          replayBtn.addEventListener('click', () => {
+            if (reduce.matches) return;
+            if (caption) caption.setAttribute('aria-live', 'polite');
+            auto = true;
+            setStep(1);
+            tick();
+          });
+        }
+        if (stepsGroup) stepsGroup.hidden = false;
+        if ('IntersectionObserver' in window && !reduce.matches) {
+          new IntersectionObserver(([entry]) => {
+            if (entry.isIntersecting && !started) {
+              started = true;
+              setStep(1);
+              tick();
+            }
+          }, { threshold: 0.25 }).observe(stage);
+          setStep(1);
+        } else {
+          setStep(3);
+        }
+        reduce.addEventListener('change', () => {
+          if (reduce.matches) { auto = false; setStep(3); }
+          else if (replayBtn) { replayBtn.hidden = false; }
+          tick();
+        });
+      }
+
+      /* Cursor spotlight on glass cards */
+      for (const card of document.querySelectorAll('.peer-card')) {
+        card.addEventListener('pointermove', event => {
+          const rect = card.getBoundingClientRect();
+          card.style.setProperty('--mx', `${event.clientX - rect.left}px`);
+          card.style.setProperty('--my', `${event.clientY - rect.top}px`);
+        });
+      }
+
+      /* Gentle 3D tilt on the phone (desktop, fine pointer only) */
+      const demo = document.querySelector('.mobile-demo');
+      const phone = demo && demo.querySelector('.phone');
+      if (demo && phone) {
+        demo.addEventListener('pointermove', event => {
+          if (!finePointer.matches || reduce.matches) return;
+          const rect = demo.getBoundingClientRect();
+          const x = (event.clientX - rect.left) / rect.width - .5;
+          const y = (event.clientY - rect.top) / rect.height - .5;
+          phone.style.setProperty('--ry', `${(x * 12).toFixed(2)}deg`);
+          phone.style.setProperty('--rx', `${(-y * 9).toFixed(2)}deg`);
+        });
+        demo.addEventListener('pointerleave', () => {
+          phone.style.setProperty('--ry', '0deg');
+          phone.style.setProperty('--rx', '0deg');
+        });
+      }
     })();
   </script>
 </body>

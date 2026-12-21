@@ -19,9 +19,9 @@ test('complete handbook, canonical guides, single TOC and revision-pinned illust
   assert.equal(book.homeLabel, 'home');
   assert.equal((book.home.match(/id="handbook"/g) ?? []).length, 1);
   assert.ok(!book.home.includes('<!--HANDBOOK_TOC-->'));
-  assert.ok(book.home.includes('<h1 id="hero-title">Give your team<br><em>another you.</em></h1>'));
-  assert.ok(book.home.includes('<strong>Backed by an AI army that never sleeps.</strong>'));
-  assert.ok(book.home.includes('<h2 id="scenarios-title">See what another you makes possible.</h2>'));
+  assert.ok(book.home.includes('<h1 id="hero-title"><span class="h-light">Multiplayer AI,</span><span class="h-heavy">right in <span class="h-ul">Teams.</span></span></h1>'));
+  assert.ok(book.home.includes('<h2 id="scenarios-title">See your Twin at work in Teams.</h2>'));
+  assert.ok(!book.home.includes('See what another you makes possible.'));
   const index = handbookBody(book, 'a'.repeat(64));
   assert.equal((index.match(/class="hb-toc"/g) ?? []).length, 1, 'index keeps only the sidebar contents');
   assert.ok(index.includes('class="hb-start"'));

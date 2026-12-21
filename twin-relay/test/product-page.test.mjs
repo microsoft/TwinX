@@ -1,25 +1,26 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import test from 'node:test';
 import { shell } from '../dist/portal/pages.js';
 import { resolvePublicDir } from '../dist/shared/public-dir.js';
 
+const publicDir = resolvePublicDir(new URL('../dist/index.js', import.meta.url).href);
 const source = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
-const built = readFileSync(
-  join(resolvePublicDir(new URL('../dist/index.js', import.meta.url).href), 'index.html'),
-  'utf8',
-);
-const scenarios = ['context', 'action', 'agents'];
+const built = readFileSync(join(publicDir, 'index.html'), 'utf8');
+const scenarios = ['context', 'action'];
 
-test('public product page ships unchanged with local assets and valid fragment targets', () => {
+test('public product page ships unchanged with local assets, Relay CSP compatibility, and valid fragment targets', () => {
   assert.equal(built, source);
   assert.match(built, /<html lang="en">/);
   assert.match(built, /<meta name="viewport"/);
   assert.equal([...built.matchAll(/<h1\b/g)].length, 1);
-  assert.doesNotMatch(built, /(?:src|href)="https?:\/\/[^"]+\.(?:js|css|png|jpg|woff2?)"/i);
-  assert.equal([...built.matchAll(/<script\b/g)].length, 1);
+  assert.doesNotMatch(built, /(?:src|href)="https?:\/\/[^"]+\.(?:js|css|png|jpg|webp|woff2?)"/i);
+  assert.doesNotMatch(built, /<meta\b[^>]*http-equiv=["']?content-security-policy/i, 'Relay enforces HTTP CSP with dynamic nonces');
+  assert.doesNotMatch(built, /<!--NETWORK_MAP-->|gim-home\/twin/i);
+  assert.match(built, /<!--HOMEPAGE_ALERT-->/);
+  assert.equal([...built.matchAll(/<script\b/g)].length, 2);
   assert.match(built, /<div class="scenario-toolbar" hidden>/);
   const rendered = JSON.parse(readFileSync(new URL('../dist/public/handbook/book.json', import.meta.url), 'utf8')).home;
   const ids = [...rendered.matchAll(/\bid="([^"]+)"/g)].map((match) => match[1]);
@@ -29,25 +30,36 @@ test('public product page ships unchanged with local assets and valid fragment t
   }
 });
 
-test('hero and sharing metadata describe a tireless AI army under your command', () => {
+test('hero and sharing metadata align with Multiplayer AI copy and serve responsive WebP assets via /portal/media/', () => {
   const headline = built.match(/<h1 id="hero-title">([\s\S]*?)<\/h1>/)?.[1]
-    .replace(/<br>/g, ' ').replace(/<\/?em>/g, '');
-  assert.equal(headline, 'Give your team another you.');
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+([.,!?;:])/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+  assert.equal(headline, 'Multiplayer AI, right in Teams.');
   assert.ok(built.includes(`<title>TwinX | ${headline}</title>`));
   assert.ok(built.includes(`<meta property="og:title" content="TwinX | ${headline}">`));
-  assert.match(built, /<strong>Backed by an AI army that never sleeps\.<\/strong>/);
-  assert.match(built, /Take on bigger ambitions with your know-how and an army of specialist agents&mdash;working with your colleagues in Microsoft Teams, day and night, with you in command\./);
   const description = built.match(/<meta name="description" content="([^"]+)"/)?.[1];
-  assert.match(description, /backed by an AI army that never sleeps/);
-  assert.match(description, /Microsoft Teams, day and night, with you in command/);
+  assert.match(description, /open-source AI teammate for Microsoft Teams/);
+  assert.match(description, /secretless by default/);
   assert.equal(description, built.match(/<meta property="og:description" content="([^"]+)"/)?.[1]);
-  assert.doesNotMatch(built, /superpowers/i);
+  assert.doesNotMatch(built, /Give your team.*another you|See what another you makes possible|superpowers/i);
+  assert.match(built, /<picture class="hero-picture">/);
+  assert.match(built, /src="\/portal\/media\/hero-team\.webp"/);
+  assert.match(built, /srcset="\/portal\/media\/hero-team-mobile\.webp"/);
+  assert.doesNotMatch(built, /(?:src|srcset|href)=["']\.\/hero-team(?:-mobile)?\.webp["']/i);
+  for (const file of ['hero-team.webp', 'hero-team-mobile.webp']) {
+    const assetPath = join(publicDir, 'media', file);
+    assert.ok(existsSync(assetPath) && statSync(assetPath).size > 0, `built media asset ${file} exists and is non-empty`);
+  }
+  assert.match(built, /class="pledge"/);
+  assert.match(built, /Split the work\. Ship it together&mdash;with every human in command\./);
 });
 
-test('three scenarios have native labeled controls and associated panels', () => {
-  assert.match(built, /<legend[^>]*>Choose a Twin scenario<\/legend>/);
-  assert.equal([...built.matchAll(/type="radio" name="scenario"/g)].length, 3);
-  assert.equal([...built.matchAll(/class="scenario-panel"/g)].length, 3);
+test('two scenarios have native labeled controls and associated panels', () => {
+  assert.match(built, /<legend[^>]*>Choose a TwinX scenario<\/legend>/);
+  assert.equal([...built.matchAll(/type="radio" name="scenario"/g)].length, 2);
+  assert.equal([...built.matchAll(/class="scenario-panel"/g)].length, 2);
   assert.equal([...built.matchAll(/aria-controls="[^"]+" checked/g)].length, 1);
   for (const scenario of scenarios) {
     assert.ok(built.includes(`id="scenario-${scenario}" aria-controls="${scenario}-panel"`));
@@ -58,19 +70,22 @@ test('three scenarios have native labeled controls and associated panels', () =>
   }
   assert.match(built, /prefers-reduced-motion: reduce/);
   assert.match(built, /Example conversation/);
-  assert.match(built, /Example workflow/);
-  assert.match(built, /id="scenario-rotation"[^>]*aria-controls="context-panel action-panel agents-panel"/);
-  assert.doesNotMatch(built, /scenario-queue|queue-panel|queue-title|Move tasks forward|Unblock every team/);
-  assert.match(built, /\.scenario-tabs \{ display: grid; grid-template-columns: repeat\(3, minmax\(0, 1fr\)\)/);
-  assert.match(built, /@media \(max-width: 390px\) \{[^}]*\}[\s\S]*?\.scenario-tabs \{ grid-template-columns: 1fr; \}/);
+  assert.match(built, /id="scenario-rotation"[^>]*aria-controls="context-panel action-panel"/);
+  assert.doesNotMatch(built, /scenario-agents|agents-panel|agents-title|scenario-queue|queue-panel|queue-title/);
+  assert.match(built, /\.scenario-tabs \{ display: grid; grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
+  assert.match(built, /@media \(max-width: 390px\) \{[\s\S]*?\.scenario-tabs \{ grid-template-columns: 1fr; \}/);
 });
 
-test('the homepage does not promote Peer while the rollout is still internal', () => {
-  assert.doesNotMatch(built, /class="peer-entry"|Work with other owners/);
-  assert.doesNotMatch(built, /Peer networking|Twin-to-Twin/i, 'Peer stays in the handbook, not the public homepage');
-  // The guide is still reachable through the handbook contents.
-  const rendered = JSON.parse(readFileSync(new URL('../dist/public/handbook/book.json', import.meta.url), 'utf8')).home;
-  assert.match(rendered, /href="\/portal\/guides\/peer-collaboration"/);
+test('Twin-to-Twin preview presents Coming soon boundaries and links to the self-hosted handbook guide', () => {
+  const peer = built.match(/<section class="peer-section" id="twin-to-twin"[\s\S]*?<\/section>/)?.[0];
+  assert.ok(peer);
+  assert.match(peer, /Different owners\.<br><em>One shared channel\.<\/em>/);
+  assert.match(peer, /Coming soon/);
+  assert.match(peer, /disabled by default/i);
+  assert.equal([...peer.matchAll(/class="t2t-step"/g)].length, 3);
+  assert.equal([...peer.matchAll(/class="peer-card(?:\s+\w+)?"/g)].length, 3);
+  assert.match(peer, /href="\/portal\/guides\/peer-collaboration"/);
+  assert.doesNotMatch(peer, /github\.com\/microsoft\/TwinX\/blob\/main\/twin-relay\/handbook/);
 });
 
 test('the handbook has a visible top-navigation entry that scrolls to its contents', () => {
@@ -90,13 +105,22 @@ test('onboarding retains the portal flow and the signed-in portal links back to 
   assert.deepEqual(buildLinks.map(match => match[1]), ['/portal/register']);
   const destinations = [...built.matchAll(/href="(\/[^"]*)"/g)].map((match) => match[1]);
   assert.deepEqual([...new Set(destinations)].sort(), [
-    '/', '/favicon.svg', '/portal', '/portal/guides', '/portal/guides/collaboration', '/portal/register',
+    '/',
+    '/favicon.svg',
+    '/portal',
+    '/portal/guides',
+    '/portal/guides/collaboration',
+    '/portal/guides/peer-collaboration',
+    '/portal/media/hero-team-mobile.webp',
+    '/portal/media/hero-team.webp',
+    '/portal/register',
   ]);
-  assert.doesNotMatch(built, /id="get-started"|Make room for|class="first-mission"|class="steps"|class="setup-note"/);
+  assert.doesNotMatch(built, /id="quickstart"|id="security"|id="get-started"|Make room for|class="first-mission"|class="steps"|class="setup-note"/);
+  assert.match(built, /<!--CUSTOMIZATION-->/);
   assert.match(built, /<!--HANDBOOK_TOC-->/);
   const html = shell('Test', { oid: 'test', upn: 'test@example.test', name: 'Test', exp: Date.now() + 60_000 }, '');
   assert.match(html, /<div id="portal-menu" popover>[\s\S]*?href="\/">Home<\/a>/);
-  assert.match(navigation, /Teams \+ mobile<\/a><a href="#customize">Customize<\/a><a href="#handbook">Handbook<\/a>/);
+  assert.match(navigation, /See it in action<\/a><a href="#twin-to-twin">Twin-to-Twin<\/a><a href="#your-twin">Teams \+ mobile<\/a><a href="#customize">Customize<\/a><a href="#handbook">Handbook<\/a>/);
   assert.match(built, /rel="icon" type="image\/svg\+xml" href="\/favicon.svg"/);
   assert.match(html, /rel="icon" type="image\/svg\+xml" href="\/favicon.svg"/);
   assert.ok(html.includes('href="/portal"'), 'the portal brand still returns to the bot list');
@@ -104,7 +128,7 @@ test('onboarding retains the portal flow and the signed-in portal links back to 
 
 test('inactive scenarios take no layout space while pending messages keep the selected demo stable', () => {
   const css = built.match(/<style>([\s\S]*?)<\/style>/)[1];
-  assert.match(css, /\.scenario-panel \{ display: none;/);
+  assert.match(css, /\.scenario-panel \{[^}]*display: none;/);
   assert.doesNotMatch(css, /grid-area:\s*1\s*\/\s*1|\.scenario-picker\[data-autoplay\]/);
   assert.match(css, /\.scenario-panel \.message\[data-pending\] \{ visibility: hidden; \}/);
 });
@@ -112,9 +136,10 @@ test('inactive scenarios take no layout space while pending messages keep the se
 test('theme keeps metadata aligned and respects motion preferences', () => {
   const title = built.match(/<title>([^<]+)<\/title>/)?.[1];
   assert.equal(title, built.match(/<meta property="og:title" content="([^"]+)"/)?.[1]);
-  assert.match(built, /@media \(prefers-reduced-motion: no-preference\) \{\s+\.hero-copy, \.core, \.art-card \{ animation: arrive \.65s both; \}/);
-  assert.match(built, /@media \(forced-colors: active\) \{\s+\.hero h1 em, \.teams-copy h2 em \{ background: none; color: CanvasText; \}/);
-  assert.equal([...built.matchAll(/animation[^;{}]*infinite/g)].length, 1, 'only the typing dots loop');
+  assert.match(built, /@media \(prefers-reduced-motion: no-preference\) \{[\s\S]*?\.hero-copy \{ animation: arrive \.55s both; \}/);
+  assert.match(built, /@media \(forced-colors: active\) \{\s+\.peer-section \.section-head h2 em, \.teams-copy h2 em \{ background: none; color: CanvasText; \}/);
+  assert.match(built, /\.is-offscreen[^{]*\{\s*animation-play-state: paused !important;\s*\}/);
+  assert.match(built, /@media \(prefers-reduced-motion: reduce\) \{\s+\*, \*::before, \*::after \{ animation: none !important; transition: none !important; scroll-behavior: auto !important; \}/);
   assert.match(built, /\.typing-dots i \{ animation: typing-dot 900ms ease-in-out infinite; \}/);
   const variables = new Set([...built.matchAll(/(--[\w-]+)\s*:/g)].map((match) => match[1]));
   for (const [, variable] of built.matchAll(/var\((--[\w-]+)\)/g)) {
@@ -126,14 +151,18 @@ test('Teams and mobile highlights connect to the existing scenarios and explain 
   assert.match(built, /href="#your-twin">Teams \+ mobile/);
   assert.match(built, /id="your-twin" aria-labelledby="teams-title"/);
   assert.match(built, /all-in-one control panel/);
-  assert.match(built, /You and your colleagues talk to Twin/);
+  assert.match(built, /You and your colleagues talk to TwinX/);
   assert.match(built, /Open Teams on your phone/);
-  assert.match(built, /your connected machine runs Twin\. Keep it online/);
+  assert.match(built, /your connected machine runs TwinX\.<\/strong> Keep it online/);
   const phone = built.match(/<figure class="mobile-demo"[\s\S]*?<\/figure>/)?.[0];
   assert.ok(phone);
   assert.match(phone, /Example Teams mobile conversation/);
   assert.match(phone, /Research agent/);
   assert.match(phone, /Code agent/);
+  assert.match(phone, /Review agent/);
+  assert.match(phone, /class="prog-row is-done"/);
+  assert.match(phone, /class="prog-row is-working"[\s\S]*?class="prog-bar"/);
+  assert.match(phone, /class="prog-row is-next"/);
   assert.match(phone, /class="phone-back" aria-hidden="true"/);
   assert.match(phone, /class="teams-chat-tabs"/);
   assert.match(phone, /class="message self"/);
@@ -155,25 +184,14 @@ test('Teams and mobile highlights connect to the existing scenarios and explain 
   assert.doesNotMatch(phone, /<(?:button|input|a)\b/, 'illustration does not offer nonfunctional controls');
 });
 
-test('hero content uses responsive grid slots instead of colliding absolute positions', () => {
-  assert.match(built, /class="art-content"/);
-  assert.match(built, /grid-template-areas: "one one" "core two" "three three"/);
-  assert.match(built, /grid-template-areas: "core" "one" "two" "three"/);
-  const css = built.match(/<style>([\s\S]*?)<\/style>/)[1];
-  assert.doesNotMatch(css, /\.(?:art-card(?:\.\w+)?|art-label|art-caption|core)\s*\{[^}]*position:\s*absolute/);
-  assert.match(css, /\.art-grid \{[^}]*pointer-events: none/);
-  assert.doesNotMatch(built, /class="orbit"|\.orbit\b/);
-  assert.match(css, /\.hero-art \{[^}]*background: linear-gradient/);
-});
-
 test('scenarios prove the headline through one independently readable launch story', () => {
-  assert.match(built, /<h2 id="scenarios-title">See what another you makes possible\.<\/h2>/);
+  assert.match(built, /<h2 id="scenarios-title">See your Twin at work in Teams\.<\/h2>/);
   for (const scenario of scenarios) {
     const panel = built.match(new RegExp(`<section class="scenario-panel" id="${scenario}-panel"[\\s\\S]*?</section>`))?.[0];
     assert.ok(panel);
     assert.match(panel, /Thursday/);
     assert.match(panel, /Alex/);
-    assert.match(panel, /<figcaption class="demo-foot">Example (?:conversation|workflow)/);
+    assert.match(panel, /<figcaption class="demo-foot">Example conversation/);
   }
 });
 
@@ -200,7 +218,7 @@ test('human collaboration completes the launch brief while the owner is away', (
   const action = built.match(/<section class="scenario-panel" id="action-panel"[\s\S]*?<\/section>/)?.[0];
   assert.ok(action);
   assert.match(action, /Your team keeps moving\.<br>Without you in the middle\./);
-  assert.match(action, /Twin works directly with people in Teams/);
+  assert.match(action, /TwinX works directly with people in Teams/);
   assert.match(action, /while I&rsquo;m away/);
   assert.equal([...action.matchAll(/class="message self"/g)].length, 1, 'the owner delegates once, without relaying the follow-up');
   const steps = ['prepare the launch brief', '@Sam', 'Signed off.', '<strong>Thursday launch brief</strong>'];
@@ -213,35 +231,10 @@ test('human collaboration completes the launch brief while the owner is away', (
   assert.match(action, /Ready for your review, Alex/);
 });
 
-test('overnight agents deliver reviewed work, then follow the owner decisions without releasing', () => {
-  const agents = built.match(/<section class="scenario-panel" id="agents-panel"[\s\S]*?<\/section>/)?.[0];
-  assert.ok(agents);
-  assert.match(agents, /Set the ambition\.<br>Wake up to progress\./);
-  assert.match(agents, /one prioritized queue in Teams/);
-  assert.match(agents, /code, review, and research agents/);
-  assert.match(agents, /<ol class="action-queue" aria-label="Prioritized actions across agent teams">/);
-  assert.equal([...agents.matchAll(/<li>/g)].length, 2);
-  assert.ok(agents.indexOf('Release team') < agents.indexOf('Research team'));
-  const steps = ['For Thursday&rsquo;s launch, prepare a sign-in fix', 'code and research agents are working in parallel', 'Once the fix is ready, the review agent will check it', 'Wednesday 7:30 AM', 'class="teams-work-card"', 'class="action-queue"', 'Validate the fix in staging', 'Staging validation report:'];
-  for (let i = 0; i < steps.length; i++) {
-    assert.ok(agents.includes(steps[i]), `combined demo includes ${steps[i]}`);
-    if (i) assert.ok(agents.indexOf(steps[i - 1]) < agents.indexOf(steps[i]));
-  }
-  assert.match(agents, /<time>Tuesday 6:00 PM<\/time>/);
-  assert.match(agents, /<time>Wednesday 8:45 AM<\/time>/);
-  assert.match(agents, /sign-in-fix\.patch/);
-  assert.match(agents, /EU-market-brief\.md/);
-  assert.match(agents, /routed your decisions back to both teams/);
-  assert.match(agents, /EU enterprise brief:/);
-  assert.match(agents, /Production release still needs your approval; market spend remains on hold/);
-  assert.match(agents, /Illustrative timeline with your Twin host online/);
-  assert.doesNotMatch(agents, /<(?:button|input|a)\b/, 'example does not present fake action controls');
-});
-
 test('every scenario places its example messages inside a responsive Teams conversation', () => {
   const demos = [...built.matchAll(/<figure class="demo teams-(group|personal)"[\s\S]*?<\/figure>/g)];
-  assert.equal(demos.length, 3);
-  assert.deepEqual(demos.map(match => match[1]), ['group', 'group', 'personal']);
+  assert.equal(demos.length, 2);
+  assert.deepEqual(demos.map(match => match[1]), ['group', 'group']);
   for (const [html] of demos) {
     assert.match(html, /class="teams-topbar" aria-hidden="true"/);
     assert.match(html, /class="teams-rail" aria-hidden="true"/);
@@ -254,15 +247,13 @@ test('every scenario places its example messages inside a responsive Teams conve
     assert.match(html, /class="teams-composer" aria-hidden="true"/);
     assert.doesNotMatch(html, /<(?:button|input|a)\b/, 'scene chrome must not introduce fake controls');
   }
-  assert.match(demos[2][0], /class="teams-work-card"/);
-  assert.match(demos[2][0], /class="message self"/);
   assert.match(built, /@container \(max-width: 600px\)/);
   assert.match(built, /@container \(max-width: 400px\)/);
 });
 
 test('typography has a 12px floor and readable conversation text at every breakpoint', () => {
   const css = built.match(/<style>([\s\S]*?)<\/style>/)[1];
-  const sizes = [...css.matchAll(/\bfont(?:-size)?:\s*(\d+(?:\.\d+)?)px/g)];
+  const sizes = [...css.matchAll(/\bfont(?:-size)?:\s*(?:[^;{}]*?\s)?(\d+(?:\.\d+)?)px/g)];
   assert.ok(sizes.length > 0);
   for (const [declaration, size] of sizes) {
     assert.ok(Number(size) >= 12, `font declaration is too small: ${declaration}`);
@@ -278,7 +269,7 @@ test('main sections share centered viewport layouts without accumulated anchor g
   assert.match(built, /\.wrap \{ width: min\(1440px, calc\(100% - 64px\)\); margin-inline: auto; \}/);
   assert.match(built, /\.scenarios, \.ct \{ display: flex; flex-direction: column; justify-content: center; \}/);
   assert.match(built, /scroll-padding-top: 0/);
-  assert.match(built, /<div class="hero-stage">[\s\S]*?<section class="hero"[\s\S]*?class="promise"/);
+  assert.match(built, /<div class="hero-stage">[\s\S]*?<section class="hero"[\s\S]*?class="pledge"/);
   assert.match(built, /\.hero-stage \{[^}]*min-height: calc\(100svh - var\(--nav-height\)\)/);
   assert.doesNotMatch(built, /padding-top: (?:48|76)px|padding-block: 68px|scroll-snap-type/);
 });
@@ -286,8 +277,8 @@ test('main sections share centered viewport layouts without accumulated anchor g
 test('desktop conversation windows are bounded and keyboard-readable without shrinking text', () => {
   assert.match(built, /@media \(min-width: 1001px\) \{[\s\S]*?height: clamp\(450px, calc\(100svh - 330px\), 720px\)/);
   assert.match(built, /\.scenario-panel \.messages \{[^}]*overflow-y: auto; scrollbar-gutter: stable/);
-  assert.equal([...built.matchAll(/class="messages" tabindex="0" role="region" aria-label="Example Teams conversation"/g)].length, 3);
-  assert.equal([...built.matchAll(/class="demo-scroll-hint">Scroll to explore/g)].length, 3);
+  assert.equal([...built.matchAll(/class="messages" tabindex="0" role="region" aria-label="Example Teams conversation: [^"]+"/g)].length, 2);
+  assert.equal([...built.matchAll(/class="demo-scroll-hint">Scroll to explore/g)].length, 2);
   assert.doesNotMatch(built, /scrollIntoView|zoom:\s*[\d.]/);
 });
 
@@ -565,4 +556,107 @@ test('reduced motion defaults to paused and responds to preference changes', () 
   page.motion.matches = false;
   page.motion.emit('change');
   assert.equal(page.delay, undefined, 'turning off reduced motion must not undo the pause');
+});
+
+test('inline scripts avoid Trusted Types DOM XSS sinks and inline event handlers', () => {
+  const rendered = JSON.parse(readFileSync(new URL('../dist/public/handbook/book.json', import.meta.url), 'utf8')).home;
+  assert.doesNotMatch(rendered, /\son[a-z]+\s*=/i, 'no inline event handlers');
+  assert.doesNotMatch(rendered, /\sstyle\s*=/i, 'no inline style attributes');
+  const scripts = [...rendered.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+  assert.equal(scripts.length, 3, 'scenario-autoplay, motion-choreography, and customization-demo');
+  for (const body of scripts) {
+    assert.doesNotMatch(body, /\b(?:innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval|Function)\b/);
+  }
+});
+
+test('motion-choreography advances Twin-to-Twin preview steps and respects reduced motion', () => {
+  function runMotion(reducedMotion) {
+    const createHandlers = () => {
+      const map = new Map();
+      return {
+        addEventListener(type, fn) { map.set(type, fn); },
+        emit(type, ev = {}) { map.get(type)?.(ev); },
+      };
+    };
+    const makeEl = (extra = {}) => {
+      const attrs = new Map();
+      const classes = new Set();
+      return {
+        ...createHandlers(),
+        dataset: {},
+        hidden: false,
+        style: { setProperty() {} },
+        getBoundingClientRect: () => ({ top: 0, left: 0, width: 400, height: 400 }),
+        setAttribute: (k, v) => attrs.set(k, v),
+        getAttribute: (k) => attrs.get(k) ?? null,
+        classList: {
+          add: (c) => classes.add(c),
+          remove: (c) => classes.delete(c),
+          contains: (c) => classes.has(c),
+          toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)),
+        },
+        ...extra,
+      };
+    };
+    const stepButtons = [1, 2, 3].map((n) => makeEl({ dataset: { step: String(n) } }));
+    const stepsGroup = makeEl({ hidden: true });
+    const replayBtn = makeEl({ hidden: true });
+    const caption = makeEl();
+    const stage = makeEl({
+      dataset: { step: '3' },
+      querySelector: (sel) => (sel === '.t2t-steps' ? stepsGroup : sel === '.t2t-caption' ? caption : null),
+      querySelectorAll: (sel) => (sel === '.t2t-step' ? stepButtons : []),
+    });
+    const root = makeEl();
+    const motion = { ...createHandlers(), matches: reducedMotion };
+    const timers = [];
+    const observers = [];
+    const doc = {
+      documentElement: root,
+      hidden: false,
+      querySelector: (sel) => (sel === '.t2t-stage' ? stage : null),
+      querySelectorAll: (sel) => (sel === '.t2t-stage, .mobile-demo, .scenario-panels' ? [stage] : []),
+      getElementById: (id) => (id === 't2t-replay' ? replayBtn : null),
+    };
+    const win = {
+      ...createHandlers(),
+      document: doc,
+      innerHeight: 900,
+      matchMedia: (q) => (q.includes('reduced-motion') ? motion : { matches: false }),
+      setTimeout: (fn, delay) => { timers.push({ fn, delay }); return timers.length; },
+      clearTimeout: () => {},
+      requestAnimationFrame: (fn) => fn(),
+      IntersectionObserver: class {
+        constructor(cb) { this.cb = cb; observers.push(this); }
+        observe(el) { this.el = el; }
+        unobserve() {}
+      },
+    };
+    win.window = win;
+    runInNewContext(built.match(/<script id="motion-choreography">([\s\S]*?)<\/script>/)[1], win);
+    return { stage, stepButtons, stepsGroup, replayBtn, caption, timers, observers };
+  }
+
+  const reduced = runMotion(true);
+  assert.equal(reduced.stage.dataset.step, '3');
+  assert.equal(reduced.stepsGroup.hidden, false);
+  assert.equal(reduced.replayBtn.hidden, true);
+  assert.equal(reduced.stepButtons[2].getAttribute('aria-pressed'), 'true');
+
+  const animated = runMotion(false);
+  assert.equal(animated.stage.dataset.step, '1');
+  const stageObs = animated.observers.filter((o) => o.el === animated.stage);
+  assert.equal(stageObs.length, 2, 'off-screen visibility observer and step-player observer');
+  stageObs[0].cb([{ isIntersecting: true, target: animated.stage }]);
+  stageObs[1].cb([{ isIntersecting: true, target: animated.stage }]);
+  assert.equal(animated.stage.dataset.step, '1');
+  animated.timers.at(-1).fn();
+  assert.equal(animated.stage.dataset.step, '2');
+  animated.timers.at(-1).fn();
+  assert.equal(animated.stage.dataset.step, '3');
+  animated.stepButtons[0].emit('click');
+  assert.equal(animated.stage.dataset.step, '1');
+  assert.equal(animated.caption.getAttribute('aria-live'), 'polite');
+  animated.replayBtn.emit('click');
+  assert.equal(animated.stage.dataset.step, '1');
 });

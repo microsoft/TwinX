@@ -78,7 +78,7 @@ test('public home preserves visible names, reaction text and AA contrast for sce
   const badge = home.match(/\.scenario-tabs label span\s*\{([^}]+)\}/);
   assert.ok(badge);
   assert.doesNotMatch(badge[1], /opacity:/);
-  for (const id of ['context', 'action', 'agents']) {
+  for (const id of ['context', 'action']) {
     const [, color, tint] = home.match(new RegExp(`label\\[for="scenario-${id}"\\]\\s*\\{\\s*--accent: var\\((--\\w+)\\); --tint: (#[a-f0-9]+)`));
     const [, accent] = home.match(new RegExp(`${color}: (#[a-f0-9]+)`));
     assert.ok(contrastRatio(accent, tint) >= 4.5, id);

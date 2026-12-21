@@ -374,7 +374,7 @@ test('stage, atomic promotion, first-publish baseline, hot reload, asset retenti
   bBook.indexHtml = '<main>Updated guide index __HANDBOOK_REVISION_SHORT__</main>';
   bBook.chapters.push({ slug: 'new-guide', title: 'New guide', summary: 'New page', html: '<p>New guide content</p>' });
   bBook.chapterPages['new-guide'] = '<main>New guide page __HANDBOOK_REVISION__</main>';
-  bBook.faviconSvg = bBook.faviconSvg.replace('#2366d1', '#112233');
+  bBook.faviconSvg = bBook.faviconSvg.replace(/#[0-9a-f]{6}/i, '#112233');
   const bytes = Buffer.from(JSON.stringify(bBook));
   const b = handbookRevision(bytes);
   writeFileSync(join(root, 'releases', `${b}.json`), bytes);

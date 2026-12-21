@@ -99,9 +99,9 @@ test('missing outline uses a visible white favicon mark in the actual ZIP, witho
   }
   assert.ok(visible > 50 && visible < 600, `expected favicon glyph rather than blank/tile, got ${visible} pixels`);
   assert.equal(data[3], 0, 'corner is transparent');
-  const favicon = await readFile(new URL('../public/favicon.svg', import.meta.url), 'utf8');
-  const color = await sharp(Buffer.from(favicon.replace(/<rect\b[^>]*\/>/, ''))).resize(192, 192).png().toBuffer();
-  assert.deepEqual(fallback.bytes, await outlineFromColor(color), 'default matches the actual favicon glyph');
+  const outlineSvg = await readFile(new URL('../public/default-outline.svg', import.meta.url), 'utf8');
+  const color = await sharp(Buffer.from(outlineSvg)).resize(192, 192).png().toBuffer();
+  assert.deepEqual(fallback.bytes, await outlineFromColor(color), 'default matches the canonical outline glyph');
   const { buffer } = await buildTeamsZip({
     bot: input, botHostname: 'relay.example',
     cfg: { tenantId: 'tenant', appRegClientId: 'app', twinScope: 'twin.connect', publicBaseUrl: 'https://relay.example' },

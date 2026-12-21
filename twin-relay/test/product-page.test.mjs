@@ -18,8 +18,21 @@ test('public product page ships unchanged with local assets, Relay CSP compatibi
   assert.equal([...built.matchAll(/<h1\b/g)].length, 1);
   assert.doesNotMatch(built, /(?:src|href)="https?:\/\/[^"]+\.(?:js|css|png|jpg|webp|woff2?)"/i);
   assert.doesNotMatch(built, /<meta\b[^>]*http-equiv=["']?content-security-policy/i, 'Relay enforces HTTP CSP with dynamic nonces');
-  assert.doesNotMatch(built, /<!--NETWORK_MAP-->|gim-home\/twin/i);
-  assert.match(built, /<!--HOMEPAGE_ALERT-->/);
+  const githubLinks = [...built.matchAll(/https?:\/\/github\.com\/[^\s"'<>]+/gi)].map((match) => match[0]);
+  assert.ok(githubLinks.length > 0, 'homepage retains public GitHub repository link');
+  for (const link of githubLinks) {
+    assert.ok(
+      link === 'https://github.com/microsoft/TwinX' || link.startsWith('https://github.com/microsoft/TwinX/'),
+      `unexpected GitHub repository link: ${link}`,
+    );
+  }
+  const templateMarkers = [...built.matchAll(/<!--[A-Z_]+-->/g)].map((match) => match[0]).sort();
+  assert.deepEqual(templateMarkers, [
+    '<!--CUSTOMIZATION-->',
+    '<!--HANDBOOK_TOC-->',
+    '<!--HOMEPAGE_ALERT-->',
+    '<!--PUBLIC_TABS-->',
+  ], 'homepage contains only known public Relay composition slots');
   assert.equal([...built.matchAll(/<script\b/g)].length, 2);
   assert.match(built, /<div class="scenario-toolbar" hidden>/);
   const rendered = JSON.parse(readFileSync(new URL('../dist/public/handbook/book.json', import.meta.url), 'utf8')).home;

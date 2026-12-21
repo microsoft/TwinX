@@ -539,6 +539,10 @@ export interface BuiltinMcpFallbackInfo {
   reason: string;
   phase: 'session-open' | 'status-failed' | 'runtime-disconnected';
   retried?: boolean;
+  sandbox?: {
+    mcpSandboxed: boolean;
+    allowOutbound?: boolean;
+  };
 }
 
 export interface PreservedSessionModeOverride {
@@ -621,6 +625,8 @@ export interface WorkerOptions {
   workiqDisconnectGraceMs?: number;
   /** Invoked once per server when a built-in MCP server fails to start and falls back to disabled. */
   onBuiltinMcpFallback?: (info: BuiltinMcpFallbackInfo) => void;
+  /** Invoked when a built-in MCP server connects in the active session (resets fallback notice dedupe). */
+  onBuiltinMcpConnected?: (serverId: string) => void;
   /** Inherited profile disables, enforced by the SDK before servers start. */
   disabledMcpServers?: string[];
   /** Per-conversation GitHub Copilot Connectors override: null/omitted = default off across all conversations (including Owner 1:1); true = opt in; false = off. */
@@ -4394,7 +4400,8 @@ export class ConversationWorker {
         } catch (error) {
           checkDeadline();
           this.fallbackDisabledBuiltinMcp.add('workiq');
-          this.notifyBuiltinMcpFallback('workiq', (error as Error).message, 'session-open');
+          // Host-process WorkIQ installation (`npm ci`) runs outside the OS MCP sandbox.
+          this.notifyBuiltinMcpFallback('workiq', (error as Error).message, 'session-open', false, false);
         }
       }
       let inference = await step('model catalog', () => this.resolveConfiguredInference(client));
@@ -5225,17 +5232,34 @@ export class ConversationWorker {
     reason: string,
     phase: BuiltinMcpFallbackInfo['phase'],
     retried = false,
+    includeSandbox = true,
   ): void {
     if (this.reportedMcpFallbacks.has(serverId)) return;
     this.reportedMcpFallbacks.add(serverId);
-    const cleanReason = reason.replace(/[\r\n\t]+/g, ' ').trim() || `${serverId} MCP server failed to start.`;
-    this.flog.warn('mcp.builtin.fallback_disabled', { serverId, phase, retried, reason: cleanReason });
+    const rawReason = reason.trim() || `${serverId} MCP server failed to start.`;
+    const cleanReason = rawReason.replace(/[\r\n\t]+/g, ' ').trim();
+    const sandbox = includeSandbox && this.resolvedSandbox?.enabled === true
+      ? {
+        mcpSandboxed: this.resolvedSandbox.sandboxMcpServers !== false,
+        ...(this.resolvedSandbox.userPolicy?.network?.allowOutbound !== undefined
+          ? { allowOutbound: this.resolvedSandbox.userPolicy.network.allowOutbound }
+          : {}),
+      }
+      : undefined;
+    this.flog.warn('mcp.builtin.fallback_disabled', {
+      serverId,
+      phase,
+      retried,
+      ...(sandbox ? { sandbox } : {}),
+      reason: cleanReason,
+    });
     try {
       this.opts.onBuiltinMcpFallback?.({
         serverId,
-        reason: cleanReason,
+        reason: rawReason,
         phase,
         ...(retried ? { retried: true } : {}),
+        ...(sandbox ? { sandbox } : {}),
       });
     } catch (err) {
       this.flog.error('onBuiltinMcpFallback threw', {
@@ -5364,6 +5388,23 @@ export class ConversationWorker {
     this.fallbackDisableWorkiq(session, reason, phase, retriedTimeout);
   }
 
+  private markWorkiqConnected(): void {
+    const newlyConnected = !this.workiqConnectedInSession;
+    this.workiqConnectedInSession = true;
+    this.clearWorkiqDisconnectTimer();
+    if (this.workiqTimeoutRetryTimer !== null) this.resetWorkiqTimeoutRetryState(false);
+    if (newlyConnected) {
+      try {
+        this.opts.onBuiltinMcpConnected?.('workiq');
+      } catch (err) {
+        this.flog.error('onBuiltinMcpConnected threw', {
+          serverId: 'workiq',
+          err: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+  }
+
   private observeBuiltinMcpEvent(event: SessionEvent, session: CopilotSession): void {
     if (event.agentId) return;
     if (event.type === 'session.shutdown') {
@@ -5377,9 +5418,7 @@ export class ConversationWorker {
       const data = event.data as { serverName?: string; status?: string; error?: string; errorClassification?: string };
       if (data.serverName !== 'workiq') return;
       if (data.status === 'connected') {
-        this.workiqConnectedInSession = true;
-        this.clearWorkiqDisconnectTimer();
-        if (this.workiqTimeoutRetryTimer !== null) this.resetWorkiqTimeoutRetryState(false);
+        this.markWorkiqConnected();
         return;
       }
       // Only treat startup/connection `failed` as fallback; keep `needs-auth` enabled so the user can sign in / accept EULA.
@@ -5391,9 +5430,7 @@ export class ConversationWorker {
       const workiq = Array.isArray(servers) ? servers.find((s) => s.name === 'workiq') : undefined;
       if (!workiq) return;
       if (workiq.status === 'connected') {
-        this.workiqConnectedInSession = true;
-        this.clearWorkiqDisconnectTimer();
-        if (this.workiqTimeoutRetryTimer !== null) this.resetWorkiqTimeoutRetryState(false);
+        this.markWorkiqConnected();
         return;
       }
       if (workiq.status === 'failed') this.handleWorkiqFailedStatus(session, { error: workiq.error });

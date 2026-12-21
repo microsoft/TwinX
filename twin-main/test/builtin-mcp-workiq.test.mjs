@@ -9,6 +9,14 @@ import { join } from 'node:path';
 import express from 'express';
 import { openDb, migrate } from '../dist/db.js';
 import { ConversationsRepo } from '../dist/repo/conversations.js';
+import { EventsRepo } from '../dist/repo/events.js';
+import { SessionsRepo } from '../dist/repo/sessions.js';
+import { PendingEventsRepo } from '../dist/repo/pending-events.js';
+import { BotMessagesRepo } from '../dist/repo/bot-messages.js';
+import { ConversationMembersRepo } from '../dist/repo/conversation-members.js';
+import { GlobalUsersRepo } from '../dist/repo/global-users.js';
+import { MainAgentOverridesRepo } from '../dist/repo/main-agent-overrides.js';
+import { SchedulesRepo } from '../dist/schedule/repo.js';
 import { registerWebRoutes } from '../dist/web/server.js';
 import { applyWorkiqMcpPolicy, resolveMcpServers, WORKIQ_MCP_ID } from '../dist/agent/builtin-mcp.js';
 import {
@@ -19,6 +27,12 @@ import {
   setDiscoveredCliMcpServers,
 } from '../dist/agent/copilot-builtin-plugins.js';
 import { ConversationWorker } from '../dist/agent/worker.js';
+import {
+  Orchestrator,
+  buildBuiltinMcpFallbackNotice,
+  formatBuiltinMcpFallbackReason,
+} from '../dist/agent/orchestrator.js';
+import { resolveSandboxPolicy } from '../dist/agent/sandbox.js';
 
 const WORKIQ_STDIO = resolveMcpServers(['workiq']).servers.workiq;
 
@@ -755,4 +769,460 @@ test('GitHub Copilot Connectors opt-in/default eligibility, WorkIQ policy suppre
   assert.equal(conversations.getEffective(threadId).copilotConnectorsEnabled, false);
   assert.equal((await patch({ copilotConnectorsEnabled: null })).status, 200);
   assert.equal(conversations.getEffective(threadId).copilotConnectorsEnabled, null);
+});
+
+test('formatBuiltinMcpFallbackReason preserves redacted Server stderr detail beyond 240 chars', () => {
+  const syntheticSig = ['synthetic', 'stderr', 'sig', '123456'].join('_');
+  const syntheticToken = ['eyJhbGciOiJIUzI1NiJ9', 'eyJzdWIiOiJ0ZXN0In0', syntheticSig].join('.');
+  const longPrefix = 'MCP server "workiq" failed to initialize inside Windows MXC ProcessContainer sandbox '
+    + '(connection closed: discover response; command: node C:\\Users\\owner\\.twin\\data\\bot\\mcp-workiq\\node_modules\\@microsoft\\workiq\\bin\\workiq.js mcp; '
+    + 'last stderr: Node.js v26.15.1)';
+  const stderr = [
+    'node:internal/modules/cjs/loader:1247 throw err;',
+    'Error: EACCES: permission denied, open C:\\Users\\owner\\.twin\\data\\bot\\mcp-workiq\\workiq.js',
+    `Authorization: Bearer ${syntheticToken}`,
+    'https://storage.example.test/blob?sig=topsecretvalue&se=2099',
+    'at Module._load (node:internal/modules/cjs/loader:1059:19)',
+    ...Array.from({ length: 12 }, () => 'at stackFrame (node:internal/modules/cjs/loader:999:1)'),
+    'code: EACCES_FINAL_TAIL',
+    'Node.js v26.15.1',
+  ].join('\n');
+  const formatted = formatBuiltinMcpFallbackReason(
+    `${longPrefix} Server stderr: ${stderr}`,
+    'WorkIQ MCP server failed to start.',
+  );
+
+  assert.ok(formatted.length <= 600, `expected <= 600 chars, got ${formatted.length}`);
+  assert.match(formatted, /Server stderr:/);
+  assert.match(formatted, /EACCES: permission denied/);
+  assert.match(formatted, /EACCES_FINAL_TAIL/);
+  assert.doesNotMatch(formatted, new RegExp(`${syntheticSig}|topsecretvalue`));
+  assert.match(formatted, /\[redacted/);
+
+  const noStderr = `MCP startup failed: ${'x'.repeat(700)} ROOT_CAUSE_AT_END`;
+  const trimmed = formatBuiltinMcpFallbackReason(noStderr, 'fallback');
+  assert.ok(trimmed.length <= 600);
+  assert.match(trimmed, /^MCP startup failed:/);
+  assert.match(trimmed, /ROOT_CAUSE_AT_END$/);
+});
+
+test('buildBuiltinMcpFallbackNotice distinguishes observed sandbox policy, conditional recurrence, and npm vs generic errors', () => {
+  const sandboxOutboundDenied = buildBuiltinMcpFallbackNotice({
+    serverId: 'workiq',
+    phase: 'status-failed',
+    reason: 'connection closed: discover response; last stderr: Node.js v26.15.1 Server stderr: Error: EACCES: permission denied',
+    sandbox: { mcpSandboxed: true, allowOutbound: false },
+  });
+  assert.equal(sandboxOutboundDenied.sandboxConfined, true);
+  assert.match(sandboxOutboundDenied.notice, /could not start inside the OS sandbox/i);
+  assert.match(sandboxOutboundDenied.notice, /Observed sandbox policy:.*sandboxMcpServers: true.*allowOutbound: false/i);
+  assert.match(sandboxOutboundDenied.notice, /If the error above is caused by sandbox network or path restrictions/i);
+  assert.match(sandboxOutboundDenied.notice, /MCP tools.*Settings → WorkIQ default/);
+  assert.match(sandboxOutboundDenied.notice, /global `sandbox` or per-conversation `sandbox\.conversations`/);
+  assert.match(sandboxOutboundDenied.notice, /local-overrides\.json/);
+  assert.match(sandboxOutboundDenied.notice, /EACCES: permission denied/);
+  assert.doesNotMatch(sandboxOutboundDenied.notice, /TWIN_NPM_REGISTRY/);
+  assert.doesNotMatch(sandboxOutboundDenied.notice, /Settings → MCP tools/);
+
+  const sandboxTransientTimeout = buildBuiltinMcpFallbackNotice({
+    serverId: 'workiq',
+    phase: 'status-failed',
+    retried: true,
+    reason: 'MCP lifecycle negotiation did not complete within 60000 ms',
+    sandbox: { mcpSandboxed: true, allowOutbound: true },
+  });
+  assert.equal(sandboxTransientTimeout.sandboxConfined, true);
+  assert.match(sandboxTransientTimeout.notice, /timed out while starting inside the OS sandbox/i);
+  assert.match(sandboxTransientTimeout.notice, /Observed sandbox policy:.*sandboxMcpServers: true.*allowOutbound: true/i);
+  assert.match(sandboxTransientTimeout.notice, /If the failure was transient, send `\/restart`/);
+  assert.match(sandboxTransientTimeout.notice, /if the error above is caused by sandbox path or network restrictions, restarting will repeat it/i);
+  assert.match(sandboxTransientTimeout.notice, /sandbox\.conversations/);
+  assert.doesNotMatch(sandboxTransientTimeout.notice, /TWIN_NPM_REGISTRY/);
+
+  const unsandboxedPathFailure = buildBuiltinMcpFallbackNotice({
+    serverId: 'workiq',
+    phase: 'status-failed',
+    reason: 'spawn node C:\\Users\\sandbox\\workiq.js failed',
+    sandbox: { mcpSandboxed: false },
+  });
+  assert.equal(unsandboxedPathFailure.sandboxConfined, false);
+  assert.match(unsandboxedPathFailure.notice, /\/restart/);
+  assert.doesNotMatch(unsandboxedPathFailure.notice, /TWIN_NPM_REGISTRY/);
+
+  for (const nonNpmReason of [
+    'Error: ENOENT: no such file or directory, open C:\\work\\missing-config.json',
+    'read ECONNRESET',
+    'connection closed: discover response',
+  ]) {
+    const genericFailure = buildBuiltinMcpFallbackNotice({
+      serverId: 'workiq',
+      phase: 'status-failed',
+      reason: nonNpmReason,
+    });
+    assert.equal(genericFailure.sandboxConfined, false);
+    assert.match(genericFailure.notice, /\/restart/);
+    assert.doesNotMatch(genericFailure.notice, /TWIN_NPM_REGISTRY/, `unexpected registry advice for: ${nonNpmReason}`);
+  }
+
+  const npmFailure = buildBuiltinMcpFallbackNotice({
+    serverId: 'workiq',
+    phase: 'session-open',
+    reason: 'WorkIQ npm ci failed. Check registry access and package integrity.',
+  });
+  assert.equal(npmFailure.sandboxConfined, false);
+  assert.match(npmFailure.notice, /TWIN_NPM_REGISTRY/);
+  assert.match(npmFailure.notice, /MCP tools.*Settings → WorkIQ default/);
+});
+
+test('ConversationWorker separates host prepareWorkiq npm failures from sandboxed MCP failures and reports connected recovery', async (t) => {
+  const defaultSandboxPolicy = resolveSandboxPolicy(undefined);
+
+  // 1. Host-process prepareWorkiq failure does not misclassify as sandbox confinement.
+  const installFallbacks = [];
+  const installWorker = new ConversationWorker({
+    conversationId: 'conv-workiq-install-fail',
+    ownerAadId: '11111111-1111-4111-8111-111111111111',
+    systemPrompt: 'test',
+    workspaceDir: tmpdir(),
+    sandbox: defaultSandboxPolicy,
+    builtinMcpIds: ['workiq'],
+    mcpServers: { workiq: WORKIQ_STDIO },
+    prepareWorkiq: async () => { throw new Error('WorkIQ npm ci failed. Check registry access and package integrity.'); },
+    clientFactory: async () => ({
+      rpc: { sandbox: { getHostSupport: async () => ({ supported: true, capabilities: [] }) } },
+      createSession: async () => ({
+        sessionId: 'sess-install-fail',
+        on: () => () => {},
+        send: async () => 'msg-1',
+        disconnect: async () => {},
+        abort: async () => {},
+        getMessages: async () => [],
+      }),
+    }),
+    onSessionId: () => {},
+    onReply: async () => {},
+    onBuiltinMcpFallback: (info) => installFallbacks.push(info),
+  });
+  t.after(() => installWorker.shutdownAndWait());
+  await installWorker.warmUp();
+  assert.equal(installFallbacks.length, 1);
+  assert.equal(installFallbacks[0].sandbox, undefined);
+  assert.equal(buildBuiltinMcpFallbackNotice(installFallbacks[0]).sandboxConfined, false);
+  assert.match(buildBuiltinMcpFallbackNotice(installFallbacks[0]).notice, /TWIN_NPM_REGISTRY/);
+
+  // 2. Sandboxed MCP startup failure reports active sandbox confinement without relaxing sandbox policy.
+  const listeners = [];
+  let capturedSandbox = null;
+  const mcpFallbacks = [];
+  const connected = [];
+  const mcpWorker = new ConversationWorker({
+    conversationId: 'conv-workiq-sandbox-fail',
+    ownerAadId: '11111111-1111-4111-8111-111111111111',
+    systemPrompt: 'test',
+    workspaceDir: tmpdir(),
+    sandbox: defaultSandboxPolicy,
+    builtinMcpIds: ['workiq'],
+    mcpServers: { workiq: WORKIQ_STDIO },
+    clientFactory: async () => ({
+      rpc: { sandbox: { getHostSupport: async () => ({ supported: true, capabilities: [] }) } },
+      createSession: async (cfg) => {
+        capturedSandbox = cfg.permissions?.sandbox;
+        return {
+          sessionId: 'sess-sandbox-fail',
+          on: (cb) => { listeners.push(cb); return () => {}; },
+          send: async () => 'msg-1',
+          disconnect: async () => {},
+          abort: async () => {},
+          getMessages: async () => [],
+          rpc: { mcp: { disable: async () => ({}) } },
+        };
+      },
+    }),
+    onSessionId: () => {},
+    onReply: async () => {},
+    onBuiltinMcpFallback: (info) => mcpFallbacks.push(info),
+    onBuiltinMcpConnected: (serverId) => connected.push(serverId),
+  });
+  t.after(() => mcpWorker.shutdownAndWait());
+  await mcpWorker.warmUp();
+  assert.deepEqual(capturedSandbox, defaultSandboxPolicy.config, 'sandbox restrictions must remain strictly enforced');
+  for (const emit of listeners) {
+    emit({
+      type: 'session.mcp_server_status_changed',
+      data: {
+        serverName: 'workiq',
+        status: 'failed',
+        error: 'connection closed: discover response Server stderr: Error: EACCES: permission denied',
+      },
+    });
+  }
+  assert.equal(mcpFallbacks.length, 1);
+  assert.deepEqual(mcpFallbacks[0].sandbox, { mcpSandboxed: true, allowOutbound: false });
+  assert.deepEqual(connected, []);
+
+  // 3. onBuiltinMcpConnected fires once across mcp_server_status_changed + mcp_servers_loaded.
+  const connListeners = [];
+  const connEvents = [];
+  const connWorker = new ConversationWorker({
+    conversationId: 'conv-workiq-connected',
+    ownerAadId: '11111111-1111-4111-8111-111111111111',
+    systemPrompt: 'test',
+    workspaceDir: tmpdir(),
+    builtinMcpIds: ['workiq'],
+    mcpServers: { workiq: WORKIQ_STDIO },
+    clientFactory: async () => ({
+      createSession: async () => ({
+        sessionId: 'sess-connected',
+        on: (cb) => { connListeners.push(cb); return () => {}; },
+        send: async () => 'msg-1',
+        disconnect: async () => {},
+        abort: async () => {},
+        getMessages: async () => [],
+      }),
+    }),
+    onSessionId: () => {},
+    onReply: async () => {},
+    onBuiltinMcpConnected: (serverId) => connEvents.push(serverId),
+  });
+  t.after(() => connWorker.shutdownAndWait());
+  await connWorker.warmUp();
+  for (const emit of connListeners) {
+    emit({ type: 'session.mcp_servers_loaded', data: { servers: [{ name: 'workiq', status: 'connected' }] } });
+    emit({ type: 'session.mcp_server_status_changed', data: { serverName: 'workiq', status: 'connected' } });
+  }
+  assert.deepEqual(connEvents, ['workiq']);
+});
+
+test('Orchestrator + ConversationWorker lifecycle: startup failure -> worker recreation dedupe -> connected reset -> re-failure notice with continuity', async (t) => {
+  const db = openDb(':memory:');
+  migrate(db);
+  const conversations = new ConversationsRepo(db);
+  const events = new EventsRepo(db);
+  const sent = [];
+  const ownerOid = '11111111-1111-4111-8111-111111111111';
+  const tenantId = '22222222-2222-4222-8222-222222222222';
+  const botAppId = '33333333-3333-4333-8333-333333333333';
+  const convId = 'a:owner-1on1-sandbox-lifecycle';
+  const syntheticSecret = ['synthetic', 'lifecycle', 'sig', '987654'].join('_');
+  const failureError = [
+    'connection closed: discover response',
+    'Server stderr:',
+    'Error: EACCES: permission denied',
+    `Authorization: Bearer ${['eyJhbGciOiJIUzI1NiJ9', 'eyJzdWIiOiJ0ZXN0In0', syntheticSecret].join('.')}`,
+    'code: EACCES_LIFECYCLE_TAIL',
+  ].join('\n');
+  const phases = ['fail', 'fail', 'connect', 'fail'];
+  let workerSpawns = 0;
+
+  const orchestrator = new Orchestrator({
+    conversations,
+    events,
+    sessions: new SessionsRepo(db),
+    pendingEvents: new PendingEventsRepo(db),
+    botMessages: new BotMessagesRepo(db),
+    members: new ConversationMembersRepo(db),
+    users: new GlobalUsersRepo(db),
+    mainOverrides: new MainAgentOverridesRepo(db),
+    schedules: new SchedulesRepo(db),
+    ownerAadId: ownerOid,
+    tenantId,
+    botAppId,
+    guardrailSetupPromptEnabled: false,
+    relay: {
+      sendActivity: async (input) => {
+        sent.push(input);
+        return { messageId: `msg-${sent.length}` };
+      },
+    },
+    createWorker: (opts) => {
+      const mode = phases[workerSpawns++] ?? 'fail';
+      let listener = null;
+      const sessionId = `sess-lifecycle-${workerSpawns}`;
+      let nativeMode = 'interactive';
+      const makeSession = (id) => ({
+        sessionId: id,
+        on: (cb) => { listener = cb; return () => { listener = null; }; },
+        send: async () => {
+          setImmediate(() => {
+            if (mode === 'fail') {
+              listener?.({
+                type: 'session.mcp_server_status_changed',
+                data: { serverName: 'workiq', status: 'failed', error: failureError },
+              });
+            } else {
+              listener?.({
+                type: 'session.mcp_server_status_changed',
+                data: { serverName: 'workiq', status: 'connected' },
+              });
+            }
+            listener?.({ type: 'assistant.message', data: { content: `<reply>TURN-${workerSpawns}-OK</reply>` } });
+            listener?.({ type: 'session.task_complete', data: { summary: `<reply>TURN-${workerSpawns}-OK</reply>` } });
+            listener?.({ type: 'session.idle', data: {} });
+          });
+          return `sdk-msg-${workerSpawns}`;
+        },
+        disconnect: async () => {},
+        abort: async () => {},
+        getMessages: async () => [],
+        rpc: {
+          mcp: { disable: async () => ({}) },
+          mode: {
+            set: async (req) => {
+              nativeMode = typeof req === 'string' ? req : (req?.mode ?? nativeMode);
+              return { modeApplied: true };
+            },
+            get: async () => nativeMode,
+          },
+          permissions: { getMode: async () => ({ mode: 'manual' }), configure: async () => ({ success: true }) },
+        },
+      });
+      const fakeClient = {
+        rpc: { sandbox: { getHostSupport: async () => ({ supported: true, capabilities: [] }) } },
+        createSession: async () => makeSession(sessionId),
+        resumeSession: async (existingId) => makeSession(existingId),
+      };
+      return new ConversationWorker({
+        ...opts,
+        prepareWorkiq: undefined,
+        copilotConnectorsEnabled: false,
+        clientFactory: async () => fakeClient,
+      });
+    },
+  });
+  t.after(async () => {
+    await orchestrator.shutdown();
+    db.close();
+  });
+
+  conversations.setOwnerOid(ownerOid);
+  conversations.upsertOnActivity({
+    id: convId,
+    kind: 'personal',
+    serviceUrl: 'https://example.invalid/',
+    tenantId,
+    personalIdentity: { tenantId, botAppId, userId: ownerOid },
+  });
+  conversations.setEnabledBuiltinMcp(convId, ['workiq']);
+
+  const runTurn = async (idx) => {
+    const marker = `TURN-${idx}-OK`;
+    await orchestrator.handle({
+      conversationId: convId,
+      kind: 'personal',
+      serviceUrl: 'https://example.invalid/',
+      tenantId,
+      text: `ping ${idx}`,
+      actorName: 'Owner',
+      actorAadId: ownerOid,
+      provenanceSource: 'teams',
+      eventSource: 'user',
+      activityId: `act-${idx}`,
+    });
+    const deadline = Date.now() + 5_000;
+    while (Date.now() < deadline) {
+      if (sent.some((m) => (m.activity?.text ?? '').includes(marker))) break;
+      await new Promise((r) => setTimeout(r, 15));
+    }
+    assert.ok(sent.some((m) => (m.activity?.text ?? '').includes(marker)), `expected ${marker} reply`);
+    await new Promise((r) => setTimeout(r, 30));
+  };
+
+  const fallbackNotices = () => sent.filter((m) => (m.activity?.text ?? '').includes('⚠️ **WorkIQ'));
+
+  await runTurn(1);
+  assert.equal(workerSpawns, 1);
+  assert.equal(fallbackNotices().length, 1);
+  assert.match(fallbackNotices()[0].activity.text, /EACCES_LIFECYCLE_TAIL/);
+  assert.doesNotMatch(fallbackNotices()[0].activity.text, new RegExp(syntheticSecret));
+  assert.doesNotMatch(fallbackNotices()[0].activity.text, /TWIN_NPM_REGISTRY/);
+
+  await orchestrator.restartConversationWorker(convId);
+  await runTurn(2);
+  assert.equal(workerSpawns, 2);
+  assert.equal(fallbackNotices().length, 1, 'identical failure after worker recreation must be suppressed');
+
+  await orchestrator.restartConversationWorker(convId);
+  await runTurn(3);
+  assert.equal(workerSpawns, 3);
+  assert.equal(fallbackNotices().length, 1);
+
+  await orchestrator.restartConversationWorker(convId);
+  await runTurn(4);
+  assert.equal(workerSpawns, 4);
+  assert.equal(fallbackNotices().length, 2, 'failure after WorkIQ connected recovery must emit a fresh notice');
+});
+
+test('Orchestrator clears cached WorkIQ fallback fingerprint when initial Teams delivery fails', async (t) => {
+  const db = openDb(':memory:');
+  migrate(db);
+  const conversations = new ConversationsRepo(db);
+  const events = new EventsRepo(db);
+  const ownerOid = '11111111-1111-4111-8111-111111111111';
+  const tenantId = '22222222-2222-4222-8222-222222222222';
+  const botAppId = '33333333-3333-4333-8333-333333333333';
+  const convId = 'a:owner-1on1-fallback-delivery-fail';
+  let attempts = 0;
+  const delivered = [];
+
+  const orchestrator = new Orchestrator({
+    conversations,
+    events,
+    sessions: new SessionsRepo(db),
+    pendingEvents: new PendingEventsRepo(db),
+    botMessages: new BotMessagesRepo(db),
+    members: new ConversationMembersRepo(db),
+    users: new GlobalUsersRepo(db),
+    mainOverrides: new MainAgentOverridesRepo(db),
+    schedules: new SchedulesRepo(db),
+    ownerAadId: ownerOid,
+    tenantId,
+    botAppId,
+    guardrailSetupPromptEnabled: false,
+    relay: {
+      sendActivity: async (input) => {
+        attempts += 1;
+        if (attempts === 1) throw new Error('relay temporarily unavailable');
+        delivered.push(input);
+        return { messageId: `msg-${attempts}` };
+      },
+    },
+  });
+  t.after(async () => {
+    await orchestrator.shutdown();
+    db.close();
+  });
+
+  conversations.setOwnerOid(ownerOid);
+  conversations.upsertOnActivity({
+    id: convId,
+    kind: 'personal',
+    serviceUrl: 'https://example.invalid/',
+    tenantId,
+    personalIdentity: { tenantId, botAppId, userId: ownerOid },
+  });
+  const ownerConv = conversations.getEffective(convId);
+  const info = {
+    serverId: 'workiq',
+    phase: 'status-failed',
+    reason: 'connection closed: discover response Server stderr: Error: EACCES: permission denied',
+    sandbox: { mcpSandboxed: true, allowOutbound: false },
+  };
+
+  // 1st attempt fails delivery -> fingerprint is cleared.
+  orchestrator.handleBuiltinMcpFallback(ownerConv, info);
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(attempts, 1);
+  assert.equal(delivered.length, 0);
+
+  // 2nd identical failure retries delivery and succeeds.
+  orchestrator.handleBuiltinMcpFallback(ownerConv, info);
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(attempts, 2);
+  assert.equal(delivered.length, 1);
+
+  // 3rd identical failure after successful delivery is suppressed.
+  orchestrator.handleBuiltinMcpFallback(ownerConv, info);
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(attempts, 2, 'identical failure after confirmed delivery must be suppressed');
+  assert.equal(delivered.length, 1);
 });

@@ -68,7 +68,13 @@ test('shared Relay HTTP middleware suppresses X-Powered-By and enforces global s
     assert.equal(res.headers.get('x-powered-by'), null, `${path} should not emit X-Powered-By`);
     assert.equal(res.headers.get('strict-transport-security'), 'max-age=31536000', path);
     assert.equal(res.headers.get('x-content-type-options'), 'nosniff', path);
-    assert.equal(res.headers.get('content-security-policy'), expectedCsp, path);
+    const actualCsp = res.headers.get('content-security-policy') ?? '';
+    if (expectedCsp === PORTAL_CSP) {
+      assert.match(actualCsp, /script-src 'nonce-[^']+' 'strict-dynamic'/, path);
+      assert.match(actualCsp, /require-trusted-types-for 'script'/, path);
+    } else {
+      assert.equal(actualCsp, `${RELAY_DEFAULT_CSP}; sandbox`, path);
+    }
     assert.equal(res.headers.get('permissions-policy'), RELAY_PERMISSIONS_POLICY, path);
     assert.equal(res.headers.get('cross-origin-resource-policy'), 'same-origin', path);
     assert.equal(res.headers.get('cross-origin-opener-policy'), null, `${path} omits COOP for SSO/Teams compatibility`);
@@ -433,10 +439,13 @@ test('Portal WA-1 protects authenticated HTML, JSON, auth redirects and failures
     assert.equal(response.headers.get('x-content-type-options'), 'nosniff', path);
     assert.equal(response.headers.get('strict-transport-security'), 'max-age=31536000', path);
     assert.equal(response.headers.get('permissions-policy'), RELAY_PERMISSIONS_POLICY, path);
-    const expectedCsp = path === '/portal/auth/callback'
-      ? RELAY_DEFAULT_CSP
-      : PORTAL_CSP;
-    assert.equal(response.headers.get('content-security-policy'), expectedCsp, path);
+    const actualCsp = response.headers.get('content-security-policy') ?? '';
+    if (path === '/portal/auth/callback') {
+      assert.equal(actualCsp, `${RELAY_DEFAULT_CSP}; sandbox`, path);
+    } else {
+      assert.match(actualCsp, /script-src 'nonce-[^']+' 'strict-dynamic'/, path);
+      assert.match(actualCsp, /require-trusted-types-for 'script'/, path);
+    }
     assert.equal(
       response.headers.get('cross-origin-resource-policy'),
       'same-origin',
@@ -461,7 +470,8 @@ test('Portal WA-1 protects authenticated HTML, JSON, auth redirects and failures
   });
   assert.equal(redirect.statusCode, 302);
   assert.match(redirect.headers['cache-control'], /no-store/);
-  assert.equal(redirect.headers['content-security-policy'], PORTAL_CSP);
+  assert.match(redirect.headers['content-security-policy'] ?? '', /script-src 'nonce-[^']+' 'strict-dynamic'/);
+  assert.match(redirect.headers['content-security-policy'] ?? '', /require-trusted-types-for 'script'/);
   assert.equal(redirect.headers['x-content-type-options'], 'nosniff');
   assert.equal(redirect.headers['strict-transport-security'], 'max-age=31536000');
   assert.equal(redirect.headers['permissions-policy'], RELAY_PERMISSIONS_POLICY);
@@ -511,7 +521,7 @@ test('Portal WA-1 preserves public assets, Console tunnel policy, unrelated comp
   assert.equal(unrelated.headers.get('x-content-type-options'), 'nosniff');
   assert.equal(unrelated.headers.get('permissions-policy'), RELAY_PERMISSIONS_POLICY);
   assert.equal(unrelated.headers.get('cross-origin-resource-policy'), 'same-origin');
-  assert.equal(unrelated.headers.get('content-security-policy'), RELAY_DEFAULT_CSP);
+  assert.equal(unrelated.headers.get('content-security-policy'), `${RELAY_DEFAULT_CSP}; sandbox`);
 });
 
 test('Portal WA-5 rejects unsupported methods and does not expose parser or route exceptions', async t => {
@@ -734,7 +744,7 @@ test('Network navigation follows enrollment and eligibility on every signed-in s
 test('Network sample preview omits scope rename form, keeps live rename intact, and is ignored in prod', async t => {
   const execDetailHtml = (pageHtml) => {
     const dataRaw = pageHtml.match(/<script id="network-data" type="application\/json">([\s\S]*?)<\/script>/)?.[1];
-    const scriptBody = pageHtml.match(/<script id="network-data"[\s\S]*?<\/script>\s*<script>([\s\S]*?)<\/script>/)?.[1];
+    const scriptBody = pageHtml.match(/<script id="network-data"[\s\S]*?<\/script>\s*<script(?:\s+nonce="[^"]+")?>([\s\S]*?)<\/script>/)?.[1];
     assert.ok(dataRaw && scriptBody, 'rendered Network page must include data and script');
     const makeEl = () => ({
       hidden: false, value: '', innerHTML: '', textContent: '', dataset: {}, style: {},

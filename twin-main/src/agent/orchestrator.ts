@@ -188,8 +188,8 @@ import {
 } from '../schedule/repo.js';
 import { scheduleFireTarget } from '../schedule/scanner.js';
 import {
-  captureScheduleAuthorizationSource, scheduledAuthorizationContext, scheduledAuthorizationEvidence,
-  scheduledAuthorizationSnapshot, type ScheduleAuthorizationSource,
+  captureScheduleAuthorizationSource, isCurrentConversationUnboundSchedule, scheduledAuthorizationContext,
+  scheduledAuthorizationEvidence, scheduledAuthorizationSnapshot, type ScheduleAuthorizationSource,
 } from '../schedule/authorization.js';
 import { loadEffectiveMainAgent, loadPart, composeMainPrompt, loadBotPersona, loadCustomMainPrompt, resolveConversationModelConfig, type PromptPartOverride } from '../agent-files/index.js';
 import {
@@ -9094,6 +9094,8 @@ export class Orchestrator {
           enabled: authorizationRecordingEnabled, getCurrentActor: () => worker?.currentActor(),
           getOwnerConfiguration: () => ownerAuthorizationConfiguration,
           getScheduleOrigin,
+          isCurrentConversationSchedule: (scheduleId) => isCurrentConversationUnboundSchedule(
+            this.scheduleAuthorizationStores(), conv.id, scheduleId),
         }) : [];
         const botTools = [...getChatThreadTools(), ...authorizationTools, ...sessionMessageTools];
         if (providerTools.length === 0) return [...tools, ...botTools];

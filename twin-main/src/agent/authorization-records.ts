@@ -27,8 +27,9 @@ const RecordInput = z.object({
     'message (default): current or named Owner message. owner-config: current Owner configuration. '
     + 'schedule-origin: only the original Owner message bound by the host to this scheduled task.'),
   schedule_id: z.string().min(1).optional().describe(
-    'For a task-specific change or revocation, name its existing schedule ID. '
-    + 'Only this task original or output conversation can record the change. Omission keeps the record local.'),
+    'For a task-specific change, restriction or revocation, name its existing schedule ID. '
+    + 'Supported for a bound task in its original or output conversation, or an unbound schedule delivering directly to this conversation. '
+    + 'Omission keeps the record local.'),
 }).strict();
 const Configuration = z.object({ ownerAadId: z.string().min(1), hash: z.string().regex(/^[a-f0-9]{64}$/) });
 export interface OwnerAuthorizationConfiguration { sourceEventId: string; text: string }
@@ -86,6 +87,7 @@ export function buildAuthorizationRecordTool(deps: {
   getCurrentActor(): TurnActor | undefined;
   getOwnerConfiguration?(): OwnerAuthorizationConfiguration | undefined;
   getScheduleOrigin?(scheduleId?: string): { source: EventRow; scheduleId: string } | undefined;
+  isCurrentConversationSchedule?(scheduleId: string): boolean;
 }): Tool<any>[] {
   const failure = (code: string, message: string): ToolResultObject => ({
     resultType: 'failure', textResultForLlm: JSON.stringify({ error: { code, message } }),
@@ -105,9 +107,11 @@ export function buildAuthorizationRecordTool(deps: {
       const { kind, quote, source_event_id } = parsed.data;
       const sourceKind = parsed.data.source ?? 'message';
       const configuration = sourceKind === 'owner-config' ? deps.getOwnerConfiguration?.() : undefined;
+      const localSchedule = sourceKind === 'message' && parsed.data.schedule_id
+        ? Boolean(deps.isCurrentConversationSchedule?.(parsed.data.schedule_id)) : false;
       let scheduled: ReturnType<NonNullable<typeof deps.getScheduleOrigin>>;
       try {
-        scheduled = sourceKind === 'schedule-origin' || parsed.data.schedule_id
+        scheduled = sourceKind === 'schedule-origin' || (parsed.data.schedule_id && !localSchedule)
           ? deps.getScheduleOrigin?.(parsed.data.schedule_id) : undefined;
       }
       catch (error) {
@@ -119,8 +123,9 @@ export function buildAuthorizationRecordTool(deps: {
         || source_event_id && source_event_id !== scheduled.source.id)) {
         return failure('OWNER_SOURCE_REQUIRED', 'Use only the original Owner source bound to this scheduled task.');
       }
-      if (parsed.data.schedule_id && scheduled?.scheduleId !== parsed.data.schedule_id) {
-        return failure('OWNER_SOURCE_REQUIRED', 'The requested task is not bound to this source or output conversation.');
+      if (parsed.data.schedule_id && !localSchedule && scheduled?.scheduleId !== parsed.data.schedule_id) {
+        return failure('OWNER_SOURCE_REQUIRED',
+          'The requested task neither delivers directly to this conversation nor is bound to this source or output conversation.');
       }
       const actorSource = deps.events.get(deps.getCurrentActor()?.turnId ?? '');
       if (sourceKind === 'schedule-origin' && actorSource?.source !== 'schedule') {
@@ -151,11 +156,14 @@ export function buildAuthorizationRecordTool(deps: {
       if (!(configuration?.text ?? source.text)?.includes(quote)) {
         return failure('QUOTE_MISMATCH', 'The quote must occur exactly in the selected original Owner source.');
       }
-      const taskChange = sourceKind === 'message' && parsed.data.schedule_id && scheduled && kind !== 'grant';
-      const recordConversationId = sourceKind === 'schedule-origin' || taskChange
+      const boundTaskChange = sourceKind === 'message' && parsed.data.schedule_id && scheduled && kind !== 'grant';
+      const localTaskChange = sourceKind === 'message' && parsed.data.schedule_id && localSchedule && kind !== 'grant';
+      const taskScheduleId = boundTaskChange ? scheduled!.scheduleId
+        : localTaskChange ? parsed.data.schedule_id : undefined;
+      const recordConversationId = sourceKind === 'schedule-origin' || boundTaskChange
         ? scheduled!.source.conversationId : deps.conversationId;
       const identity = [recordConversationId, source.id, kind, quote];
-      if (taskChange && scheduled) identity.push(scheduled.scheduleId);
+      if (taskScheduleId) identity.push(taskScheduleId);
       const id = `authorization_${createHash('sha256').update(JSON.stringify(identity)).digest('hex')}`;
       try {
         const existing = deps.events.get(id);
@@ -163,7 +171,7 @@ export function buildAuthorizationRecordTool(deps: {
           id, kind, quote, sourceEventId: source.id, ownerAadId: deps.ownerAadId,
           sourceTs: source.ts, recordedAt: Date.now(),
           sourceKind: sourceKind === 'schedule-origin' ? 'message' : sourceKind,
-          ...(taskChange && scheduled ? { scheduleId: scheduled.scheduleId } : {}),
+          ...(taskScheduleId ? { scheduleId: taskScheduleId } : {}),
         };
         if (!existing) deps.events.append({
           id, conversationId: recordConversationId, source: 'system', actorKind: 'system',

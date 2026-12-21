@@ -216,3 +216,70 @@ test('an owner follow-up resumes the child with owner permissions', { timeout: 1
 test('a Chat only follow-up reaches its child without granting read access', { timeout: 10_000 }, async t => {
   assert.equal(await followUpPermission(t, otherId), 'reject');
 });
+
+test('idle Peer 2.0 parent and child workers evict past maxLoadedWorkers and still cold-wake bidirectionally', async t => {
+  const f = await fixture(t, { fromParent: true });
+  // Wake the child too so both parent and child workers are loaded.
+  assert.equal((await f.send(childId)).accepted, true);
+  assert.equal(f.host.workers.size, 2);
+
+  f.host.setIdleWorkerEvictionConfig({ enabled: true, maxLoadedWorkers: 1 });
+
+  // Pending event on the child blocks eviction of both child (pending-events) and parent (peer-collaboration-active).
+  f.host.opts.events.append({
+    id: 'pending-child-ev', conversationId: child, source: 'teams', actorKind: 'user',
+    kind: 'message', text: 'Working', raw: {},
+  });
+  f.host.opts.pendingEvents.enqueue('pending-child-ev', child);
+  const blocked = await f.host.evictIdleWorkers(Date.now() + 10 * 60_000);
+  assert.equal(blocked.evicted.length, 0);
+  assert.equal(blocked.skippedByReason['pending-events'], 1);
+  assert.equal(blocked.skippedByReason['peer-collaboration-active'], 1);
+  assert.equal(f.host.workers.size, 2);
+
+  // Clear pending event -> oldest idle Peer 2.0 worker evicts cleanly down to cap=1.
+  f.host.opts.pendingEvents.deleteByIds(['pending-child-ev']);
+  const sweep = await f.host.evictIdleWorkers(Date.now() + 10 * 60_000);
+  assert.equal(sweep.evicted.length, 1);
+  assert.equal(f.host.workers.size, 1);
+
+  // Cold-wake works cleanly after eviction: wake the evicted worker via a new send.
+  const evictedId = sweep.evicted[0].conversationId;
+  if (evictedId === child) {
+    assert.equal((await f.send(childId)).accepted, true);
+  } else {
+    const wokeParent = f.host.getOrCreateWorker(f.conversations.getEffective(parent));
+    await wokeParent.warmUp(parentId);
+  }
+  assert.equal(f.host.workers.size, 2);
+});
+
+test('withPeerSessionMessageOp resolves target before acquiring ref-count so sessions.listAll() errors do not leak', async t => {
+  const f = await fixture(t, { fromParent: true });
+  // Load a second worker so cap=1 requires evicting the older parent worker.
+  const siblingWorker = f.host.getOrCreateWorker(f.conversations.getEffective(sibling));
+  await siblingWorker.warmUp(siblingId);
+  assert.equal(f.host.workers.size, 2);
+  f.host.setIdleWorkerEvictionConfig({ enabled: true, maxLoadedWorkers: 1 });
+
+  const origListAll = f.sessions.listAll.bind(f.sessions);
+  let calls = 0;
+  f.sessions.listAll = () => {
+    calls += 1;
+    // Call 1 is isAllowedTarget(); call 2 is withPeerSessionMessageOp().
+    if (calls === 2) throw new Error('sqlite listAll boom');
+    return origListAll();
+  };
+  try {
+    await assert.rejects(f.send(childId), /sqlite listAll boom/);
+    assert.equal(calls, 2);
+  } finally {
+    f.sessions.listAll = origListAll;
+  }
+
+  // No leaked activePeerCollaborationOps ref-count -> idle parent (oldest) evicts cleanly.
+  const sweep = await f.host.evictIdleWorkers(Date.now() + 10 * 60_000);
+  assert.equal(sweep.evicted.length, 1);
+  assert.equal(sweep.evicted[0].conversationId, parent);
+  assert.deepEqual(sweep.skippedByReason, {});
+});

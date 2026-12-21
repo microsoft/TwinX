@@ -538,6 +538,7 @@ export interface IdleWorkerEvictionSweepResult {
   scanned: number;
   evicted: Array<{ conversationId: string; reason: 'lru'; idleMs: number }>;
   skipped: Array<{ conversationId: string; reason: string }>;
+  skippedByReason: Record<string, number>;
 }
 
 export interface SessionInitTimeoutsSnapshot {
@@ -1803,6 +1804,7 @@ export class Orchestrator {
   private idleWorkerTotalEvictedCount = 0;
   private idleWorkerDisconnectTimeoutCount = 0;
   private idleWorkerLastDisconnectTimeoutAt: number | null = null;
+  private activePeerCollaborationOps?: Map<string, number>;
 
   getIdleWorkerEvictionConfig(): IdleWorkerEvictionConfig {
     if (!this._idleWorkerEviction) {
@@ -1861,11 +1863,82 @@ export class Orchestrator {
     return Math.max(entry.lastTurnAt, entry.worker.lastActivityTimestamp());
   }
 
+  private beginPeerCollaborationOp(conversationId: string): () => void {
+    const ops = (this.activePeerCollaborationOps ??= new Map());
+    ops.set(conversationId, (ops.get(conversationId) ?? 0) + 1);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const next = (ops.get(conversationId) ?? 0) - 1;
+      if (next <= 0) ops.delete(conversationId);
+      else ops.set(conversationId, next);
+    };
+  }
+
+  private hasActivePeerCollaborationOp(conversationId: string): boolean {
+    return (this.activePeerCollaborationOps?.get(conversationId) ?? 0) > 0;
+  }
+
+  private async withPeerSessionMessageOp<T>(
+    sender: ConversationRow,
+    targetSessionId: string,
+    fn: () => Promise<T>,
+  ): Promise<T> {
+    const normalizedTargetId = targetSessionId.toLowerCase();
+    const destinations = this.opts.sessions.listAll()
+      .filter(row => row.mainSessionId.toLowerCase() === normalizedTargetId);
+    const targetConversationId = destinations.length === 1
+      ? destinations[0]!.conversationId
+      : (sender.collaborationPeerId && sender.collaborationParentId && sender.collaborationParentId !== sender.id
+        ? sender.collaborationParentId
+        : undefined);
+    const releaseSender = this.beginPeerCollaborationOp(sender.id);
+    const releaseTarget = targetConversationId && targetConversationId !== sender.id
+      ? this.beginPeerCollaborationOp(targetConversationId)
+      : undefined;
+    try {
+      return await fn();
+    } finally {
+      releaseTarget?.();
+      releaseSender();
+    }
+  }
+
+  private hasInFlightPeerCollaborationActivity(conversationId: string): boolean {
+    if (this.hasActivePeerCollaborationOp(conversationId)) return true;
+    if (this.lifecycle.isLocked(conversationId)) return true;
+    if (this.opts.pendingEvents.depth(conversationId) > 0) return true;
+    if (this.typingPulsers.has(conversationId)) return true;
+    if (this._nativePermissions?.hasPendingForConversation(conversationId)) return true;
+    if ((this.opts.sessions.listActiveDiagnosticTasks?.(conversationId).length ?? 0) > 0) return true;
+    const entry = this.workers.get(conversationId);
+    if (!entry) return false;
+    const syncBlock = typeof entry.worker.syncEvictionBlockReason === 'function'
+      ? entry.worker.syncEvictionBlockReason()
+      : (entry.worker.isBusy() ? 'busy' : null);
+    return !!syncBlock && syncBlock !== 'agent-mode-overridden' && syncBlock !== 'terminal-attached';
+  }
+
   private peerCollaborationEvictionBlockReason(conversationId: string, entry: WorkerEntry): string | null {
+    if (this.hasActivePeerCollaborationOp(conversationId)) return 'peer-collaboration-active';
     const conv = this.opts.conversations.get(conversationId);
-    if (conv?.collaborationPeerId) return 'peer-collaboration-active';
-    if (entry.isPeerV2Managed && this.opts.conversations.hasCollaborationChildren(conversationId)) {
-      return 'peer-collaboration-active';
+    if (!conv) return null;
+    if (!entry.isPeerV2Managed && !this.peerV2.enabledFor(conversationId, conv.kind)) return null;
+    if (conv.collaborationPeerId) {
+      const parentId = conv.collaborationParentId;
+      if (parentId && parentId !== conversationId && this.hasInFlightPeerCollaborationActivity(parentId)) {
+        return 'peer-collaboration-active';
+      }
+      return null;
+    }
+    if (entry.isPeerV2Managed || conv.collaborationParentId === conversationId) {
+      const childIds = this.opts.conversations.listCollaborationChildIds?.(conversationId) ?? [];
+      for (const childId of childIds) {
+        if (childId !== conversationId && this.hasInFlightPeerCollaborationActivity(childId)) {
+          return 'peer-collaboration-active';
+        }
+      }
     }
     return null;
   }
@@ -1979,10 +2052,10 @@ export class Orchestrator {
     conversationId: string,
     now = Date.now(),
   ): Promise<IdleWorkerEvictionSweepResult> {
-    if (this.closed) return { scanned: 0, evicted: [], skipped: [] };
+    if (this.closed) return { scanned: 0, evicted: [], skipped: [], skippedByReason: {} };
     const budgetMs = this.opts.proactiveEvictionBudgetMs ?? PROACTIVE_EVICTION_BUDGET_MS;
     const startedWallAt = Date.now();
-    let lastResult: IdleWorkerEvictionSweepResult = { scanned: 0, evicted: [], skipped: [] };
+    let lastResult: IdleWorkerEvictionSweepResult = { scanned: 0, evicted: [], skipped: [], skippedByReason: {} };
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const cfg = this.getIdleWorkerEvictionConfig();
       if (this.closed || !cfg.enabled || this.workers.size <= cfg.maxLoadedWorkers) {
@@ -2021,16 +2094,16 @@ export class Orchestrator {
     },
   ): Promise<IdleWorkerEvictionSweepResult> {
     if (this.closed || this.idleWorkerEvictionRunning) {
-      return { scanned: 0, evicted: [], skipped: [] };
+      return { scanned: 0, evicted: [], skipped: [], skippedByReason: {} };
     }
     const initialCfg = this.getIdleWorkerEvictionConfig();
     if (!initialCfg.enabled) {
-      return { scanned: 0, evicted: [], skipped: [] };
+      return { scanned: 0, evicted: [], skipped: [], skippedByReason: {} };
     }
     if (this.workers.size <= initialCfg.maxLoadedWorkers) {
       this.idleWorkerLastSweepAt = now;
       this.idleWorkerLastEvictedCount = 0;
-      return { scanned: this.workers.size, evicted: [], skipped: [] };
+      return { scanned: this.workers.size, evicted: [], skipped: [], skippedByReason: {} };
     }
 
     const trigger = options?.trigger ?? 'sweep';
@@ -2176,7 +2249,10 @@ export class Orchestrator {
         if (this.workers.size <= currentCfg.maxLoadedWorkers) break;
         if (excludeConversationId && candidate.conversationId === excludeConversationId) continue;
         if (maxDurationMs !== undefined && Date.now() - sweepWallStartedAt >= maxDurationMs) break;
-        if (candidate.idleMs < minIdleMs) continue;
+        if (candidate.idleMs < minIdleMs) {
+          skipped.push({ conversationId: candidate.conversationId, reason: 'recently-active' });
+          continue;
+        }
         const res = await tryEvictOne(candidate.conversationId);
         if (res.evicted) {
           evicted.push({ conversationId: candidate.conversationId, reason: 'lru', idleMs: res.idleMs });
@@ -2186,19 +2262,33 @@ export class Orchestrator {
         }
       }
 
+      const skippedByReason: Record<string, number> = {};
+      for (const item of skipped) {
+        skippedByReason[item.reason] = (skippedByReason[item.reason] ?? 0) + 1;
+      }
+
       this.idleWorkerLastSweepAt = now;
       this.idleWorkerLastEvictedCount = evicted.length;
       this.idleWorkerTotalEvictedCount += evicted.length;
-      if (evicted.length > 0) {
-        olog.info('idle worker eviction sweep completed', {
-          trigger,
-          scanned: snapshot.length,
-          evictedCount: evicted.length,
-          skippedCount: skipped.length,
-          loadedWorkers: this.workers.size,
-        });
+      const finalCfg = this.getIdleWorkerEvictionConfig();
+      const loadedWorkers = this.workers.size;
+      const summary = {
+        trigger,
+        scanned: snapshot.length,
+        evictedCount: evicted.length,
+        skippedCount: skipped.length,
+        skippedByReason,
+        loadedWorkers,
+        maxLoadedWorkers: finalCfg.maxLoadedWorkers,
+      };
+      if (evicted.length === 0 && finalCfg.enabled && loadedWorkers > finalCfg.maxLoadedWorkers) {
+        olog.warn('idle worker eviction sweep evicted no workers while loaded workers exceed cap', summary);
+      } else if (evicted.length > 0 && finalCfg.enabled && loadedWorkers > finalCfg.maxLoadedWorkers) {
+        olog.warn('idle worker eviction sweep completed with loaded workers still above cap', summary);
+      } else if (evicted.length > 0) {
+        olog.info('idle worker eviction sweep completed', summary);
       }
-      return { scanned: snapshot.length, evicted, skipped };
+      return { scanned: snapshot.length, evicted, skipped, skippedByReason };
     };
 
     this.idleWorkerEvictionRunning = true;
@@ -3424,6 +3514,7 @@ export class Orchestrator {
         if (entry?.worker === worker) this.detachWorker(id, entry);
         await worker.shutdownAndWait();
       },
+      beginCollaborationOp: id => this.beginPeerCollaborationOp(id),
     });
     const orchestrator = this;
     this.ownerPersonalSetup = new OwnerPersonalSetupCoordinator({
@@ -8284,7 +8375,14 @@ export class Orchestrator {
       olog.warn('collaboration.display_unbound', { conversationId: receiver.id, senderSessionId: message.senderSessionId });
       return;
     }
-    await this.displayBoundSessionMessage(receiver, sender, message, event.id, true);
+    const releaseReceiver = this.beginPeerCollaborationOp(receiver.id);
+    const releaseSender = this.beginPeerCollaborationOp(sender.id);
+    try {
+      await this.displayBoundSessionMessage(receiver, sender, message, event.id, true);
+    } finally {
+      releaseSender();
+      releaseReceiver();
+    }
   }
 
   private async displayBoundSessionMessage(receiver: ConversationRow, sender: ConversationRow,
@@ -8703,6 +8801,7 @@ export class Orchestrator {
         allowed: caller => this.canExecuteTools(caller, SESSION_MESSAGE_TOOL_ID),
         isAllowedTarget: isAllowedPeerTarget,
         savedTargets: savedPeerTargets,
+        withTargetOperation: (targetId, fn) => this.withPeerSessionMessageOp(conv, targetId, fn),
         prepareTarget: isPeerV2Child ? async targetId => {
           const parentId = conv.collaborationParentId;
           const parent = parentId && this.opts.conversations.getEffective(parentId);

@@ -53,6 +53,7 @@ export class TwinPeerV2 {
       creator: ReturnType<ConversationWorker['currentSingleOriginActor']>) => Promise<ConversationRow>;
     createWorker: (thread: ConversationRow, request: SessionManagementCreateHostRequest) => ConversationWorker;
     discardWorker: (threadId: string, worker: ConversationWorker) => Promise<void>;
+    beginCollaborationOp?: (conversationId: string) => () => void;
     notifyCreationFailure: (conversationId: string, message: string, context: {
       parentSessionId: string;
       reasonCode: string;
@@ -151,6 +152,8 @@ export class TwinPeerV2 {
   private async create(
     parent: ConversationRow, request: SessionManagementCreateHostRequest, signal: AbortSignal,
   ): Promise<{ sessionId: string }> {
+    const releaseParentOp = this.host.beginCollaborationOp?.(parent.id);
+    let releaseChildOp: (() => void) | undefined;
     let child: ConversationWorker | undefined;
     let thread: ConversationRow | undefined;
     let failureCode: keyof typeof createFailureMessages = 'HOST_FAILURE';
@@ -185,6 +188,7 @@ export class TwinPeerV2 {
       stage = 'create-thread';
       thread = await this.host.createThread(parent, match[2]!, peerId,
         peers.peers!.find(peer => peer.botId.toLowerCase() === peerId)?.displayName ?? peerId, actor);
+      releaseChildOp = this.host.beginCollaborationOp?.(thread.id);
       signal.throwIfAborted();
       stage = 'create-worker';
       child = this.host.createWorker(thread, request);
@@ -229,6 +233,9 @@ export class TwinPeerV2 {
         log.error('collaboration.failure_feedback_failed', context);
       }
       throw error;
+    } finally {
+      releaseChildOp?.();
+      releaseParentOp?.();
     }
   }
 }

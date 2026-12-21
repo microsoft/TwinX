@@ -27,6 +27,38 @@ import {
 
 const AZURE_CLI_APP_ID = '04b07795-8ddb-461a-bbee-02f9e1bf7b46';
 const PLAN_SKU_RE = /^[A-Za-z][A-Za-z0-9]*$/;
+export const REQUIRED_RESOURCE_PROVIDERS = [
+  'Microsoft.ManagedIdentity',
+  'Microsoft.Web',
+  'Microsoft.Storage',
+  'Microsoft.BotService',
+];
+
+function ensureResourceProviders(az, log) {
+  log(`==> Checking Azure resource providers (${REQUIRED_RESOURCE_PROVIDERS.join(', ')})`);
+  for (const namespace of REQUIRED_RESOURCE_PROVIDERS) {
+    const res = az(
+      ['provider', 'show', '--namespace', namespace, '--query', 'registrationState', '-o', 'tsv'],
+      { allowFailure: true },
+    );
+    const state = res.ok ? String(res.stdout ?? '').trim() : '';
+    if (state.toLowerCase() === 'registered') continue;
+
+    log(`==> Registering Azure resource provider ${namespace} (current state: ${state || 'unknown'})`);
+    const reg = az(
+      ['provider', 'register', '--namespace', namespace, '--wait', '-o', 'none'],
+      { allowFailure: true },
+    );
+    if (!reg.ok) {
+      const detail = (reg.stderr || reg.stdout || '').trim();
+      throw new Error(
+        `Failed to register Azure resource provider ${namespace} (state: ${state || 'unknown'}). ` +
+          `Ask a subscription Owner/Contributor to run: az provider register --namespace ${namespace} --wait` +
+          (detail ? `\n${detail}` : ''),
+      );
+    }
+  }
+}
 
 export const USAGE = `Usage: node twin-relay/scripts/provision-external.mjs [options]
 
@@ -190,6 +222,7 @@ export async function runProvisionExternal(argv, deps = {}) {
   log(
     `Storage: ${opts.storageAccount} (allowSharedKeyAccess=false, defaultToOAuthAuthentication=true), tables=${opts.tables.join(',')}`,
   );
+  log(`Resource providers: ${REQUIRED_RESOURCE_PROVIDERS.join(', ')} (verified/registered if needed)`);
   log(`Admins: ${opts.admins}`);
   log('Cookie signing: process-ephemeral CSPRNG (TWIN_COOKIE_SECRET is never generated or stored)');
 
@@ -208,6 +241,8 @@ export async function runProvisionExternal(argv, deps = {}) {
 
   log(`==> Verifying active Azure CLI tenant for subscription ${opts.subscriptionId}`);
   verifySubscriptionTenant(az, opts.subscriptionId, opts.tenantId);
+
+  ensureResourceProviders(az, log);
 
   log(`==> Resource group ${opts.resourceGroup}`);
   const groupExists = az(['group', 'exists', '-n', opts.resourceGroup, '-o', 'tsv']);

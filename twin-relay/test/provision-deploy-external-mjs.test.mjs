@@ -98,6 +98,10 @@ test('provision-external.mjs --plan-only runs offline via CLI without writing st
     /Storage: twinext[0-9a-f]{8} \(allowSharedKeyAccess=false, defaultToOAuthAuthentication=true\)/,
   );
   assert.match(res.stdout, /create single-tenant app reg \(contoso-twin-relay-auth\)/);
+  assert.match(
+    res.stdout,
+    /Resource providers: Microsoft\.ManagedIdentity, Microsoft\.Web, Microsoft\.Storage, Microsoft\.BotService/,
+  );
   assert.match(res.stdout, /zero client secrets/);
 });
 
@@ -162,6 +166,7 @@ test('provision-external.mjs executes secretless provisioning and hands only the
     const head = args.slice(0, 3).join(' ');
     if (args[0] === 'account' && args[1] === 'show') return TENANT_ID;
     if (args[0] === 'account' && args[1] === 'set') return '';
+    if (args[0] === 'provider' && args[1] === 'show') return { ok: true, stdout: 'Registered', stderr: '' };
     if (args[0] === 'group' && args[1] === 'exists') return 'false';
     if (args[0] === 'group' && args[1] === 'create') return '';
     if (args[0] === 'identity' && args[1] === 'create') return '';
@@ -285,7 +290,76 @@ test('provision-external.mjs executes secretless provisioning and hands only the
   assert.ok(calls.some((c) => c.includes('properties.defaultToOAuthAuthentication=true')));
   assert.ok(calls.some((c) => c.includes('storage table create --account-name contosotwin01 --name registry --auth-mode login')));
   assert.ok(calls.some((c) => c.includes('--sign-in-audience AzureADMyOrg')));
+  assert.ok(!calls.some((c) => c.startsWith('provider register')));
   assert.ok(!calls.some((c) => /credential reset|client.secret|account-key/i.test(c)));
+});
+
+test('provision-external.mjs registers missing Azure resource providers and fails fast with actionable error on register failure', async () => {
+  const baseArgs = [
+    '--tenant-id', TENANT_ID,
+    '--subscription-id', SUB_ID,
+    '--region', 'eastus2',
+    '--resource-group', 'rg-contoso-twin',
+    '--web-app-name', 'contoso-twin-relay',
+    '--admins', 'alice@contoso.example',
+  ];
+
+  // Case 1: Only unregistered / registering providers trigger `az provider register --wait`.
+  const states = {
+    'Microsoft.ManagedIdentity': 'Registered',
+    'Microsoft.Web': 'NotRegistered',
+    'Microsoft.Storage': 'Registered',
+    'Microsoft.BotService': 'Registering',
+  };
+  const registered = [];
+  const azRegisterSuccess = (args) => {
+    if (args[0] === 'account' && args[1] === 'show') return TENANT_ID;
+    if (args[0] === 'account' && args[1] === 'set') return '';
+    if (args[0] === 'provider' && args[1] === 'show') {
+      const ns = args[args.indexOf('--namespace') + 1];
+      return { ok: true, stdout: states[ns] ?? 'NotRegistered', stderr: '' };
+    }
+    if (args[0] === 'provider' && args[1] === 'register') {
+      const ns = args[args.indexOf('--namespace') + 1];
+      assert.ok(args.includes('--wait'), 'provider register must wait for completion');
+      registered.push(ns);
+      return { ok: true, stdout: '', stderr: '' };
+    }
+    if (args[0] === 'group' && args[1] === 'exists') {
+      throw new Error('STOP_AFTER_PROVIDERS');
+    }
+    throw new Error(`Unexpected az call: ${args.join(' ')}`);
+  };
+
+  await assert.rejects(
+    () => runProvisionExternal(baseArgs, { az: azRegisterSuccess, log: () => {} }),
+    /STOP_AFTER_PROVIDERS/,
+  );
+  assert.deepEqual(registered, ['Microsoft.Web', 'Microsoft.BotService']);
+
+  // Case 2: Insufficient subscription permissions to register fails fast before RG creation.
+  let touchedGroup = false;
+  const azRegisterFail = (args) => {
+    if (args[0] === 'account' && args[1] === 'show') return TENANT_ID;
+    if (args[0] === 'account' && args[1] === 'set') return '';
+    if (args[0] === 'provider' && args[1] === 'show') {
+      const ns = args[args.indexOf('--namespace') + 1];
+      return { ok: true, stdout: ns === 'Microsoft.BotService' ? 'NotRegistered' : 'Registered', stderr: '' };
+    }
+    if (args[0] === 'provider' && args[1] === 'register') {
+      return { ok: false, status: 1, stdout: '', stderr: 'AuthorizationFailed: missing register/action' };
+    }
+    if (args[0] === 'group') {
+      touchedGroup = true;
+    }
+    throw new Error(`Unexpected az call: ${args.join(' ')}`);
+  };
+
+  await assert.rejects(
+    () => runProvisionExternal(baseArgs, { az: azRegisterFail, log: () => {} }),
+    /Failed to register Azure resource provider Microsoft\.BotService[\s\S]*az provider register --namespace Microsoft\.BotService --wait/,
+  );
+  assert.equal(touchedGroup, false);
 });
 
 test('provision-external.mjs rejects unsafe existing storage and multi-tenant existing AppReg', async () => {
@@ -303,6 +377,7 @@ test('provision-external.mjs rejects unsafe existing storage and multi-tenant ex
     const head = args.slice(0, 3).join(' ');
     if (args[0] === 'account' && args[1] === 'show') return TENANT_ID;
     if (args[0] === 'account' && args[1] === 'set') return '';
+    if (args[0] === 'provider' && args[1] === 'show') return { ok: true, stdout: 'Registered', stderr: '' };
     if (args[0] === 'group' && args[1] === 'exists') return 'true';
     if (args[0] === 'identity' && args[1] === 'create') return '';
     if (args[0] === 'identity' && args[1] === 'show') return { id: '/uami', clientId: 'c1', principalId: 'p1' };
@@ -370,6 +445,7 @@ test('provision-external.mjs idempotently ensures Public Client redirect URIs wh
       const head = args.slice(0, 3).join(' ');
       if (args[0] === 'account' && args[1] === 'show') return TENANT_ID;
       if (args[0] === 'account' && args[1] === 'set') return '';
+      if (args[0] === 'provider' && args[1] === 'show') return { ok: true, stdout: 'Registered', stderr: '' };
       if (args[0] === 'group' && args[1] === 'exists') return 'true';
       if (args[0] === 'identity' && args[1] === 'create') return '';
       if (args[0] === 'identity' && args[1] === 'show') return { id: '/uami', clientId: 'c1', principalId: 'p1' };

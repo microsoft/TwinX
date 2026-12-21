@@ -33,11 +33,9 @@ import {
   normalizePeerMessageRateLimitPerHour,
   normalizePresenceRetention,
   normalizeStrongCspMode,
-  STRONG_CSP_MODES,
   type AdminSettings,
   type AdminSettingsInput,
   type AdminSettingsStore,
-  type StrongCspMode,
 } from './admin-settings.js';
 import { PresenceHistoryCursorError, type PresenceHistoryStore } from '../registry/presence-history.js';
 import type { UsersRepo } from '../registry/users.js';
@@ -2959,11 +2957,6 @@ export function buildPortalRouter(deps: PortalDeps): Router {
     req.query.format === 'json'
     || String(req.headers.accept ?? '').includes('application/json')
     || String(req.headers['content-type'] ?? '').includes('application/json');
-  const strongCspModeValue = (raw: unknown): StrongCspMode | null => {
-    const value = scalar(raw);
-    if (typeof value !== 'string') return null;
-    return STRONG_CSP_MODES.includes(value as StrongCspMode) ? value as StrongCspMode : null;
-  };
   const revisionValue = (raw: unknown): string | null => {
     const value = scalar(raw);
     return typeof value === 'string' && value.length > 0 ? value : null;
@@ -3210,10 +3203,6 @@ export function buildPortalRouter(deps: PortalDeps): Router {
           && /^\d+$/.test(body.peerMessageRateLimitPerHour) ? Number(body.peerMessageRateLimitPerHour) : NaN;
     const connectorFallbackEnabled = body.connectorFallbackEnabled === undefined
       ? current.connectorFallbackEnabled : presenceEnabledValue(body.connectorFallbackEnabled);
-    const strongCspMode = body.strongCspMode === undefined
-      ? current.strongCspMode : strongCspModeValue(body.strongCspMode);
-    const rawCspReportUri = body.cspReportUri === undefined ? undefined : scalar(body.cspReportUri);
-    const cspReportUri = typeof rawCspReportUri === 'string' ? rawCspReportUri : undefined;
     if (body.teamsManifestTemplate !== undefined && body.teamsManifestTemplate !== current.teamsManifestTemplate) {
       sendSettingsError(req, res, session, 'INVALID_REQUEST',
         'Use Manifest templates to save and enable revisions independently.', 400, current);
@@ -3221,8 +3210,7 @@ export function buildPortalRouter(deps: PortalDeps): Router {
     }
     if (!expectedRevision || presenceEnabled === null || peerMessagesEnabled === null
       || creatorSelfEnrollmentEnabled === null || peerSelfEnrollmentEnabled === null
-      || peerMessageRateLimitEnabled === null || connectorFallbackEnabled === null
-      || strongCspMode === null || (body.cspReportUri !== undefined && cspReportUri === undefined)) {
+      || peerMessageRateLimitEnabled === null || connectorFallbackEnabled === null) {
       auditRejectedInput(requestId, 'invalid_request');
       sendSettingsError(req, res, session, 'INVALID_REQUEST', 'Check the admin settings and try again.', 400, current);
       return;
@@ -3237,8 +3225,8 @@ export function buildPortalRouter(deps: PortalDeps): Router {
       peerMessageRateLimitEnabled,
       peerMessageRateLimitPerHour,
       connectorFallbackEnabled,
-      strongCspMode,
-      cspReportUri,
+      strongCspMode: 'enforce-all',
+      cspReportUri: '',
       presenceRetention: (req.is('application/x-www-form-urlencoded')
         && (body.presenceRetentionDays !== undefined || body.presenceMaxRecordsPerBot !== undefined)
         ? {
@@ -3249,7 +3237,7 @@ export function buildPortalRouter(deps: PortalDeps): Router {
             maxRecordsPerBot: typeof body.presenceMaxRecordsPerBot === 'string' && /^\d+$/.test(body.presenceMaxRecordsPerBot) ? Number(body.presenceMaxRecordsPerBot) : NaN,
           }),
         } : body.presenceRetention) as AdminSettingsInput['presenceRetention'],
-    }, expectedRevision, current, requestId, ['botOfflineAutoReply', 'teamsManifestTemplate', 'presenceNotificationsEnabled', 'peerMessagesEnabled', 'creatorSelfEnrollmentEnabled', 'peerSelfEnrollmentEnabled', 'peerMessageRateLimitEnabled', 'peerMessageRateLimitPerHour', 'connectorFallbackEnabled', 'strongCspMode', 'cspReportUri', 'presenceRetention']);
+    }, expectedRevision, current, requestId, ['botOfflineAutoReply', 'teamsManifestTemplate', 'presenceNotificationsEnabled', 'peerMessagesEnabled', 'creatorSelfEnrollmentEnabled', 'peerSelfEnrollmentEnabled', 'peerMessageRateLimitEnabled', 'peerMessageRateLimitPerHour', 'connectorFallbackEnabled', 'presenceRetention']);
     if (!result.ok) {
       const snapshot = result.code === 'SETTINGS_CONFLICT'
         ? await adminSettings.reload(true).catch(() => current)

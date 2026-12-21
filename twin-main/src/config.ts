@@ -257,19 +257,14 @@ export interface LocalOverrides {
   messageEditing?: MessageEditingOverride;
   /** Bot-wide first-mention Guardrail Setup Card prompt for new non-1:1 chats/channels. Enabled by default. */
   guardrailSetupPrompt?: { enabled?: boolean };
-  /** Global personal 1:1 handoff route. Off by default. */
-  personalFork?: PersonalForkOverride;
   /** Thread owner 1:1 messages into independent Teams/Copilot sessions. Off by default. */
   personalThreads?: PersonalThreadsOverride;
   /** Global suggested replies (default AI); mentions are group/channel-only. */
   mentionCompose?: MentionComposeOverride;
-  /** Bot-global Twin Peer Network opt-in. Missing/false preserves the
-   * pre-Peer Teams and Twin Fleet behavior. */
+  /** Bot-global Twin Peer Network opt-in. */
   twinPeerNetwork?: TwinPeerNetworkOverride;
   /** Local experimental session collaboration. Default off; restart to apply. */
   twinPeerV2?: { enabled?: boolean };
-  autoMemory?: { enabled?: boolean; captureEnabled?: boolean; dreamEnabled?: boolean };
-  workspace?: { enabled?: boolean; captureEnabled?: boolean; dreamEnabled?: boolean };
   /** Local history folder metadata and guidance. Unset follows the update-channel default. */
   localHistory?: { enabled?: boolean };
   /** Global "monologue filter" toggle. The main agent's raw
@@ -474,13 +469,6 @@ export interface GlobalMessageProcessingOverride {
 export const DEFAULT_MESSAGE_EDITING_ENABLED = false;
 export interface MessageEditingOverride {
   enabled?: boolean;
-}
-
-/** Personal handoff routing and fresh Copilot session creation are opt-in. */
-export const DEFAULT_PERSONAL_FORK_CREATE_COPILOT_SESSION = false;
-export interface PersonalForkOverride {
-  enabled?: boolean;
-  createCopilotSession?: boolean;
 }
 
 /** Owner 1:1 messages use one Teams reply thread and Copilot session per root. */
@@ -707,7 +695,7 @@ export async function patchLocalOverridesWorkingHours(
   return validated;
 }
 
-export const OVERRIDE_KEYS: ReadonlyArray<keyof LocalOverrides> = ['mainAgentDefaultMode', 'autoStart', 'autoUpdate', 'autoUpdateChannel', 'consoleHomeTab', 'consoleTheme', 'acknowledgedTeamsAppVersion', 'dismissedTeamsAppVersion', 'shortcutsBootstrappedAt', 'terminus', 'model', 'channelAgentDefaults', 'keepWarm', 'autoGuildWebhook', 'autoEnabledBuiltinMcp', 'subagentTracker', 'copilotSubagentTracker', 'mainAgentTracker', 'messageProcessing', 'messageChecks', 'messageEditing', 'guardrailSetupPrompt', 'personalFork', 'personalThreads', 'mentionCompose', 'twinPeerNetwork', 'twinPeerV2', 'autoMemory', 'workspace', 'localHistory', 'monologueFilter', 'uiServerReaper', 'localSubagent', 'mainSession', 'localAgentRuntime', 'reactionAck', 'riskProtection', 'memberRefresh', 'inactiveConversations', 'idleWorkerEviction', 'workingHours', 'sandbox'];
+export const OVERRIDE_KEYS: ReadonlyArray<keyof LocalOverrides> = ['mainAgentDefaultMode', 'autoStart', 'autoUpdate', 'autoUpdateChannel', 'consoleHomeTab', 'consoleTheme', 'acknowledgedTeamsAppVersion', 'dismissedTeamsAppVersion', 'shortcutsBootstrappedAt', 'terminus', 'model', 'channelAgentDefaults', 'keepWarm', 'autoGuildWebhook', 'autoEnabledBuiltinMcp', 'subagentTracker', 'copilotSubagentTracker', 'mainAgentTracker', 'messageProcessing', 'messageChecks', 'messageEditing', 'guardrailSetupPrompt', 'personalThreads', 'mentionCompose', 'twinPeerNetwork', 'twinPeerV2', 'localHistory', 'monologueFilter', 'uiServerReaper', 'localSubagent', 'mainSession', 'localAgentRuntime', 'reactionAck', 'riskProtection', 'memberRefresh', 'inactiveConversations', 'idleWorkerEviction', 'workingHours', 'sandbox'];
 
 export async function readLocalOverrides(paths: ConfigPaths, strict = false): Promise<LocalOverrides | null> {
   try {
@@ -839,7 +827,7 @@ export async function readAutoUpdateChannel(paths: ConfigPaths): Promise<'stable
 }
 
 export const CONSOLE_HOME_ROUTES = [
-  'conversations', 'super-session', 'tasks', 'users', 'agents',
+  'conversations', 'tasks', 'users', 'agents',
   'local-subs', 'schedules', 'settings',
 ] as const;
 export type ConsoleHomeRoute = (typeof CONSOLE_HOME_ROUTES)[number];
@@ -847,7 +835,7 @@ export const ConsoleHomeRouteSchema = z.enum(CONSOLE_HOME_ROUTES);
 
 export async function readConsoleHomeTab(paths: ConfigPaths): Promise<ConsoleHomeRoute | null> {
   const value: unknown = (await readLocalOverrides(paths, true))?.consoleHomeTab;
-  if (value === 'test-chats' || value === 'machines') return 'conversations';
+  if (value === 'test-chats' || value === 'machines' || value === 'super-session') return 'conversations';
   if (value === undefined || value === null) return null;
   return ConsoleHomeRouteSchema.parse(value);
 }
@@ -1163,63 +1151,6 @@ export async function readTwinPeerV2Enabled(paths: ConfigPaths): Promise<boolean
   if (enabled !== undefined && typeof enabled !== 'boolean')
     throw new Error('Twin Peer 2.0 enabled must be a boolean');
   return enabled === true;
-}
-
-export const AutoMemorySettingsSchema = z.object({
-  enabled: z.boolean().optional(),
-  captureEnabled: z.boolean().optional(),
-  dreamEnabled: z.boolean().optional(),
-}).strict();
-export const AutoMemoryUpdateSchema = AutoMemorySettingsSchema.refine(
-  value => Object.values(value).some(entry => entry !== undefined), 'Provide a memory setting.');
-
-export async function readAutoMemorySettings(paths: ConfigPaths) {
-  const overrides = await readLocalOverrides(paths, true);
-  const saved = AutoMemorySettingsSchema.optional().parse(overrides?.autoMemory) ?? {};
-  return {
-    enabled: saved.enabled ?? await readAutoUpdateChannel(paths) === 'preview',
-    captureEnabled: saved.captureEnabled ?? true,
-    dreamEnabled: saved.dreamEnabled ?? true,
-  };
-}
-
-export async function readAutoMemoryEnabled(paths: ConfigPaths): Promise<boolean> {
-  return (await readAutoMemorySettings(paths)).enabled;
-}
-
-export async function patchLocalOverridesAutoMemory(
-  paths: ConfigPaths, input: boolean | z.infer<typeof AutoMemoryUpdateSchema>, beforeWrite?: () => void,
-): Promise<void> {
-  const patch = AutoMemoryUpdateSchema.parse(typeof input === 'boolean' ? { enabled: input } : input);
-  await updateConsoleOverrides(paths, saved => ({
-    autoMemory: { ...AutoMemorySettingsSchema.optional().parse(saved.autoMemory),
-      ...Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined)) },
-  }), beforeWrite);
-  log.info('[config] memory patched', patch);
-}
-
-export const WorkspaceUpdateSchema = AutoMemorySettingsSchema.refine(
-  value => Object.values(value).some(entry => entry !== undefined), 'Provide a workspace setting.');
-
-export async function readWorkspaceSettings(paths: ConfigPaths) {
-  const overrides = await readLocalOverrides(paths, true);
-  const saved = AutoMemorySettingsSchema.optional().parse(overrides?.workspace) ?? {};
-  return {
-    enabled: saved.enabled ?? await readAutoUpdateChannel(paths) === 'preview',
-    captureEnabled: saved.captureEnabled ?? true,
-    dreamEnabled: saved.dreamEnabled ?? true,
-  };
-}
-
-export async function patchLocalOverridesWorkspace(
-  paths: ConfigPaths, input: z.infer<typeof WorkspaceUpdateSchema>, beforeWrite?: () => void,
-): Promise<void> {
-  const patch = WorkspaceUpdateSchema.parse(input);
-  await updateConsoleOverrides(paths, saved => ({
-    workspace: { ...AutoMemorySettingsSchema.optional().parse(saved.workspace),
-      ...Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined)) },
-  }), beforeWrite);
-  log.info('[config] workspace patched', patch);
 }
 
 export function resolveLocalHistoryEnabled(config: LocalOverrides['localHistory'], preview: boolean): boolean {

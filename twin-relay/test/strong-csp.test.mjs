@@ -136,40 +136,25 @@ test('configureRelayHttp switches Strong CSP mode dynamically without restart an
   assert.ok(logoutCsp.split('; ').includes("require-trusted-types-for 'script'"));
 });
 
-test('AdminSettingsStore persists strongCspMode and validates cspReportUri', async t => {
+test('AdminSettingsStore locks strongCspMode to enforce-all and ignores UI cspReportUri', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'twin-strong-csp-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const store = AdminSettingsStore.local(join(dir, 'portal-settings.json'));
   await store.init(async () => false);
 
-  assert.equal(store.getCached().strongCspMode, 'off');
+  assert.equal(store.getCached().strongCspMode, 'enforce-all');
   assert.equal(store.getCached().cspReportUri, undefined);
-  assert.deepEqual(store.getStrongCspConfig(), { mode: 'off' });
+  assert.deepEqual(store.getStrongCspConfig(), { mode: 'enforce-all' });
 
   const saved = await store.update({
     agentAuthMode: 'legacy',
     botOfflineAutoReply: store.getCached().botOfflineAutoReply,
-    strongCspMode: 'enforce-all',
+    strongCspMode: 'off',
     cspReportUri: REPORT_URI,
   }, store.getCached().revision);
   assert.equal(saved.strongCspMode, 'enforce-all');
-  assert.equal(saved.cspReportUri, REPORT_URI);
-  assert.deepEqual(store.getStrongCspConfig(), { mode: 'enforce-all', reportUri: REPORT_URI });
-
-  // Omitting strongCspMode/cspReportUri preserves existing persisted values; empty string clears URI
-  const preserved = await store.update({
-    agentAuthMode: 'legacy',
-    botOfflineAutoReply: saved.botOfflineAutoReply,
-  }, saved.revision);
-  assert.equal(preserved.strongCspMode, 'enforce-all');
-  assert.equal(preserved.cspReportUri, REPORT_URI);
-
-  const cleared = await store.update({
-    agentAuthMode: 'legacy',
-    botOfflineAutoReply: preserved.botOfflineAutoReply,
-    cspReportUri: '',
-  }, preserved.revision);
-  assert.equal(cleared.cspReportUri, undefined);
+  assert.equal(saved.cspReportUri, undefined);
+  assert.deepEqual(store.getStrongCspConfig(), { mode: 'enforce-all' });
 
   assert.throws(() => normalizeStrongCspMode('invalid'), AdminSettingsValidationError);
   assert.throws(() => normalizeCspReportUri('http://insecure.example/report'), AdminSettingsValidationError);
@@ -177,7 +162,7 @@ test('AdminSettingsStore persists strongCspMode and validates cspReportUri', asy
   assert.equal(normalizeCspReportUri(''), '');
 });
 
-test('POST /portal/admin/settings hot-switches Strong CSP mode and report-uri without restart', async t => {
+test('Portal admin settings enforces Strong CSP by default and omits Strong CSP / report-uri UI controls', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'twin-strong-csp-route-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const adminOid = '00000000-0000-4000-8000-000000000009';
@@ -229,14 +214,19 @@ test('POST /portal/admin/settings hot-switches Strong CSP mode and report-uri wi
     ...csrfHeaders(cookie, secret),
   };
 
-  // Before toggle: baseline CSP
+  // Enforced at maximum (M2 + M3) by default; no Strong CSP or CSP report URI controls in HTML
   const before = await fetch(`${base}/portal/admin/settings`, { headers: { cookie, accept: 'text/html' } });
   assert.equal(before.status, 200);
-  assert.equal(before.headers.get('content-security-policy'), PORTAL_CSP);
+  const csp = before.headers.get('content-security-policy') ?? '';
+  const match = csp.match(/'nonce-([^']+)'/);
+  assert.ok(match, `expected enforced nonce in CSP: ${csp}`);
+  assert.ok(csp.includes("require-trusted-types-for 'script'"));
   const beforeHtml = await before.text();
   assert.doesNotMatch(beforeHtml, /\son(?:click|change|submit|error)=/i, 'Portal HTML must not contain inline event handlers');
+  assert.doesNotMatch(beforeHtml, /name="strongCspMode"|name="cspReportUri"/, 'Strong CSP and CSP report URI UI controls must be omitted');
+  assert.ok(beforeHtml.includes(`<script nonce="${match[1]}">`), 'all executable scripts must carry the per-request nonce');
 
-  // Save enforce-all + report-uri online via JSON API
+  // Attempting to downgrade via POST /portal/admin/settings keeps enforce-all
   const current = await (await fetch(`${base}/portal/admin/settings`, { headers: { cookie, accept: 'application/json' } })).json();
   const post = await fetch(`${base}/portal/admin/settings`, {
     method: 'POST',
@@ -244,21 +234,11 @@ test('POST /portal/admin/settings hot-switches Strong CSP mode and report-uri wi
     body: JSON.stringify({
       agentAuthMode: current.agentAuthMode,
       botOfflineAutoReply: current.botOfflineAutoReply,
-      strongCspMode: 'enforce-all',
+      strongCspMode: 'off',
       cspReportUri: REPORT_URI,
       revision: current.revision,
     }),
   });
   assert.equal(post.status, 200);
-
-  // Immediately enforced on next HTML render without restart, with matching nonces
-  const after = await fetch(`${base}/portal/admin/settings`, { headers: { cookie, accept: 'text/html' } });
-  assert.equal(after.status, 200);
-  const csp = after.headers.get('content-security-policy') ?? '';
-  const match = csp.match(/'nonce-([^']+)'/);
-  assert.ok(match, `expected enforced nonce in CSP: ${csp}`);
-  assert.ok(csp.includes("require-trusted-types-for 'script'"));
-  assert.ok(csp.includes(`report-uri ${REPORT_URI}`));
-  const afterHtml = await after.text();
-  assert.ok(afterHtml.includes(`<script nonce="${match[1]}">`), 'all executable scripts must carry the per-request nonce');
+  assert.deepEqual(adminSettings.getStrongCspConfig(), { mode: 'enforce-all' });
 });

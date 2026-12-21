@@ -2401,7 +2401,6 @@ const BOT_STATE_FILES = [
   'twin.db-shm',
   'token-cache.json',
   'local-overrides.json',
-  'super-session.json',
   'bot-persona.md',
   'custom-main-prompt.md',
 ] as const;

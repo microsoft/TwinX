@@ -31,7 +31,6 @@ import type { BotsRepo } from '../registry/bots-repo.js';
 import { log } from '../shared/log.js';
 import { splitConversation, truncMsgId } from '../shared/ids.js';
 import { trackUsage } from '../shared/telemetry.js';
-import { resolvePortalShortlink } from '../shared/instance-config.js';
 
 /** One reply per (bot, conversation) per this window (ms). Absorbs bursts. */
 export const NOTICE_COOLDOWN_MS = 120_000;
@@ -60,20 +59,9 @@ const RETRY_WINDOW_MIN = Math.max(1, Math.round(BUFFER_TTL_MS / 60_000));
 
 /**
  * Build the initial value for the admin-managed offline auto-reply.
- * Includes the configured portal short link footer only when TWIN_PORTAL_SHORTLINK is set.
  */
-export function defaultBotOfflineAutoReply(env: NodeJS.ProcessEnv = process.env): string {
-  const base = `⚠️ **{{twinName}}** is offline right now, so your message wasn't delivered. We'll auto-retry for the next ${RETRY_WINDOW_MIN} minutes.`;
-  const shortlink = resolvePortalShortlink(env)?.replace(/\/$/, '');
-  if (!shortlink) return base;
-  const label = shortlink.replace(/^https?:\/\//, '');
-  return [
-    base,
-    '',
-    '---',
-    '',
-    `Powered by ⚡ [${label}](${shortlink})`,
-  ].join('\n');
+export function defaultBotOfflineAutoReply(_env: NodeJS.ProcessEnv = process.env): string {
+  return `⚠️ **{{twinName}}** is offline right now, so your message wasn't delivered. We'll auto-retry for the next ${RETRY_WINDOW_MIN} minutes.`;
 }
 
 /**

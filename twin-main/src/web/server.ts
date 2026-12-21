@@ -22,19 +22,12 @@
 //   GET    /agents/main                      list main agents
 //   GET    /agents/main/:slug                read main agent file
 //   PUT    /agents/main/:slug                upsert main agent file
-//   GET    /agents/sub-contract              read shared sub contract
-//   PUT    /agents/sub-contract              write shared sub contract
-//   GET    /agents/sub                       list sub-agents
-//   GET    /agents/sub/:slug                 read sub-agent file
-//   PUT    /agents/sub/:slug                 upsert sub-agent file
 //   GET    /agents/parts                     list shared prompt parts
 //   GET    /agents/parts/:name               read a part
 //   PUT    /agents/parts/:name               write a part
 //   POST   /agents/main/:slug/preview        composed main prompt { composed, sections }
-//   POST   /agents/sub/:slug/preview         composed sub prompt  { composed, sections }
 //   POST   /util/open-in-editor              spawn `code <path>`
 //
-//   GET    /terminus/machines                passthrough hub query
 //   GET    /stream/events                    SSE: event rows
 //   GET    /stream/sdk                       SSE: SDK frames
 //   GET    /stream/subagent-calls            SSE: sub-agent call rows

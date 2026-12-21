@@ -620,11 +620,7 @@ function safeDecode(s) {
 }
 
 function parseHash() {
-  const searchParams = window.location.search && typeof URLSearchParams === 'function'
-    ? new URLSearchParams(window.location.search) : null;
   let raw = window.location.hash.replace(/^#/, '');
-  const viewParam = searchParams?.get('view');
-  if (!raw && (viewParam === 'wiki-review' || viewParam === 'dream-review')) raw = `/${viewParam}`;
   if (!raw) raw = '/conversations';
   // Strip off ?key=value query params on the hash, parsed into `query`.
   const query = {};
@@ -637,30 +633,6 @@ function parseHash() {
   const segs = raw.split('/').filter(Boolean);
   if (segs.length === 0) return { name: 'conversations', params: {} };
   const root = segs[0];
-  if (root === 'wiki-review') {
-    return {
-      name: 'wiki-review',
-      params: {
-        conversationId: query.conversationId || searchParams?.get('conversationId') || '',
-        sourceId: query.sourceId || searchParams?.get('sourceId') || '',
-        proposalId: query.proposalId || searchParams?.get('proposalId') || '',
-        lang: query.lang || searchParams?.get('lang') || '',
-      },
-    };
-  }
-  if (root === 'dream-review') {
-    return {
-      name: 'dream-review',
-      params: {
-        scope: query.scope || searchParams?.get('scope') || '',
-        conversationId: query.conversationId || searchParams?.get('conversationId') || '',
-        kind: query.kind || searchParams?.get('kind') || '',
-        id: query.id || searchParams?.get('id') || '',
-        lang: query.lang || searchParams?.get('lang') || '',
-      },
-    };
-  }
-  if (root === 'super-session') return { name: 'super-session', params: {} };
   // Anything after the root is treated as the id and decoded once — link
   // generators encode with encodeURIComponent, fetch calls encode again, so
   // without this decode the server gets a double-encoded path and 404s.
@@ -703,7 +675,6 @@ function parseHash() {
       const slug = segs.length > 2 ? safeDecode(segs.slice(2).join('/')) : '';
       if (slug) return { name: 'agent-main', params: { slug } };
     }
-    if (segs[1] === 'sub-contract') return { name: 'agent-sub-contract', params: {} };
     if (segs[1] === 'bindings') return { name: 'agent-bindings', params: {} };
     if (segs[1] === 'custom-main-prompt') return { name: 'agent-custom-main', params: {} };
     if (segs[1] === 'parts') {
@@ -745,37 +716,13 @@ function syncTasksVisibility(enabled) {
   return state.personalForkEnabled;
 }
 
-function syncSuperSessionVisibility(updateChannel) {
-  const nextChannel = updateChannel === 'preview' ? 'preview' : 'stable';
-  const available = nextChannel === 'preview';
-  const changed = state.updateChannel !== nextChannel;
-  state.updateChannel = nextChannel;
-  document.querySelectorAll('header a[data-route="super-session"]').forEach((link) => {
-    link.hidden = !available;
-  });
-  if (routeNavGroup(parseHash().name) === 'super-session') {
-    if (!available) {
-      conversationDetailCleanup?.();
-      conversationDetailCleanup = null;
-      main.replaceChildren();
-      window.location.replace('#/conversations');
-    }
-  }
-  return available;
-}
-
 function isHomeTabAvailable(route) {
   if (!route || !HOME_TAB_ROUTES.has(route)) return false;
   if (route === 'tasks') return state.personalForkEnabled === true;
-  if (route === 'super-session') return state.updateChannel === 'preview';
   return true;
 }
 
 function isBareHomeLocation() {
-  const searchParams = window.location.search && typeof URLSearchParams === 'function'
-    ? new URLSearchParams(window.location.search) : null;
-  const viewParam = searchParams?.get('view');
-  if (viewParam === 'wiki-review' || viewParam === 'dream-review') return false;
   const raw = window.location.hash.replace(/^#/, '');
   return !raw || raw === '/';
 }
@@ -848,9 +795,6 @@ async function navigate() {
     return;
   }
   if (routeNavGroup(r.name) === 'tasks' && !syncTasksVisibility(state.personalForkEnabled)) return;
-  if (routeNavGroup(r.name) === 'super-session' && !syncSuperSessionVisibility(state.updateChannel)) return;
-  document.documentElement?.classList?.toggle('wiki-review-standalone',
-    r.name === 'wiki-review' || r.name === 'dream-review');
   state.route = r;
   if (prev?.name === 'conversation-detail' && r.name !== 'conversation-detail') {
     conversationShellHandle?.destroy();
@@ -1259,7 +1203,6 @@ async function refreshStatus() {
     }
     if (typeof setUnconfiguredChrome === 'function') setUnconfiguredChrome(false);
     syncTasksVisibility(status.personalForkEnabled);
-    syncSuperSessionVisibility(status.updateChannel);
     if (typeof syncHomeTab === 'function' && (typeof homeTabSaveSeq !== 'number' || homeVersion === homeTabSaveSeq)) {
       syncHomeTab(status.consoleHomeTab);
     }
@@ -7883,7 +7826,7 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
       if (calls.length === 0) {
         subagentsList.appendChild(h('div', { class: 'subagents-empty' },
           'No sub-agent dispatches yet.',
-          h('div', { class: 'small muted', style: 'margin-top:4px' }, 'Run a prompt that triggers dispatch_sub_agent and rows will appear here.'),
+          h('div', { class: 'small muted', style: 'margin-top:4px' }, 'Run a prompt that spawns a Copilot sub-agent and rows will appear here.'),
         ));
         if (opts.toast) showToast('no sub-agent sessions');
         return;
@@ -9424,8 +9367,7 @@ function buildAgentsShell(monaco, renderSourceMarkdown) {
   // ---- workspace context and preview options ----
   const sidebar = h('aside', { class: 'agents-sidebar' });
   const agentSelect = h('select', { 'aria-label': 'Agent prompt context' },
-    h('option', { value: '#/agents/custom-main-prompt' }, 'Twin main prompt'),
-    h('option', { value: '#/agents/sub-contract' }, 'Sub-agent contract'));
+    h('option', { value: '#/agents/custom-main-prompt' }, 'Twin main prompt'));
   agentSelect.onchange = () => { location.hash = agentSelect.value; };
   const contractOptions = h('div');
   const previewOptions = h('details', { class: 'frontmatter-help agents-preview-options' },
@@ -9678,7 +9620,7 @@ function buildAgentsShell(monaco, renderSourceMarkdown) {
   function validate() {
     const raw = editor.getValue();
     const scope = agentsShell?.current?.scope;
-    if (scope === 'sub-contract' || scope === 'part' || scope === 'custom-main') {
+    if (scope === 'part' || scope === 'custom-main') {
       setValidity('ok', `${raw.length} chars`);
       return;
     }
@@ -9781,11 +9723,7 @@ function buildAgentsShell(monaco, renderSourceMarkdown) {
     }
     if (!cur.previewUrl) {
       middleSummary.textContent = '';
-      if (cur.scope === 'sub-contract') {
-        setRightMessage('This is the shared contract prepended to every sub-agent. No local sub-agent is available to compose it into. Add a definition under agents/sub/ to preview, or edit the contract in the source editor. External bindings are managed in Machines.');
-      } else {
-        setRightMessage('This file is a shared part injected into other prompts. Open a main or sub-agent to see its full composed prompt.');
-      }
+      setRightMessage('This file is a shared part injected into the main prompt. Open the main agent to see its full composed prompt.');
       renderFileTree([]);
       return;
     }
@@ -9806,28 +9744,6 @@ function buildAgentsShell(monaco, renderSourceMarkdown) {
     const mainPreview = ['main', 'part', 'custom-main'].includes(cur.scope);
     if (mainPreview) rightBody.appendChild(h('p', { class: 'prompt-preview-note small muted' },
       'Example output from the runtime composer. Addressing IDs are fictional; actual sessions use their own metadata. Save edits, then Refresh to preview them.'));
-
-    // Sub-agent contract is shared rules with no standalone composition — show
-    // it folded into one concrete sub-agent so the author has context, and let
-    // them switch which exemplar without reloading (and discarding) their edits.
-    if (cur.scope === 'sub-contract' && agentsShell.contractSubs?.length) {
-      const sel = h('select', { class: 'contract-exemplar-select' });
-      agentsShell.contractSubs.forEach((s) => {
-        const o = h('option', { value: s.slug }, s.displayName || s.slug);
-        if (s.slug === agentsShell.contractExemplarSlug) o.selected = true;
-        sel.appendChild(o);
-      });
-      sel.onchange = () => {
-        agentsShell.contractExemplarSlug = sel.value;
-        cur.previewUrl = `/api/twin/agents/sub/${encodeURIComponent(sel.value)}/preview`;
-        agentsShell.handlers?.refreshPreview?.();
-      };
-      contractOptions.appendChild(h('div', { class: 'contract-exemplar-row' },
-        h('label', { class: 'small muted' }, 'Previewed inside'),
-        sel,
-        h('div', { class: 'small muted', style: 'margin-top:4px' },
-          'You\'re editing the shared contract; this shows how it composes into one sub-agent.')));
-    }
 
     sections.forEach((sec, idx) => {
       const sectionTitle = sec.id === 'custom-overlay' ? `✏️ ${sec.title}` : sec.title;
@@ -10091,8 +10007,7 @@ function buildAgentsShell(monaco, renderSourceMarkdown) {
   function syncSelection() {
     const cur = agentsShell?.current;
     if (!cur) return;
-    const route = cur.scope === 'sub' ? cur.editRoute
-      : cur.scope === 'sub-contract' ? '#/agents/sub-contract' : '#/agents/custom-main-prompt';
+    const route = cur.scope === 'sub' ? cur.editRoute : '#/agents/custom-main-prompt';
     for (const option of Array.from(agentSelect.options)) {
       if (option.value.startsWith('#/agents/sub/')) option.remove();
     }
@@ -10219,10 +10134,6 @@ async function loadAgentEditor({ section, slug }) {
     scope = 'main';
     getUrl = `/api/twin/agents/main/${encodeURIComponent(slug)}`;
     highlightSectionId = 'persona';
-  } else if (section === 'sub-contract') {
-    scope = 'sub-contract';
-    getUrl = '/api/twin/agents/sub-contract';
-    highlightSectionId = 'sub-contract';
   } else if (section === 'custom-main' || section === 'index') {
     scope = 'custom-main';
     getUrl = '/api/twin/agents/custom-main-prompt';
@@ -10253,26 +10164,6 @@ async function loadAgentEditor({ section, slug }) {
     previewUrl = mainSlug ? `/api/twin/agents/main/${encodeURIComponent(mainSlug)}/preview` : null;
   } else if (scope === 'sub') {
     previewUrl = `/api/twin/agents/sub/${encodeURIComponent(slug)}/preview`;
-  } else if (scope === 'sub-contract') {
-    // The contract is shared rules with no standalone composition — preview it
-    // folded into one concrete sub-agent. Sub-agents normally live as external
-    // bound profiles (resolved via scan), so the exemplar list is the resolved
-    // bindings; local file-based subs (legacy) are included too if present.
-    const [localSubs, bindings] = await Promise.all([
-      get('/api/twin/agents/sub').catch(() => []),
-      get('/api/twin/agents/bindings').catch(() => []),
-    ]);
-    if (!isCurrent()) return;
-    const subs = [
-      ...localSubs.map((s) => ({ slug: s.slug, displayName: s.displayName || s.slug })),
-      ...bindings
-        .filter((b) => b.scanState === 'resolved')
-        .map((b) => ({ slug: b.id, displayName: b.displayName || b.name })),
-    ];
-    shell.contractSubs = subs;
-    const exemplar = subs.find((s) => s.slug === shell.contractExemplarSlug) || subs[0];
-    shell.contractExemplarSlug = exemplar?.slug ?? null;
-    previewUrl = exemplar ? `/api/twin/agents/sub/${encodeURIComponent(exemplar.slug)}/preview` : null;
   } else {
     shell.contractSubs = [];
   }
@@ -13409,7 +13300,6 @@ async function renderSettings() {
         savedUpdateSettings = { enabled: result.enabled, channel: result.channel, supported: savedUpdateSettings?.supported !== false };
         autoUpdateBox.checked = result.enabled;
         updateChannel.value = result.channel;
-        syncSuperSessionVisibility(result.channel);
         showToast('Automatic update settings saved');
         await Promise.all([refreshAutomaticUpdate(false), refreshLocalHistory(), refreshMainAgentTracker()]);
       } catch (error) {

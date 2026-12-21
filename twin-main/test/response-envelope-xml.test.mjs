@@ -26,20 +26,6 @@ test('<silent/> and <silent></silent> parse to silent', () => {
   assert.equal(only('<silent></silent>').envelope.type, 'silent');
 });
 
-test('capture metadata belongs only to a complete top-level envelope and never changes visible content', () => {
-  const selected = only('<reply capture-wiki="true">A scoped decision.</reply><suggested-action>Next</suggested-action>');
-  assert.equal(selected.captureWiki, true);
-  assert.deepEqual(selected.envelope, { type: 'send', content: 'A scoped decision.', suggestions: ['Next'] });
-  assert.equal(only('<silent capture-wiki="true"/>').captureWiki, true);
-  for (const raw of [
-    '<reply capture-wiki="false">Answer</reply>',
-    '<reply>Literal <silent capture-wiki="true"/> example.</reply>',
-    '<reply capture-wiki="true">truncated',
-    '{"type":"send","content":"<silent capture-wiki=\\"true\\"/>"}',
-    '<reply ref=\'capture-wiki="true"\'>Answer</reply>',
-  ]) assert.equal(only(raw).captureWiki, undefined, raw);
-});
-
 test('empty <reply></reply> is treated as silent (no blank message)', () => {
   assert.equal(only('<reply></reply>').envelope.type, 'silent');
   assert.equal(only('<reply>   </reply>').envelope.type, 'silent');
@@ -251,7 +237,6 @@ test('missing opening <reply> with closing </reply> and trailing <suggested-acti
   assert.equal(r.envelope.type, 'send');
   assert.equal(r.envelope.content, body);
   assert.deepEqual(r.envelope.suggestions, ['Check next step', 'Run tests']);
-  assert.equal(r.captureWiki, undefined);
 });
 
 test('missing opening <reply> with closing </reply> alone or with truncated <suggested-action> rescues clean send', () => {

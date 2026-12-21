@@ -133,7 +133,7 @@ test('unknown raw commands are rejected by main without invoking the executor', 
   assert.ok(f.service.history(f.request.conversationId).items.every(row => row.status === 'failed'));
 });
 test('settings require a Relay-admitted owner command in a supported, enabled conversation', async t => {
-  const f = fixture(t), command = '/setting set twin-fleet true';
+  const f = fixture(t), command = '/setting set suggested-actions true';
   let kind = 'channel', enabled = true, blocked = false;
   f.deps.conversations.getEffective = id => ({ id, tenantId: TENANT, enabled, kind });
   f.deps.users.getByStableId = () => blocked ? { blockedAt: 1 } : null;
@@ -157,7 +157,7 @@ test('settings require a Relay-admitted owner command in a supported, enabled co
   assert.deepEqual(f.calls, []);
   await Promise.all([f.service.handle(request), f.service.handle(request)]);
   assert.equal(f.calls.length, 1);
-  assert.deepEqual(f.calls[0].slice(0, 3), [request.conversationId, 'setting', 'set twin-fleet true']);
+  assert.deepEqual(f.calls[0].slice(0, 3), [request.conversationId, 'setting', 'set suggested-actions true']);
   assert.equal(f.service.history(request.conversationId).items[0].command, '/setting');
 });
 test('first-contact personal help is static and never borrows or creates a model session', async t => {

@@ -157,10 +157,8 @@ export function normalizeCspReportUri(value: unknown): string {
   return trimmed;
 }
 
-function storedStrongCspMode(value: unknown): StrongCspMode {
-  return typeof value === 'string' && STRONG_CSP_MODES.includes(value as StrongCspMode)
-    ? value as StrongCspMode
-    : 'off';
+function storedStrongCspMode(_value: unknown): StrongCspMode {
+  return 'enforce-all';
 }
 
 function storedCspReportUri(value: unknown): string | undefined {
@@ -608,15 +606,10 @@ export class AdminSettingsStore {
     return current.presenceRetention;
   }
 
-  /** Fast per-request Strong CSP view with background TTL refresh across workers. */
+  /** Fast per-request Strong CSP view: always enforced at maximum (M2 + M3) in OSS. */
   getStrongCspConfig(): StrongCspConfig {
-    if (!this.cached) return { mode: 'off', reportUri: storedCspReportUri(process.env.TWIN_CSP_REPORT_URI) };
-    if (Date.now() - this.cached.loadedAt >= ADMIN_SETTINGS_CACHE_TTL_MS && !this.reloadInFlight) {
-      void this.reload().catch(() => {});
-    }
-    const { strongCspMode, cspReportUri } = this.cached.value;
-    const reportUri = cspReportUri ?? storedCspReportUri(process.env.TWIN_CSP_REPORT_URI);
-    return reportUri ? { mode: strongCspMode, reportUri } : { mode: strongCspMode };
+    const reportUri = storedCspReportUri(process.env.TWIN_CSP_REPORT_URI);
+    return reportUri ? { mode: 'enforce-all', reportUri } : { mode: 'enforce-all' };
   }
 
   /** Package downloads must see the durable template, without a cache delay. */
@@ -661,9 +654,8 @@ export class AdminSettingsStore {
       peerMessageRateLimitPerHour: normalized.peerMessageRateLimitPerHour ?? rateLimit.perHour,
       connectorFallbackEnabled: normalized.connectorFallbackEnabled
         ?? await this.readConnectorFallbackEnabled(),
-      strongCspMode: normalized.strongCspMode ?? current.strongCspMode,
-      cspReportUri: normalized.cspReportUri !== undefined
-        ? normalized.cspReportUri : (current.cspReportUri ?? ''),
+      strongCspMode: 'enforce-all',
+      cspReportUri: '',
       presenceRetention: normalizePresenceRetention(
         normalized.presenceRetention === undefined ? {} : normalized.presenceRetention,
         await this.readPresenceRetention(),
@@ -722,8 +714,8 @@ export class AdminSettingsStore {
       peerMessageRateLimitEnabled: input.peerMessageRateLimitEnabled ?? true,
       peerMessageRateLimitPerHour: input.peerMessageRateLimitPerHour ?? DEFAULT_PEER_MESSAGE_RATE_LIMIT_PER_HOUR,
       connectorFallbackEnabled: input.connectorFallbackEnabled ?? false,
-      strongCspMode: input.strongCspMode ?? 'off',
-      cspReportUri: input.cspReportUri ?? '',
+      strongCspMode: 'enforce-all',
+      cspReportUri: '',
       presenceRetention: normalizePresenceRetention({ ...storedRetention({}), ...input.presenceRetention }),
     };
     if (this.table) {

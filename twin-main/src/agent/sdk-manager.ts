@@ -1,17 +1,12 @@
 // Optional-dependency manager for the heavy `@github/copilot` CLI.
 //
 // The `@github/copilot` CLI is ~265 MB (tree-sitter wasms, ripgrep, platform
-// binaries). It is EXCLUDED from the distributable bundle (see
-// `scripts/build-bundle.ps1`) to keep the zip small. `@microsoft/copilot-sdk`
-// (~0.6 MB) STAYS in the bundle — twin-main imports `CopilotClient` /
-// `approveAll` / `defineTool` from it at module load. Twin passes the installed
-// platform binary's path to the SDK
-// so its runtime matches the package pin rather than downloading another copy.
-// Both the loader and matching platform binary must be present.
+// binaries). `@microsoft/copilot-sdk` (~0.6 MB) is imported at module load.
+// Twin passes the installed platform binary's path to the SDK so its runtime
+// matches the package pin rather than downloading another copy. Both the loader
+// and matching platform binary must be present.
 //
-// This module installs the CLI post-extract (called by `install.ps1` and at
-// boot via `ensureCopilotCli()`), mirroring terminus's `sdk-manager.ts`
-// `installOptionalDeps` pattern but trimmed to the single dep twin-main needs.
+// This module installs or hydrates the CLI at boot via `ensureCopilotCli()`.
 //
 // Dev path is unaffected: `@github/copilot` stays in `package.json`
 // `dependencies`, so `npm install` in the repo installs it as before. The
@@ -291,8 +286,7 @@ export function copilotCliState(pkgRoot = findPackageRoot()): CopilotCliState {
  * either is NOT "installed". Treating a present-loader-but-missing-platform tree
  * as installed is exactly what let @microsoft/copilot-sdk throw "Could not resolve a
  * @github/copilot platform package" on every turn while boot/last-resort
- * self-heal (`ensureCopilotCli`/`requireCopilotCli`) never re-hydrated it
- * (issue #126). Mirrors install.ps1's `Test-CopilotCliReady`.
+ * self-heal (`ensureCopilotCli`/`requireCopilotCli`) never re-hydrated it.
  */
 export function isCopilotCliInstalled(pkgRoot = findPackageRoot()): boolean {
   return copilotCliState(pkgRoot).installed;
@@ -649,7 +643,7 @@ export async function installCopilotCli(pkgRoot = findPackageRoot()): Promise<vo
 // hardlink/junction) is a deliberate owner decision.
 
 /** Parse `twin-main-0.6.8[-rc1]` → [0,6,8] for newest-first ordering;
- *  unparseable → [0,0,0] (sorted last). Mirrors install.ps1's version strip. */
+ *  unparseable → [0,0,0] (sorted last). */
 function parseInstallDirVersion(name: string): [number, number, number] {
   const m = /^twin-main-(\d+)\.(\d+)\.(\d+)/.exec(name);
   return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : [0, 0, 0];

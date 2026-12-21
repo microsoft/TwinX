@@ -3765,9 +3765,9 @@ export class ConversationWorker {
     });
   }
 
-  private markMessageConsumed(messageId: string): void {
+  private observeConsumedMessage(messageId: string): void {
     this.observedUserMessageIds?.add(messageId);
-    if (this.pendingImmediateDeliveries?.delete(messageId)) {
+    if (this.pendingImmediateDeliveries?.has(messageId)) {
       this.discardDeferredImmediateDeliveryIdle('immediate-delivered', messageId);
     }
     const generation = this.dispatcher?.currentGeneration?.();
@@ -3775,6 +3775,10 @@ export class ConversationWorker {
     if (opener && opener.messageId === messageId && opener.consumedAtMs === undefined) {
       opener.consumedAtMs = this.now();
     }
+  }
+
+  private settlePendingImmediateDelivery(messageId: string): void {
+    this.pendingImmediateDeliveries?.delete(messageId);
   }
 
   private pendingImmediateIdsFor(generation: number | undefined): string[] {
@@ -3882,6 +3886,9 @@ export class ConversationWorker {
     generation: number | undefined,
     pendingIds: string[],
   ): Promise<'defer' | 'discard' | 'accept'> {
+    if (pendingIds.some(id => this.observedUserMessageIds?.has(id))) {
+      return 'discard';
+    }
     const pendingItemsRpc = session.rpc?.queue?.pendingItems;
     if (typeof pendingItemsRpc === 'function') {
       let probeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -5516,27 +5523,27 @@ export class ConversationWorker {
             : event.type === 'session.autopilot_stopped'
               ? event.data?.requestId
               : undefined;
-        if (consumedMessageId) this.markMessageConsumed(consumedMessageId);
+        if (consumedMessageId) this.observeConsumedMessage(consumedMessageId);
         if (event.type === 'assistant.turn_start') {
           this.discardDeferredImmediateDeliveryIdle('turn-started');
         }
         // Native turns can start in any session while an earlier reply is still
         // finalizing. Order root events, but observe activity immediately for Stop.
         if (event.type === 'assistant.turn_start') this.nativeSdkTurnInFlight = true;
-        if (this.toolGate && event.type === 'session.autopilot_stopped') this.nativeSdkTurnInFlight = false;
-        if ((event.type === 'assistant.idle' && !this.waitsForNativeSessionIdle())
-          || event.type === 'session.idle' || event.type === 'session.error'
-          || event.type === 'session.shutdown') this.nativeSdkTurnInFlight = false;
         const terminal = (event.type === 'assistant.idle' && !this.waitsForNativeSessionIdle())
           || event.type === 'session.idle' || event.type === 'session.autopilot_stopped'
           || event.type === 'session.error' || event.type === 'session.shutdown';
-        if (terminal) this.terminalEventsPending++;
+        if (terminal) {
+          this.nativeSdkTurnInFlight = false;
+          this.terminalEventsPending++;
+        }
         this.managedEventsPending++;
         this.dispatcher.setExternalBusy(true);
         this.managedEventTail = this.managedEventTail
           .then(async () => {
             // Only frames admitted before `done` may drain during shutdown.
             if (this.session !== session) return;
+            if (consumedMessageId) this.settlePendingImmediateDelivery(consumedMessageId);
             const startsTurn = event.type === 'assistant.turn_start';
             if (startsTurn) await this.handleSessionEvent(event, true);
             if (this.dispatcher.isActive() || this.sdkTurnInFlight) {
@@ -6350,7 +6357,6 @@ export class ConversationWorker {
         return;
       }
       if (nativeStop) {
-        this.nativeSdkTurnInFlight = false;
         if (!aborted && nativeStop.reason !== 'task_complete') {
           const error = new Error(`Copilot Autopilot stopped: ${nativeStop.reason}`);
           this.markActiveMessagesFailed(error);

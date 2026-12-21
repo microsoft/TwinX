@@ -1151,3 +1151,78 @@ test('Orchestrator + ConversationWorker lifecycle: startup failure -> worker rec
   assert.equal(workerSpawns, 4);
   assert.equal(fallbackNotices().length, 2, 'failure after WorkIQ connected recovery must emit a fresh notice');
 });
+
+test('Orchestrator clears cached WorkIQ fallback fingerprint when initial Teams delivery fails', async (t) => {
+  const db = openDb(':memory:');
+  migrate(db);
+  const conversations = new ConversationsRepo(db);
+  const events = new EventsRepo(db);
+  const ownerOid = '11111111-1111-4111-8111-111111111111';
+  const tenantId = '22222222-2222-4222-8222-222222222222';
+  const botAppId = '33333333-3333-4333-8333-333333333333';
+  const convId = 'a:owner-1on1-fallback-delivery-fail';
+  let attempts = 0;
+  const delivered = [];
+
+  const orchestrator = new Orchestrator({
+    conversations,
+    events,
+    sessions: new SessionsRepo(db),
+    pendingEvents: new PendingEventsRepo(db),
+    botMessages: new BotMessagesRepo(db),
+    members: new ConversationMembersRepo(db),
+    users: new GlobalUsersRepo(db),
+    mainOverrides: new MainAgentOverridesRepo(db),
+    schedules: new SchedulesRepo(db),
+    ownerAadId: ownerOid,
+    tenantId,
+    botAppId,
+    guardrailSetupPromptEnabled: false,
+    relay: {
+      sendActivity: async (input) => {
+        attempts += 1;
+        if (attempts === 1) throw new Error('relay temporarily unavailable');
+        delivered.push(input);
+        return { messageId: `msg-${attempts}` };
+      },
+    },
+  });
+  t.after(async () => {
+    await orchestrator.shutdown();
+    db.close();
+  });
+
+  conversations.setOwnerOid(ownerOid);
+  conversations.upsertOnActivity({
+    id: convId,
+    kind: 'personal',
+    serviceUrl: 'https://example.invalid/',
+    tenantId,
+    personalIdentity: { tenantId, botAppId, userId: ownerOid },
+  });
+  const ownerConv = conversations.getEffective(convId);
+  const info = {
+    serverId: 'workiq',
+    phase: 'status-failed',
+    reason: 'connection closed: discover response Server stderr: Error: EACCES: permission denied',
+    sandbox: { mcpSandboxed: true, allowOutbound: false },
+  };
+
+  // 1st attempt fails delivery -> fingerprint is cleared.
+  orchestrator.handleBuiltinMcpFallback(ownerConv, info);
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(attempts, 1);
+  assert.equal(delivered.length, 0);
+
+  // 2nd identical failure retries delivery and succeeds.
+  orchestrator.handleBuiltinMcpFallback(ownerConv, info);
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(attempts, 2);
+  assert.equal(delivered.length, 1);
+
+  // 3rd identical failure after successful delivery is suppressed.
+  orchestrator.handleBuiltinMcpFallback(ownerConv, info);
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(attempts, 2, 'identical failure after confirmed delivery must be suppressed');
+  assert.equal(delivered.length, 1);
+});

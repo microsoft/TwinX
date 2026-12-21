@@ -8045,13 +8045,20 @@ export class Orchestrator {
       this.opts.onEventAppended?.(conv.id, event);
       return;
     }
+    const clearFailedFingerprint = () => {
+      if (this.lastBuiltinMcpFallbackNotice?.get(noticeKey) === fingerprint) {
+        this.lastBuiltinMcpFallbackNotice.delete(noticeKey);
+      }
+    };
     void this.sendOneActivity(
       conv,
       { type: 'message', textFormat: 'markdown', text: notice },
       notice,
       undefined,
       undefined,
-      undefined,
+      (_deliveryConv, _messageId, _eventId, error) => {
+        if (error && error.code !== 'WORKING_HOURS_HELD') clearFailedFingerprint();
+      },
       false,
       {
         id: `evt_${randomUUID()}`,
@@ -8065,6 +8072,7 @@ export class Orchestrator {
         raw,
       },
     ).catch((err) => {
+      clearFailedFingerprint();
       olog.warn('mcp.builtin.fallback_notice delivery failed', {
         conversationId: conv.id,
         err: err instanceof Error ? err.message : String(err),

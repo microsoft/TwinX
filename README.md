@@ -1,8 +1,9 @@
 <div align="center">
 
-<img src="site/favicon.svg" alt="TwinX Logo" width="72" height="72">
-
-# TwinX
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/twinx-logo-dark.svg">
+  <img src="docs/images/twinx-logo.svg" alt="TwinX" height="58">
+</picture>
 
 ### Where humans and AI twins work together in Microsoft Teams.
 

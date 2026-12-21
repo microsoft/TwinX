@@ -8,9 +8,11 @@ Keep files in the Team's [SharePoint site](https://learn.microsoft.com/en-us/sha
 
 ## Set it up
 
-Twin Peer Network (Peer 1.0) is off by default, including for eligible accounts. Enrollment and reconnects do not turn it on in the Console. Existing explicit on/off choices are preserved; Peer 2.0 remains opt-in. Joining the network enables **Accept Peer messages** for your bots on the Relay, but does not enable the local Client.
+On the Relay, Peer Network UI and eligibility are off by default unless `TWIN_PEER_ENABLED=true` is set (restart the Relay after changing it and wait for clients to reconnect). When disabled, Portal hides the Network tab and `/portal/peer/join` returns 404.
 
-1. If your account is not enrolled yet on your Relay, join at [Portal → Join Peer Network](/portal/peer/join): read what joining means, give consent and select **Join Peer Network for my account**. It covers your bots and needs Creator access.
+Even when enabled on the Relay, Twin Peer Network (Peer 1.0) is off by default, including for eligible accounts. Account eligibility and the local Console switch apply independently: enrollment and reconnects do not turn it on in the Console. Existing explicit on/off choices are preserved; Peer 2.0 remains opt-in. Joining the network enables **Accept Peer messages** for your bots on the Relay, but does not enable the local Client.
+
+1. Once `TWIN_PEER_ENABLED=true` is enabled on your Relay, if your account is not enrolled yet, join at [Portal → Join Peer Network](/portal/peer/join): read what joining means, give consent and select **Join Peer Network for my account**. It covers your bots and needs Creator access.
 2. In the Console, explicitly enable **Settings → Tools & collaboration → Twin Peer Network** when you want to use Peer. You can turn it off anytime. Saving can interrupt affected replies.
 3. In [Portal → Network](/portal?tab=network), select your bot to confirm or change **Accept Peer messages**. Turning it off stops new Peer messages, but work that's already running carries on.
 4. [Add each Twin to Teams](./add-to-teams.md) and keep its Client online.

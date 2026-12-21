@@ -122,10 +122,13 @@ test('startup restores an eligible cache without enabling a client that never op
   }
 });
 
-test('Console UI hides peer-v2 card when ineligible', async () => {
+test('Console UI hides peer and peer-v2 cards initially and when ineligible', async () => {
   const appSource = await readFile(new URL('../src/web/static/app.js', import.meta.url), 'utf8');
-  const peerV2CardIdx = appSource.indexOf("settingsCard('Channel Peer collaboration (2.0 PoC)'");
-  assert.ok(peerV2CardIdx > 0, 'peer-v2 settings card exists');
-  const peerV2CardSlice = appSource.slice(peerV2CardIdx, peerV2CardIdx + 450);
-  assert.match(peerV2CardSlice, /card\.hidden\s*=\s*s\.eligible\s*!==\s*true;/);
+  for (const title of ['Twin Peer Network', 'Channel Peer collaboration (2.0 PoC)']) {
+    const idx = appSource.indexOf(`settingsCard('${title}'`);
+    assert.ok(idx > 0, `${title} settings card exists`);
+    const slice = appSource.slice(idx, idx + 450);
+    assert.match(slice, /card\.hidden\s*=\s*true;/);
+    assert.match(slice, /card\.hidden\s*=\s*s\.eligible\s*!==\s*true;/);
+  }
 });

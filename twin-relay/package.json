@@ -28,17 +28,17 @@
     "@microsoft/agents-hosting": "1.5.3",
     "@types/compression": "^1.8.1",
     "applicationinsights": "^2.9.6",
-    "axios": "1.20.0",
+    "axios": "1.22.0",
     "compression": "^1.8.2",
-    "express": "^5.0.1",
-    "express-rate-limit": "^8.7.5",
+    "express": "^5.3.0",
+    "express-rate-limit": "^8.7.6",
     "jose": "^5.9.6",
-    "jszip": "^3.10.1",
+    "jszip": "^3.10.2",
     "markdown-it": "^14.3.3",
     "multer": "^2.5.0",
     "sanitize-html": "^2.18.2",
     "sharp": "0.35.6",
-    "socket.io": "^4.8.1"
+    "socket.io": "^4.8.4"
   },
   "overrides": {
     "axios": "$axios",
@@ -62,11 +62,11 @@
     "@types/markdown-it": "^14.1.2",
     "@types/multer": "^2.3.0",
     "@types/node": "^22.10.5",
-    "@types/sanitize-html": "^2.16.1",
-    "esbuild": "^0.28.1",
-    "monaco-editor": "0.52.0",
-    "socket.io-client": "^4.8.3",
-    "tsx": "^4.19.2",
+    "@types/sanitize-html": "^2.16.2",
+    "esbuild": "^0.28.2",
+    "monaco-editor": "0.58.0",
+    "socket.io-client": "^4.8.4",
+    "tsx": "^4.23.16",
     "typescript": "^5.7.3"
   }
 }

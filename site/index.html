@@ -4,7 +4,7 @@
   <meta charset="utf-8"><meta name="MSRAI_Label_c3feb43e-95d4-42a1-ae97-85d136991a95_AI_Disclosure" content="Made with AI">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#fafcff">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'sha256-HIZT8soVnCtzGeld/pfWw/tntrcbxpt5lBnRwM35TV8=' 'sha256-rx8nUW1TshfSdYQ0vFh0xAy5vOyPzx1sFBtyluk8KP8=' 'sha256-sZN2urbAvoHohpqcE/t7SOiLJaVdFYQ+OHu8ZIlVJJE='; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; script-src 'sha256-HIZT8soVnCtzGeld/pfWw/tntrcbxpt5lBnRwM35TV8=' 'sha256-rx8nUW1TshfSdYQ0vFh0xAy5vOyPzx1sFBtyluk8KP8=' 'sha256-StwqgpK06GJTgSJwf8FK0ptANkYjSi3P7NNi4DwHCKY='; base-uri 'none'; form-action 'none'">
   <meta name="description" content="TwinX is an open-source AI teammate for Microsoft Teams. Self-host it in your own Microsoft Entra tenant and Azure subscription, secretless by default, with your machine running the agents and you in command.">
   <meta name="referrer" content="strict-origin-when-cross-origin">
   <meta property="og:title" content="TwinX | Multiplayer AI, right in Teams.">
@@ -42,7 +42,7 @@
     .nav { display: flex; align-items: center; justify-content: space-between; gap: 24px; min-height: var(--nav-height); border-bottom: 1px solid var(--line); background: linear-gradient(90deg, #4bc3e7, #8b7bdf, #e889b5, #ffc48c) bottom / 100% 2px no-repeat; }
     .brand { display: inline-flex; align-items: center; gap: 10px; font-size: 23px; font-weight: 650; letter-spacing: -1px; white-space: nowrap; }
     .brand small { margin-left: 0; font-size: inherit; font-weight: 400; }
-    .mark { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 11px; background: var(--brand-gradient); color: var(--highlight); box-shadow: 0 4px 12px #4867ca30; }
+    .mark { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 11px; background: linear-gradient(135deg, #1f5fd6, #6d38c8 50%, #b9367c); color: var(--highlight); box-shadow: 0 4px 12px #4867ca30; }
     .mark svg { width: 36px; height: 36px; }
     .brand .wordmark { display: block; width: auto; height: 22px; }
     .nav-links, .nav-actions { display: flex; align-items: center; gap: 30px; font-size: 14px; font-weight: 600; }
@@ -233,7 +233,7 @@
     .message:last-child { margin-bottom: 0; }
     .avatar { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: #e9e3f3; color: #66517d; font-size: 12px; font-weight: 700; }
     .avatar.bot { border-radius: 8px; background: var(--accent); color: var(--highlight); }
-    .avatar.bot svg { width: 21px; height: 21px; }
+    .avatar.bot svg { width: 100%; height: 100%; }
     .avatar.human { background: #f4e4d6; color: #845735; }
     .message-name { margin-bottom: 5px; font-size: 14px; font-weight: 650; }
     .message-name small { margin-left: 5px; color: var(--muted); font-size: 12px; font-weight: 400; }
@@ -523,6 +523,53 @@
     .scenario-panel::before { width: 46%; aspect-ratio: 1; left: -14%; top: -34%; background: radial-gradient(closest-side, color-mix(in srgb, var(--accent) 20%, transparent), transparent); }
     .scenario-panel::after { width: 38%; aspect-ratio: 1; right: -10%; bottom: -30%; background: radial-gradient(closest-side, color-mix(in srgb, var(--accent) 12%, transparent), transparent); }
     .scenario-panel .demo { border-color: #cfd2e6; border-radius: 16px; box-shadow: 0 1px 0 rgba(255, 255, 255, .9) inset, 0 30px 60px -30px rgba(48, 36, 120, .42), 0 10px 24px -14px rgba(48, 36, 120, .22); }
+    /* ---- Product film stage ---- */
+    .film-section { display: flex; flex-direction: column; justify-content: center; }
+    .film-section .section-head > p { max-width: 390px; }
+    .film-stage { position: relative; isolation: isolate; overflow: hidden; padding: clamp(18px, 2.2vw, 28px); border: 1px solid #2c3470; border-radius: 26px; background: radial-gradient(ellipse 55% 80% at 10% 0%, rgba(60, 110, 255, .28), transparent 62%), radial-gradient(ellipse 55% 80% at 92% 100%, rgba(168, 85, 247, .22), transparent 62%), linear-gradient(160deg, #0d1130, #141a44 55%, #0f1636); color: #eef1ff; box-shadow: 0 44px 90px -44px rgba(20, 16, 70, .65), inset 0 1px 0 rgba(255, 255, 255, .08); }
+    .film-stage::before { content: ""; position: absolute; inset: 0; z-index: -1; background-image: radial-gradient(rgba(255, 255, 255, .07) 1px, transparent 1.2px); background-size: 22px 22px; -webkit-mask-image: radial-gradient(ellipse at center, #000 35%, transparent 82%); mask-image: radial-gradient(ellipse at center, #000 35%, transparent 82%); pointer-events: none; }
+    .film-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; margin-bottom: 16px; }
+    .film-title-row { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+    .film-label { color: #ffffff; font-size: 13px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
+    .film-badge { padding: 2px 10px; border: 1px solid rgba(160, 185, 255, .36); border-radius: 999px; background: rgba(160, 185, 255, .12); color: #dbe6ff; font: 600 11.5px/1.5 Consolas, "Cascadia Code", monospace; }
+    .film-vtt { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border: 1px solid rgba(196, 181, 253, .36); border-radius: 999px; background: rgba(255, 255, 255, .06); color: #e2e8ff; font-size: 12.5px; font-weight: 600; transition: background .2s, border-color .2s; }
+    .film-vtt:hover { background: rgba(196, 181, 253, .16); border-color: rgba(255, 255, 255, .55); text-decoration: none; }
+    .film-vtt:focus-visible { outline-color: #c9b2ff; }
+    .film-frame { position: relative; width: 100%; max-width: 1120px; margin-inline: auto; aspect-ratio: 16 / 9; border-radius: 16px; overflow: hidden; background: #090c22; box-shadow: 0 0 0 1px rgba(255, 255, 255, .18), 0 30px 64px -22px rgba(6, 8, 34, .88); }
+    .film-video { display: block; width: 100%; height: 100%; object-fit: contain; background: #090c22; }
+    .film-overlay { position: absolute; inset: 0; display: flex; align-items: flex-end; justify-content: center; width: 100%; height: 100%; padding: clamp(16px, 2.8vw, 30px); border: 0; background: linear-gradient(to top, rgba(9, 12, 34, .78) 0%, rgba(9, 12, 34, .18) 32%, transparent 58%); color: #ffffff; cursor: pointer; transition: background .25s; }
+    .film-overlay[hidden] { display: none; }
+    .film-overlay:hover { background: linear-gradient(to top, rgba(9, 12, 34, .84) 0%, rgba(9, 12, 34, .22) 38%, transparent 64%); }
+    .film-overlay:focus-visible { outline: 3px solid #c9b2ff; outline-offset: -3px; }
+    .film-play-pill { display: inline-flex; align-items: center; gap: 12px; padding: 8px 18px 8px 10px; border: 1px solid rgba(255, 255, 255, .34); border-radius: 999px; background: rgba(17, 22, 56, .76); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); box-shadow: 0 14px 36px -10px rgba(0, 0, 0, .75); transition: transform .25s var(--ease-spring), border-color .25s, background .25s; }
+    .film-overlay:hover .film-play-pill { transform: translateY(-2px) scale(1.02); border-color: rgba(255, 255, 255, .62); background: rgba(24, 30, 74, .88); }
+    .film-play-icon { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: var(--brand-gradient); color: #ffffff; box-shadow: 0 6px 20px rgba(112, 57, 199, .65); flex-shrink: 0; }
+    .film-play-icon svg { width: 16px; height: 16px; margin-left: 2px; }
+    .film-play-text { font-size: 15px; font-weight: 650; letter-spacing: -.01em; color: #ffffff; }
+    .film-play-dur { padding: 2px 8px; border-radius: 999px; background: rgba(255, 255, 255, .14); color: #dce3ff; font: 600 12px/1.4 Consolas, "Cascadia Code", monospace; }
+    .film-chapters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; max-width: 1120px; margin: 16px auto 0; }
+    .film-chapters[hidden] { display: none; }
+    .film-chapter { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-height: 44px; padding: 11px 14px; border: 1px solid rgba(255, 255, 255, .14); border-radius: 13px; background: rgba(255, 255, 255, .05); color: #e2e7ff; text-align: left; cursor: pointer; transition: background .22s, border-color .22s, transform .22s var(--ease); }
+    .film-chapter:hover { background: rgba(255, 255, 255, .1); border-color: rgba(160, 185, 255, .48); transform: translateY(-2px); }
+    .film-chapter:focus-visible { outline: 3px solid #c9b2ff; outline-offset: 2px; }
+    .film-chapter[aria-pressed="true"] { border-color: #9e86ff; background: linear-gradient(145deg, rgba(112, 57, 199, .34), rgba(35, 102, 209, .24)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .16); }
+    .film-ch-time { color: #8ec5ff; font: 700 11.5px/1.3 Consolas, "Cascadia Code", monospace; letter-spacing: .04em; }
+    .film-chapter strong { color: #ffffff; font-size: 13.5px; font-weight: 650; line-height: 1.3; }
+    .film-chapter small { color: #b9c3e8; font-size: 12px; line-height: 1.4; }
+    @media (max-width: 960px) {
+      .film-chapters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 640px) {
+      .film-stage { padding: 16px 14px 18px; border-radius: 22px; }
+      .film-chapters { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+      .film-play-pill { padding: 6px 14px 6px 8px; gap: 10px; }
+      .film-play-icon { width: 34px; height: 34px; }
+      .film-play-text { font-size: 13.5px; }
+    }
+    @media (forced-colors: active) {
+      .film-stage, .film-frame, .film-chapter, .film-play-pill { border: 1px solid CanvasText; }
+      .film-chapter[aria-pressed="true"] { outline: 2px solid Highlight; }
+    }
     /* ---- Twin-to-Twin flagship stage ---- */
     .t2t-stage { position: relative; isolation: isolate; overflow: hidden; margin: 6px 0 22px; padding: clamp(20px, 2.4vw, 32px); border: 1px solid #2c3470; border-radius: 26px; background: radial-gradient(ellipse 55% 85% at 8% 0%, rgba(60, 110, 255, .30), transparent 62%), radial-gradient(ellipse 55% 85% at 94% 100%, rgba(30, 200, 180, .22), transparent 62%), linear-gradient(160deg, #0d1130, #141a44 55%, #0f1636); color: #eef1ff; box-shadow: 0 44px 90px -44px rgba(20, 16, 70, .65), inset 0 1px 0 rgba(255, 255, 255, .08); }
     .t2t-stage::before { content: ""; position: absolute; inset: 0; z-index: -1; background-image: radial-gradient(rgba(255, 255, 255, .08) 1px, transparent 1.2px); background-size: 22px 22px; -webkit-mask-image: radial-gradient(ellipse at center, #000 30%, transparent 78%); mask-image: radial-gradient(ellipse at center, #000 30%, transparent 78%); }
@@ -549,7 +596,7 @@
     .node-id { display: flex; align-items: center; gap: 12px; min-width: 0; }
     .node-avatar { display: grid; place-items: center; width: 46px; height: 46px; border-radius: 14px; background: linear-gradient(135deg, #2f6bff, #5a3fd6); color: #ffffff; box-shadow: 0 10px 24px -8px rgba(47, 107, 255, .85), inset 0 1px 0 rgba(255, 255, 255, .3); flex-shrink: 0; }
     .maya .node-avatar { background: linear-gradient(135deg, #0f9d8a, #0b6390); box-shadow: 0 10px 24px -8px rgba(15, 157, 138, .85), inset 0 1px 0 rgba(255, 255, 255, .3); }
-    .node-avatar svg { width: 34px; height: 34px; }
+    .node-avatar svg { width: 100%; height: 100%; }
     .node-id strong { display: block; color: #ffffff; font-size: 17px; font-weight: 650; letter-spacing: -.01em; line-height: 1.3; }
     .node-id small { display: block; color: #bcc4ea; font-size: 12.5px; }
     .node-facts { display: grid; gap: 6px; margin: 0; padding: 12px 0 0; border-top: 1px solid rgba(255, 255, 255, .1); list-style: none; color: #dde2fb; font-size: 13.5px; line-height: 1.45; }
@@ -610,7 +657,7 @@
     .ch-role.m { border-color: #a9dcd6; background: #dcf3ef; color: #0c685e; }
     .ch-at { color: #4f52b2; font-weight: 650; }
     .ch-av { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: #2459d6; color: #ffffff; }
-    .ch-av svg { width: 20px; height: 20px; }
+    .ch-av svg { width: 100%; height: 100%; }
     .ch-av.m { background: #0e7c70; }
     .ch-av.h { border-radius: 50%; background: #9a4d0c; }
     .ch-av.h svg { width: 15px; height: 15px; stroke-width: 2.5; }
@@ -843,7 +890,7 @@
 <body>
   <a class="skip" href="#main">Skip to content</a>
   <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
-    <symbol id="i-twin" viewBox="0 0 40 40"><path d="M10 13h14v7H10zm6 7h14v7H16z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-twin" viewBox="0 0 40 40"><circle cx="26.2" cy="14.2" r="7.2" fill="currentColor" fill-opacity=".22" stroke="none"/><circle cx="20.4" cy="19.6" r="7.2" fill="currentColor" fill-opacity=".46" stroke="none"/><circle cx="14.4" cy="25.2" r="7.2" fill="currentColor" stroke="none"/><path d="M27.6 10.2l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9.9-2.1Z" fill="currentColor" stroke="none"/></symbol>
     <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M4 12h15m-6-6 6 6-6 6"/></symbol>
     <symbol id="i-chat" viewBox="0 0 24 24"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6 4V6a2 2 0 0 1 2-2Z"/><path d="M7 9h10M7 13h6"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
@@ -878,11 +925,12 @@
     <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></symbol>
     <symbol id="i-terminal" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3m5 0h6"/></symbol>
     <symbol id="i-updown" viewBox="0 0 24 24"><path d="m8 7 4-4 4 4M12 3v18m-4-4 4 4 4-4"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><polygon points="6,4 20,12 6,20" fill="currentColor" stroke="none"/></symbol>
   </svg>
   <header class="wrap">
     <nav class="nav" aria-label="Main navigation">
       <a class="brand" href="./" aria-label="TwinX home"><span class="mark"><svg aria-hidden="true"><use href="#i-twin"/></svg></span><svg class="wordmark" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 -2 366 104" width="366" height="104"><defs><linearGradient id="wm-g-d-nav" gradientUnits="userSpaceOnUse" x1="325" y1="0" x2="364.47" y2="50"><stop offset="0" stop-color="#2366d1"/><stop offset=".52" stop-color="#7039c7"/><stop offset="1" stop-color="#ba357a"/></linearGradient></defs><path fill="#181d38" d="M0 0 L70 0 L70 18 L0 18ZM25 0 L45 0 L45 100 L25 100ZM64.44 29 L84.1 29 L100.23 100 L86.07 100ZM109.5 29 L128.5 29 L99.99 100 L86.31 100ZM109.5 29 L128.5 29 L151.69 100 L138.01 100ZM153.9 29 L173.56 29 L151.93 100 L137.77 100ZM182 29 L202 29 L202 100 L182 100ZM181.5 11.5a10.5 10.5 0 1 1 21 0a10.5 10.5 0 1 1 -21 0ZM210 29 L230 29 L230 100 L210 100ZM210 61.5C210 42.72 225.22 27.5 244 27.5C262.78 27.5 278 42.72 278 61.5L258 61.5C258 52.66 251.73 45.5 244 45.5C236.27 45.5 230 52.66 230 61.5L210 61.5ZM258 61.49 L278 61.49 L278 100 L258 100ZM285.53 0 L308.98 0 L364.47 100 L341.02 100ZM336.72 50 L308.98 100 L285.53 100 L325 28.87Z"/><path fill="url(#wm-g-d-nav)" d="M341.02 0 L364.47 0 L336.72 50 L325 28.87Z"/></svg><span class="sr-only">TwinX</span></a>
-      <div class="nav-links"><a href="#scenarios">See it in action</a><a href="#twin-to-twin">Twin-to-Twin</a><a href="#your-twin">Teams + mobile</a><a href="#security">Security</a><a href="#quickstart">Quickstart</a></div>
+      <div class="nav-links"><a href="#film">Watch film</a><a href="#scenarios">See it in action</a><a href="#twin-to-twin">Twin-to-Twin</a><a href="#your-twin">Teams + mobile</a><a href="#security">Security</a><a href="#quickstart">Quickstart</a></div>
       <div class="nav-actions"><a class="text-link nav-github" href="https://github.com/microsoft/TwinX"><svg aria-hidden="true"><use href="#i-github"/></svg>View on GitHub</a><a class="button" href="#quickstart">Quickstart <svg aria-hidden="true"><use href="#i-arrow"/></svg></a></div>
     </nav>
   </header>
@@ -898,7 +946,7 @@
             <div><strong>People decide</strong><span>Your keys, your allowlist, your final approval.</span></div>
             <div><strong>Local agent squads</strong><span>Built for v1.0 today; <a class="inline-link" href="#twin-to-twin">Twin-to-Twin</a> coming soon.</span></div>
           </div>
-          <div class="hero-actions"><a class="button hero-qs-dup" href="#quickstart">Quickstart <svg aria-hidden="true"><use href="#i-arrow"/></svg></a><a class="button ghost" href="https://github.com/microsoft/TwinX"><svg aria-hidden="true"><use href="#i-github"/></svg>GitHub</a><a class="text-link hero-see-link" href="#scenarios">See it in action <svg aria-hidden="true"><use href="#i-arrow"/></svg></a></div>
+          <div class="hero-actions"><a class="button hero-qs-dup" href="#quickstart">Quickstart <svg aria-hidden="true"><use href="#i-arrow"/></svg></a><a class="button ghost" href="https://github.com/microsoft/TwinX"><svg aria-hidden="true"><use href="#i-github"/></svg>GitHub</a><a class="text-link hero-see-link" href="#film"><svg aria-hidden="true"><use href="#i-play"/></svg>Watch 2-min film</a></div>
           <p class="hero-note">MIT licensed &middot; Self-hosted in your Entra tenant &middot; Secretless by default.</p>
         </div>
         <picture class="hero-picture">
@@ -911,6 +959,44 @@
         <div class="pledge-items"><span><svg aria-hidden="true"><use href="#i-teams"/></svg>Teams native</span><span><svg aria-hidden="true"><use href="#i-mobile"/></svg>Mobile ready</span><span><svg aria-hidden="true"><use href="#i-agents"/></svg>Twin-to-Twin (Coming soon)</span><span><svg aria-hidden="true"><use href="#i-lock"/></svg>Self-hosted &amp; secretless</span></div>
       </div>
     </div>
+    <section class="film-section" id="film" aria-labelledby="film-title">
+      <div class="section-head" data-reveal>
+        <div>
+          <p class="eyebrow"><svg aria-hidden="true"><use href="#i-play"/></svg>Product film &middot; 2:18</p>
+          <h2 id="film-title">Meet TwinX in two minutes.</h2>
+        </div>
+        <p>From a personal AI counterpart running on your machine to cross-time-zone Teams chats and Twin-to-Twin collaboration.</p>
+      </div>
+      <div class="film-stage" data-reveal>
+        <div class="film-head">
+          <div class="film-title-row">
+            <span class="film-label">Overview film</span>
+            <span class="film-badge">HD 720p &middot; 2:18 &middot; English captions</span>
+          </div>
+          <a class="film-vtt" href="./meet-with-twinx.en.vtt" target="_blank" rel="noopener">English captions (WebVTT)</a>
+        </div>
+        <div class="film-frame">
+          <video id="twinx-film" class="film-video" controls playsinline preload="metadata" poster="./film-poster.webp" width="1280" height="720">
+            <source src="./meet-with-twinx.mp4" type="video/mp4">
+            <track kind="captions" src="./meet-with-twinx.en.vtt" srclang="en" label="English">
+            Your browser does not support HTML5 video. <a href="./meet-with-twinx.mp4">Download the MP4</a> or open the <a href="./meet-with-twinx.en.vtt">English captions (WebVTT)</a>.
+          </video>
+          <button type="button" class="film-overlay" id="film-play-btn" hidden aria-label="Play the 2-minute TwinX overview film">
+            <span class="film-play-pill">
+              <span class="film-play-icon" aria-hidden="true"><svg><use href="#i-play"/></svg></span>
+              <span class="film-play-text">Play overview film</span>
+              <span class="film-play-dur">2:18</span>
+            </span>
+          </button>
+        </div>
+        <div class="film-chapters" id="film-chapters" hidden role="group" aria-label="Jump to film chapter">
+          <button type="button" class="film-chapter" data-seek="0" aria-pressed="true"><span class="film-ch-time">0:00</span><strong>The concept</strong><small>One AI counterpart, many skills</small></button>
+          <button type="button" class="film-chapter" data-seek="19" aria-pressed="false"><span class="film-ch-time">0:19</span><strong>Your personal Twin</strong><small>Hosted on Azure, runs locally</small></button>
+          <button type="button" class="film-chapter" data-seek="48" aria-pressed="false"><span class="film-ch-time">0:48</span><strong>Team chat across time zones</strong><small>Alex in Suzhou, Sam in Seattle</small></button>
+          <button type="button" class="film-chapter" data-seek="73" aria-pressed="false"><span class="film-ch-time">1:13</span><strong>Twin Peer &amp; agentic teams</strong><small>Twins asking Twins for help</small></button>
+        </div>
+      </div>
+    </section>
     <section class="scenarios" id="scenarios" aria-labelledby="scenarios-title">
       <div class="section-head" data-reveal><div><p class="eyebrow">TwinX in action &middot; v1.0</p><h2 id="scenarios-title">See your Twin at work in Teams.</h2></div><p>One launch. Shared project context across time zones and direct collaboration with teammates&mdash;available in v1.0 today.</p></div>
       <div class="scenario-toolbar" hidden>
@@ -1656,6 +1742,56 @@ node dist/index.js start</code></pre>
           else if (replayBtn) { replayBtn.hidden = false; }
           tick();
         });
+      }
+
+      /* Product film poster overlay & chapter jump controls */
+      const film = document.getElementById('twinx-film');
+      const filmPlayBtn = document.getElementById('film-play-btn');
+      const filmChaptersWrap = document.getElementById('film-chapters');
+      if (film) {
+        const chBtns = filmChaptersWrap ? [...filmChaptersWrap.querySelectorAll('.film-chapter[data-seek]')] : [];
+        const syncChapter = () => {
+          if (!chBtns.length) return;
+          const t = film.currentTime || 0;
+          let active = chBtns[0];
+          for (const btn of chBtns) {
+            if (t + 0.5 >= Number(btn.dataset.seek)) active = btn;
+          }
+          for (const btn of chBtns) btn.setAttribute('aria-pressed', String(btn === active));
+        };
+        const hideOverlay = () => { if (filmPlayBtn) filmPlayBtn.hidden = true; };
+        if (filmPlayBtn) {
+          filmPlayBtn.hidden = false;
+          filmPlayBtn.addEventListener('click', () => {
+            hideOverlay();
+            const p = film.play();
+            if (p && typeof p.catch === 'function') p.catch(() => {});
+          });
+        }
+        film.addEventListener('play', hideOverlay);
+        film.addEventListener('seeking', hideOverlay);
+        film.addEventListener('timeupdate', syncChapter);
+        if (filmChaptersWrap && chBtns.length) {
+          filmChaptersWrap.hidden = false;
+          for (const btn of chBtns) {
+            btn.addEventListener('click', () => {
+              const targetTime = Number(btn.dataset.seek) || 0;
+              hideOverlay();
+              const seekAndPlay = () => {
+                try { film.currentTime = targetTime; } catch (e) {}
+                syncChapter();
+                const p = film.play();
+                if (p && typeof p.catch === 'function') p.catch(() => {});
+              };
+              if (film.readyState >= 1) {
+                seekAndPlay();
+              } else {
+                film.addEventListener('loadedmetadata', seekAndPlay, { once: true });
+                film.load();
+              }
+            });
+          }
+        }
       }
 
       /* Quickstart dual-entry path toggle */

@@ -11,11 +11,34 @@ const log = getLogger('auth/az-cli');
 const executables = ['az.exe', 'az.cmd', 'az.bat'];
 const TOKEN_EXPIRY_BUFFER_MS = 2 * 60_000;
 const DEFAULT_AZ_TIMEOUT_MS = 60_000;
+const DEFAULT_MSAL_LOCK_MAX_RETRIES = 3;
+const DEFAULT_MSAL_LOCK_BASE_DELAY_MS = 150;
+const DEFAULT_MSAL_LOCK_MAX_DELAY_MS = 2_000;
 const NOT_INSTALLED_ERROR = "Azure CLI could not be found. Please visit https://aka.ms/azure-cli for installation instructions and then, once installed, authenticate to your Azure account using 'az login'.";
 const LOGIN_ERROR = "Please run 'az login' from a command prompt to authenticate before using this credential.";
 const SCOPE_PATTERN = /^[0-9a-zA-Z-_.:/]+$/;
 const TENANT_PATTERN = /^[0-9a-zA-Z-.]+$/;
 const UNSAFE_BATCH_PATH = /[\x00-\x1f\x7f%!"\r\n]/;
+const MSAL_LOCKFILE_MARKER = /msal_token_cache(?:\.bin)?\.lockfile|msal_extensions[\\/].*cache_lock\.py|_try_to_create_lock_file/i;
+const LOCK_CONTENTION_ERROR = /PermissionError|\[Errno 13\]|\[WinError (?:5|32)\]|FileExistsError|Permission denied|Access is denied|being used by another process/i;
+
+export interface MsalLockRetryOptions {
+  maxRetries?: number;
+  baseDelayMs?: number;
+  maxDelayMs?: number;
+  sleep?: (ms: number) => Promise<void>;
+  random?: () => number;
+}
+
+/**
+ * Identify transient Windows MSAL token cache lockfile contention
+ * (`~/.azure/msal_token_cache.bin.lockfile` / `PermissionError: [Errno 13]`)
+ * without matching sign-in failures or unrelated permanent permission errors.
+ */
+export function isTransientMsalCacheLockError(text: string): boolean {
+  if (!text) return false;
+  return MSAL_LOCKFILE_MARKER.test(text) && LOCK_CONTENTION_ERROR.test(text);
+}
 
 export interface AzureCliCredentialOptions {
   tenantId?: string;
@@ -190,6 +213,30 @@ function checkClaimsAndInputs(scope: string, tenantId: string | undefined, optio
   }
 }
 
+async function sleepWithAbort(
+  ms: number,
+  signal?: AbortSignal,
+  sleepFn?: (ms: number) => Promise<void>,
+): Promise<void> {
+  if (signal?.aborted) throw abortError(signal);
+  if (sleepFn) {
+    await raceAbort(sleepFn(ms), signal);
+    return;
+  }
+  await new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(abortError(signal!));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    timer.unref();
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
 export async function fetchAzureCliTokenWindows(
   scope: string,
   tenantId: string | undefined,
@@ -197,6 +244,7 @@ export async function fetchAzureCliTokenWindows(
   timeout?: number,
   runner: ExecAzRunner = defaultExecAz,
   env: NodeJS.ProcessEnv = process.env,
+  retryOptions?: MsalLockRetryOptions,
 ): Promise<AccessToken> {
   checkClaimsAndInputs(scope, tenantId, options);
   const pathValue = env.PATH ?? env.Path ?? '';
@@ -209,24 +257,47 @@ export async function fetchAzureCliTokenWindows(
   if (tenantId) args.push('--tenant', tenantId);
 
   const invocation = buildWindowsAzInvocation(executable, args, env, timeout ?? DEFAULT_AZ_TIMEOUT_MS);
-  const { stdout, stderr, error } = await runner(invocation);
+  const maxRetries = Math.max(0, retryOptions?.maxRetries ?? DEFAULT_MSAL_LOCK_MAX_RETRIES);
+  const baseDelayMs = Math.max(0, retryOptions?.baseDelayMs ?? DEFAULT_MSAL_LOCK_BASE_DELAY_MS);
+  const maxDelayMs = Math.max(baseDelayMs, retryOptions?.maxDelayMs ?? DEFAULT_MSAL_LOCK_MAX_DELAY_MS);
+  const random = retryOptions?.random ?? Math.random;
+  const signal = options?.abortSignal as AbortSignal | undefined;
 
-  const isNotInstallError =
-    error?.code === 'ENOENT' ||
-    /az:.*not found/.test(stderr) ||
-    stderr.startsWith("'az' is not recognized");
-  if (isNotInstallError) throw new CredentialUnavailableError(NOT_INSTALLED_ERROR);
+  for (let attempt = 0; ; attempt++) {
+    if (signal?.aborted) throw abortError(signal);
+    const { stdout, stderr, error } = await runner(invocation);
 
-  const isLoginError = /az login/.test(stderr) && !/az login --scope/.test(stderr);
-  if (isLoginError) throw new CredentialUnavailableError(LOGIN_ERROR);
+    const isNotInstallError =
+      error?.code === 'ENOENT' ||
+      /az:.*not found/.test(stderr) ||
+      stderr.startsWith("'az' is not recognized");
+    if (isNotInstallError) throw new CredentialUnavailableError(NOT_INSTALLED_ERROR);
 
-  try {
-    return parseAzureCliTokenResponse(stdout);
-  } catch (parseErr) {
-    if (stderr.trim()) throw new CredentialUnavailableError(stderr.trim());
-    if (error) throw new CredentialUnavailableError(error.message || 'Unknown error while trying to retrieve the access token');
-    if (parseErr instanceof CredentialUnavailableError) throw parseErr;
-    throw new CredentialUnavailableError(parseErr instanceof Error ? parseErr.message : String(parseErr));
+    const isLoginError = /az login/.test(stderr) && !/az login --scope/.test(stderr);
+    if (isLoginError) throw new CredentialUnavailableError(LOGIN_ERROR);
+
+    try {
+      return parseAzureCliTokenResponse(stdout);
+    } catch (parseErr) {
+      const failureText = stderr.trim() || error?.message || '';
+      if (attempt < maxRetries && isTransientMsalCacheLockError(failureText)) {
+        const exp = Math.min(maxDelayMs, baseDelayMs * (2 ** attempt));
+        const jitter = Math.floor(random() * baseDelayMs);
+        const delayMs = Math.min(maxDelayMs, exp + jitter);
+        log.warn('Transient Azure CLI MSAL cache lock contention; retrying', {
+          scope,
+          attempt: attempt + 1,
+          maxRetries,
+          delayMs,
+        });
+        await sleepWithAbort(delayMs, signal, retryOptions?.sleep);
+        continue;
+      }
+      if (stderr.trim()) throw new CredentialUnavailableError(stderr.trim());
+      if (error) throw new CredentialUnavailableError(error.message || 'Unknown error while trying to retrieve the access token');
+      if (parseErr instanceof CredentialUnavailableError) throw parseErr;
+      throw new CredentialUnavailableError(parseErr instanceof Error ? parseErr.message : String(parseErr));
+    }
   }
 }
 
@@ -273,7 +344,13 @@ export function clearAzureCliTokenCache(): void {
  */
 export function createAzureCliCredential(
   options?: AzureCliCredentialOptions,
-  deps?: { platform?: NodeJS.Platform; runner?: ExecAzRunner; env?: NodeJS.ProcessEnv; fallbackCredential?: Pick<AzureCliCredential, 'getToken'> },
+  deps?: {
+    platform?: NodeJS.Platform;
+    runner?: ExecAzRunner;
+    env?: NodeJS.ProcessEnv;
+    fallbackCredential?: Pick<AzureCliCredential, 'getToken'>;
+    retryOptions?: MsalLockRetryOptions;
+  },
 ): AzureCliTokenCredential {
   if (options?.tenantId && !TENANT_PATTERN.test(options.tenantId)) {
     throw new Error('Invalid tenant id provided.');
@@ -303,11 +380,14 @@ export function createAzureCliCredential(
       }
 
       const gen = cacheGeneration;
+      const winOptions = useCache && getTokenOptions?.abortSignal
+        ? { ...getTokenOptions, abortSignal: undefined }
+        : getTokenOptions;
       let fetchPromise!: Promise<AccessToken>;
       fetchPromise = (async () => {
         try {
           const token = platform === 'win32'
-            ? await fetchAzureCliTokenWindows(scope, tenantId, getTokenOptions, options?.processTimeoutInMs, deps?.runner, deps?.env)
+            ? await fetchAzureCliTokenWindows(scope, tenantId, winOptions, options?.processTimeoutInMs, deps?.runner, deps?.env, deps?.retryOptions)
             : await fallback!.getToken(scope, getTokenOptions);
           if (useCache && gen === cacheGeneration && token && token.expiresOnTimestamp - Date.now() > TOKEN_EXPIRY_BUFFER_MS) {
             tokenCache.set(key, token);

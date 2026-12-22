@@ -211,7 +211,10 @@ export class DaemonClient {
   }
 
   getAzureToken(input: { ownerOid: string; tenantId: string; scope: string; forceRefresh?: boolean }): Promise<{ ok: true; token: string; expiresOnTimestamp: number }> {
-    return this.request('POST', '/v1/tokens/azure', input, 20_000);
+    // Serialized multi-bot / multi-relay cold starts can queue several `az`
+    // invocations behind each other; match the per-call Azure CLI timeout so
+    // queued bots do not fall back prematurely and race locally.
+    return this.request('POST', '/v1/tokens/azure', input, 60_000);
   }
 
   invalidateAzureToken(input: { ownerOid: string; tenantId: string; scope: string }): Promise<{ ok: true }> {

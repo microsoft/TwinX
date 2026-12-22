@@ -272,6 +272,8 @@ interface RuntimeState {
   dismissedTeamsAppVersion?: string | null;
   teamsAppUpdateReason?: 'branding' | 'manifest' | null;
   connectAttempt?: number;
+  /** Pending bounded backoff timer for transient boot auto-connect failures. */
+  bootConnectRetryTimer?: NodeJS.Timeout | null;
   /** True once closeRuntime() has started tearing down this server instance. */
   closing?: boolean;
   /** Per-dataRoot twin-daemon client and active bot registration session. */
@@ -301,6 +303,11 @@ export interface ServerOptions {
   tokenSourceFactory?: (config: AgentConfig) => TokenSource;
   /** Test-only injection for the per-dataRoot daemon client (bypasses auto-spawn). */
   daemonClient?: DaemonClient | null;
+  /** Optional bounded backoff schedule for transient boot auto-connect failures. */
+  bootConnectRetry?: {
+    delaysMs?: number[];
+    jitterRatio?: number;
+  };
   /** Test-only injection for new-bot onboarding launch. */
   launchOnboardNewBot?: (opts: { dataRoot: string }) => Promise<{ pid: number | null }>;
   /** Local integration hosts own process replacement and isolated installation. */
@@ -1469,6 +1476,7 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
 
   app.post('/api/reconnect', async (req: Request, res: Response) => {
     const respondJson = wantsJson(req);
+    clearBootConnectRetry(state);
     if (state.relay) { try { state.relay.stop(); } catch { /* ignore */ } }
     state.pkce?.invalidateRejectedToken?.();
     state.innerRelay = null;
@@ -1856,9 +1864,7 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
     // One-time for installs that predate shortcuts. Fire-and-forget: it spawns
     // PowerShell and must never delay the relay connection.
     void bootstrapShortcutsOnce();
-    void connectIfReady(state, opts, app).catch((err) => {
-      blog.warn('auto-connect failed', { err: (err as Error).message });
-    });
+    startBootAutoConnect(state, opts, app);
     // Pre-warm the Copilot CLI subprocess so the FIRST conversation turn
     // doesn't pay the cold-start cost (CLI spawn + handshake, ~seconds).
     // The client is process-wide and conversation-agnostic, so we can start
@@ -1920,6 +1926,11 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
   function closeRuntime(): Promise<void> {
     return runtimeClosing ??= (async () => {
       state.closing = true;
+      state.connectAttempt = (state.connectAttempt ?? 0) + 1;
+      if (state.bootConnectRetryTimer) {
+        clearTimeout(state.bootConnectRetryTimer);
+        state.bootConnectRetryTimer = null;
+      }
       clearInterval(state.inboundPayloadTimer);
       restartError = null;
       autoUpdater.stop();
@@ -2058,8 +2069,70 @@ export async function resolveAdaptiveCardViewResponse(
   }
 }
 
+const DEFAULT_BOOT_CONNECT_RETRY_DELAYS_MS = [2_000, 5_000, 10_000, 20_000, 30_000];
+const DEFAULT_BOOT_CONNECT_RETRY_JITTER_RATIO = 0.15;
+
+function clearBootConnectRetry(state: RuntimeState): void {
+  if (state.bootConnectRetryTimer) {
+    clearTimeout(state.bootConnectRetryTimer);
+    state.bootConnectRetryTimer = null;
+  }
+}
+
+function startBootAutoConnect(
+  state: RuntimeState,
+  opts: ServerOptions,
+  app: Express,
+  retryIndex = 0,
+): void {
+  if (state.closing || state.relay || !state.cfg || !state.pkce) return;
+  const expectedAttempt = (state.connectAttempt ?? 0) + 1;
+  void connectIfReady(state, opts, app).catch((err) => {
+    blog.warn('auto-connect failed', {
+      err: formatAuthFailure(err),
+      retryAttempt: retryIndex,
+    });
+    if (err instanceof InteractiveSignInRequired) return;
+    if (state.closing || state.relay || !state.cfg || !state.pkce) return;
+    if (state.connectAttempt !== expectedAttempt) return;
+
+    const delays = opts.bootConnectRetry?.delaysMs ?? DEFAULT_BOOT_CONNECT_RETRY_DELAYS_MS;
+    if (retryIndex >= delays.length) {
+      blog.warn('auto-connect retries exhausted; staying disconnected until manual reconnect', {
+        attempts: retryIndex + 1,
+        lastConnectError: state.lastConnectError,
+      });
+      return;
+    }
+
+    const baseDelayMs = Math.max(0, delays[retryIndex]);
+    const jitterRatio = opts.bootConnectRetry?.jitterRatio ?? DEFAULT_BOOT_CONNECT_RETRY_JITTER_RATIO;
+    const jitterMs = jitterRatio > 0 ? Math.floor(Math.random() * baseDelayMs * jitterRatio) : 0;
+    const delayMs = baseDelayMs + jitterMs;
+
+    clearBootConnectRetry(state);
+    blog.info('scheduling boot auto-connect retry', {
+      nextRetry: retryIndex + 1,
+      maxRetries: delays.length,
+      delayMs,
+    });
+    const timer = setTimeout(() => {
+      if (state.bootConnectRetryTimer === timer) {
+        state.bootConnectRetryTimer = null;
+      }
+      if (state.closing || state.relay || state.connectAttempt !== expectedAttempt || !state.cfg || !state.pkce) {
+        return;
+      }
+      startBootAutoConnect(state, opts, app, retryIndex + 1);
+    }, delayMs);
+    timer.unref();
+    state.bootConnectRetryTimer = timer;
+  });
+}
+
 async function connectIfReady(state: RuntimeState, opts: ServerOptions, app: Express): Promise<void> {
-  if (!state.cfg || !state.pkce) return;
+  clearBootConnectRetry(state);
+  if (state.closing || !state.cfg || !state.pkce) return;
   if (state.relay) return; // already connecting/connected
 
   const attempt = (state.connectAttempt ?? 0) + 1;
@@ -2071,10 +2144,10 @@ async function connectIfReady(state: RuntimeState, opts: ServerOptions, app: Exp
   try {
     try {
       const token = await state.pkce.getToken();
-      if (state.connectAttempt !== attempt) return;
+      if (state.closing || state.connectAttempt !== attempt) return;
       state.signedInAs = token.upn ?? state.cfg.ownerUpn;
     } catch (err) {
-      if (state.connectAttempt !== attempt) return;
+      if (state.closing || state.connectAttempt !== attempt) return;
       const reason = formatAuthFailure(err);
       state.relayConnected = false;
       state.signedInAs = null;
@@ -2095,10 +2168,17 @@ async function connectIfReady(state: RuntimeState, opts: ServerOptions, app: Exp
     let createdAdapter: TwinRelayClient | null = null;
     try {
       if (!state.bundle) {
-        state.bundle = await buildOrchestratorBundle(state, opts);
+        const built = await buildOrchestratorBundle(state, opts);
+        if (state.closing || state.connectAttempt !== attempt || state.relay) {
+          try { await built.orchestrator.shutdown(); } catch { /* ignore */ }
+          try { await built.sdkEventLog.close(); } catch { /* ignore */ }
+          try { built.db.close(); } catch { /* ignore */ }
+          return;
+        }
+        state.bundle = built;
         opts.onLocalOrchestratorReady?.(state.bundle.orchestrator);
       }
-      if (state.connectAttempt !== attempt || state.relay) return;
+      if (state.closing || state.connectAttempt !== attempt || state.relay) return;
       bundle = state.bundle;
 
     const adapter = createRelayClient({
@@ -2310,7 +2390,14 @@ async function connectIfReady(state: RuntimeState, opts: ServerOptions, app: Exp
   (bundle.orchestrator as unknown as { opts: { relay: TwinRelayClient } }).opts.relay = adapter;
 
   // Mount UI routes onto the same Express app (idempotent guard inside).
+  const abortIfSuperseded = (): boolean => {
+    if (!state.closing && state.connectAttempt === attempt) return false;
+    try { adapter.stop(); } catch { /* ignore */ }
+    if (state.relay === adapter) state.relay = null;
+    return true;
+  };
   await mountTwinUi(app, opts, state, bundle);
+  if (abortIfSuperseded()) return;
 
   // SDK transcript orphan repair runs lazily per session in
   // ConversationWorker.ensureSession() immediately before client.resumeSession(),
@@ -2320,18 +2407,20 @@ async function connectIfReady(state: RuntimeState, opts: ServerOptions, app: Exp
   } catch (err) {
     blog.error('surveyOwnedSdkSessions failed', { err: (err as Error).message });
   }
+  if (abortIfSuperseded()) return;
   // A restart is a hard message boundary: cancel queue leftovers, never replay.
   try {
     await bundle.orchestrator.cancelLeftoverQueueOnBoot();
   } catch (err) {
     blog.error('cancelLeftoverQueueOnBoot failed', { err: (err as Error).message });
   }
+  if (abortIfSuperseded()) return;
   try {
     bundle.orchestrator.reconcileWorkingHoursOnBoot();
   } catch (err) {
     blog.error('reconcileWorkingHoursOnBoot failed', { err: (err as Error).message });
   }
-  if (state.closing) return;
+  if (abortIfSuperseded()) return;
 
   state.wakeDetector?.start();
   bundle.scheduleScanner.start();
@@ -2342,10 +2431,7 @@ async function connectIfReady(state: RuntimeState, opts: ServerOptions, app: Exp
   bundle.orchestrator.startRelayMetricsPublishing(30_000, opts.paths.dataDir);
 
     await adapter.start();
-    if (state.closing) {
-      try { adapter.stop(); } catch { /* ignore */ }
-      return;
-    }
+    if (abortIfSuperseded()) return;
     const liveAfterStart = adapter.isConnected();
     blog.info('connectIfReady done', {
       relayConnected: state.relayConnected,
@@ -2377,6 +2463,7 @@ async function connectIfReady(state: RuntimeState, opts: ServerOptions, app: Exp
     }
   }
 
+  if (state.closing || state.connectAttempt !== attempt) return;
   try {
     await bundle.orchestrator.warmRecentSessions();
   } catch (err) {
@@ -2384,6 +2471,7 @@ async function connectIfReady(state: RuntimeState, opts: ServerOptions, app: Exp
       err: (err as Error).stack ?? String(err),
     });
   }
+  if (state.closing || state.connectAttempt !== attempt) return;
   try {
     await bundle.orchestrator.reconcileInterruptedDiagnostics();
   } catch (err) {
@@ -2391,6 +2479,7 @@ async function connectIfReady(state: RuntimeState, opts: ServerOptions, app: Exp
       err: (err as Error).stack ?? String(err),
     });
   }
+  if (state.closing || state.connectAttempt !== attempt) return;
   if (state.relayConnected) {
     void bundle.orchestrator.reconcileMainAgentCards();
     void state.copilotAuthController?.flushPendingAlert();
@@ -2398,8 +2487,10 @@ async function connectIfReady(state: RuntimeState, opts: ServerOptions, app: Exp
 
   try {
     const t = await state.pkce.getToken();
+    if (state.closing || state.connectAttempt !== attempt) return;
     state.signedInAs = t.upn ?? state.cfg.ownerUpn;
   } catch {
+    if (state.closing || state.connectAttempt !== attempt) return;
     state.signedInAs ??= state.cfg.ownerUpn;
   }
 }

@@ -22,7 +22,7 @@ Even when enabled on the Relay, Twin Peer Network (Peer 1.0) is off by default, 
 
 ## Find peers and describe yours
 
-Portal → Network shows a searchable, filterable topology and directory of the bots, chats and declared capabilities you're authorized to see.
+Portal → Network shows a searchable, filterable topology and directory of the bots, chats and declared capabilities you're authorized to see. In Topology view, switch between the radial **Constellation** layout (default) and the classic **Columns** layout, toggle **Midnight / Light** canvas themes, or filter to **Online only** bots.
 
 1. In Portal → Network, select your bot and open **Capability card**.
 2. Describe concrete **Capabilities / specialties**, **Interests** and an honest **Declared availability**.

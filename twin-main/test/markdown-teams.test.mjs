@@ -3,6 +3,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { marked } from 'marked';
 import { hasGfmTable, normalizeTeamsMarkdown, prepareTeamsMarkdown } from '../dist/agent/markdown-teams.js';
 
 test('moves trailing punctuation out of bold when followed by text', () => {
@@ -261,4 +262,178 @@ test('prepareTeamsMarkdown preserves <at> mentions, escaped pipes, and double-ba
       '| <at>Alice Example</at>; backup | ``a ` <br> b`` and a \\| b; *note* ~~old~~ `x` |',
     ].join('\n'),
   );
+});
+
+test('prepareTeamsMarkdown escapes bare < and rewrites autolinks in extendedmarkdown table replies', () => {
+  const input = [
+    '# Report (n<30, <=5)',
+    '',
+    '| 日期 | 说明 | 字段 |',
+    '|---|---|---|',
+    '| 12/13 周日（周末，n<30） | n < 30, <100ms, x<0.5, a<b, <> | `peopleLookup` |',
+    '| Escapes | n\\<30 / n\\\\<30 / n\\\\\\<30 / Array<string> | `a < b` |',
+    '| Links | <https://example.com/a?x=1&y=2> and <user@example.com> | [doc](<https://example.com/a b> "a<b") |',
+    '| Html & Bold | <b>ok</b> (n<30) and **x <**y and <div>raw</div> | `<code>` |',
+    '',
+    '> Quote: n<30 and <https://en.wikipedia.org/wiki/Foo_(bar)> and <mailto:dev@example.com>',
+    '',
+    '- List item: \\<https://example.com> and \\<at>Literal</at> and <at>unclosed and <at></at>',
+    '',
+    'See [ref] and `inline <tag>` plus existing n&lt;30 &amp; &#60;.',
+    '',
+    '[ref]: <https://example.com/my page> "title a<b"',
+  ].join('\n');
+
+  const prepared = prepareTeamsMarkdown(input);
+  assert.equal(prepared.textFormat, 'extendedmarkdown');
+  assert.equal(
+    prepared.text,
+    [
+      '# Report (n&lt;30, &lt;=5)',
+      '',
+      '| 日期 | 说明 | 字段 |',
+      '|---|---|---|',
+      '| 12/13 周日（周末，n&lt;30） | n &lt; 30, &lt;100ms, x&lt;0.5, a&lt;b, &lt;> | `peopleLookup` |',
+      '| Escapes | n&lt;30 / n\\\\&lt;30 / n\\\\&lt;30 / Array&lt;string> | `a < b` |',
+      '| Links | [https://example.com/a?x=1&y=2](https://example.com/a?x=1&y=2) and [user@example.com](mailto:user@example.com) | [doc](https://example.com/a%20b "a&lt;b") |',
+      '| Html & Bold | **ok** (n&lt;30) and **x &lt;**y and &lt;div>raw&lt;/div> | `<code>` |',
+      '',
+      '> Quote: n&lt;30 and [https://en.wikipedia.org/wiki/Foo_(bar)](https://en.wikipedia.org/wiki/Foo_%28bar%29) and [mailto:dev@example.com](mailto:dev@example.com)',
+      '',
+      '- List item: &lt;https://example.com> and &lt;at>Literal&lt;/at> and &lt;at>unclosed and &lt;at>&lt;/at>',
+      '',
+      'See [ref] and `inline <tag>` plus existing n&lt;30 &amp; &#60;.',
+      '',
+      '[ref]: https://example.com/my%20page "title a&lt;b"',
+    ].join('\n'),
+  );
+  // Idempotent on re-preparation.
+  assert.deepEqual(prepareTeamsMarkdown(prepared.text), prepared);
+});
+
+test('prepareTeamsMarkdown protects code, math, and <at> mentions while escaping currency comparisons', () => {
+  const guid = '11111111-2222-4333-8444-555555555555';
+  const input = [
+    `<at>Alice Example</at> / <at>Alice Example:${guid}</at> / <at>Alice Example:${guid}>`,
+    '',
+    '| Budget | Formula | Code |',
+    '|---|---|---|',
+    '| $100 | n<30 and $a < b$ | `x<y` |',
+    '| $200 | $5 < $10 and $5<$10 and $x = \\$5 < \\$10$ | ``a ` < b`` |',
+    '',
+    'Cost is $100 to $200 (n<30); also $5 < $10 and $c < d$ and \\$a < b\\$.',
+    '',
+    '$$',
+    'f(x) < g(x)',
+    '$$',
+    '',
+    '```ts',
+    'const ok = n < 30 && a < b;',
+    '```',
+    '',
+    '    const indented = n < 30;',
+    '',
+    'Multiline `span',
+    'with n<30 inside` and n<30 outside.',
+  ].join('\n');
+
+  const prepared = prepareTeamsMarkdown(input);
+  assert.equal(prepared.textFormat, 'extendedmarkdown');
+  assert.equal(
+    prepared.text,
+    [
+      `<at>Alice Example</at> / <at>Alice Example:${guid}</at> / <at>Alice Example:${guid}>`,
+      '',
+      '| Budget | Formula | Code |',
+      '|---|---|---|',
+      '| $100 | n&lt;30 and $a < b$ | `x<y` |',
+      '| $200 | $5 &lt; $10 and $5&lt;$10 and $x = \\$5 < \\$10$ | ``a ` < b`` |',
+      '',
+      'Cost is $100 to $200 (n&lt;30); also $5 &lt; $10 and $c < d$ and \\$a &lt; b\\$.',
+      '',
+      '$$',
+      'f(x) < g(x)',
+      '$$',
+      '',
+      '```ts',
+      'const ok = n < 30 && a < b;',
+      '```',
+      '',
+      '    const indented = n < 30;',
+      '',
+      'Multiline `span',
+      'with n<30 inside` and n&lt;30 outside.',
+    ].join('\n'),
+  );
+  assert.deepEqual(prepareTeamsMarkdown(prepared.text), prepared);
+});
+
+test('prepareTeamsMarkdown leaves non-table replies with bare < and autolinks untouched', () => {
+  const input = 'Check n<30, n < 30, <=5, n\\<30, <https://example.com>, <user@example.com>, $a < b$, and `code`.';
+  assert.deepEqual(prepareTeamsMarkdown(input), { text: input });
+  // Bold punctuation normalization preserves trailing HTML entities intact rather than splitting `&amp;`.
+  assert.equal(normalizeTeamsMarkdown('**A &amp;**B'), '**A &amp;**B');
+});
+
+test('prepareTeamsMarkdown handles escaped table backticks, mailto query params, and multiline angle-bracket links', () => {
+  const input = [
+    '|a|b|',
+    '|---|---|',
+    '|`x`|\\` n<30 \\`|',
+    '|`y`|<mailto:a@example.com?subject=Hello>|',
+    '|`z`|<mailto:a@example.com,b@example.com?subject=Hi&cc=c@example.com&body=a%20b> / <mailto:?subject=Ping>|',
+    '|`esc`|\\\\`keep<1` / \\``keep<2` / \\` n<40 `|',
+    '|`star`|<https://example.com/a*b*c>|',
+    '',
+    '[docs](<https://example.org/page>',
+    ' "Title")',
+    '',
+    '[multi](',
+    '  <https://example.org/a b>',
+    '  \'Title <1>\'',
+    ')',
+    '',
+    '[paren](<https://example.org/p>',
+    '  (Paren title))',
+  ].join('\n');
+
+  const prepared = prepareTeamsMarkdown(input);
+  assert.equal(prepared.textFormat, 'extendedmarkdown');
+  assert.equal(
+    prepared.text,
+    [
+      '|a|b|',
+      '|---|---|',
+      '|`x`|\\` n&lt;30 \\`|',
+      '|`y`|[mailto:a@example.com?subject=Hello](mailto:a@example.com?subject=Hello)|',
+      '|`z`|[mailto:a@example.com,b@example.com?subject=Hi&cc=c@example.com&body=a%20b](mailto:a@example.com,b@example.com?subject=Hi&cc=c@example.com&body=a%20b) / [mailto:?subject=Ping](mailto:?subject=Ping)|',
+      '|`esc`|\\\\`keep<1` / \\``keep<2` / \\` n&lt;40 `|',
+      '|`star`|[https://example.com/a\\*b\\*c](https://example.com/a*b*c)|',
+      '',
+      '[docs](https://example.org/page',
+      ' "Title")',
+      '',
+      '[multi](',
+      '  https://example.org/a%20b',
+      '  \'Title &lt;1>\'',
+      ')',
+      '',
+      '[paren](https://example.org/p',
+      '  (Paren title))',
+    ].join('\n'),
+  );
+  assert.deepEqual(prepareTeamsMarkdown(prepared.text), prepared);
+
+  const html = marked.parse(prepared.text, { gfm: true });
+  assert.ok(html.includes('<td><code>x</code></td>\n<td>` n&lt;30 `</td>'));
+  assert.ok(html.includes('href="mailto:a@example.com?subject=Hello"'));
+  assert.ok(html.includes('href="mailto:a@example.com,b@example.com?subject=Hi&amp;cc=c@example.com&amp;body=a%20b"')
+    || html.includes('href="mailto:a@example.com,b@example.com?subject=Hi&cc=c@example.com&body=a%20b"'));
+  assert.ok(html.includes('href="mailto:?subject=Ping"'));
+  assert.ok(html.includes('<code>keep&lt;1</code>'));
+  assert.ok(html.includes('<code>keep&lt;2</code>'));
+  assert.ok(html.includes('href="https://example.com/a*b*c">https://example.com/a*b*c</a>'));
+  assert.ok(html.includes('<a href="https://example.org/page" title="Title">docs</a>'));
+  assert.ok(html.includes('<a href="https://example.org/a%20b" title="Title &lt;1&gt;">multi</a>'));
+  assert.ok(html.includes('<a href="https://example.org/p" title="Paren title">paren</a>'));
 });

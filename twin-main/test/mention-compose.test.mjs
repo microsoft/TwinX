@@ -331,6 +331,33 @@ test('buildActivity sets extendedmarkdown only for text messages with GFM tables
     fallbackText: '| A | B |\n|---|---|\n| 1 | 2 |',
   });
   assert.equal(cardWithTableFallback.textFormat, undefined);
+
+  const tableWithLtAndMentions = orchestrator.buildActivity(
+    '19:channel@thread.tacv2',
+    [
+      `<at>Ada Lovelace</at> cc <at>Ada Lovelace:${human.aadOid}> @[Peer Twin](${peerBot.mri})`,
+      '',
+      '| 日期 | 说明 | 字段 |',
+      '|---|---|---|',
+      '| 12/13 (n<30) | <https://example.com> & <=5 | `peopleLookup` |',
+    ].join('\n'),
+  );
+  assert.equal(tableWithLtAndMentions.textFormat, 'extendedmarkdown');
+  assert.equal(
+    tableWithLtAndMentions.text,
+    [
+      '<at>Ada Lovelace</at> cc <at>Ada Lovelace</at> <at>Peer Twin</at>',
+      '',
+      '| 日期 | 说明 | 字段 |',
+      '|---|---|---|',
+      '| 12/13 (n&lt;30) | [https://example.com](https://example.com) & &lt;=5 | `peopleLookup` |',
+    ].join('\n'),
+  );
+  assert.deepEqual(tableWithLtAndMentions.entities, [
+    { type: 'mention', text: '<at>Ada Lovelace</at>', mentioned: { id: human.mri, name: 'Ada Lovelace' } },
+    { type: 'mention', text: '<at>Ada Lovelace</at>', mentioned: { id: human.mri, name: 'Ada Lovelace' } },
+    { type: 'mention', text: '<at>Peer Twin</at>', mentioned: { id: peerBot.mri, name: 'Peer Twin' } },
+  ]);
 });
 
 test('opEditFull and opEditPatch propagate extendedmarkdown when edited content contains a GFM table', async () => {

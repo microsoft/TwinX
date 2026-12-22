@@ -259,16 +259,56 @@ export interface SessionErrorRecoveryContext {
   sawRequestTooLargeRetry?: boolean;
   streamingErrorRetries?: number;
   usesCustomProvider?: boolean;
+  /** False for non-owner and shared conversations; suppresses Owner-only `/login` and Console restart hints. */
+  ownerOnlyAudience?: boolean;
 }
+
+export interface CopilotAuthFailureInfo {
+  kind: 'unauthenticated' | 'auth-error';
+  raw: string;
+  errorCode?: string;
+  statusCode?: number;
+  conversationId: string;
+  ownerOnlyAudience: boolean;
+  source?: string;
+}
+
+export const NON_OWNER_UNAVAILABLE_REPLY =
+  'Sorry — this assistant is temporarily unavailable. Please try again later.';
 
 const SAFE_MODEL_ID_RE = /^[A-Za-z0-9._:/-]+$/;
 const REQUEST_TOO_LARGE_RE = /\b(?:HTTP\s+413|(?:Request\s+Entity|Payload|Content)\s+Too\s+Large)\b/i;
 const MODEL_NOT_SUPPORTED_RE = /\b(?:requested\s+model\s+is\s+not\s+supported|model_not_supported)\b/i;
 const HTTP_400_MODEL_NOT_SUPPORTED_RE = /\b(?:HTTP\s+)?400\b[^\r\n]{0,80}\b(?:requested\s+model\s+is\s+not\s+supported|model_not_supported)\b/i;
+const UNAUTHENTICATED_SESSION_RE = /No GitHub OAuth token or Copilot HMAC key provided|\bThis session is not signed in\b|\bNot authenticated\.\s*Please authenticate first\b|^(?:Execution failed:\s*)?(?:Request\s+\S+\s+failed with message:\s*)?Not authenticated\.?$/i;
+const ENTRA_AUTHORITY_ERROR_RE = /\bGitHub credential authority error:\s*Sign in to Microsoft Entra again\b/i;
 const TOKEN_AUTH_FAILED_RE = /\bunauthorized:\s*token authentication failed\b/i;
 const MODEL_CAPABILITIES_DISCOVERY_FAILED_RE = /\bUnable to discover model capabilities for\b/i;
 const RESTART_COPILOT_AUTH_HINT =
   '\n\nRecovery hint: The bot owner should wait until the bot is idle, then select **Restart Copilot** in the Twin Console. This interrupts active work across chats. If the error persists, send `/login` in the Owner 1:1 chat or run `node dist/index.js login --web-flow` from the `twin-main` directory.';
+
+export function isCopilotUnauthenticatedError(
+  rawMessage: string,
+  errorCode?: string,
+  usesCustomProvider = false,
+): boolean {
+  if (errorCode === 'no_account') return true;
+  if (usesCustomProvider) return false;
+  return UNAUTHENTICATED_SESSION_RE.test(rawMessage.trim());
+}
+
+export function isCopilotAuthFailure(
+  rawMessage: string,
+  errorCode?: string,
+  statusCode?: number,
+  usesCustomProvider = false,
+): boolean {
+  if (isCopilotUnauthenticatedError(rawMessage, errorCode, usesCustomProvider)) return true;
+  if (usesCustomProvider) return false;
+  if (ENTRA_AUTHORITY_ERROR_RE.test(rawMessage)) return true;
+  if ((statusCode == null || statusCode === 401) && TOKEN_AUTH_FAILED_RE.test(rawMessage)) return true;
+  return false;
+}
 
 function extractSdkErrorMetadata(error: unknown): {
   errorCode?: string;
@@ -303,22 +343,27 @@ export function sessionErrorRecoveryHint(
   statusCode?: number,
   sessionContext?: SessionErrorRecoveryContext,
 ): string {
-  if (errorCode === 'no_account' || /No GitHub OAuth token or Copilot HMAC key provided/i.test(rawMessage)) {
-    return '\n\nRecovery hint: Copilot CLI is not signed in. Send `/login` in your Owner 1:1 chat or run `twin login` on this machine.';
+  const ownerOnlyAudience = sessionContext?.ownerOnlyAudience !== false;
+  if (isCopilotUnauthenticatedError(rawMessage, errorCode, sessionContext?.usesCustomProvider)) {
+    return ownerOnlyAudience
+      ? '\n\nRecovery hint: Copilot CLI is not signed in. Send `/login` in your Owner 1:1 chat or run `twin login` on this machine.'
+      : '';
   }
-  if (/\bGitHub credential authority error:\s*Sign in to Microsoft Entra again\b/i.test(rawMessage)) {
-    return RESTART_COPILOT_AUTH_HINT;
+  if (ENTRA_AUTHORITY_ERROR_RE.test(rawMessage)) {
+    return ownerOnlyAudience ? RESTART_COPILOT_AUTH_HINT : '';
   }
   if (!sessionContext?.usesCustomProvider
     && (statusCode == null || statusCode === 401)
     && TOKEN_AUTH_FAILED_RE.test(rawMessage)) {
-    return RESTART_COPILOT_AUTH_HINT;
+    return ownerOnlyAudience ? RESTART_COPILOT_AUTH_HINT : '';
   }
   if (statusCode === 413 || (statusCode == null && REQUEST_TOO_LARGE_RE.test(rawMessage))) {
     return '\n\nRecovery hint: The model request payload was too large (HTTP 413). Retrying immediately in the current session may keep failing — try `/restart` to reload the session from disk and drop in-memory bloat, `/compact` to shrink context, or send smaller attachments.';
   }
   if (!sessionContext?.usesCustomProvider && MODEL_CAPABILITIES_DISCOVERY_FAILED_RE.test(rawMessage)) {
-    return '\n\nRecovery hint: Copilot could not fetch model capabilities (this can happen after an expired CLI auth session or if the selected model is unavailable). Try `/model` to check available models, or as the bot owner wait until the bot is idle and select **Restart Copilot** in the Twin Console (this interrupts active work across chats). If the error persists, send `/login` in the Owner 1:1 chat or run `node dist/index.js login --web-flow` from the `twin-main` directory.';
+    return ownerOnlyAudience
+      ? '\n\nRecovery hint: Copilot could not fetch model capabilities (this can happen after an expired CLI auth session or if the selected model is unavailable). Try `/model` to check available models, or as the bot owner wait until the bot is idle and select **Restart Copilot** in the Twin Console (this interrupts active work across chats). If the error persists, send `/login` in the Owner 1:1 chat or run `node dist/index.js login --web-flow` from the `twin-main` directory.'
+      : '';
   }
   if (sessionContext?.sawRequestTooLargeRetry && (statusCode == null || statusCode >= 500)) {
     return '\n\nRecovery hint: This turn hit a `request_too_large` retry before failing. The bot owner can try `/restart` to reload this conversation from disk, `/compact` to shrink its context, or send smaller attachments.';
@@ -561,6 +606,10 @@ export interface WorkerOptions {
   conversationId: string;
   isOwnerPersonal?: boolean;
   isTestChat?: boolean;
+  /** True only when replies in this conversation are private to the bot owner (Owner 1:1 / test chat). */
+  isOwnerOnlyAudience?: boolean;
+  /** Invoked when Copilot CLI surfaces an unauthenticated or credential-authority failure. */
+  onCopilotAuthFailure?: (info: CopilotAuthFailureInfo) => void;
   nativePermissions?: NativePermissionManager;
   ownerAadId?: string;
   canExecuteTools?: (caller: TurnMeta, tool?: string) => boolean;
@@ -3308,17 +3357,21 @@ export class ConversationWorker {
         });
         return;
       }
-      const remapped = remapToUserError(raw);
       const { errorCode, statusCode, providerErrorCode } = extractSdkErrorMetadata(err);
-      const hint = sessionErrorRecoveryHint(raw, null, errorCode, statusCode, {
-        model: this.activeModelId(),
-        contextTier: this.effectiveContextTier(),
-        providerErrorCode,
-      });
+      const { replyText, hint, suppressedForNonOwner } = this.formatTurnFailureReply(
+        `Sorry — Copilot couldn't take this turn. `,
+        raw,
+        turn.meta,
+        null,
+        errorCode,
+        statusCode,
+        { providerErrorCode },
+      );
       this.flog.error('session.send / createSession failed', {
         err: raw,
-        remapped,
+        remapped: remapToUserError(raw),
         ...(hint ? { recoveryHintAppended: true } : {}),
+        ...(suppressedForNonOwner ? { nonOwnerAuthReplyIsolated: true } : {}),
       });
       if (turn.eventId) {
         try {
@@ -3334,7 +3387,7 @@ export class ConversationWorker {
       // marks the dispatcher as finishing, then its reply-drain barrier awaits
       // this callback before clearing the turn.
       void this.reportTurnFailure(
-        `Sorry — Copilot couldn't take this turn. ${remapped}${hint}`,
+        replyText,
         turn.meta,
         turn.eventId,
       );
@@ -3691,16 +3744,19 @@ export class ConversationWorker {
     error: Error,
   ): Promise<void> {
     const raw = error.message;
-    const remapped = remapToUserError(raw);
     const { errorCode, statusCode, providerErrorCode } = extractSdkErrorMetadata(error);
-    const hint = sessionErrorRecoveryHint(raw, null, errorCode, statusCode, {
-      model: this.activeModelId(),
-      contextTier: this.effectiveContextTier(),
-      providerErrorCode,
-    });
+    const { replyText } = this.formatTurnFailureReply(
+      `Sorry — Copilot couldn't take your follow-up. `,
+      raw,
+      turn.meta,
+      null,
+      errorCode,
+      statusCode,
+      { providerErrorCode },
+    );
     try {
       await this.deliverReply(
-        `Sorry — Copilot couldn't take your follow-up. ${remapped}${hint}`,
+        replyText,
         turn.meta,
         { captureResult: false },
       );
@@ -4068,6 +4124,68 @@ export class ConversationWorker {
 
   private clearTimer(timer: ReturnType<typeof setTimeout>): void {
     (this.opts.clearTimer ?? clearTimeout)(timer);
+  }
+
+  private isOwnerOnlyAudience(meta?: TurnMeta): boolean {
+    if (this.opts.isTestChat) return true;
+    if (meta?.source === 'web-ui' || meta?.source === 'test-chat') return true;
+    if (typeof this.opts.isOwnerOnlyAudience === 'boolean') return this.opts.isOwnerOnlyAudience;
+    if (typeof this.opts.isOwnerPersonal === 'boolean') return this.opts.isOwnerPersonal;
+    return true;
+  }
+
+  private formatTurnFailureReply(
+    prefix: string,
+    raw: string,
+    meta: TurnMeta | undefined,
+    lastUsage: TurnApiUsageSnapshot | null | undefined,
+    errorCode?: string,
+    statusCode?: number,
+    extraContext?: Pick<SessionErrorRecoveryContext, 'providerErrorCode' | 'sawRequestTooLargeRetry' | 'streamingErrorRetries'>,
+  ): { replyText: string; hint: string; suppressedForNonOwner: boolean } {
+    const usesCustomProvider = false;
+    const ownerOnlyAudience = this.isOwnerOnlyAudience(meta);
+    const isUnauth = isCopilotUnauthenticatedError(raw, errorCode, usesCustomProvider);
+    const isAuthFailure = isUnauth || isCopilotAuthFailure(raw, errorCode, statusCode, usesCustomProvider);
+
+    if (isAuthFailure) {
+      try {
+        this.opts.onCopilotAuthFailure?.({
+          kind: isUnauth ? 'unauthenticated' : 'auth-error',
+          raw,
+          errorCode,
+          statusCode,
+          conversationId: this.opts.conversationId,
+          ownerOnlyAudience,
+          source: meta?.source,
+        });
+      } catch (callbackErr) {
+        this.flog.warn('onCopilotAuthFailure threw', {
+          err: callbackErr instanceof Error ? callbackErr.message : String(callbackErr),
+        });
+      }
+      if (!ownerOnlyAudience) {
+        return {
+          replyText: NON_OWNER_UNAVAILABLE_REPLY,
+          hint: '',
+          suppressedForNonOwner: true,
+        };
+      }
+    }
+
+    const remapped = remapToUserError(raw);
+    const hint = sessionErrorRecoveryHint(raw, lastUsage, errorCode, statusCode, {
+      model: this.activeModelId(),
+      contextTier: this.effectiveContextTier(),
+      ...extraContext,
+      usesCustomProvider,
+      ownerOnlyAudience,
+    });
+    return {
+      replyText: `${prefix}${remapped}${hint}`,
+      hint,
+      suppressedForNonOwner: false,
+    };
   }
 
   private async reportTurnFailure(
@@ -4770,10 +4888,23 @@ export class ConversationWorker {
         catalog = toCopilotModelCatalog(await client.listModels());
       }
     } catch (err) {
+      const errMsg = err instanceof Error ? err.message : String(err);
       this.flog.warn('copilot model catalog unavailable before session start; keeping configured inference', {
         model: this.opts.model,
-        err: err instanceof Error ? err.message : String(err),
+        err: errMsg,
       });
+      if (isCopilotUnauthenticatedError(errMsg, undefined, false)) {
+        try {
+          const currentMeta = this.dispatcher.currentItem()?.meta;
+          this.opts.onCopilotAuthFailure?.({
+            kind: 'unauthenticated',
+            raw: errMsg,
+            conversationId: this.opts.conversationId,
+            ownerOnlyAudience: this.isOwnerOnlyAudience(currentMeta),
+            source: currentMeta?.source,
+          });
+        } catch { /* best-effort */ }
+      }
       return { reasoningEffort, contextTier };
     }
     const described = catalog?.find(entry => entry.id === this.opts.model);
@@ -6311,13 +6442,20 @@ export class ConversationWorker {
         data?.turnId != null && recovery.turnId != null && data.turnId !== recovery.turnId ? {} : recovery;
       const activeModel = this.activeModelId();
       const activeContextTier = this.effectiveContextTier();
-      const hint = sessionErrorRecoveryHint(raw, lastUsage, data?.errorCode, data?.statusCode, {
-        model: activeModel,
-        contextTier: activeContextTier,
-        providerErrorCode: data?.providerErrorCode,
-        sawRequestTooLargeRetry,
-        streamingErrorRetries,
-      });
+      const currentMeta = this.dispatcher.currentItem()?.meta;
+      const { replyText, hint, suppressedForNonOwner } = this.formatTurnFailureReply(
+        'Sorry — Copilot hit an error: ',
+        raw,
+        currentMeta,
+        lastUsage,
+        data?.errorCode,
+        data?.statusCode,
+        {
+          providerErrorCode: data?.providerErrorCode,
+          sawRequestTooLargeRetry,
+          streamingErrorRetries,
+        },
+      );
       this.flog.error('session.error', {
         errorType: data?.errorType,
         ...(typeof data?.statusCode === 'number' ? { statusCode: data.statusCode } : {}),
@@ -6331,13 +6469,14 @@ export class ConversationWorker {
         ...(sawRequestTooLargeRetry ? { sawRequestTooLargeRetry: true } : {}),
         ...(streamingErrorRetries ? { streamingErrorRetries } : {}),
         ...(hint ? { recoveryHintAppended: true } : {}),
+        ...(suppressedForNonOwner ? { nonOwnerAuthReplyIsolated: true } : {}),
       });
       const generation = this.dispatcher.currentGeneration();
       const error = new Error(raw);
       this.markActiveMessagesFailed(error);
       void this.reportTurnFailure(
-        `Sorry — Copilot hit an error: ${remapped}${hint}`,
-        this.dispatcher.currentItem()?.meta,
+        replyText,
+        currentMeta,
       );
       const completion = this.finishTurn(false, generation);
       if (generation !== undefined) {

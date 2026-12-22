@@ -356,6 +356,34 @@ export function buildActivityAuditPromptPayload(input: ActivityAuditRunnerInput)
   return JSON.stringify(activityAuditPayload(input));
 }
 
+export function parseStructuredJson<T>(raw: string, schema: z.ZodType<T>): T {
+  const trimmed = raw.trim();
+  const fenced = /^```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```$/i.exec(trimmed);
+  return schema.parse(JSON.parse(fenced ? fenced[1]!.trim() : trimmed));
+}
+
+/**
+ * Send a structured-output prompt using MessageOptions.responseSchema so providers that wrap
+ * valid JSON in a Markdown code fence are parsed cleanly instead of failing inside the SDK's
+ * raw JSON.parse.
+ */
+export async function sendStructured<T>(
+  session: Pick<CopilotSession, 'sendAndWait'>,
+  options: { prompt: string },
+  schema: z.ZodType<T>,
+  timeoutMs: number,
+): Promise<T> {
+  const result = await session.sendAndWait({ ...options, responseSchema: schema }, timeoutMs);
+  if (!result || typeof result !== 'object') {
+    throw new Error('The requested run completed without a structured assistant response.');
+  }
+  const content = 'data' in result && result.data && typeof result.data === 'object'
+    && 'content' in result.data && typeof result.data.content === 'string'
+    ? result.data.content
+    : undefined;
+  return content !== undefined ? parseStructuredJson(content, schema) : schema.parse(result);
+}
+
 /**
  * Run post-hoc LLM activity summarization & response-risk audit inside an
  * isolated, strictly zero-tool, zero-MCP, zero-memory Copilot session.
@@ -447,13 +475,14 @@ export async function runIsolatedActivityAudit(
         throw new Error('ACTIVITY_AUDIT_MODEL_MISMATCH');
       }
       runSignal.throwIfAborted();
-      const output = await session.sendAndWait(
+      const output = await sendStructured(
+        session,
         { prompt },
         ActivityAuditOutputSchema,
         ACTIVITY_AUDIT_TIMEOUT_MS,
       );
       return {
-        output: ActivityAuditOutputSchema.parse(output),
+        output,
         model: actual.modelId ?? (await session.rpc.model.getCurrent()).modelId ?? null,
         ...(sawCredits ? { creditNano: totalCreditNano } : {}),
       };

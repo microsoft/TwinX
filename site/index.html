@@ -373,7 +373,7 @@ Licensed under the MIT License. -->
       .hero-copy > p.hero-sub { max-width: 100%; margin-top: 10px; font-size: 14.5px; line-height: 1.54; }
       .hero-duo, .hero-copy .hero-note, .hero-actions .hero-qs-dup { display: none; }
       .hero-mobile-hint { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 12px; padding: 5px 10px; border: 1px solid #d9e2f4; border-radius: 10px; background: #f4f7ff; color: #3d4663; font-size: 12px; font-weight: 600; line-height: 1.4; }
-      .hero-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
+      .hero-actions { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, .85fr); gap: 10px; margin-top: 14px; }
       .hero-actions .hero-see-link { order: -1; justify-content: center; gap: 6px; min-height: 44px; padding: 8px 10px; border: 1px solid transparent; border-radius: 10px; background: var(--brand-gradient); color: #ffffff; font-size: 13px; box-shadow: 0 6px 16px -6px rgba(112, 57, 199, .55); white-space: nowrap; }
       .hero-actions .hero-see-link:hover { background: linear-gradient(110deg, #1956b7, #5b2ca8 52%, #9d2865); border-color: transparent; color: #ffffff; }
       .hero-actions .hero-play-badge { width: 20px; height: 20px; background: rgba(255, 255, 255, .22); box-shadow: none; }
@@ -405,10 +405,12 @@ Licensed under the MIT License. -->
       .scenario-panel { padding: 21px 16px; }
       .messages { padding: 18px 12px; }
     }
+    @media (max-width: 350px) {
+      .hero-actions { grid-template-columns: 1fr; }
+    }
     /* ---- Buttons & nav ---- */
     .button.ghost { gap: 10px; background: #ffffff; border-color: #c9d3ea; color: var(--ink); box-shadow: 0 4px 14px #4468cf14; }
     .button.ghost:hover { background: #f3f0ff; border-color: #a98ae6; box-shadow: 0 8px 20px #8058ca24; }
-    .hero-actions { gap: 12px 14px; }
     .nav-github svg { width: 18px; height: 18px; }
     .inline-link { color: var(--accent); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
     .platform-note strong { color: var(--ink); font-weight: 600; }

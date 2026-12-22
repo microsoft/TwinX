@@ -52,6 +52,7 @@ import {
   daemonLockPath,
   daemonPipePath,
   idleDevtunnelStatus,
+  type DaemonBotActiveThread,
   type DaemonBotRecord,
   type DaemonCapabilities,
   type DaemonHealthResponse,
@@ -260,10 +261,76 @@ function readBotDevTunnelEnabled(dataDir: string): boolean {
   return enabled;
 }
 
+function sanitizeTeamsThreadUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') return parsed.toString();
+  } catch { /* ignore */ }
+  return null;
+}
+
+function sanitizeConversationUrl(port: number, consolePath: string | null): string | null {
+  if (!consolePath) return null;
+  const trimmed = consolePath.trim();
+  if (!trimmed.startsWith('#/')) return null;
+  return `http://127.0.0.1:${port}/${trimmed}`;
+}
+
+function normalizeActiveThreads(raw: unknown, port: number): DaemonBotActiveThread[] {
+  if (!Array.isArray(raw)) return [];
+  const out: DaemonBotActiveThread[] = [];
+  for (const item of raw.slice(0, 50)) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const conversationId = typeof rec.conversationId === 'string' && rec.conversationId.trim()
+      ? rec.conversationId.trim()
+      : null;
+    if (!conversationId) continue;
+    const title = typeof rec.title === 'string' && rec.title.trim() ? rec.title.trim() : conversationId;
+    const kind = typeof rec.kind === 'string' && rec.kind.trim() ? rec.kind.trim() : undefined;
+    const inFlight = Boolean(rec.inFlight);
+    const pendingDepth = typeof rec.pendingDepth === 'number' && Number.isFinite(rec.pendingDepth)
+      ? Math.max(0, Math.floor(rec.pendingDepth))
+      : 0;
+    const detail = typeof rec.detail === 'string' && rec.detail.trim()
+      ? rec.detail.trim()
+      : (inFlight ? 'Active turn' : pendingDepth > 0 ? `${pendingDepth} queued` : 'Active');
+    const consolePath = typeof rec.consolePath === 'string' && rec.consolePath.trim().startsWith('#/')
+      ? rec.consolePath.trim()
+      : null;
+    const rawMsg = typeof rec.currentTurnMessage === 'string' ? rec.currentTurnMessage.trim() : '';
+    const currentTurnMessage = rawMsg ? (rawMsg.length > 240 ? `${rawMsg.slice(0, 239)}…` : rawMsg) : null;
+    const actorName = typeof rec.actorName === 'string' && rec.actorName.trim() ? rec.actorName.trim() : null;
+    const source = typeof rec.source === 'string' && rec.source.trim() ? rec.source.trim() : null;
+    const startedAt = typeof rec.startedAt === 'number' && Number.isFinite(rec.startedAt) ? rec.startedAt : null;
+    out.push({
+      conversationId,
+      title,
+      ...(kind ? { kind } : {}),
+      inFlight,
+      pendingDepth,
+      detail,
+      consolePath,
+      conversationUrl: sanitizeConversationUrl(port, consolePath),
+      teamsThreadUrl: sanitizeTeamsThreadUrl(rec.teamsThreadUrl),
+      currentTurnMessage,
+      actorName,
+      source,
+      startedAt,
+    });
+  }
+  return out;
+}
+
 async function probeBotHealth(port: number, expectedBotAppId?: string | null): Promise<{
   botAppId: string | null;
   ready: boolean;
   busy: boolean;
+  activeThreadCount: number;
+  activeThreads: DaemonBotActiveThread[];
   updateIdle: boolean;
   updateIdleReason: string | null;
   idleMs: number | null;
@@ -281,6 +348,8 @@ async function probeBotHealth(port: number, expectedBotAppId?: string | null): P
       botAppId?: unknown;
       ready?: boolean;
       busy?: boolean;
+      activeThreadCount?: unknown;
+      activeThreads?: unknown;
       updateIdle?: unknown;
       updateIdleReason?: unknown;
       idleMs?: number | null;
@@ -297,10 +366,16 @@ async function probeBotHealth(port: number, expectedBotAppId?: string | null): P
         return null;
       }
     }
+    const activeThreads = normalizeActiveThreads(body.activeThreads, port);
+    const activeThreadCount = typeof body.activeThreadCount === 'number' && Number.isFinite(body.activeThreadCount)
+      ? Math.max(activeThreads.length, Math.floor(body.activeThreadCount))
+      : activeThreads.length;
     return {
       botAppId: actualBotId,
       ready: Boolean(body.ready),
-      busy: Boolean(body.busy),
+      busy: Boolean(body.busy) || activeThreadCount > 0,
+      activeThreadCount,
+      activeThreads,
       updateIdle: body.updateIdle === true,
       updateIdleReason: typeof body.updateIdleReason === 'string' ? body.updateIdleReason : null,
       idleMs: typeof body.idleMs === 'number' ? body.idleMs : null,
@@ -465,6 +540,8 @@ export async function startDaemonServer(opts: StartDaemonOptions): Promise<Daemo
       let running = Boolean(pid && isPidAlive(pid));
       let ready = false;
       let busy = false;
+      let activeThreadCount = 0;
+      let activeThreads: DaemonBotActiveThread[] = [];
       let updateIdle = false;
       let updateIdleReason: string | null = null;
       let idleMs: number | null = null;
@@ -478,6 +555,8 @@ export async function startDaemonServer(opts: StartDaemonOptions): Promise<Daemo
           pid = health.pid ?? pid;
           ready = health.ready;
           busy = health.busy;
+          activeThreadCount = health.activeThreadCount;
+          activeThreads = health.activeThreads;
           updateIdle = health.updateIdle;
           updateIdleReason = health.updateIdleReason;
           idleMs = health.idleMs;
@@ -533,6 +612,8 @@ export async function startDaemonServer(opts: StartDaemonOptions): Promise<Daemo
         version: botVersion,
         ready,
         busy,
+        activeThreadCount: running ? activeThreadCount : 0,
+        activeThreads: running ? activeThreads : [],
         updateIdle,
         updateIdleReason,
         idleMs,

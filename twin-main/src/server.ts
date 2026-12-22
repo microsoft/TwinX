@@ -849,10 +849,41 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
     // item list. Never throws: a healthz probe must always answer.
     let busy = false;
     let idleMs: number | null = null;
+    let activeThreads: Array<{
+      conversationId: string;
+      title: string;
+      kind: string;
+      inFlight: boolean;
+      pendingDepth: number;
+      detail: string;
+      consolePath: string | null;
+      teamsThreadUrl: string | null;
+      currentTurnMessage: string | null;
+      actorName: string | null;
+      source: string | null;
+      startedAt: number | null;
+    }> = [];
     try {
       const b = state.bundle;
       if (b) {
-        busy = b.orchestrator.workloadSnapshot().length > 0;
+        activeThreads = b.orchestrator.activeThreadsSnapshot();
+        for (const tc of b.testChatRegistry.runningTestChatBlockers()) {
+          activeThreads.push({
+            conversationId: tc.id,
+            title: tc.title,
+            kind: 'test-chat',
+            inFlight: true,
+            pendingDepth: 0,
+            detail: tc.detail,
+            consolePath: tc.consolePath,
+            teamsThreadUrl: null,
+            currentTurnMessage: null,
+            actorName: null,
+            source: 'test-chat',
+            startedAt: null,
+          });
+        }
+        busy = activeThreads.length > 0 || b.orchestrator.workloadSnapshot().length > 0;
         const maxEvt = b.conversations.maxLastEventAt();
         idleMs = maxEvt != null ? Math.max(0, Date.now() - maxEvt) : null;
       }
@@ -889,6 +920,8 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
       lastConnectError: state.lastConnectError,
       restartError,
       busy,
+      activeThreadCount: activeThreads.length,
+      activeThreads,
       updateIdle: isUpdateIdle,
       updateIdleReason: isUpdateIdleReason,
       idleMs,

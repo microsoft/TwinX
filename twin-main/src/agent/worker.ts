@@ -787,6 +787,7 @@ export class ConversationWorker {
   private completedTurnBoundary?: { sessionId: string; eventId: string; event?: SessionEvent };
   private readonly diagnosticTasks = new Map<string, { accepted: boolean; finished: boolean; delivering?: boolean }>();
   private lastActivityAt = 0;
+  private currentTurnStartedAtMs: number | null = null;
   private hasPersistedSession = false;
   private initialAgentMode?: AgentMode;
   private readonly toolGate?: ExternalToolGate<TurnMeta>;
@@ -1148,6 +1149,33 @@ export class ConversationWorker {
       visibleReplyCount: this.textBlocksThisTurn,
       sessionId: this.currentSessionId() ?? null,
     };
+  }
+
+  /** Read-only preview of the currently active turn's message and caller metadata (for daemon/Console status). */
+  currentTurnPreview(): {
+    message: string | null;
+    actorName: string | null;
+    source: string | null;
+    startedAt: number | null;
+  } {
+    const item = this.dispatcher.currentItem();
+    if (!item) {
+      return { message: null, actorName: null, source: null, startedAt: null };
+    }
+    const raw = typeof item.text === 'string' ? item.text : '';
+    const cleaned = raw
+      .replace(/<memory>[\s\S]*?<\/memory>/gi, '')
+      .replace(/<wiki>[\s\S]*?<\/wiki>/gi, '')
+      .replace(/<<TWIN-CTX[\s\S]*?TWIN-CTX>>/g, '')
+      .replace(/<at>([^:<]+)(?::[^<]*)?<\/at>/g, '@$1')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const message = cleaned ? (cleaned.length > 240 ? `${cleaned.slice(0, 239)}…` : cleaned) : null;
+    const meta = item.meta as { actorName?: unknown; source?: unknown } | undefined;
+    const actorName = typeof meta?.actorName === 'string' && meta.actorName.trim() ? meta.actorName.trim() : null;
+    const source = typeof meta?.source === 'string' && meta.source.trim() ? meta.source.trim() : null;
+    const startedAt = this.currentTurnStartedAtMs;
+    return { message, actorName, source, startedAt };
   }
 
   /** Authoritative maintenance gate: no queued/Twin turn, no spontaneous SDK
@@ -1651,6 +1679,7 @@ export class ConversationWorker {
       opts.conversationId,
       {
         openTurn: (item, generation) => {
+          this.currentTurnStartedAtMs = this.now();
           void this.openTurn(item, generation);
         },
         sendImmediate: (item, generation) => this.startImmediateSend(item, generation),
@@ -1678,6 +1707,7 @@ export class ConversationWorker {
           }
         },
         onTurnComplete: (consumedEventIds) => {
+          this.currentTurnStartedAtMs = null;
           const boundary = this.completedTurnBoundary;
           this.completedTurnBoundary = undefined;
           try {

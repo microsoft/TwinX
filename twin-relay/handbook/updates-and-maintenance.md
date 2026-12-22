@@ -63,12 +63,16 @@ Both Console header buttons affect only this bot. Save edits and confirm only wh
 
 To restart one conversation's worker, see [Commands and controls](./commands-and-controls.md).
 
+## Monitor bots on this machine
+
+In **Console > Settings > This machine**, **Bots on this machine** shows each host bot's status, active thread count, running or queued threads, a brief current-turn preview, and links to Console (`127.0.0.1`) or Teams.
+
 ## Stay online
 
 Twin replies only while its computer is on and running Twin.
 
 - Console > Settings > Connection & identity > Connection and sign-in shows relay, sign-in, quota and readiness.
-- Use `/login` in your Owner 1:1 chat to inspect, sign in (`github.com` or `*.ghe.com` via device code), switch, or sign out GitHub Copilot CLI accounts, or run `node dist/index.js login` from `twin-main/` on your computer. Relay sign-in is separate and uses native Microsoft Entra MSAL via Console **Sign in** or `node dist/index.js auth login` (no Azure CLI is required for end users; Azure CLI is only needed by admins deploying the Relay). For more sign-in troubleshooting, see [Troubleshooting](./troubleshooting.md).
+- Use `/login` in Owner 1:1 (or `node dist/index.js login` in `twin-main/`) for GitHub Copilot CLI accounts (`github.com` or `*.ghe.com`). Relay sign-in uses native Entra MSAL via Console **Sign in** or `node dist/index.js auth login` (no Azure CLI needed for end users). See [Troubleshooting](./troubleshooting.md).
 
 ## Manage your bot's identity and Portal settings
 

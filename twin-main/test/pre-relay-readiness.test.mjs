@@ -455,3 +455,211 @@ test('startup skips full-history transcript repair before Relay connect while Co
   await worker.warmUp();
   assert.equal(sawRepairedBeforeResume, true, 'ConversationWorker must lazily repair orphaned transcript before resumeSession');
 });
+
+test('boot auto-connect retries transient pre-Relay auth failures with bounded backoff, skips InteractiveSignInRequired, and cancels timers on reconnect/close', async (t) => {
+  async function bootFixture({ getTokenImpl, delaysMs, onLocalOrchestratorReady }) {
+    const dataDir = await mkdtemp(join(tmpdir(), 'twin-boot-retry-'));
+    const relayStub = createServer((_req, res) => { res.writeHead(404).end(); });
+    await new Promise(resolve => relayStub.listen(0, '127.0.0.1', resolve));
+    const relayBase = `http://127.0.0.1:${relayStub.address().port}`;
+    const botAppId = randomUUID();
+    await writeFile(join(dataDir, 'config.json'), JSON.stringify({
+      botAppId,
+      displayName: 'Boot Retry Fixture Bot',
+      ownerOid: '22222222-2222-4222-8222-222222222222',
+      ownerUpn: 'owner@example.test',
+      aadTenantId: '33333333-3333-4333-8333-333333333333',
+      aadAudience: 'api://44444444-4444-4444-8444-444444444444',
+      aadScope: 'api://44444444-4444-4444-8444-444444444444/twin.connect',
+      relayUrl: relayBase,
+      relayPublicBaseUrl: 'https://relay.example.test',
+    }));
+    await writeFile(join(dataDir, 'local-overrides.json'), JSON.stringify({
+      autoUpdate: false,
+      devTunnel: { enabled: false },
+      terminus: { enabled: false },
+      shortcutsBootstrappedAt: Date.now(),
+    }));
+    const reservation = createServer();
+    await new Promise(resolve => reservation.listen(0, '127.0.0.1', resolve));
+    const reservedPort = reservation.address().port;
+    await new Promise(resolve => reservation.close(resolve));
+
+    const handle = await startServer({
+      port: reservedPort,
+      paths: resolveConfigPaths(dataDir),
+      botAppId,
+      daemonClient: null,
+      bootConnectRetry: { delaysMs, jitterRatio: 0 },
+      onLocalOrchestratorReady,
+      tokenSourceFactory: () => ({
+        getToken: getTokenImpl,
+        ensureToken: getTokenImpl,
+        async clearCache() {},
+      }),
+    });
+    const cleanup = async () => {
+      try { await handle.close(); } catch { /* ignore */ }
+      await new Promise(resolve => { relayStub.closeAllConnections?.(); relayStub.close(resolve); });
+      await rm(dataDir, { recursive: true, force: true });
+    };
+    return { handle, dataDir, base: `http://127.0.0.1:${handle.port}`, cleanup };
+  }
+
+  t.after(async () => {
+    try { await disposeCopilotClient(true); } catch { /* ignore */ }
+  });
+
+  // 1. Transient MSAL lockfile error at boot recovers automatically after backoff retry
+  let transientCalls = 0;
+  const f1 = await bootFixture({
+    delaysMs: [40, 80],
+    getTokenImpl: async () => {
+      transientCalls += 1;
+      if (transientCalls === 1) {
+        throw new Error("PermissionError: [Errno 13] Permission denied: 'C:\\Users\\owner\\.azure\\msal_token_cache.bin.lockfile'");
+      }
+      return {
+        accessToken: 'recovered-boot-tok',
+        expiresAt: Date.now() + 3600_000,
+        oid: '22222222-2222-4222-8222-222222222222',
+        upn: 'owner@example.test',
+      };
+    },
+  });
+  try {
+    let status;
+    for (let i = 0; i < 80; i++) {
+      status = await (await fetch(`${f1.base}/api/status`)).json();
+      if (status.uiMounted && status.signedIn) break;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    assert.ok(transientCalls >= 2, `expected boot retry to invoke getToken again (got ${transientCalls})`);
+    assert.equal(status.signedIn, true, 'bot must recover signedIn=true after transient boot auth error');
+    assert.equal(status.uiMounted, true, 'bot must mount UI after transient boot auth recovery');
+    assert.equal(status.lastConnectError, null, 'lastConnectError must clear on recovery');
+  } finally {
+    await f1.cleanup();
+  }
+
+  // 2. InteractiveSignInRequired must NEVER be retried automatically
+  let interactiveCalls = 0;
+  const f2 = await bootFixture({
+    delaysMs: [30, 30],
+    getTokenImpl: async () => {
+      interactiveCalls += 1;
+      throw new InteractiveSignInRequired("MSAL/WAM requires sign-in");
+    },
+  });
+  try {
+    for (let i = 0; i < 20; i++) {
+      const h = await (await fetch(`${f2.base}/api/healthz`)).json();
+      if (h.lastConnectError) break;
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    await new Promise(resolve => setTimeout(resolve, 150));
+    assert.equal(interactiveCalls, 1, 'InteractiveSignInRequired must not trigger boot retry');
+  } finally {
+    await f2.cleanup();
+  }
+
+  // 3. Manual /api/reconnect cancels pending boot retry timer (no duplicate retry)
+  let reconnectCalls = 0;
+  const f3 = await bootFixture({
+    delaysMs: [180],
+    getTokenImpl: async () => {
+      reconnectCalls += 1;
+      if (reconnectCalls === 1) {
+        throw new Error('transient lockfile contention');
+      }
+      // Throw InteractiveSignInRequired on manual reconnect so socket.io does not start
+      // and call getToken() on its own, isolating whether the boot retry timer was cancelled.
+      throw new InteractiveSignInRequired("MSAL/WAM requires sign-in");
+    },
+  });
+  try {
+    for (let i = 0; i < 30; i++) {
+      const h = await (await fetch(`${f3.base}/api/healthz`)).json();
+      if (h.lastConnectError) break;
+      await new Promise(resolve => setTimeout(resolve, 15));
+    }
+    const res = await fetch(`${f3.base}/api/reconnect`, { method: 'POST', headers: { accept: 'application/json' } });
+    assert.equal(res.status, 200);
+    for (let i = 0; i < 40; i++) {
+      const h = await (await fetch(`${f3.base}/api/healthz`)).json();
+      if (h.lastConnectError?.includes('sign-in required')) break;
+      await new Promise(resolve => setTimeout(resolve, 15));
+    }
+    assert.equal(reconnectCalls, 2);
+    // Wait past the original 180ms boot retry timer to prove it was cancelled
+    await new Promise(resolve => setTimeout(resolve, 260));
+    assert.equal(reconnectCalls, 2, 'cancelled boot retry timer must not fire after manual /api/reconnect');
+  } finally {
+    await f3.cleanup();
+  }
+
+  // 4. Shutdown cancels pending boot retry timer so no post-close attempt fires
+  let shutdownCalls = 0;
+  const f4 = await bootFixture({
+    delaysMs: [120],
+    getTokenImpl: async () => {
+      shutdownCalls += 1;
+      throw new Error('transient lockfile contention');
+    },
+  });
+  for (let i = 0; i < 30; i++) {
+    const h = await (await fetch(`${f4.base}/api/healthz`)).json();
+    if (h.lastConnectError) break;
+    await new Promise(resolve => setTimeout(resolve, 15));
+  }
+  await f4.cleanup();
+  const callsAtClose = shutdownCalls;
+  await new Promise(resolve => setTimeout(resolve, 200));
+  assert.equal(shutdownCalls, callsAtClose, 'closeRuntime must cancel pending boot retry timer');
+
+  // 5. Shutdown while a boot retry is ALREADY in-flight in getToken() must invalidate the attempt
+  //    so resolving the deferred token afterwards never initializes the orchestrator or opens the DB.
+  let inFlightCalls = 0;
+  let orchestratorReadyCount = 0;
+  let resolveRetryInFlight;
+  let signalRetryStarted;
+  const retryStarted = new Promise(resolve => { signalRetryStarted = resolve; });
+  const deferredRetryToken = new Promise(resolve => { resolveRetryInFlight = resolve; });
+
+  const f5 = await bootFixture({
+    delaysMs: [25],
+    onLocalOrchestratorReady: () => { orchestratorReadyCount += 1; },
+    getTokenImpl: async () => {
+      inFlightCalls += 1;
+      if (inFlightCalls === 1) {
+        throw new Error('transient lockfile contention');
+      }
+      signalRetryStarted();
+      return await deferredRetryToken;
+    },
+  });
+  try {
+    await retryStarted;
+    assert.equal(inFlightCalls, 2, 'second boot retry attempt must be in flight in getToken()');
+    await f5.handle.close();
+
+    // Now resolve the deferred token AFTER closeRuntime() has finished.
+    resolveRetryInFlight({
+      accessToken: 'late-token-after-close',
+      expiresAt: Date.now() + 3600_000,
+      oid: '22222222-2222-4222-8222-222222222222',
+      upn: 'owner@example.test',
+    });
+    await new Promise(resolve => setTimeout(resolve, 150));
+
+    assert.equal(orchestratorReadyCount, 0, 'resolving token after closeRuntime must not build orchestrator');
+    const filesAfterClose = await readdir(f5.dataDir);
+    assert.equal(
+      filesAfterClose.some(name => name.endsWith('.db') || name.endsWith('.sqlite')),
+      false,
+      `resolving token after closeRuntime must not open/create DB (found: ${filesAfterClose.join(', ')})`,
+    );
+  } finally {
+    await f5.cleanup();
+  }
+});

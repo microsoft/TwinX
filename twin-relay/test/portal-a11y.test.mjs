@@ -315,3 +315,42 @@ test('manifest editor role="tablist" contains only role="tab" children and /port
   assert.match(detailHtml, /class="steps portal-steps"/);
   assert.match(detailHtml, /data-cf="cf-tpl-zip"/);
 });
+
+test('Portal header Light/Dark theme toggle buttons use flex centering and 6px gap across shared headers', () => {
+  const { book, revision } = loadHandbook();
+  const list = {
+    q: '', sort: 'createdAt', order: 'desc', page: 1, pageSize: 25, total: 1,
+    sortOptions: [{ value: 'createdAt', label: 'Created' }],
+  };
+  const sharedHeaderPages = [
+    ['/portal/', renderBotsList({ session, myBots: [sampleBot], canCreate: true, showNetwork: true, isAdmin: true, role: 'admin' })],
+    ['/portal/bots/:id', renderBotDetail({ session, bot: sampleBot, isOwner: true, canDeprovision: true, isAdmin: true, role: 'admin', connection: null })],
+    ['/portal?tab=network', renderPortalNetwork({ session, role: 'admin', isAdmin: true, view: { ownedBots: [sampleBot], bots: [], scopes: [], warnings: [] } })],
+    ['/portal/guides', shell('Twin handbook', session, handbookBody(book, revision), { isAdmin: true, role: 'admin', section: 'handbook' })],
+    ['/portal/admin/bots', renderAdminBots({ session, bots: [sampleBot], fleetConnections: {}, list })],
+  ];
+
+  for (const [route, html] of sharedHeaderPages) {
+    const header = html.match(/<header class="owner-head">[\s\S]*?<\/header>/)?.[0];
+    assert.ok(header, `${route} must render shared .owner-head header`);
+    assert.match(header, /<div class="themes"[^>]*>[\s\S]*?<button[^>]*data-theme="light"[^>]*><svg class="glyph"[\s\S]*?<\/svg><span>Light<\/span><\/button>[\s\S]*?<button[^>]*data-theme="dark"[^>]*><svg class="glyph"[\s\S]*?<\/svg><span>Dark<\/span><\/button>/, `${route} must render Light/Dark theme toggle markup`);
+
+    const inlineBlockIdx = html.indexOf('button, .btn {');
+    const themeRuleMatch = html.match(/\.owner-head \.themes button(?:,\s*\.owner-head \.profile)?\s*\{([^}]*)\}/);
+    assert.ok(inlineBlockIdx >= 0 && themeRuleMatch && themeRuleMatch.index > inlineBlockIdx, `${route} .owner-head .themes button rule must appear after base button rule`);
+    const decls = themeRuleMatch[1];
+    assert.match(decls, /display\s*:\s*(?:inline-)?flex\b/, `${route} theme button must override display:inline-block with flex/inline-flex`);
+    assert.match(decls, /align-items\s*:\s*center\b/, `${route} theme button must vertically center icon and label`);
+    assert.match(decls, /justify-content\s*:\s*center\b/, `${route} theme button must horizontally center icon-only and labeled states`);
+    assert.match(decls, /gap\s*:\s*6px\b/, `${route} theme button must preserve 6px icon-label gap`);
+    assert.match(decls, /min-height\s*:\s*30px\b/, `${route} theme button must preserve 30px min-height`);
+
+    const narrow1100 = html.match(/@media\(max-width:1100px\)\s*\{([\s\S]*?)\n\}/)?.[1] ?? '';
+    assert.match(narrow1100, /\.owner-head \.themes button span\s*\{\s*display\s*:\s*none\s*\}/, `${route} must hide theme button text label at <=1100px`);
+    assert.doesNotMatch(narrow1100, /\.owner-head \.themes button\s*\{[^}]*display\s*:\s*inline-block/, `${route} must not reset theme button display at <=1100px`);
+
+    const narrow760 = html.match(/@media\(max-width:760px\)\s*\{([\s\S]*?)\n\}/)?.[1] ?? '';
+    assert.match(narrow760, /\.owner-head \.themes button\s*\{\s*padding\s*:\s*6px\s*\}/, `${route} must keep compact 6px padding at <=760px`);
+    assert.doesNotMatch(narrow760, /\.owner-head \.themes button\s*\{[^}]*display\s*:\s*inline-block/, `${route} must not reset theme button display at <=760px`);
+  }
+});

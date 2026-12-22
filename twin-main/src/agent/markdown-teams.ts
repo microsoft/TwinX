@@ -94,8 +94,9 @@ export function normalizeTeamsMarkdown(text: string): string {
 export function prepareTeamsMarkdown(text: string): PreparedTeamsMarkdown {
   const normalized = normalizeTeamsMarkdown(text);
   if (!hasGfmTable(normalized)) return { text: normalized };
+  const htmlNormalized = normalizeBoldPunctuation(normalizeExtendedMarkdownHtml(normalized));
   return {
-    text: normalizeBoldPunctuation(normalizeExtendedMarkdownHtml(normalized)),
+    text: escapeExtendedMarkdownLessThan(htmlNormalized),
     textFormat: 'extendedmarkdown',
   };
 }
@@ -106,6 +107,18 @@ export function prepareTeamsMarkdown(text: string): PreparedTeamsMarkdown {
 // trailing punctuation outside the strong span (`**原因**：页面`) renders bold.
 const BOLD_TRAILING_PUNCT_RE =
   /\*\*([^*\n]*?[^\s*\p{P}\p{S}])([\p{P}\p{S}]+)\*\*(?=[^\s\p{P}\p{S}])/gu;
+const TRAILING_HTML_ENTITY_STEM_RE =
+  /&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31})$/;
+
+function moveTrailingBoldPunctuation(text: string): string {
+  return text.replace(BOLD_TRAILING_PUNCT_RE, (match, inner: string, punct: string) => {
+    if (punct.startsWith(';') && TRAILING_HTML_ENTITY_STEM_RE.test(inner)) {
+      const restPunct = punct.slice(1);
+      return restPunct ? `**${inner};**${restPunct}` : match;
+    }
+    return `**${inner}**${punct}`;
+  });
+}
 
 type InlineSegment = { kind: 'text' | 'code'; value: string };
 
@@ -168,6 +181,10 @@ function splitInlineCode(line: string): InlineSegment[] {
   let plainStart = 0;
   while (i < line.length) {
     if (line[i] !== '`') {
+      i++;
+      continue;
+    }
+    if (isEscaped(line, i)) {
       i++;
       continue;
     }
@@ -264,6 +281,7 @@ interface TokenRewriter {
   rewriteTable(raw: string): string;
   rewriteHtmlBlock(raw: string): string;
   rewriteInlineBlock(raw: string, tokens: readonly MarkdownToken[] | undefined): string;
+  rewriteDef?(raw: string): string;
 }
 
 function rewriteTokenList(
@@ -360,10 +378,11 @@ function rewriteListItemToken(token: MarkdownToken, rewriter: TokenRewriter): st
 
 function rewriteBlockToken(token: MarkdownToken, rewriter: TokenRewriter): string {
   const raw = token.raw ?? '';
-  if (!raw || token.type === 'code' || token.type === 'codespan' || token.type === 'space' || token.type === 'hr' || token.type === 'def' || token.type === 'checkbox') {
+  if (!raw || token.type === 'code' || token.type === 'codespan' || token.type === 'space' || token.type === 'hr' || token.type === 'checkbox') {
     return raw;
   }
   if (!rewriter.shouldInspect(raw)) return raw;
+  if (token.type === 'def') return rewriter.rewriteDef ? rewriter.rewriteDef(raw) : raw;
   if (token.type === 'table') return rewriter.rewriteTable(raw);
   if (token.type === 'blockquote') return rewriteBlockquoteToken(token, rewriter);
   if (token.type === 'list') {
@@ -395,7 +414,7 @@ const BOLD_PUNCTUATION_REWRITER: TokenRewriter = {
       .map((line) =>
         isTableDelimiterRow(line) || !line.includes('**')
           ? line
-          : mapOutsideInlineCode(line, (part) => part.replace(BOLD_TRAILING_PUNCT_RE, '**$1**$2')),
+          : mapOutsideInlineCode(line, moveTrailingBoldPunctuation),
       )
       .join('\n'),
   rewriteHtmlBlock: (raw) => raw,
@@ -406,7 +425,7 @@ const BOLD_PUNCTUATION_REWRITER: TokenRewriter = {
       .map((seg) =>
         seg.kind === 'code' || !seg.value.includes('**')
           ? seg.value
-          : seg.value.replace(BOLD_TRAILING_PUNCT_RE, '**$1**$2'),
+          : moveTrailingBoldPunctuation(seg.value),
       )
       .join('');
   },
@@ -731,4 +750,474 @@ function normalizeExtendedMarkdownHtml(text: string): string {
   // line) re-lex as their true Markdown blocks (blockquotes, code, tables, etc.).
   const withHr = rewriteMarkdownDocument(text, STANDALONE_HR_REWRITER);
   return rewriteMarkdownDocument(withHr, EXTENDED_MARKDOWN_HTML_REWRITER);
+}
+
+// Keep aligned with mention-render.ts MENTION_RE branch 8/9 (`<at>Name:GUID|MRI>`).
+const MALFORMED_AT_HANDLE_RE =
+  /^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|(?:29|28|8):[A-Za-z0-9:_=+/.\\-]+)$/;
+
+function isEscaped(text: string, index: number): boolean {
+  let backslashes = 0;
+  for (let p = index - 1; p >= 0 && text[p] === '\\'; p--) backslashes++;
+  return (backslashes & 1) === 1;
+}
+
+function isAsciiDigit(ch: string | undefined): boolean {
+  return ch !== undefined && ch >= '0' && ch <= '9';
+}
+
+function isAsciiAlphaNum(ch: string): boolean {
+  return (
+    (ch >= 'a' && ch <= 'z') ||
+    (ch >= 'A' && ch <= 'Z') ||
+    (ch >= '0' && ch <= '9')
+  );
+}
+
+function isMathSpace(ch: string | undefined): boolean {
+  return ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r';
+}
+
+function findClosingDoubleDollar(text: string, start: number): number {
+  let i = start;
+  while (i + 1 < text.length) {
+    const idx = text.indexOf('$$', i);
+    if (idx === -1) return -1;
+    if (!isEscaped(text, idx)) return idx;
+    i = idx + 1;
+  }
+  return -1;
+}
+
+/**
+ * Find the closing `$` for a KaTeX/Pandoc inline math span starting at `start`
+ * (immediately after the opening `$`). Stops at newlines or any invalid
+ * unescaped `$` so currency pairs like `$5 < $10` or `$100 to $200` never
+ * swallow surrounding prose.
+ */
+function findClosingInlineDollar(text: string, start: number): number {
+  for (let j = start; j < text.length; j++) {
+    const ch = text[j]!;
+    if (ch === '\n' || ch === '\r') return -1;
+    if (ch !== '$' || isEscaped(text, j)) continue;
+    if (
+      j > start &&
+      !isMathSpace(text[j - 1]) &&
+      text[j + 1] !== '$' &&
+      !isAsciiDigit(text[j + 1])
+    ) {
+      return j;
+    }
+    return -1;
+  }
+  return -1;
+}
+
+/**
+ * Match a legitimate `<at>...</at>` mention (or the malformed-close
+ * `<at>Name:GUID|MRI>` form accepted by `renderMentions`) starting at `start`.
+ * Returns the exclusive end index, or `-1` when no valid mention starts there.
+ */
+function matchAtMentionEnd(text: string, start: number): number {
+  if (!text.startsWith('<at>', start)) return -1;
+  const contentStart = start + 4;
+  for (let p = contentStart; p < text.length; p++) {
+    const ch = text[p]!;
+    if (ch === '\n' || ch === '\r') return -1;
+    if (ch === '<') {
+      if (p > contentStart && text.startsWith('</at>', p)) return p + 5;
+      return -1;
+    }
+    if (ch === '>') {
+      const inner = text.slice(contentStart, p);
+      const colon = inner.indexOf(':');
+      if (colon > 0 && MALFORMED_AT_HANDLE_RE.test(inner.slice(colon + 1))) {
+        return p + 1;
+      }
+      return -1;
+    }
+  }
+  return -1;
+}
+
+function encodeLinkDestination(dest: string): string {
+  let out = '';
+  for (let i = 0; i < dest.length; i++) {
+    const ch = dest[i]!;
+    if (ch === ' ') out += '%20';
+    else if (ch === '\t') out += '%09';
+    else if (ch === '(') out += '%28';
+    else if (ch === ')') out += '%29';
+    else if (ch === '<') out += '%3C';
+    else if (ch === '>') out += '%3E';
+    else out += ch;
+  }
+  return out;
+}
+
+function escapeMarkdownLinkLabel(label: string): string {
+  let out = '';
+  for (let i = 0; i < label.length; i++) {
+    const ch = label[i]!;
+    if (ch === '[' || ch === ']' || ch === '*' || ch === '`' || ch === '~' || ch === '\\') {
+      out += `\\${ch}`;
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+function isEmailLocalChar(ch: string): boolean {
+  return (
+    isAsciiAlphaNum(ch) ||
+    ".!#$%&'*+/=?^_`{|}~-".includes(ch)
+  );
+}
+
+function isAutolinkEmail(inner: string): boolean {
+  const at = inner.indexOf('@');
+  if (at <= 0 || at === inner.length - 1 || inner.indexOf('@', at + 1) !== -1) return false;
+  for (let i = 0; i < at; i++) {
+    if (!isEmailLocalChar(inner[i]!)) return false;
+  }
+  const labels = inner.slice(at + 1).split('.');
+  if (labels.length < 2) return false;
+  for (const label of labels) {
+    if (label.length === 0 || label.length > 63) return false;
+    if (!isAsciiAlphaNum(label[0]!) || !isAsciiAlphaNum(label[label.length - 1]!)) return false;
+    for (let i = 1; i < label.length - 1; i++) {
+      const ch = label[i]!;
+      if (!isAsciiAlphaNum(ch) && ch !== '-') return false;
+    }
+  }
+  return true;
+}
+
+function isAutolinkMailtoRest(rest: string): boolean {
+  if (!rest) return false;
+  const q = rest.indexOf('?');
+  const addrPart = q === -1 ? rest : rest.slice(0, q);
+  const queryPart = q === -1 ? undefined : rest.slice(q + 1);
+  if (addrPart.length > 0) {
+    if (!addrPart.split(',').every((addr) => isAutolinkEmail(addr))) return false;
+  } else if (!queryPart) {
+    return false;
+  }
+  return true;
+}
+
+function isAutolinkUrl(inner: string): boolean {
+  const colon = inner.indexOf(':');
+  if (colon <= 0) return false;
+  let scheme = '';
+  for (let i = 0; i < colon; i++) {
+    const code = inner.charCodeAt(i);
+    if (code >= 65 && code <= 90) scheme += String.fromCharCode(code + 32);
+    else if (code >= 97 && code <= 122) scheme += inner[i]!;
+    else return false;
+  }
+  const rest = inner.slice(colon + 1);
+  if (scheme === 'http' || scheme === 'https' || scheme === 'ftp' || scheme === 'ftps') {
+    return rest.startsWith('//') && rest.length > 2;
+  }
+  if (scheme === 'mailto') {
+    return isAutolinkMailtoRest(rest);
+  }
+  return false;
+}
+
+/**
+ * Rewrite CommonMark URL/email autolinks (`<https://...>`, `<user@example.com>`)
+ * into equivalent Markdown links without `<...>` so Teams' HTML stripper
+ * never mistakes them for invalid XML tag names.
+ */
+function matchAutolink(text: string, ltIndex: number): { end: number; replacement: string } | null {
+  let gt = -1;
+  for (let p = ltIndex + 1; p < text.length; p++) {
+    const ch = text[p]!;
+    if (ch === '>') {
+      gt = p;
+      break;
+    }
+    const code = ch.charCodeAt(0);
+    if (ch === '<' || code <= 0x20 || code === 0x7f) return null;
+  }
+  if (gt <= ltIndex + 1) return null;
+  const inner = text.slice(ltIndex + 1, gt);
+  if (isAutolinkUrl(inner)) {
+    return {
+      end: gt + 1,
+      replacement: `[${escapeMarkdownLinkLabel(inner)}](${encodeLinkDestination(inner)})`,
+    };
+  }
+  if (isAutolinkEmail(inner)) {
+    return {
+      end: gt + 1,
+      replacement: `[${inner}](mailto:${inner})`,
+    };
+  }
+  return null;
+}
+
+/**
+ * Skip CommonMark link whitespace (spaces, tabs, and at most one line ending —
+ * never a blank line). Returns `-1` if a blank line is encountered.
+ */
+function skipLinkWhitespace(text: string, start: number): number {
+  let i = start;
+  let sawNewline = false;
+  while (i < text.length) {
+    const ch = text[i]!;
+    if (ch === ' ' || ch === '\t') {
+      i++;
+      continue;
+    }
+    if (ch === '\n' || ch === '\r') {
+      if (sawNewline) return -1;
+      sawNewline = true;
+      if (ch === '\r' && text[i + 1] === '\n') i += 2;
+      else i++;
+      continue;
+    }
+    break;
+  }
+  return i;
+}
+
+/**
+ * Scan a CommonMark link title (`"..."`, `'...'`, or `(...)`) starting at
+ * `start`, allowing backslash escapes and single line breaks while rejecting
+ * blank lines and unescaped `(` inside parenthesized titles.
+ */
+function skipLinkTitle(text: string, start: number): number {
+  const open = text[start];
+  if (open !== '"' && open !== "'" && open !== '(') return -1;
+  const close = open === '(' ? ')' : open;
+  let p = start + 1;
+  while (p < text.length) {
+    const ch = text[p]!;
+    if (ch === '\\' && p + 1 < text.length && text[p + 1] !== '\n' && text[p + 1] !== '\r') {
+      p += 2;
+      continue;
+    }
+    if (ch === close) return p + 1;
+    if (open === '(' && ch === '(') return -1;
+    if (ch === '\n' || ch === '\r') {
+      let next = ch === '\r' && text[p + 1] === '\n' ? p + 2 : p + 1;
+      while (next < text.length && isHorizSpace(text[next])) next++;
+      if (text[next] === '\n' || text[next] === '\r') return -1;
+      p = next;
+      continue;
+    }
+    p++;
+  }
+  return -1;
+}
+
+/**
+ * Unwrap an angle-bracketed inline link destination `](<dest>...)` starting at
+ * `ltIndex` (the `<` after `](` and optional legal CommonMark link whitespace),
+ * percent-encoding spaces and parentheses so the link stays valid without `<`.
+ */
+function matchAngleLinkDest(text: string, ltIndex: number): { end: number; encoded: string } | null {
+  let gt = -1;
+  for (let p = ltIndex + 1; p < text.length; p++) {
+    const ch = text[p]!;
+    if (ch === '\n' || ch === '\r') return null;
+    if (ch === '\\' && p + 1 < text.length) {
+      p++;
+      continue;
+    }
+    if (ch === '<') return null;
+    if (ch === '>') {
+      gt = p;
+      break;
+    }
+  }
+  if (gt === -1) return null;
+  const after = skipLinkWhitespace(text, gt + 1);
+  if (after === -1) return null;
+  if (text[after] !== ')') {
+    if (after === gt + 1) return null;
+    const titleEnd = skipLinkTitle(text, after);
+    if (titleEnd === -1) return null;
+    const closePos = skipLinkWhitespace(text, titleEnd);
+    if (closePos === -1 || text[closePos] !== ')') return null;
+  }
+  return {
+    end: gt + 1,
+    encoded: encodeLinkDestination(text.slice(ltIndex + 1, gt)),
+  };
+}
+
+/**
+ * Escape non-`<at>` bare `<` characters to `&lt;` (and rewrite CommonMark
+ * autolinks / angle-bracketed link destinations) inside a non-code Markdown
+ * segment while keeping `$...$` and `$$...$$` math regions intact.
+ *
+ * Mitigates Teams `ExtendedMarkdownHtmlStripper` throwing `XPathException`
+ * on unescaped `<` and leaking `PROTECTED_0..N` placeholders.
+ */
+function escapePlainMarkdownLessThan(text: string): string {
+  if (!text.includes('<')) return text;
+  let out = '';
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i]!;
+
+    if (ch === '$' && !isEscaped(text, i)) {
+      if (text[i + 1] === '$') {
+        const close = findClosingDoubleDollar(text, i + 2);
+        if (close !== -1) {
+          out += text.slice(i, close + 2);
+          i = close + 2;
+          continue;
+        }
+        out += '$$';
+        i += 2;
+        continue;
+      }
+      if (i + 1 < text.length && !isMathSpace(text[i + 1])) {
+        const close = findClosingInlineDollar(text, i + 1);
+        if (close !== -1) {
+          out += text.slice(i, close + 1);
+          i = close + 1;
+          continue;
+        }
+      }
+      out += ch;
+      i++;
+      continue;
+    }
+
+    if (ch === ']' && text[i + 1] === '(' && !isEscaped(text, i)) {
+      const destStart = skipLinkWhitespace(text, i + 2);
+      if (destStart !== -1 && text[destStart] === '<') {
+        const dest = matchAngleLinkDest(text, destStart);
+        if (dest) {
+          out += `${text.slice(i, destStart)}${dest.encoded}`;
+          i = dest.end;
+          continue;
+        }
+      }
+    }
+
+    if (ch === '<') {
+      if (isEscaped(text, i)) {
+        // CommonMark treats `\&` as literal `&`, so drop the backslash that
+        // escaped `<` and emit `&lt;` instead of `\&lt;`.
+        out = out.slice(0, -1) + '&lt;';
+        i++;
+        continue;
+      }
+      const atEnd = matchAtMentionEnd(text, i);
+      if (atEnd !== -1) {
+        out += text.slice(i, atEnd);
+        i = atEnd;
+        continue;
+      }
+      const autolink = matchAutolink(text, i);
+      if (autolink) {
+        out += autolink.replacement;
+        i = autolink.end;
+        continue;
+      }
+      out += '&lt;';
+      i++;
+      continue;
+    }
+
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
+function escapeSegmentsLessThan(segments: readonly InlineSegment[]): string {
+  return segments
+    .map((seg) => (seg.kind === 'code' ? seg.value : escapePlainMarkdownLessThan(seg.value)))
+    .join('');
+}
+
+function rewriteLinkDefLessThan(raw: string): string {
+  if (!raw.includes('<')) return raw;
+  // Find the unescaped `]:` terminating the link label.
+  let colonIdx = -1;
+  for (let i = 0; i + 1 < raw.length; i++) {
+    if (raw[i] === '\\') {
+      i++;
+      continue;
+    }
+    if (raw[i] === ']' && raw[i + 1] === ':') {
+      colonIdx = i + 1;
+      break;
+    }
+  }
+  if (colonIdx === -1) return escapePlainMarkdownLessThan(raw);
+
+  const labelPart = escapePlainMarkdownLessThan(raw.slice(0, colonIdx + 1));
+  let p = colonIdx + 1;
+  while (p < raw.length && isHorizSpace(raw[p])) p++;
+  if (raw[p] === '\n') {
+    p++;
+    while (p < raw.length && isHorizSpace(raw[p])) p++;
+  }
+  const ws = raw.slice(colonIdx + 1, p);
+  if (raw[p] === '<') {
+    let gt = -1;
+    for (let q = p + 1; q < raw.length; q++) {
+      const ch = raw[q]!;
+      if (ch === '\n' || ch === '\r') break;
+      if (ch === '\\' && q + 1 < raw.length) {
+        q++;
+        continue;
+      }
+      if (ch === '<') break;
+      if (ch === '>') {
+        gt = q;
+        break;
+      }
+    }
+    if (gt !== -1) {
+      const encoded = encodeLinkDestination(raw.slice(p + 1, gt));
+      return labelPart + ws + encoded + escapePlainMarkdownLessThan(raw.slice(gt + 1));
+    }
+  }
+  return labelPart + ws + escapePlainMarkdownLessThan(raw.slice(p));
+}
+
+const ESCAPE_EXTENDED_MARKDOWN_LT_REWRITER: TokenRewriter = {
+  shouldInspect: (text) => text.includes('<'),
+  rewriteTable: (raw) =>
+    raw
+      .split('\n')
+      .map((line) =>
+        isTableDelimiterRow(line) || !line.includes('<')
+          ? line
+          : splitTableCells(line)
+              .map((cell) => (cell.includes('<') ? escapeSegmentsLessThan(splitInlineCode(cell)) : cell))
+              .join('|'),
+      )
+      .join('\n'),
+  rewriteHtmlBlock: (raw) => {
+    const { body, trailing } = splitTrailingNewlines(raw);
+    return escapeSegmentsLessThan(splitInlineCode(body)) + trailing;
+  },
+  rewriteInlineBlock: (raw, tokens) => {
+    const { body, trailing } = splitTrailingNewlines(raw);
+    const segments = splitByMarkedCodeSpans(body, tokens) ?? splitInlineCode(body);
+    return escapeSegmentsLessThan(segments) + trailing;
+  },
+  rewriteDef: rewriteLinkDefLessThan,
+};
+
+/**
+ * Defensively escape bare `<` characters outside code blocks, inline code spans,
+ * LaTeX math regions (`$...$` / `$$...$$`), and `<at>` mentions in
+ * `extendedmarkdown` table replies so Teams' HTML stripper does not throw
+ * `XPathException` and leak `PROTECTED_0..N` placeholders.
+ */
+function escapeExtendedMarkdownLessThan(text: string): string {
+  return rewriteMarkdownDocument(text, ESCAPE_EXTENDED_MARKDOWN_LT_REWRITER);
 }

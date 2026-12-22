@@ -6256,7 +6256,9 @@ export class ConversationWorker {
       if (event.type === 'user.message' && !event.checkpoint && !event.data.isAutopilotContinuation) {
         this.turnEmittedAssistantEnvelope = false;
         this.sameStepTaskCompleteEnvelope = false;
-        this.turnRecovery = {};
+        if (data?.delivery !== 'steering') {
+          this.turnRecovery = {};
+        }
       }
       this.flog.info('[msg-flow] sdk user message', {
         delivery: data?.delivery ?? null,

@@ -736,6 +736,8 @@ test('ConversationWorker clears streaming retries at healthy usage, turn and ses
     { type: 'assistant.usage', data: { finishReason: 'stop' } },
     { type: 'assistant.turn_start', data: { turnId: '1' } },
     { type: 'user.message', data: { messageId: 'next' } },
+    { type: 'user.message', data: { messageId: 'next-idle', delivery: 'idle' } },
+    { type: 'user.message', data: { messageId: 'next-queued', delivery: 'queued' } },
     { type: 'session.idle', data: {} },
     { type: 'session.resume', data: { sessionId: f.session.sessionId } },
     { type: 'session.start', data: { sessionId: 'new' } },
@@ -747,6 +749,39 @@ test('ConversationWorker clears streaming retries at healthy usage, turn and ses
     await f.emit({ type: 'session.error', data: { message: STREAM_TIMEOUT_ERROR } });
     assert.equal(f.replies.at(-1), `Sorry — Copilot hit an error: ${STREAM_TIMEOUT_ERROR}`, boundary.type);
   }
+});
+
+test('ConversationWorker preserves turnRecovery hints across mid-turn steering user.message deliveries', async t => {
+  const f = createWorker(t);
+  await f.worker.warmUp();
+
+  // 1. Repeated streaming_error retries followed by a mid-turn steered user.message before terminal stream timeout
+  await f.emit({ type: 'assistant.turn_start', data: { turnId: '0' } });
+  await f.emit({ type: 'assistant.turn_retry', data: { turnId: '0', model: 'example-model', reason: 'streaming_error' } });
+  await f.emit({ type: 'assistant.turn_retry', data: { turnId: '0', model: 'example-model', reason: 'streaming_error' } });
+  await f.emit({ type: 'user.message', data: { messageId: 'steered-1', delivery: 'steering', turnId: '0' } });
+  await f.emit({ type: 'session.error', data: { message: STREAM_TIMEOUT_ERROR, errorType: 'query', turnId: '0' } });
+  assert.match(f.replies.at(-1), /\/restart.*\/compact.*\/model/);
+  assert.doesNotMatch(f.replies.at(-1), /413|request_too_large/);
+
+  // 2. request_too_large retry followed by mid-turn steered user.message before terminal stream timeout
+  await f.emit({ type: 'assistant.turn_start', data: { turnId: '1' } });
+  await f.emit({ type: 'assistant.turn_retry', data: { turnId: '1', model: 'example-model', reason: 'request_too_large' } });
+  await f.emit({ type: 'user.message', data: { messageId: 'steered-2', delivery: 'steering', turnId: '1' } });
+  await f.emit({ type: 'session.error', data: { message: STREAM_TIMEOUT_ERROR, errorType: 'query', turnId: '1' } });
+  assert.match(f.replies.at(-1), /request_too_large/);
+  assert.match(f.replies.at(-1), /\/restart/);
+
+  // 3. High-context finishReason='error' usage followed by mid-turn steered user.message before NO_RESPONSE_ERROR
+  await f.emit({ type: 'assistant.turn_start', data: { turnId: '2' } });
+  await f.emit({
+    type: 'assistant.usage',
+    data: { model: 'example-model', inputTokens: 520_000, finishReason: 'error' },
+  });
+  await f.emit({ type: 'user.message', data: { messageId: 'steered-3', delivery: 'steering', turnId: '2' } });
+  await f.emit({ type: 'session.error', data: { message: NO_RESPONSE_ERROR, errorType: 'query', turnId: '2' } });
+  assert.match(f.replies.at(-1), /\/compact/);
+  assert.match(f.replies.at(-1), /\/model/);
 });
 
 test('Non-owner and shared conversations isolate Copilot auth failures to a neutral notice without Owner /login instructions', async t => {

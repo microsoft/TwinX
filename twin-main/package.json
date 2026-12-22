@@ -36,7 +36,7 @@
     "@modelcontextprotocol/sdk": "^1.32.2",
     "better-sqlite3": "^12.10.0",
     "commander": "^12.1.0",
-    "cron-parser": "^5.5.0",
+    "cron-parser": "^5.10.1",
     "express": "^5.0.1",
     "express-rate-limit": "^8.7.3",
     "jose": "^5.9.6",

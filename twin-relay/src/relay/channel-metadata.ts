@@ -77,7 +77,11 @@ export async function readChannelMetadata(
             || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(team.aadGroupId)
             || !Array.isArray(list.conversations)) throw new Error('Inconsistent connector team metadata');
           const channel = list.conversations.map(object).find(item => item.id === channelId);
-          if (!channel) throw new Error('Channel missing from connector team list');
+          if (!channel) {
+            log.info('[channel-metadata] channel missing from connector team list', { botAppId, conversationId: id, channelId });
+            result = fail('CHANNEL_NOT_FOUND', 'Channel missing from connector team list');
+            return;
+          }
           const channelName = name(channel.name);
           result = { metadata: {
             teamId: team.aadGroupId, teamName: name(team.name), channelId, channelName,

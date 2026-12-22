@@ -759,7 +759,7 @@ export class PeerRelayService {
     if (!result?.metadata) {
       const code = result?.error?.code;
       const message = result?.error?.message ?? 'Channel metadata unavailable';
-      if (code === 'CONTEXT_UNAVAILABLE') throw new PeerRequestError('NOT_FOUND', message);
+      if (code === 'CONTEXT_UNAVAILABLE' || code === 'CHANNEL_NOT_FOUND') throw new PeerRequestError('NOT_FOUND', message);
       if (code === 'RATE_LIMITED') throw new PeerRequestError('RATE_LIMITED', message);
       throw new PeerRequestError('UNAVAILABLE', message);
     }

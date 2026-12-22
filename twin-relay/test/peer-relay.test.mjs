@@ -1214,6 +1214,7 @@ test('channel metadata callback maps missing Teams context to 404, unconfigured 
     },
     readChannelMetadata: async () => {
       if (mode === 'ctx') return { error: { code: 'CONTEXT_UNAVAILABLE', message: 'missing context' } };
+      if (mode === 'missing') return { error: { code: 'CHANNEL_NOT_FOUND', message: 'Channel missing from connector team list' } };
       if (mode === 'rate') return { error: { code: 'RATE_LIMITED', message: 'cooling down' } };
       return { error: { code: 'UPSTREAM_FAILED', message: 'connector down' } };
     },
@@ -1231,6 +1232,7 @@ test('channel metadata callback maps missing Teams context to 404, unconfigured 
     ['qual', 404],
     ['unconfigured', 403],
     ['ctx', 404],
+    ['missing', 404],
     ['rate', 429],
     ['upstream', 503],
   ]) {

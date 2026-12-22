@@ -65,7 +65,7 @@ To restart one conversation's worker, see [Commands and controls](./commands-and
 
 ## Monitor bots on this machine
 
-In **Console > Settings > This machine**, **Bots on this machine** shows each host bot's status, active thread count, running or queued threads, a brief current-turn preview, and links to Console (`127.0.0.1`) or Teams.
+In **Console > Settings > This machine**, **Bots on this machine** shows each host bot's status, active thread count, running or queued threads, a brief current-turn preview, and links to Console (`127.0.0.1`) or the latest Teams message. `twin-daemon` also reports host CPU, memory, and disk metrics and shares compact snapshots over the Relay `botState` stream (`/portal/api/events`).
 
 ## Stay online
 

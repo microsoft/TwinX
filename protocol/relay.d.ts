@@ -375,6 +375,18 @@ export interface ReportTunnelPayload {
   url: string | null;
 }
 
+/**
+ * Generic ephemeral bot runtime state update emitted on `botState`.
+ * Relay stores the latest sanitized JSON object per `(botAppId, topic)` in
+ * memory and fans it out to owner-authenticated `/portal/api/events` SSE
+ * streams without coupling Relay to client-specific schema fields.
+ */
+export interface BotStatePayload {
+  type?: 'botState';
+  topic: string;
+  data: Record<string, unknown> | null;
+}
+
 // ---- native Socket.IO core event maps (`/twin` namespace) ----
 
 /** Core Relay -> Main events over `/twin` (excludes Peer and optional internal extensions). */

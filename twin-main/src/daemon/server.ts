@@ -35,6 +35,7 @@ import {
 } from '../bots.js';
 import { getLogger } from '../log.js';
 import { resolveSafeChild } from '../safe-path.js';
+import { HostMetricsSampler } from './host-metrics.js';
 import {
   createDefaultDaemonExtensions,
   type DaemonDevtunnelExtension,
@@ -419,6 +420,8 @@ export async function startDaemonServer(opts: StartDaemonOptions): Promise<Daemo
 
   const migrateLegacyOverrides = opts.migrateLegacyConfig === true;
   let machineConfig = await loadOrMigrateMachineConfig(dataRoot, { migrateLegacyOverrides });
+  const metricsSampler = new HostMetricsSampler({ diskPath: dataRoot });
+  metricsSampler.start(10_000);
 
   const registered = new Map<string, RegisteredBotState>();
   let everHadRegistration = false;
@@ -780,6 +783,7 @@ export async function startDaemonServer(opts: StartDaemonOptions): Promise<Daemo
           runningBotCount: bots.filter((b) => b.running).length,
           capabilities,
           devtunnel: devtunnel ? devtunnel.getStatus(queryOwnerOid) : idleDevtunnelStatus(),
+          metrics: metricsSampler.sample(),
         };
         sendJson(res, 200, health);
         return;
@@ -1155,6 +1159,7 @@ export async function startDaemonServer(opts: StartDaemonOptions): Promise<Daemo
           bots,
           capabilities,
           devtunnel: devtunnel ? devtunnel.getStatus(queryOwnerOid) : idleDevtunnelStatus(),
+          metrics: metricsSampler.sample(),
         };
         sendJson(res, 200, diag);
         return;
@@ -1223,6 +1228,7 @@ export async function startDaemonServer(opts: StartDaemonOptions): Promise<Daemo
       closed = true;
       cancelEmptyExit();
       clearInterval(sweepTimer);
+      metricsSampler.stop();
       updater?.stop();
       keepWarm?.stop();
       tokenBroker?.clear();

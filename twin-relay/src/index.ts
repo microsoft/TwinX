@@ -45,6 +45,7 @@ import { openPresenceHistory, type PresenceHistoryStore } from './registry/prese
 import { PresenceConnections } from './registry/presence-connections.js';
 import { buildAadTokenVerifier, AuthError } from './relay/auth.js';
 import { WamSessions } from './relay/wam-session.js';
+import { BotEventBus } from './relay/bot-events.js';
 import { effectiveBotEnabled } from './registry/bots-repo.js';
 import { openRelayData } from './registry/runtime.js';
 import { BotsRepo } from './registry/bots-repo.js';
@@ -412,6 +413,8 @@ async function main(): Promise<void> {
     },
   });
 
+  const botEvents = new BotEventBus();
+
   // Portal at /portal
   app.use(
     '/portal',
@@ -437,6 +440,7 @@ async function main(): Promise<void> {
       pushBotProfile: (botAppId, profile) => pushBotProfile(botAppId, profile),
       listConnectedBotIds: () => listConnectedBotIds(),
       sendCommand: (botAppId, command) => sendBotCommand(botAppId, command),
+      botEvents,
       ...(peerService ? peerPortalBindings(peerService, cfg.tenantId) : {}),
       syncPeerReceptionEligibility,
     }),
@@ -486,6 +490,7 @@ async function main(): Promise<void> {
     peerService,
     peerEnabled: cfg.peerEnabled === true,
     readNetworkUsers: () => settings.get().networkUsers,
+    botEvents,
   });
 
   messageStats.start();
@@ -512,6 +517,7 @@ async function main(): Promise<void> {
 
   process.on('SIGTERM', () => {
     messageStats.stop();
+    botEvents.closeAll();
     presenceStopping = true;
     clearInterval(presencePruneTimer);
     if (pruneFollowup) clearTimeout(pruneFollowup);

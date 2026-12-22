@@ -76,6 +76,7 @@ async function harness(t, initialState = 'online', failFirst = false, enabled = 
   const result = runInNewContext(`${wiring}
     ({ presence, observe: ${observe}, stop: () => { ${shutdown} }, getHistory: () => presenceHistory });`, {
     backend, state: { startedAt: 0, bots: new Map() }, cfg: { tenantId },
+    botEvents: { closeAll() {} },
     teamsLayer: { adapters: new Map([[botAppId, adapter]]) },
     BotsRepo,
     openPresenceHistory: async () => {

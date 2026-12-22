@@ -158,6 +158,24 @@ export interface DaemonBotRecord {
   lastSeenAt: number | null;
 }
 
+export interface DaemonHostMetrics {
+  cpuPercent: number | null;
+  cpuCores: number;
+  loadAvg1m: number | null;
+  memTotalBytes: number;
+  memUsedBytes: number;
+  memFreeBytes: number;
+  memUsedPercent: number;
+  diskLabel?: string | null;
+  diskTotalBytes?: number | null;
+  diskUsedBytes?: number | null;
+  diskFreeBytes?: number | null;
+  diskUsedPercent?: number | null;
+  uptimeSec: number;
+  processRssBytes?: number | null;
+  sampledAt: number;
+}
+
 export interface DaemonHealthResponse {
   ok: true;
   protocolVersion: number;
@@ -174,6 +192,7 @@ export interface DaemonHealthResponse {
   runningBotCount: number;
   capabilities: DaemonCapabilities;
   devtunnel: DaemonDevtunnelStatus;
+  metrics?: DaemonHostMetrics;
 }
 
 export interface DaemonRegisterBotRequest {
@@ -264,4 +283,5 @@ export interface DaemonMachineDiagnostics {
   bots: DaemonBotRecord[];
   capabilities: DaemonCapabilities;
   devtunnel: DaemonDevtunnelStatus;
+  metrics?: DaemonHostMetrics;
 }

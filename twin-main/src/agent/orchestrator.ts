@@ -26,6 +26,7 @@ import { collaborationCard, collaborationCardBody, COLLABORATION_CARD_REF, nativ
   receivedSessionActivity, sessionMessageNoticeText, threadLink, threadTitle,
   type SessionMessageHostOperation } from './collaboration-display.js';
 import { marked } from 'marked';
+import { HostMetricsSampler } from '../daemon/host-metrics.js';
 import { z } from 'zod';
 import { messageCheckCard, messageCheckViewSchema, type MessageCheckNoticeLifecycle } from './message-check-card.js';
 import { ReviewFault, publicReviewFailureText, redactReviewError, reviewFailureReason, reviewPublicFailure } from './review-errors.js';
@@ -229,7 +230,7 @@ import type { PeerReplyToTarget } from '../../../protocol/relay.js';
 
 const PEER_DELIVERY_RECEIPTS_RELAY_CAP = 'peer-delivery-receipts-v1';
 import { currentConversationContext, type RuntimeUrls } from '../conversation-context.js';
-import { parseTeamsThreadConversationId, personalTeamsChatId, teamsChannelMessageUrl, teamsChatMessageUrl, teamsThreadConversationId } from '../teams-links.js';
+import { parseTeamsThreadConversationId, personalTeamsChatId, teamsChannelMessageUrl, teamsChatMessageUrl, teamsMessageUrl, teamsThreadConversationId } from '../teams-links.js';
 import { buildUserRiskTool, evaluateUserRiskAccess } from './user-risk.js';
 import { buildAuthorizationRecordTool, captureOwnerAuthorizationConfiguration, withOwnerConfigurationRevision, type OwnerAuthorizationConfiguration } from './authorization-records.js';
 import { buildProviderTools, readProviderDeliveryGrant, type LoadedToolProvider } from './tool-providers.js';
@@ -825,6 +826,77 @@ export function buildBuiltinMcpFallbackNotice(info: BuiltinMcpFallbackInfo): {
   return { reason, notice, sandboxConfined, mcpSandboxed, sandboxOutboundBlocked, fingerprint };
 }
 
+export const RELAY_ACTIVITY_MAX_BYTES = 100 * 1024;
+export const RELAY_ACTIVITY_MAX_THREADS = 50;
+
+export interface RelayActivityThreadInput {
+  conversationId: string;
+  title: string;
+  kind: string;
+  inFlight: boolean;
+  pendingDepth: number;
+  detail: string;
+  consolePath: string | null;
+  teamsThreadUrl: string | null;
+  currentTurnMessage: string | null;
+  actorName: string | null;
+  source: string | null;
+  startedAt: number | null;
+}
+
+/**
+ * Build a Relay `botState` (`activity`) payload that always preserves the exact
+ * `activeTurns` count before truncation and fits the full UTF-8 JSON payload
+ * strictly inside `maxBytes` (default 100 KiB), even for multibyte previews.
+ */
+export function buildRelayActivityPayload(
+  threads: readonly RelayActivityThreadInput[],
+  maxBytes = RELAY_ACTIVITY_MAX_BYTES,
+): { activeTurns: number; activeThreads: RelayActivityThreadInput[] } {
+  const activeTurns = threads.length;
+  const activeThreads: RelayActivityThreadInput[] = [];
+  if (activeTurns === 0) return { activeTurns: 0, activeThreads };
+
+  const budget = Math.max(64, Math.floor(maxBytes));
+  const fits = (next: RelayActivityThreadInput): boolean => (
+    Buffer.byteLength(JSON.stringify({ activeTurns, activeThreads: [...activeThreads, next] }), 'utf8') <= budget
+  );
+
+  for (const t of threads.slice(0, RELAY_ACTIVITY_MAX_THREADS)) {
+    const full: RelayActivityThreadInput = {
+      conversationId: t.conversationId.slice(0, 180),
+      title: t.title.slice(0, 100),
+      kind: t.kind.slice(0, 24),
+      inFlight: Boolean(t.inFlight),
+      pendingDepth: t.pendingDepth,
+      detail: t.detail.slice(0, 80),
+      consolePath: t.consolePath ? t.consolePath.slice(0, 240) : null,
+      teamsThreadUrl: t.teamsThreadUrl ? t.teamsThreadUrl.slice(0, 400) : null,
+      currentTurnMessage: t.currentTurnMessage ? t.currentTurnMessage.slice(0, 160) : null,
+      actorName: t.actorName ? t.actorName.slice(0, 60) : null,
+      source: t.source ? t.source.slice(0, 24) : null,
+      startedAt: t.startedAt,
+    };
+    if (fits(full)) {
+      activeThreads.push(full);
+      continue;
+    }
+    const compact: RelayActivityThreadInput = {
+      ...full,
+      title: full.title.slice(0, 40),
+      consolePath: null,
+      teamsThreadUrl: null,
+      currentTurnMessage: null,
+    };
+    if (fits(compact)) {
+      activeThreads.push(compact);
+    } else {
+      break;
+    }
+  }
+  return { activeTurns, activeThreads };
+}
+
 export class Orchestrator {
   lastUpdateActivityAt = Date.now();
   private updatePaused = false;
@@ -904,11 +976,16 @@ export class Orchestrator {
           consolePath = `#/conversations/${encodeURIComponent(route.channelScopeId)}?occurrence=${encodeURIComponent(route.occurrenceId)}`;
         }
       }
-      const teamsThreadUrl = conv
+      const convCtx = conv
         ? currentConversationContext(conv, {
             botAppId: this.opts.botAppId,
             ...(teamsThreadId ? { teamsThreadId } : {}),
-          }).teamsThreadUrl
+          })
+        : null;
+      const latestMsgId = this.opts.events.latestTeamsMessage(id)?.messageId
+        ?? (teamsThreadId ? this.opts.events.latestTeamsMessage(teamsThreadId)?.messageId : null);
+      const teamsThreadUrl = convCtx
+        ? (teamsMessageUrl(convCtx, latestMsgId) ?? convCtx.teamsThreadUrl)
         : null;
       const preview = entry?.worker.currentTurnPreview?.() ?? {
         message: null,
@@ -936,6 +1013,95 @@ export class Orchestrator {
       });
     }
     return out;
+  }
+
+  private relayActivityTimer: ReturnType<typeof setTimeout> | null = null;
+  private relayMetricsSampler: HostMetricsSampler | null = null;
+  private relayMetricsInitTimer: ReturnType<typeof setTimeout> | null = null;
+  private relayMetricsTimer: ReturnType<typeof setInterval> | null = null;
+
+  /**
+   * Publish periodic host CPU/memory/disk metrics over the generic `botState`
+   * Socket.IO topic (`metrics`, ~180 B every 30s). Zero Relay schema coupling.
+   */
+  startRelayMetricsPublishing(intervalMs = 30_000, diskPath?: string): void {
+    const relay = this.opts.relay;
+    if (this.closed || this.relayMetricsTimer || !relay || typeof relay.setBotState !== 'function') return;
+    const sampler = new HostMetricsSampler({ diskPath });
+    this.relayMetricsSampler = sampler;
+    const publish = () => {
+      if (this.closed) return;
+      const m = sampler.sample();
+      relay.setBotState('metrics', {
+        cpuPercent: m.cpuPercent,
+        cpuCores: m.cpuCores,
+        loadAvg1m: m.loadAvg1m,
+        memTotalBytes: m.memTotalBytes,
+        memUsedBytes: m.memUsedBytes,
+        memFreeBytes: m.memFreeBytes,
+        memUsedPercent: m.memUsedPercent,
+        diskLabel: m.diskLabel,
+        diskTotalBytes: m.diskTotalBytes,
+        diskUsedBytes: m.diskUsedBytes,
+        diskFreeBytes: m.diskFreeBytes,
+        diskUsedPercent: m.diskUsedPercent,
+        uptimeSec: m.uptimeSec,
+        processRssBytes: m.processRssBytes,
+        sampledAt: m.sampledAt,
+      });
+    };
+    this.relayMetricsInitTimer = setTimeout(() => {
+      this.relayMetricsInitTimer = null;
+      publish();
+    }, 2_000);
+    this.relayMetricsInitTimer.unref?.();
+    this.relayMetricsTimer = setInterval(publish, Math.max(5_000, intervalMs));
+    this.relayMetricsTimer.unref?.();
+  }
+
+  stopRelayMetricsPublishing(): void {
+    if (this.relayMetricsInitTimer) {
+      clearTimeout(this.relayMetricsInitTimer);
+      this.relayMetricsInitTimer = null;
+    }
+    if (this.relayMetricsTimer) {
+      clearInterval(this.relayMetricsTimer);
+      this.relayMetricsTimer = null;
+    }
+    this.relayMetricsSampler?.stop();
+    this.relayMetricsSampler = null;
+  }
+
+  /**
+   * Publish a compact summary of active threads over the generic `botState`
+   * Socket.IO topic (`activity`). Coalesced via a 150ms timer to collapse rapid
+   * turn transitions while preserving exact `activeTurns` and fitting the
+   * serialized JSON strictly within Relay's UTF-8 byte budget.
+   */
+  publishRelayActivity(immediate = false): void {
+    const relay = this.opts.relay;
+    if (!relay || typeof relay.setBotState !== 'function') return;
+    if (!immediate) {
+      if (this.relayActivityTimer) return;
+      this.relayActivityTimer = setTimeout(() => {
+        this.relayActivityTimer = null;
+        this.publishRelayActivity(true);
+      }, 150);
+      this.relayActivityTimer.unref?.();
+      return;
+    }
+    if (this.relayActivityTimer) {
+      clearTimeout(this.relayActivityTimer);
+      this.relayActivityTimer = null;
+    }
+    const rawThreads = this.closed ? [] : this.activeThreadsSnapshot();
+    if (rawThreads.length === 0) {
+      // Clear via explicit null (rate-limit exempt on Relay) so returning to idle
+      // takes effect immediately even right after a burst of turn transitions.
+      relay.setBotState('activity', null);
+    } else {
+      relay.setBotState('activity', buildRelayActivityPayload(rawThreads));
+    }
   }
 
   updateIdleBlockers(): UpdateIdleBlocker[] {
@@ -6069,6 +6235,8 @@ export class Orchestrator {
 
   async shutdown(): Promise<void> {
     this.closed = true;
+    this.stopRelayMetricsPublishing();
+    this.publishRelayActivity(true);
     this.stopIdleWorkerEviction();
     this.lifecycle.invalidateAll();
     if (this.reconcilingDiagnostics?.size) {
@@ -9734,6 +9902,7 @@ export class Orchestrator {
             )
           : undefined;
         mainCard = cardId ? { id: cardId, origin: meta?.originEventId } : undefined;
+        this.publishRelayActivity();
       },
       onTurnEnd: async (_meta, aborted) => {
         if (!isCurrent()) return;
@@ -9877,6 +10046,7 @@ export class Orchestrator {
           resultCapture = undefined;
           if (worker) this.replyResultCaptures.delete(worker);
           this.lastUpdateActivityAt = Date.now();
+          this.publishRelayActivity();
         }
       },
       ...messageStatus,
@@ -9890,6 +10060,7 @@ export class Orchestrator {
       },
       onTurnComplete: (consumedEventIds) => {
         if (!isCurrent()) return;
+        this.publishRelayActivity();
         const mentionFailed = mentionDeliveryFailed;
         mentionDeliveryFailed = false;
         this.lastUpdateActivityAt = Date.now();

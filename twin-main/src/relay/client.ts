@@ -202,6 +202,7 @@ export class RelayClient extends EventEmitter {
   private pendingSends = new Map<string, (r: SendResult) => void>();
   private pendingMemberReads = new Map<string, (r: MembersResult) => void>();
   private relayCapabilities = new Set<string>();
+  private readonly botStates = new Map<string, { data: Record<string, unknown>; json: string }>();
   private machineName: Promise<string | undefined> | null = null;
 
   constructor(private readonly opts: RelayClientOptions) {
@@ -346,6 +347,39 @@ export class RelayClient extends EventEmitter {
     });
   }
 
+  /**
+   * Publish an ephemeral per-topic JSON snapshot to the relay's in-memory state
+   * bus (`botState`). Deduplicated by serialized JSON and replayed automatically
+   * on every Socket.IO reconnect; ignored harmlessly by relays that predate
+   * `bot-state-v1`. Pass `null` to clear a topic.
+   */
+  setBotState(topic: string, data: Record<string, unknown> | null): void {
+    const cleanTopic = topic.trim().toLowerCase();
+    if (!/^[a-z0-9][a-z0-9._-]{0,31}$/i.test(cleanTopic) || cleanTopic === 'presence') return;
+    if (data === null) {
+      if (!this.botStates.delete(cleanTopic)) return;
+      if (this.socket?.connected) this.emitBotState(cleanTopic, null);
+      return;
+    }
+    let json: string;
+    try {
+      json = JSON.stringify(data);
+    } catch {
+      return;
+    }
+    if (this.botStates.get(cleanTopic)?.json === json) return;
+    this.botStates.set(cleanTopic, { data, json });
+    if (this.socket?.connected) this.emitBotState(cleanTopic, data);
+  }
+
+  private emitBotState(topic: string, data: Record<string, unknown> | null): void {
+    try {
+      this.socket?.emit('botState', { type: 'botState', topic, data });
+    } catch (err) {
+      log.warn('[relay] botState emit failed', { topic, err: (err as Error).message });
+    }
+  }
+
   /** Best-effort ack for a relay `command`. Fire-and-forget — never throws. */
   private emitCommandResult(requestId: string, ok: boolean, error?: { code: string; message: string }): void {
     try {
@@ -412,6 +446,9 @@ export class RelayClient extends EventEmitter {
       this.authRetryDelayMs = 2000;
       this.lastWakeAt = null;
       log.info('[relay] connected', { socketId: this.socket?.id });
+      for (const [topic, entry] of this.botStates.entries()) {
+        this.emitBotState(topic, entry.data);
+      }
       this.emit('connected');
     });
 

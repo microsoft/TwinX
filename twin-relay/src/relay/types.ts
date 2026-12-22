@@ -11,6 +11,7 @@ export type {
   ActivityPayload,
   AttachmentToken,
   BotProfileSyncPayload,
+  BotStatePayload,
   ChannelMetadata,
   ChannelMetadataResult,
   ChannelNameStatus,

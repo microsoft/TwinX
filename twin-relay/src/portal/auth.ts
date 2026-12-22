@@ -248,7 +248,8 @@ export function buildAuth(cfg: AppConfig, hooks: AuthHooks = {}): AuthMiddleware
           ? payload.upn
           : 'unknown';
     const name = typeof payload.name === 'string' && payload.name.length > 0 ? payload.name : upn;
-    return { oid, upn, name, exp: Date.now() + SESSION_TTL_MS };
+    const tokenExpMs = typeof payload.exp === 'number' && Number.isFinite(payload.exp) ? payload.exp * 1000 : Infinity;
+    return { oid, upn, name, exp: Math.min(Date.now() + SESSION_TTL_MS, tokenExpMs) };
   };
 
   const startOidc = (res: Response, target: string): void => {

@@ -384,6 +384,10 @@ export class RelayClient implements MessageOutput, ReactionOutput, PeerTransport
     return this.inner.updatePeerTask(input);
   }
 
+  setBotState(topic: string, data: Record<string, unknown> | null): void {
+    this.inner.setBotState(topic, data);
+  }
+
   hasRelayCapability(cap: string): boolean {
     return this.inner.hasRelayCapability(cap);
   }

@@ -114,6 +114,7 @@ export const botStyles = `
 .owner-links a[aria-current] { color:var(--blue); font-weight:620; background:var(--wash) }
 .owner-head .themes { gap:2px; padding:4px; border-radius:26px; background:var(--quiet) }
 .owner-head .themes button,.owner-head .profile {
+  display:inline-flex; align-items:center; justify-content:center;
   padding:6px 11px; min-height:30px; gap:6px; font:540 13px/1.2 var(--ui); border:0; border-radius:22px; color:var(--sub); background:none; cursor:pointer;
   transition:background-color var(--t),color var(--t),box-shadow var(--t),transform 90ms var(--ease);
 }

@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import express from 'express';
 import { CopilotClient } from '@microsoft/copilot-sdk';
+import { z } from 'zod';
 import { openDb, migrate, SCHEMA_VERSION } from '../dist/db.js';
 import { ConversationsRepo } from '../dist/repo/conversations.js';
 import { EventsRepo } from '../dist/repo/events.js';
@@ -14,10 +15,12 @@ import {
   ActivityAuditReportsRepo,
   buildActivityAuditPromptPayload,
   formatDailyActivityAuditDigest,
+  parseStructuredJson,
   queryRaiFailureHistory,
   RaiDailyDigestScheduler,
   RaiDigestStateRepo,
   runIsolatedActivityAudit,
+  sendStructured,
 } from '../dist/agent/rai-history.js';
 import { registerWebRoutes } from '../dist/web/server.js';
 import { mountMessageChecks, openRaiFailureHistoryModal } from '../src/web/static/message-checks.js';
@@ -427,6 +430,63 @@ test('audit allows a lazily selected default but refuses exposed tools or a chan
   await assert.rejects(run(), /TOOLS_UNEXPECTED/);
   assert.equal(sends, 1);
   assert.equal(new Set(deleted).size, 3);
+});
+
+test('sendStructured and runIsolatedActivityAudit parse plain and markdown-fenced JSON via responseSchema', async t => {
+  const schema = z.object({ ok: z.boolean(), lang: z.enum(['en', 'zh-CN']) }).strict();
+  assert.deepEqual(parseStructuredJson('{"ok":true,"lang":"en"}', schema), { ok: true, lang: 'en' });
+  assert.deepEqual(parseStructuredJson('```json\n{\n  "ok": true,\n  "lang": "zh-CN"\n}\n```', schema), { ok: true, lang: 'zh-CN' });
+  assert.deepEqual(parseStructuredJson('```\r\n{"ok":false,"lang":"en"}\r\n```', schema), { ok: false, lang: 'en' });
+  assert.throws(() => parseStructuredJson('```json\n{"ok":"yes","lang":"en"}\n```', schema));
+
+  let seen;
+  const parsed = await sendStructured({
+    sendAndWait: async (options, timeout) => {
+      seen = { options, timeout };
+      return { type: 'assistant.message', data: { content: '```json\n{"ok":true,"lang":"en"}\n```' } };
+    },
+  }, { prompt: 'hello' }, schema, 12_345);
+  assert.deepEqual(parsed, { ok: true, lang: 'en' });
+  assert.equal(seen.options.prompt, 'hello');
+  assert.equal(seen.options.responseSchema, schema);
+  assert.equal(seen.timeout, 12_345);
+
+  await assert.rejects(
+    sendStructured({ sendAndWait: async () => undefined }, { prompt: 'hello' }, schema, 1000),
+    /without a structured assistant response/,
+  );
+
+  const originalPath = process.env.COPILOT_CLI_PATH;
+  process.env.COPILOT_CLI_PATH = process.execPath;
+  t.after(() => {
+    if (originalPath === undefined) delete process.env.COPILOT_CLI_PATH;
+    else process.env.COPILOT_CLI_PATH = originalPath;
+  });
+  let auditCall;
+  t.mock.method(CopilotClient.prototype, 'createSession', async config => ({
+    sessionId: config.sessionId,
+    rpc: {
+      mode: { async set() {} },
+      tools: { async initializeAndValidate() {}, async getCurrentMetadata() { return { tools: [] }; } },
+      model: { async getCurrent() { return { modelId: 'resolved' }; } },
+    },
+    async sendAndWait(options, timeout) {
+      auditCall = { options, timeout };
+      return {
+        type: 'assistant.message',
+        data: {
+          content: '```json\n{"overview":"Fenced audit summary","conversationSummaries":[],"riskCallouts":[]}\n```',
+        },
+      };
+    },
+    async disconnect() {},
+  }));
+  t.mock.method(CopilotClient.prototype, 'deleteSession', async () => {});
+  const auditResult = await runIsolatedActivityAudit({
+    windowStartTs: 0, windowEndTs: 100, conversations: [],
+  }, new AbortController().signal);
+  assert.equal(auditResult.output.overview, 'Fenced audit summary');
+  assert.ok(auditCall.options.responseSchema);
 });
 
 test('audit prompt bounds the first conversation even when JSON escaping expands each message', () => {

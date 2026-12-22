@@ -100,3 +100,31 @@ test('rejects foreign context and URL injection, preserves upstream failure as e
   assert.equal(result.error.code, 'UPSTREAM_FAILED');
   assert.equal(result.metadata, undefined);
 });
+
+test('returns CHANNEL_NOT_FOUND when channel is absent from connector team list', async () => {
+  const f = fixture();
+  const baseAdapter = f.layer.adapters.get(f.bot);
+  f.layer.adapters.set(f.bot, {
+    ConnectorClientKey: baseAdapter.ConnectorClientKey,
+    continueConversation: async (_b, _r, callback) => {
+      await callback({
+        turnState: {
+          get: () => ({
+            axiosInstance: {
+              get: async (path) => ({
+                status: 200,
+                data: path.endsWith('/conversations')
+                  ? { conversations: [{ id: '19:other@thread.tacv2', name: 'Other' }] }
+                  : { id: '19:team@thread.tacv2', aadGroupId: f.group, name: 'Workspace' },
+              }),
+            },
+          }),
+        },
+        sendActivity: () => assert.fail('must never send'),
+      });
+    },
+  });
+  const result = await readChannelMetadata(f.layer, f.bot, f.tenant, { conversationId: f.id });
+  assert.equal(result.error.code, 'CHANNEL_NOT_FOUND');
+  assert.equal(result.metadata, undefined);
+});

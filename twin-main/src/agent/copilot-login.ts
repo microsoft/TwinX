@@ -115,7 +115,7 @@ interface ActiveLoginFlow {
 export interface CopilotLoginCoordinatorOptions {
   getClient: () => Promise<LoginClientLike>;
   workingDirectory: () => string;
-  onAuthChanged?: () => void;
+  onAuthChanged?: (reason?: 'login' | 'switch' | 'logout') => void;
   onNotify?: (conversationId: string, text: string) => Promise<void>;
   canNotify?: (conversationId: string) => boolean;
   now?: () => number;
@@ -329,7 +329,7 @@ export class CopilotLoginCoordinator {
       }
       await session.rpc.account.logout();
       this.listedCache = null;
-      this.opts.onAuthChanged?.();
+      this.opts.onAuthChanged?.('logout');
       const remaining = await client.rpc.account.list().catch(() => []);
       const hasMoreUsers = remaining.some(a => a.accountId !== account.accountId && isSwitchableAccount(a));
       const extra = hasMoreUsers
@@ -420,7 +420,7 @@ export class CopilotLoginCoordinator {
     try {
       await session.rpc.account.setActive({ accountId: selected!.accountId });
       this.listedCache = null;
-      this.opts.onAuthChanged?.();
+      this.opts.onAuthChanged?.('switch');
       return {
         ok: true,
         markdown: true,
@@ -576,7 +576,7 @@ export class CopilotLoginCoordinator {
         }
         await this.releaseActiveFlow(flow, false);
         this.listedCache = null;
-        this.opts.onAuthChanged?.();
+        this.opts.onAuthChanged?.('login');
         const hostSlug = where.replace(/^https?:\/\//i, '').replace(/\/+$/, '');
         const switchCmd = rawLogin && TARGET_PATTERN.test(`${rawLogin}@${hostSlug}`)
           ? `/login switch ${rawLogin}@${hostSlug}`

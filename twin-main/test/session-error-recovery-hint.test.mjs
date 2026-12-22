@@ -6,6 +6,8 @@ import { test } from 'node:test';
 import {
   ConversationWorker,
   HIGH_CONTEXT_ERROR_TOKENS,
+  NON_OWNER_UNAVAILABLE_REPLY,
+  isCopilotUnauthenticatedError,
   sessionErrorRecoveryHint,
 } from '../dist/agent/worker.js';
 
@@ -745,4 +747,122 @@ test('ConversationWorker clears streaming retries at healthy usage, turn and ses
     await f.emit({ type: 'session.error', data: { message: STREAM_TIMEOUT_ERROR } });
     assert.equal(f.replies.at(-1), `Sorry — Copilot hit an error: ${STREAM_TIMEOUT_ERROR}`, boundary.type);
   }
+});
+
+test('Non-owner and shared conversations isolate Copilot auth failures to a neutral notice without Owner /login instructions', async t => {
+  assert.equal(isCopilotUnauthenticatedError('This session is not signed in.'), true);
+  assert.equal(isCopilotUnauthenticatedError('Request models.list failed with message: Not authenticated. Please authenticate first.'), true);
+  assert.equal(isCopilotUnauthenticatedError('anything', 'no_account'), true);
+  assert.equal(isCopilotUnauthenticatedError('This session is not signed in.', undefined, true), false);
+
+  assert.match(sessionErrorRecoveryHint('This session is not signed in.', null, undefined, undefined, { ownerOnlyAudience: true }), /\/login/);
+  assert.equal(sessionErrorRecoveryHint('This session is not signed in.', null, undefined, undefined, { ownerOnlyAudience: false }), '');
+  assert.equal(sessionErrorRecoveryHint('Account required', null, 'no_account', undefined, { ownerOnlyAudience: false }), '');
+  assert.equal(
+    sessionErrorRecoveryHint('401 unauthorized: token authentication failed', null, undefined, 401, { ownerOnlyAudience: false }),
+    '',
+  );
+  assert.equal(
+    sessionErrorRecoveryHint("Unable to discover model capabilities for 'example-model'", null, undefined, undefined, { ownerOnlyAudience: false }),
+    '',
+  );
+
+  // 1. session.error in a non-owner / shared conversation emits neutral notice & fires onCopilotAuthFailure.
+  const authEvents = [];
+  const shared = createWorker(t, {
+    workerOpts: {
+      isOwnerOnlyAudience: false,
+      onCopilotAuthFailure: info => authEvents.push(info),
+    },
+  });
+  await shared.worker.warmUp();
+  await shared.emit({ type: 'session.error', data: { message: 'This session is not signed in.', errorCode: 'no_account' } });
+  assert.equal(shared.replies.length, 1);
+  assert.equal(shared.replies[0], NON_OWNER_UNAVAILABLE_REPLY);
+  assert.doesNotMatch(shared.replies[0], /\/login|node dist\/index\.js login|Restart Copilot|not signed in/i);
+  assert.equal(authEvents.length, 1);
+  assert.equal(authEvents[0].kind, 'unauthenticated');
+  assert.equal(authEvents[0].ownerOnlyAudience, false);
+
+  // 2. Opener send failure in a non-owner conversation also isolates to neutral notice.
+  const openerReplies = [];
+  const openerAuthEvents = [];
+  let resolveOpener;
+  const openerDone = new Promise(resolve => { resolveOpener = resolve; });
+  const openerWorker = new ConversationWorker({
+    conversationId: 'conv-shared-auth-isolation',
+    systemPrompt: 'system',
+    workspaceDir: process.cwd(),
+    isOwnerOnlyAudience: false,
+    onCopilotAuthFailure: info => openerAuthEvents.push(info),
+    sessionFactory: async () => ({
+      sessionId: 'sess-shared-auth-isolation',
+      on: () => () => {},
+      getEvents: async () => [],
+      send: async () => { throw new Error('This session is not signed in.'); },
+      abort: async () => {},
+      disconnect: async () => {},
+      setModel: async () => {},
+      rpc: {},
+    }),
+    onSessionId() {},
+    onReply: async text => {
+      openerReplies.push(text);
+      resolveOpener?.();
+    },
+  });
+  t.after(() => openerWorker.shutdownAndWait());
+  openerWorker.pushUserTurn('hello from colleague', { source: 'teams', actorAadId: 'colleague-oid' });
+  await openerDone;
+  assert.equal(openerReplies.length, 1);
+  assert.equal(openerReplies[0], NON_OWNER_UNAVAILABLE_REPLY);
+  assert.doesNotMatch(openerReplies[0], /\/login|node dist\/index\.js login|Restart Copilot|not signed in/i);
+  assert.equal(openerAuthEvents.length, 1);
+  assert.equal(openerAuthEvents[0].kind, 'unauthenticated');
+
+  // 3. Owner 1:1 conversation still receives full actionable /login instructions.
+  const owner = createWorker(t, { workerOpts: { isOwnerOnlyAudience: true } });
+  await owner.worker.warmUp();
+  await owner.emit({ type: 'session.error', data: { message: 'This session is not signed in.', errorCode: 'no_account' } });
+  assert.equal(owner.replies.length, 1);
+  assert.match(owner.replies[0], /This session is not signed in\./);
+  assert.match(owner.replies[0], /\/login/);
+
+  // 4. source: 'web-ui' turns on a shared conversation (isOwnerOnlyAudience: false) still isolate
+  // Copilot auth failures because replies post to Teams for all members of that conversation.
+  const webUiReplies = [];
+  const webUiAuthEvents = [];
+  let resolveWebUi;
+  const webUiDone = new Promise(resolve => { resolveWebUi = resolve; });
+  const webUiSharedWorker = new ConversationWorker({
+    conversationId: 'conv-shared-webui-auth-isolation',
+    systemPrompt: 'system',
+    workspaceDir: process.cwd(),
+    isOwnerOnlyAudience: false,
+    onCopilotAuthFailure: info => webUiAuthEvents.push(info),
+    sessionFactory: async () => ({
+      sessionId: 'sess-shared-webui-auth-isolation',
+      on: () => () => {},
+      getEvents: async () => [],
+      send: async () => { throw new Error('This session is not signed in.'); },
+      abort: async () => {},
+      disconnect: async () => {},
+      setModel: async () => {},
+      rpc: {},
+    }),
+    onSessionId() {},
+    onReply: async text => {
+      webUiReplies.push(text);
+      resolveWebUi?.();
+    },
+  });
+  t.after(() => webUiSharedWorker.shutdownAndWait());
+  webUiSharedWorker.pushUserTurn('diagnose shared thread', { source: 'web-ui' });
+  await webUiDone;
+  assert.equal(webUiReplies.length, 1);
+  assert.equal(webUiReplies[0], NON_OWNER_UNAVAILABLE_REPLY);
+  assert.doesNotMatch(webUiReplies[0], /\/login|node dist\/index\.js login|Restart Copilot|not signed in/i);
+  assert.equal(webUiAuthEvents.length, 1);
+  assert.equal(webUiAuthEvents[0].kind, 'unauthenticated');
+  assert.equal(webUiAuthEvents[0].ownerOnlyAudience, false);
 });

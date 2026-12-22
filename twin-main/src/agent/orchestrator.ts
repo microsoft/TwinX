@@ -94,6 +94,7 @@ import {
   isRpcControlTimeoutError,
   type ActiveTurnInterruptionSnapshot,
   type BuiltinMcpFallbackInfo,
+  type CopilotAuthFailureInfo,
   type PreservedSessionModeOverride,
   type SessionInitTimeoutInfo,
   type StalledTurnSnapshot,
@@ -477,6 +478,10 @@ export interface OrchestratorOptions {
    *  TwinX OSS defaults to false (strict opt-in). */
   ownerPersonalSetupDefaultConnectorsEnabled?: boolean;
   ownerPersonalSetupNow?: () => number;
+  /** Optional hook called when a worker encounters a Copilot CLI auth failure. */
+  onCopilotAuthFailure?: (info: CopilotAuthFailureInfo) => void;
+  /** Optional hook called when Owner `/login` changes Copilot CLI auth state. */
+  onCopilotAuthChanged?: (reason?: 'login' | 'switch' | 'logout') => void;
   /** Automatic idle-worker eviction config (#1807). Defaults to enabled (max 20 loaded). */
   idleWorkerEviction?: Partial<IdleWorkerEvictionConfig>;
   /** Optional upper bound (ms) for idle-worker eviction disconnect teardown. Defaults to 10s. */
@@ -1233,6 +1238,31 @@ export class Orchestrator {
       botAppId: this.opts.botAppId,
       ownerAadId: this.opts.ownerAadId,
     }) === true;
+  }
+
+  /** Resolve the verified, enabled Owner 1:1 root conversation for private alerts. */
+  resolveVerifiedOwnerPersonal(): ConversationRow | undefined {
+    const ownerAadId = this.opts.ownerAadId?.trim();
+    const botAppId = this.opts.botAppId?.trim();
+    const tenantId = this.opts.tenantId?.trim();
+    if (!ownerAadId || !botAppId || !tenantId) return undefined;
+    const identity = { tenantId, botAppId, userId: ownerAadId };
+    let candidate: ConversationRow | undefined;
+    try {
+      candidate = this.opts.conversations.latestPersonalSession(identity);
+    } catch {
+      return undefined;
+    }
+    if (!candidate) return undefined;
+    const effective = this.opts.conversations.getEffective(candidate.id);
+    if (!effective || effective.kind !== 'personal' || effective.enabled === 0) return undefined;
+    const deliveryId = effective.chatParentId ?? effective.id;
+    if (isPersonalChatScopeId(deliveryId)) return undefined;
+    const delivery = deliveryId === effective.id ? effective : this.opts.conversations.getEffective(deliveryId);
+    if (!delivery || delivery.kind !== 'personal' || delivery.enabled === 0) return undefined;
+    if (!this.opts.conversations.hasPersonalIdentity(identity, delivery.id)) return undefined;
+    if (!delivery.serviceUrl?.trim()) return undefined;
+    return delivery;
   }
 
   getProgressVisibility(setting: ProgressTrackerSetting, conversationId?: string): ProgressVisibility {
@@ -6582,7 +6612,10 @@ export class Orchestrator {
           ? this.opts.loginClientFactory()
           : asLoginClient(await getOrCreateCopilotClient()),
         workingDirectory: () => homedir(),
-        onAuthChanged: () => invalidateCopilotAuthCache(),
+        onAuthChanged: (reason) => {
+          invalidateCopilotAuthCache();
+          this.opts.onCopilotAuthChanged?.(reason);
+        },
         canNotify: (convId) => {
           const target = this.opts.conversations.getEffective(convId);
           return !!(target?.enabled && target.serviceUrl && this.opts.relay);
@@ -9549,6 +9582,8 @@ export class Orchestrator {
       },
       disabledMcpServers: effectiveMcp.disabledMcpServers,
       isOwnerPersonal: this.isOwnerPersonalChat(conv.id),
+      isOwnerOnlyAudience: this.isOwnerPersonalChat(conv.id) || isTestChatConversationId(conv.id),
+      onCopilotAuthFailure: (info) => this.opts.onCopilotAuthFailure?.(info),
       copilotConnectorsEnabled: conv.copilotConnectorsEnabled,
       skillDirectories: mergeSkillDirectories(BUILTIN_SKILLS_DIR, fm.skillDirectories),
       skillProvider: peerInput && this.opts.botAppId

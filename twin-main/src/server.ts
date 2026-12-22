@@ -135,7 +135,12 @@ import { TestChatRegistry } from './test-chats/registry.js';
 import { loadToolProviders } from './agent/tool-providers.js';
 import { Orchestrator } from './agent/orchestrator.js';
 import { ExternalToolPolicy } from './agent/external-tool-gate.js';
-import { disposeCopilotClient, getOrCreateCopilotClient, getOwnedCopilotCliPids } from './agent/copilot-client.js';
+import { disposeCopilotClient, getCopilotCliStatus, getOrCreateCopilotClient, getOwnedCopilotCliPids, invalidateCopilotAuthCache } from './agent/copilot-client.js';
+import {
+  CopilotAuthHealthController,
+  OwnerAuthAlertCoordinator,
+  type CopilotAuthProbeStatus,
+} from './copilot-auth-health.js';
 import { restartCopilotRuntime, type CopilotRestartResult } from './agent/restart-copilot.js';
 import { conversationSessionConfigDirectory } from './agent/peer-v2.js';
 import { migrateBotIsolatedSessions } from './agent/session-store-migration.js';
@@ -272,6 +277,8 @@ interface RuntimeState {
   /** Per-dataRoot twin-daemon client and active bot registration session. */
   daemonClient?: DaemonClient | null;
   daemonSession?: DaemonBotSession | null;
+  /** Copilot CLI auth health & deduplicated Owner 1:1 alert controller. */
+  copilotAuthController?: CopilotAuthHealthController;
   /** Lightweight sleep/hibernation wake detector for Relay + ScheduleScanner recovery. */
   wakeDetector?: SystemWakeDetector;
 }
@@ -466,6 +473,31 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
   const updateActivity = new UpdateActivity();
   let idleReason = 'Waiting for runtime readiness';
   let journalError: string | null = null;
+  const ownerAuthAlerts = new OwnerAuthAlertCoordinator({
+    dataDir: opts.paths.dataDir,
+    resolveOwnerPersonal: () => state.bundle?.orchestrator.resolveVerifiedOwnerPersonal(),
+    getRelay: () => state.relay,
+    isRelayConnected: () => currentRelayConnected(state),
+    lastUserActor: (conversationId) => state.bundle?.events.lastUserActor(conversationId),
+  });
+  const copilotAuthController = new CopilotAuthHealthController({
+    dataDir: opts.paths.dataDir,
+    usesCustomProvider: () => false,
+    invalidateAuthCache: invalidateCopilotAuthCache,
+    probeAuth: async () => {
+      const cliStatus = await getCopilotCliStatus();
+      const status: CopilotAuthProbeStatus =
+        cliStatus.state === 'connected' && cliStatus.auth
+          ? (cliStatus.auth.isAuthenticated ? 'authenticated' : 'unauthenticated')
+          : 'unknown';
+      return { status, statusMessage: cliStatus.auth?.statusMessage?.trim() || null };
+    },
+    ownerAlerts: ownerAuthAlerts,
+  });
+  state.copilotAuthController = copilotAuthController;
+  const refreshCopilotAuthHealth = async (): Promise<void> => {
+    await copilotAuthController.refresh();
+  };
   trackUpdateActivity(app, updateActivity);
   const updateIdle = (): boolean => {
     const bundle = state.bundle;
@@ -1831,7 +1863,7 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
     // The client is process-wide and conversation-agnostic, so we can start
     // it eagerly here. Fire-and-forget + non-fatal: a warm-up failure must
     // never block boot (the per-turn path retries via getOrCreateCopilotClient).
-    void prewarmCopilotCli();
+    void prewarmCopilotCli(refreshCopilotAuthHealth);
   } else if (opts.onboarding) {
     blog.info('onboarding mode; waiting for a bundle upload or data-dir import');
   } else {
@@ -1989,11 +2021,12 @@ async function initRuntime(state: RuntimeState, opts: ServerOptions): Promise<vo
  * Non-fatal: any failure is logged and swallowed — the per-turn path will
  * retry via getOrCreateCopilotClient().
  */
-async function prewarmCopilotCli(): Promise<void> {
+async function prewarmCopilotCli(onReady?: () => Promise<void>): Promise<void> {
   const startedAt = Date.now();
   try {
     await getOrCreateCopilotClient();
     blog.info('[prewarm] copilot CLI ready', { elapsedMs: Date.now() - startedAt });
+    await onReady?.();
   } catch (err) {
     blog.warn('[prewarm] copilot CLI warm-up failed (non-fatal)', {
       elapsedMs: Date.now() - startedAt,
@@ -2193,6 +2226,7 @@ async function connectIfReady(state: RuntimeState, opts: ServerOptions, app: Exp
       void bundle.workingHoursScanner.triggerScan('reconnect');
       bundle.scheduleScanner.onRelayConnected();
       void bundle.orchestrator.reconcileMainAgentCards();
+      void state.copilotAuthController?.flushPendingAlert();
       void (async () => {
         const result = await adapter.getPeerNetworkEligibility();
         if (state.relay !== adapter) return;
@@ -2357,6 +2391,7 @@ async function connectIfReady(state: RuntimeState, opts: ServerOptions, app: Exp
   }
   if (state.relayConnected) {
     void bundle.orchestrator.reconcileMainAgentCards();
+    void state.copilotAuthController?.flushPendingAlert();
   }
 
   try {
@@ -2641,6 +2676,22 @@ async function buildOrchestratorBundle(state: RuntimeState, opts: ServerOptions)
   };
   const orchestrator = new Orchestrator({
     ownerPortalUrl: runtimeUrls.localConsoleUrl,
+    onCopilotAuthFailure: (info) => {
+      if (info.kind === 'unauthenticated') {
+        void state.copilotAuthController?.handleRuntimeUnauthenticatedFailure({
+          raw: info.raw,
+          ownerOnlyAudience: info.ownerOnlyAudience,
+          source: info.source,
+        });
+      }
+    },
+    onCopilotAuthChanged: (reason) => {
+      if (reason === 'logout') {
+        state.copilotAuthController?.recordExplicitLogout();
+        return;
+      }
+      void state.copilotAuthController?.refresh({ invalidateCache: true });
+    },
     idleWorkerEviction: progressOverrides?.idleWorkerEviction,
     localHistory,
     localHistoryEnabled: historyOverride?.enabled,
@@ -2797,14 +2848,18 @@ async function buildOrchestratorBundle(state: RuntimeState, opts: ServerOptions)
     consoleBaseUrl: runtimeUrls.localConsoleUrl,
     recordCredits: usage => orchestrator.recordTurnCredits(usage),
   });
-  const restartCopilot = () => restartCopilotRuntime({
-    conversations: orchestrator,
-    testChats: testChatRegistry,
-    stop: async () => {
-      await disposeCopilotClient(true);
-    },
-    start: getOrCreateCopilotClient,
-  });
+  const restartCopilot = async () => {
+    const result = await restartCopilotRuntime({
+      conversations: orchestrator,
+      testChats: testChatRegistry,
+      stop: async () => {
+        await disposeCopilotClient(true);
+      },
+      start: getOrCreateCopilotClient,
+    });
+    void state.copilotAuthController?.refresh({ invalidateCache: true });
+    return result;
+  };
   orchestrator.setCopilotRestartHandler(restartCopilot);
   try {
     const configuredConfigDir = loadEffectiveMainAgent('default', mainOverrides.getAll('default')).frontmatter.configDir;

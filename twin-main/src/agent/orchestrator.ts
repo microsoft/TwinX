@@ -844,6 +844,95 @@ export class Orchestrator {
       && [...this.workers.entries()].every(([id, entry]) => !entry.worker.isBusy() && !this.lifecycle.isLocked(id));
   }
 
+  activeThreadsSnapshot(): Array<{
+    conversationId: string;
+    title: string;
+    kind: string;
+    inFlight: boolean;
+    pendingDepth: number;
+    detail: string;
+    consolePath: string | null;
+    teamsThreadUrl: string | null;
+    currentTurnMessage: string | null;
+    actorName: string | null;
+    source: string | null;
+    startedAt: number | null;
+  }> {
+    const workloadById = new Map(this.workloadSnapshot().map(row => [row.conversationId, row]));
+    const convIds = new Set<string>(workloadById.keys());
+    for (const [id, entry] of this.workers.entries()) {
+      if (entry.worker.isBusy()) convIds.add(id);
+    }
+
+    const out: Array<{
+      conversationId: string;
+      title: string;
+      kind: string;
+      inFlight: boolean;
+      pendingDepth: number;
+      detail: string;
+      consolePath: string | null;
+      teamsThreadUrl: string | null;
+      currentTurnMessage: string | null;
+      actorName: string | null;
+      source: string | null;
+      startedAt: number | null;
+    }> = [];
+
+    for (const id of convIds) {
+      const row = workloadById.get(id);
+      const entry = this.workers.get(id);
+      const inFlight = (row?.inFlight ?? false) || !!entry?.worker.isBusy();
+      const pendingDepth = row?.pendingDepth ?? this.opts.pendingEvents.depth(id);
+      if (!inFlight && pendingDepth <= 0) continue;
+
+      const conv = this.opts.conversations.getEffective(id) ?? this.opts.conversations.get(id);
+      const title = conv?.displayName?.trim() || row?.displayName?.trim() || id;
+      let teamsThreadId: string | undefined;
+      let consolePath: string | null = conv ? `#/conversations/${encodeURIComponent(id)}` : null;
+      if (isPendingChannelThread(id)) {
+        const route = resolveThreadRoute({ conversationId: id }, this.threadRouteStores);
+        if (route.teamsThreadId) {
+          teamsThreadId = route.teamsThreadId;
+          consolePath = `#/conversations/${encodeURIComponent(route.teamsThreadId)}`;
+        } else if (route.channelScopeId && route.occurrenceId) {
+          consolePath = `#/conversations/${encodeURIComponent(route.channelScopeId)}?occurrence=${encodeURIComponent(route.occurrenceId)}`;
+        }
+      }
+      const teamsThreadUrl = conv
+        ? currentConversationContext(conv, {
+            botAppId: this.opts.botAppId,
+            ...(teamsThreadId ? { teamsThreadId } : {}),
+          }).teamsThreadUrl
+        : null;
+      const preview = entry?.worker.currentTurnPreview?.() ?? {
+        message: null,
+        actorName: null,
+        source: null,
+        startedAt: null,
+      };
+      const parts: string[] = [];
+      if (row?.inFlight) parts.push('Active turn');
+      else if (entry?.worker.isBusy()) parts.push('Busy');
+      if (pendingDepth > 0) parts.push(`${pendingDepth} queued`);
+      out.push({
+        conversationId: id,
+        title,
+        kind: conv?.kind ?? 'conversation',
+        inFlight,
+        pendingDepth,
+        detail: parts.join(' · ') || 'Active',
+        consolePath,
+        teamsThreadUrl,
+        currentTurnMessage: preview.message,
+        actorName: preview.actorName,
+        source: preview.source,
+        startedAt: preview.startedAt,
+      });
+    }
+    return out;
+  }
+
   updateIdleBlockers(): UpdateIdleBlocker[] {
     const out: UpdateIdleBlocker[] = [];
     const workloadById = new Map(this.workloadSnapshot().map(row => [row.conversationId, row]));

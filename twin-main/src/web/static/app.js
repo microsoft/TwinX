@@ -12788,7 +12788,13 @@ async function renderSettings() {
     const renderMachineSummary = (summary) => {
       const bots = Array.isArray(summary.bots) ? summary.bots : [];
       const runningCount = bots.filter((b) => b.running).length;
-      setSettingsValue(botsCard, `${runningCount}/${bots.length} running`);
+      const totalActiveThreads = bots.reduce((sum, b) => sum + (b.running ? (Number(b.activeThreadCount) || 0) : 0), 0);
+      setSettingsValue(
+        botsCard,
+        totalActiveThreads > 0
+          ? `${runningCount}/${bots.length} running · ${totalActiveThreads} active`
+          : `${runningCount}/${bots.length} running`,
+      );
       botsBody.innerHTML = '';
 
       if (bots.length === 0) {
@@ -12799,6 +12805,11 @@ async function renderSettings() {
           const isCurrent = summary.currentBotAppId
             && bot.botAppId.toLowerCase() === summary.currentBotAppId.toLowerCase();
           const consoleUrl = isLocalOrigin && bot.port ? `http://127.0.0.1:${bot.port}/` : null;
+          const activeThreads = bot.running && Array.isArray(bot.activeThreads) ? bot.activeThreads : [];
+          const activeCount = bot.running
+            ? Math.max(activeThreads.length, Number(bot.activeThreadCount) || 0)
+            : 0;
+          const hasActivity = bot.running && (activeCount > 0 || bot.busy);
 
           const actions = h('div', { style: 'display:flex;flex-wrap:wrap;gap:6px;margin-top:6px' });
           if (bot.running && consoleUrl && !isCurrent) {
@@ -12877,17 +12888,64 @@ async function renderSettings() {
             actions.appendChild(stopBtn);
           }
 
+          const statusLabel = !bot.running
+            ? 'stopped'
+            : activeCount > 0
+              ? `${activeCount} active`
+              : (bot.busy ? 'busy' : 'running');
+
           const badges = h('div', { style: 'display:flex;flex-wrap:wrap;align-items:center;gap:6px' },
+            hasActivity
+              ? h('span', { class: 'machine-bot-activity-dot', title: statusLabel, 'aria-hidden': 'true' })
+              : null,
             h('strong', {}, bot.displayName || bot.botAppId.slice(0, 8)),
             isCurrent ? h('span', { class: 'status-pill ok' }, 'current') : null,
-            h('span', { class: `status-pill ${bot.running ? (bot.busy ? 'warn' : 'ok') : ''}` },
-              bot.running ? (bot.busy ? 'busy' : 'running') : 'stopped'),
+            h('span', { class: `status-pill ${bot.running ? (hasActivity ? 'warn' : 'ok') : ''}` }, statusLabel),
             bot.version ? h('span', { class: 'small muted mono' }, `v${bot.version}`) : null,
             bot.port ? h('span', { class: 'small muted mono' }, `:${bot.port}`) : null);
 
+          let activeThreadsEl = null;
+          if (activeThreads.length > 0) {
+            const items = activeThreads.map((thread) => {
+              const targetHref = isCurrent && thread.consolePath
+                ? thread.consolePath
+                : (consoleUrl && thread.consolePath
+                  ? `${consoleUrl.replace(/\/$/, '')}/${thread.consolePath.replace(/^\//, '')}`
+                  : (isLocalOrigin ? thread.conversationUrl : null));
+              const titleEl = targetHref
+                ? h('a', {
+                    class: 'machine-active-thread-title',
+                    href: targetHref,
+                    ...(isCurrent ? {} : { target: '_blank', rel: 'noopener' }),
+                  }, thread.title || thread.conversationId)
+                : h('span', { class: 'machine-active-thread-title' }, thread.title || thread.conversationId);
+              const teamsEl = thread.teamsThreadUrl && /^https?:\/\//i.test(thread.teamsThreadUrl)
+                ? h('a', {
+                    class: 'small muted',
+                    href: thread.teamsThreadUrl,
+                    target: '_blank',
+                    rel: 'noopener',
+                    style: 'margin-left:auto',
+                  }, 'Teams ↗')
+                : null;
+              const previewText = thread.currentTurnMessage
+                ? (thread.actorName ? `${thread.actorName}: ${thread.currentTurnMessage}` : thread.currentTurnMessage)
+                : null;
+              return h('div', { class: 'machine-active-thread-row' },
+                h('div', { class: 'machine-active-thread-head' },
+                  titleEl,
+                  h('span', { class: 'small muted' }, thread.detail || 'Active'),
+                  teamsEl),
+                previewText
+                  ? h('div', { class: 'machine-active-thread-preview small muted', title: previewText }, previewText)
+                  : null);
+            });
+            activeThreadsEl = h('div', { class: 'machine-active-threads' }, ...items);
+          }
+
           list.appendChild(h('div', {
-            style: 'padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--bg-elev1,transparent)',
-          }, badges, actions));
+            class: hasActivity ? 'machine-bot-card is-active' : 'machine-bot-card',
+          }, badges, activeThreadsEl, actions));
         }
         botsBody.appendChild(list);
       }

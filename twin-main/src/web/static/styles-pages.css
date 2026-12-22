@@ -5559,3 +5559,64 @@ button.primary.wh-save-btn { display: inline-flex; align-items: center; justify-
 .bi-footer-actions { display: inline-flex; align-items: center; gap: var(--sp-2); }
 @media (max-width: 820px) { .bi-preview, .bi-preview-minis { grid-template-columns: 1fr; } }
 
+/* This machine — Bots active thread list */
+.machine-bot-card {
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-elev1, transparent);
+}
+.machine-bot-card.is-active {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+.machine-bot-activity-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  border: 2px dashed var(--accent);
+  display: inline-block;
+  flex-shrink: 0;
+  animation: machine-bot-ring-spin 6s linear infinite;
+}
+@keyframes machine-bot-ring-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .machine-bot-activity-dot { animation: none; }
+}
+.machine-active-threads {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.machine-active-thread-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.machine-active-thread-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.machine-active-thread-title {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text);
+  text-decoration: none;
+}
+a.machine-active-thread-title:hover {
+  color: var(--accent-fg);
+  text-decoration: underline;
+}
+.machine-active-thread-preview {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+

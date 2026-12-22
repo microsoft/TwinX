@@ -111,6 +111,22 @@ export interface DaemonDevtunnelStatus {
   lastRestartAt: number | null;
 }
 
+export interface DaemonBotActiveThread {
+  conversationId: string;
+  title: string;
+  kind?: string;
+  inFlight: boolean;
+  pendingDepth: number;
+  detail: string;
+  consolePath: string | null;
+  conversationUrl: string | null;
+  teamsThreadUrl: string | null;
+  currentTurnMessage: string | null;
+  actorName: string | null;
+  source: string | null;
+  startedAt: number | null;
+}
+
 export interface DaemonBotRecord {
   botAppId: string;
   displayName: string;
@@ -125,6 +141,10 @@ export interface DaemonBotRecord {
   version: string | null;
   ready: boolean;
   busy: boolean;
+  /** Active thread count reported by this bot's runtime (in-flight turns, busy workers, queued messages). */
+  activeThreadCount?: number;
+  /** Active threads currently running or queued on this bot. */
+  activeThreads?: DaemonBotActiveThread[];
   /** Positive update-idle proof from bot /api/healthz (includes queues, schedules, 30s quiet window). Fails closed (false). */
   updateIdle?: boolean;
   updateIdleReason?: string | null;

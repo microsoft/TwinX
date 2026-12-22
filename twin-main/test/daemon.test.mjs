@@ -585,3 +585,109 @@ test('Express /api/machine/bots/:self/stop and /restart return 202 and defer dae
   assert.equal(deferredCalls[1].action, 'restart');
   assert.equal(deferredCalls[1].id, botId);
 });
+
+test('daemon aggregates per-bot activeThreads and sanitizes URLs from bot /api/healthz', async (t) => {
+  const root = makeTempRoot(t);
+  const ownerA = '11111111-1111-4111-8111-111111111111';
+  const botId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+
+  let activeThreadsPayload = [
+    {
+      conversationId: '19:abc@thread.tacv2;messageid=123',
+      title: 'Team Channel · Active Thread',
+      kind: 'channel',
+      inFlight: true,
+      pendingDepth: 2,
+      detail: 'Active turn · 2 queued',
+      consolePath: '#/conversations/19%3Aabc%40thread.tacv2%3Bmessageid%3D123',
+      teamsThreadUrl: 'https://teams.microsoft.com/l/message/19%3Aabc%40thread.tacv2/123?parentMessageId=123',
+      currentTurnMessage: 'Please review the release checklist '.repeat(12),
+      actorName: 'Alice Example',
+      source: 'teams',
+      startedAt: Date.now() - 5000,
+    },
+    {
+      conversationId: '19:unsafe@thread.tacv2',
+      title: 'Bad URL Thread',
+      inFlight: true,
+      pendingDepth: 0,
+      detail: 'Busy',
+      consolePath: 'javascript:alert(1)',
+      teamsThreadUrl: 'javascript:alert(1)',
+      currentTurnMessage: null,
+      actorName: null,
+      source: 'teams',
+      startedAt: null,
+    },
+  ];
+
+  const stub = createServer((req, res) => {
+    if (req.url === '/api/healthz') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        ok: true,
+        ready: true,
+        pid: process.pid,
+        version: '0.9.40',
+        botAppId: botId,
+        relayConnected: true,
+        busy: activeThreadsPayload.length > 0,
+        activeThreadCount: activeThreadsPayload.length,
+        activeThreads: activeThreadsPayload,
+        updateIdle: activeThreadsPayload.length === 0,
+        updateIdleReason: activeThreadsPayload.length > 0 ? '1 active turn' : null,
+        idleMs: 0,
+      }));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise((resolve) => stub.listen(0, '127.0.0.1', resolve));
+  t.after(() => {
+    stub.closeAllConnections?.();
+    return new Promise((resolve) => stub.close(resolve));
+  });
+  const port = stub.address().port;
+
+  writeBotConfig(root, botId, { displayName: 'Active Bot', ownerOid: ownerA, lastPort: port });
+
+  const daemon = await startDaemonServer({ dataRoot: root, autoExitOnEmpty: false });
+  t.after(async () => { await daemon.stop(); });
+  const client = new DaemonClient(root);
+
+  const list1 = await client.listBots(ownerA);
+  assert.equal(list1.bots.length, 1);
+  const bot = list1.bots[0];
+  assert.equal(bot.running, true);
+  assert.equal(bot.busy, true);
+  assert.equal(bot.activeThreadCount, 2);
+  assert.equal(bot.activeThreads.length, 2);
+
+  assert.equal(bot.activeThreads[0].title, 'Team Channel · Active Thread');
+  assert.equal(bot.activeThreads[0].inFlight, true);
+  assert.equal(bot.activeThreads[0].pendingDepth, 2);
+  assert.equal(
+    bot.activeThreads[0].conversationUrl,
+    `http://127.0.0.1:${port}/#/conversations/19%3Aabc%40thread.tacv2%3Bmessageid%3D123`,
+  );
+  assert.equal(
+    bot.activeThreads[0].teamsThreadUrl,
+    'https://teams.microsoft.com/l/message/19%3Aabc%40thread.tacv2/123?parentMessageId=123',
+  );
+  assert.equal(bot.activeThreads[0].actorName, 'Alice Example');
+  assert.ok(bot.activeThreads[0].currentTurnMessage.length <= 240);
+  assert.ok(bot.activeThreads[0].currentTurnMessage.endsWith('…'));
+
+  // Unsafe consolePath and teamsThreadUrl must be stripped to null
+  assert.equal(bot.activeThreads[1].consolePath, null);
+  assert.equal(bot.activeThreads[1].conversationUrl, null);
+  assert.equal(bot.activeThreads[1].teamsThreadUrl, null);
+
+  // When bot becomes idle, activeThreadCount and activeThreads clear
+  activeThreadsPayload = [];
+  const list2 = await client.listBots(ownerA);
+  assert.equal(list2.bots[0].busy, false);
+  assert.equal(list2.bots[0].activeThreadCount, 0);
+  assert.deepEqual(list2.bots[0].activeThreads, []);
+});

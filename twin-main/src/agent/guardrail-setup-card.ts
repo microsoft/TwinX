@@ -5,12 +5,16 @@ import { z } from 'zod';
 import { isValidIanaTimeZone } from '../working-hours.js';
 import { AAD_OBJECT_ID_PATTERN } from '../repo/global-users.js';
 import type { ConversationAgentMode } from '../repo/conversations.js';
+import { buildBotMentionSuggestion } from './mention-render.js';
 
 export const GUARDRAIL_SETUP_ACTION = 'guardrailSetup';
 export const GUARDRAIL_SETUP_RELAY_CAP = 'guardrail-setup-cards-v1';
 export const OWNER_TARGETED_CARDS_RELAY_CAP = 'owner-targeted-cards-v1';
 export const DEFAULT_GUARDRAIL_PING_THROTTLE_MS = 10 * 60_000;
+export const MAX_INTRO_MESSAGE_LENGTH = 1_000;
+const MAX_INTRO_MESSAGE_RAW_LENGTH = 4_000;
 const MAX_TRACKED_CARDS = 5;
+const DISALLOWED_INTRO_CONTROL_RE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/;
 
 export const EXTERNAL_TOOL_QUERY_PRESET = [
   'builtin:view', 'builtin:glob', 'builtin:grep', 'builtin:rg', 'builtin:web_fetch',
@@ -48,6 +52,8 @@ export interface GuardrailReviewCardState {
   decidedAt?: number;
   decision?: 'applied' | 'ignored' | 'ignored_global';
   appliedSummary?: string[];
+  introSentAt?: number;
+  introMessageId?: string;
 }
 
 const cardEntrySchema = z.object({
@@ -71,6 +77,8 @@ const cardStateSchema = z.object({
   decidedAt: z.number().int().nonnegative().optional(),
   decision: z.enum(['applied', 'ignored', 'ignored_global']).optional(),
   appliedSummary: z.array(z.string()).optional(),
+  introSentAt: z.number().int().nonnegative().optional(),
+  introMessageId: z.string().min(1).max(512).optional(),
 });
 
 export function parseGuardrailReviewCardState(raw: string | null | undefined): GuardrailReviewCardState {
@@ -114,6 +122,8 @@ const guardrailSetupActionSchema = z.object({
   creditLimitPreset: z.string().max(32).optional(),
   creditLimitCustom: z.string().max(64).optional(),
   agentModeChoice: z.enum(['inherit', 'interactive', 'autopilot']).optional(),
+  sendIntroMessage: z.union([z.literal('true'), z.literal('false'), z.boolean()]).optional(),
+  introMessageText: z.string().max(MAX_INTRO_MESSAGE_RAW_LENGTH).optional(),
 }).passthrough();
 
 export type ParsedGuardrailSetupAction = z.infer<typeof guardrailSetupActionSchema>;
@@ -128,6 +138,40 @@ export function isToggleChecked(value: 'true' | 'false' | boolean | undefined): 
   return value === true || value === 'true';
 }
 
+export interface GuardrailSetupDraftValues {
+  aiReplyCheck?: 'off' | 'per-conv' | 'on';
+  toolPolicyPreset?: ToolPolicyPresetChoice;
+  userAccessMode?: 'open' | 'allowlist';
+  enableWorkingHours?: boolean;
+  creditLimitPreset?: string;
+  creditLimitCustom?: string;
+  workiqAccess?: 'off' | 'on';
+  channelWorkspaceAccess?: boolean;
+  channelMemoryAccess?: boolean;
+  agentModeChoice?: 'inherit' | 'interactive' | 'autopilot';
+  enableRiskProtection?: boolean;
+  sendIntroMessage?: boolean;
+  introMessageText?: string;
+}
+
+export function draftFromGuardrailAction(parsed: ParsedGuardrailSetupAction): GuardrailSetupDraftValues {
+  return {
+    ...(parsed.aiReplyCheck !== undefined ? { aiReplyCheck: parsed.aiReplyCheck } : {}),
+    ...(parsed.toolPolicyPreset !== undefined ? { toolPolicyPreset: parsed.toolPolicyPreset } : {}),
+    ...(parsed.userAccessMode !== undefined ? { userAccessMode: parsed.userAccessMode } : {}),
+    ...(parsed.enableWorkingHours !== undefined ? { enableWorkingHours: isToggleChecked(parsed.enableWorkingHours) } : {}),
+    ...(parsed.creditLimitPreset !== undefined ? { creditLimitPreset: parsed.creditLimitPreset } : {}),
+    ...(parsed.creditLimitCustom !== undefined ? { creditLimitCustom: parsed.creditLimitCustom } : {}),
+    ...(parsed.workiqAccess !== undefined ? { workiqAccess: parsed.workiqAccess } : {}),
+    ...(parsed.channelWorkspaceAccess !== undefined ? { channelWorkspaceAccess: isToggleChecked(parsed.channelWorkspaceAccess) } : {}),
+    ...(parsed.channelMemoryAccess !== undefined ? { channelMemoryAccess: isToggleChecked(parsed.channelMemoryAccess) } : {}),
+    ...(parsed.agentModeChoice !== undefined ? { agentModeChoice: parsed.agentModeChoice } : {}),
+    ...(parsed.enableRiskProtection !== undefined ? { enableRiskProtection: isToggleChecked(parsed.enableRiskProtection) } : {}),
+    ...(parsed.sendIntroMessage !== undefined ? { sendIntroMessage: isToggleChecked(parsed.sendIntroMessage) } : {}),
+    ...(parsed.introMessageText !== undefined ? { introMessageText: parsed.introMessageText } : {}),
+  };
+}
+
 export function resolveHostTimeZone(): string {
   try {
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -138,6 +182,49 @@ export function resolveHostTimeZone(): string {
 
 export function escapeTeamsMentionText(text: string): string {
   return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+export function buildDefaultIntroMessage(input: {
+  botDisplayName?: string;
+  conversationKind: 'groupChat' | 'channel';
+}): string {
+  const name = input.botDisplayName?.trim() || 'Twin';
+  const space = input.conversationKind === 'channel' ? 'channel' : 'group chat';
+  return `Hi everyone! I'm ${name}, an AI assistant. In this ${space}, please @mention ${name} so I can see your message and reply — or tap the "@ ${name}" button below.`;
+}
+
+export function resolveIntroMessageText(
+  raw: string | undefined,
+  defaults: { botDisplayName?: string; conversationKind: 'groupChat' | 'channel' },
+): { ok: true; text: string } | { ok: false; error: string } {
+  const trimmed = (raw ?? '').trim();
+  if (!trimmed) {
+    return { ok: true, text: buildDefaultIntroMessage(defaults) };
+  }
+  if (DISALLOWED_INTRO_CONTROL_RE.test(trimmed)) {
+    return { ok: false, error: 'Intro message cannot contain control characters.' };
+  }
+  if (trimmed.length > MAX_INTRO_MESSAGE_LENGTH) {
+    return { ok: false, error: `Intro message must be ${MAX_INTRO_MESSAGE_LENGTH} characters or fewer.` };
+  }
+  return { ok: true, text: trimmed };
+}
+
+export function buildSpaceIntroActivity(input: {
+  text: string;
+  botAppId: string;
+  botDisplayName?: string;
+}): Record<string, unknown> {
+  const displayName = input.botDisplayName?.trim() || 'Twin';
+  const suggestedActions = AAD_OBJECT_ID_PATTERN.test(input.botAppId)
+    ? buildBotMentionSuggestion(input.botAppId, displayName, [], true)
+    : undefined;
+  return {
+    type: 'message',
+    text: input.text,
+    textFormat: 'plain',
+    ...(suggestedActions ? { suggestedActions } : {}),
+  };
 }
 
 export function buildGuardrailOwnerReminderActivity(input: {
@@ -189,6 +276,11 @@ export interface BuildGuardrailSetupCardInput {
   userAccessMode?: 'open' | 'allowlist';
   defaultAgentMode?: string;
   currentAgentMode?: ConversationAgentMode | null;
+  botDisplayName?: string;
+  sendIntroMessage?: boolean;
+  introMessageText?: string;
+  introEditorVisible?: boolean;
+  draft?: GuardrailSetupDraftValues;
   hostTimeZone: string;
   consoleBaseUrl?: string;
   localConsoleUrl?: string;
@@ -259,20 +351,25 @@ export function buildGuardrailSetupCard(input: BuildGuardrailSetupCardInput): Re
   }
 
   // Section 1: Per-chat / per-channel settings
+  const draft = input.draft;
+  const pickChoice = (candidate: string | undefined, choices: readonly { value: string }[], fallback: string): string => (
+    candidate !== undefined && choices.some(c => c.value === candidate) ? candidate : fallback
+  );
   const spaceItems: Record<string, unknown>[] = [];
   if (input.unconfigured.includes('aiReplyCheck')) {
+    const aiReplyChoices = [
+      { title: `Enable for this ${spaceLabel} (recommended)`, value: 'per-conv' },
+      { title: 'Enable bot-wide (all eligible chats)', value: 'on' },
+      { title: 'Off', value: 'off' },
+    ];
     spaceItems.push(
       {
         type: 'Input.ChoiceSet',
         id: 'aiReplyCheck',
         label: 'AI Reply Check (Outbound RAI)',
         style: 'compact',
-        value: 'per-conv',
-        choices: [
-          { title: `Enable for this ${spaceLabel} (recommended)`, value: 'per-conv' },
-          { title: 'Enable bot-wide (all eligible chats)', value: 'on' },
-          { title: 'Off', value: 'off' },
-        ],
+        value: pickChoice(draft?.aiReplyCheck, aiReplyChoices, 'per-conv'),
+        choices: aiReplyChoices,
       },
       {
         type: 'TextBlock',
@@ -285,17 +382,18 @@ export function buildGuardrailSetupCard(input: BuildGuardrailSetupCardInput): Re
     );
   }
   if (input.workiqEnabled !== undefined) {
+    const workiqChoices = [
+      { title: `Off for this ${spaceLabel} (recommended)`, value: 'off' },
+      { title: `On for this ${spaceLabel}`, value: 'on' },
+    ];
     spaceItems.push({
       type: 'Input.ChoiceSet',
       id: 'workiqAccess',
       label: 'WorkIQ (your M365 emails, files & meetings)',
       style: 'compact',
       spacing: spaceItems.length ? 'Small' : 'None',
-      value: input.workiqEnabled ? 'on' : 'off',
-      choices: [
-        { title: `Off for this ${spaceLabel} (recommended)`, value: 'off' },
-        { title: `On for this ${spaceLabel}`, value: 'on' },
-      ],
+      value: pickChoice(draft?.workiqAccess, workiqChoices, input.workiqEnabled ? 'on' : 'off'),
+      choices: workiqChoices,
     });
   }
   if (input.conversationKind === 'channel' && input.channelWorkspace?.available) {
@@ -306,7 +404,7 @@ export function buildGuardrailSetupCard(input: BuildGuardrailSetupCardInput): Re
       valueOn: 'true',
       valueOff: 'false',
       spacing: 'Small',
-      value: input.channelWorkspace.enabled ? 'true' : 'false',
+      value: (draft?.channelWorkspaceAccess ?? input.channelWorkspace.enabled) ? 'true' : 'false',
     });
   }
   if (input.conversationKind === 'channel' && input.channelMemory?.available) {
@@ -317,7 +415,7 @@ export function buildGuardrailSetupCard(input: BuildGuardrailSetupCardInput): Re
       valueOn: 'true',
       valueOff: 'false',
       spacing: 'Small',
-      value: input.channelMemory.enabled ? 'true' : 'false',
+      value: (draft?.channelMemoryAccess ?? input.channelMemory.enabled) ? 'true' : 'false',
     });
   }
   const resolvedDefaultMode = input.defaultAgentMode?.trim();
@@ -329,6 +427,13 @@ export function buildGuardrailSetupCard(input: BuildGuardrailSetupCardInput): Re
   const inheritModeTitle = defaultModeLabel
     ? `Inherit bot default (${defaultModeLabel})`
     : 'Inherit bot default';
+  const agentModeChoices = [
+    { title: inheritModeTitle, value: 'inherit' },
+    { title: `Interactive — step-by-step confirmation (this ${spaceLabel})`, value: 'interactive' },
+    { title: `Autopilot — autonomous multi-step execution (this ${spaceLabel})`, value: 'autopilot' },
+  ];
+  const defaultAgentModeValue = input.currentAgentMode ?? 'inherit';
+  const agentModeValue = pickChoice(draft?.agentModeChoice, agentModeChoices, defaultAgentModeValue);
   spaceItems.push(
     {
       type: 'ActionSet',
@@ -342,7 +447,7 @@ export function buildGuardrailSetupCard(input: BuildGuardrailSetupCardInput): Re
     {
       type: 'Container',
       id: 'agentModeAdvanced',
-      isVisible: false,
+      isVisible: agentModeValue !== defaultAgentModeValue,
       spacing: 'Small',
       items: [
         {
@@ -350,16 +455,63 @@ export function buildGuardrailSetupCard(input: BuildGuardrailSetupCardInput): Re
           id: 'agentModeChoice',
           label: `Agent mode (this ${spaceLabel} only)`,
           style: 'compact',
-          value: input.currentAgentMode ?? 'inherit',
-          choices: [
-            { title: inheritModeTitle, value: 'inherit' },
-            { title: `Interactive — step-by-step confirmation (this ${spaceLabel})`, value: 'interactive' },
-            { title: `Autopilot — autonomous multi-step execution (this ${spaceLabel})`, value: 'autopilot' },
-          ],
+          value: agentModeValue,
+          choices: agentModeChoices,
         },
         {
           type: 'TextBlock',
           text: `Applies only to this ${spaceLabel} (never changes bot-wide defaults). Autopilot runs multi-step tool/action sequences without step-by-step confirmation — in shared spaces, allowed non-owners can trigger autonomous execution and higher credit use (still bounded by External Tool Policy, Caller Access Mode, Sandbox, and approval rules).`,
+          size: 'Small',
+          isSubtle: true,
+          wrap: true,
+          spacing: 'None',
+        },
+      ],
+    },
+  );
+  const defaultIntroText = buildDefaultIntroMessage({
+    botDisplayName: input.botDisplayName,
+    conversationKind: input.conversationKind,
+  });
+  const introChecked = input.sendIntroMessage ?? draft?.sendIntroMessage ?? false;
+  const introDraftText = input.introMessageText ?? draft?.introMessageText;
+  const introEdited = introDraftText !== undefined && introDraftText.trim() !== '' && introDraftText.trim() !== defaultIntroText;
+  spaceItems.push(
+    {
+      type: 'Input.Toggle',
+      id: 'sendIntroMessage',
+      title: `Send an intro & @mention guide to this ${spaceLabel} on Apply`,
+      valueOn: 'true',
+      valueOff: 'false',
+      spacing: 'Small',
+      value: introChecked ? 'true' : 'false',
+    },
+    {
+      type: 'ActionSet',
+      spacing: 'None',
+      actions: [{
+        type: 'Action.ToggleVisibility',
+        title: 'Preview / edit intro message',
+        targetElements: ['introMessageEditor'],
+      }],
+    },
+    {
+      type: 'Container',
+      id: 'introMessageEditor',
+      isVisible: input.introEditorVisible === true || introEdited,
+      spacing: 'Small',
+      items: [
+        {
+          type: 'Input.Text',
+          id: 'introMessageText',
+          label: 'Intro message (leave blank for default)',
+          isMultiline: true,
+          maxLength: MAX_INTRO_MESSAGE_LENGTH,
+          value: introDraftText ?? defaultIntroText,
+        },
+        {
+          type: 'TextBlock',
+          text: 'Sent once on Apply with only an @mention shortcut button; never includes private settings.',
           size: 'Small',
           isSubtle: true,
           wrap: true,
@@ -388,36 +540,46 @@ export function buildGuardrailSetupCard(input: BuildGuardrailSetupCardInput): Re
   // Section 2: Bot-wide guardrails (only unconfigured / open items)
   const botWideItems: Record<string, unknown>[] = [];
   if (input.unconfigured.includes('toolPolicy')) {
+    const toolChoices = [
+      { title: 'Query — read-only (view/search/web/members, recommended)', value: 'query' },
+      { title: 'Limited — query + file create/edit (no shell)', value: 'limited' },
+      { title: 'Chat only — no business tools', value: 'none' },
+      { title: 'All tools — enable gate for per-user overrides', value: 'all' },
+      { title: 'Off — unrestricted', value: 'off' },
+    ];
     botWideItems.push({
       type: 'Input.ChoiceSet',
       id: 'toolPolicyPreset',
       label: 'External Tool Policy (owner keeps all tools; gracefully restarts active workers)',
       style: 'compact',
-      value: 'query',
-      choices: [
-        { title: 'Query — read-only (view/search/web/members, recommended)', value: 'query' },
-        { title: 'Limited — query + file create/edit (no shell)', value: 'limited' },
-        { title: 'Chat only — no business tools', value: 'none' },
-        { title: 'All tools — enable gate for per-user overrides', value: 'all' },
-        { title: 'Off — unrestricted', value: 'off' },
-      ],
+      value: pickChoice(draft?.toolPolicyPreset, toolChoices, 'query'),
+      choices: toolChoices,
     });
   }
   if (input.userAccessMode === 'open') {
+    const accessChoices = [
+      { title: 'Block list — chat members allowed unless blocked', value: 'open' },
+      { title: 'Allow list — approve external callers first', value: 'allowlist' },
+    ];
     botWideItems.push({
       type: 'Input.ChoiceSet',
       id: 'userAccessMode',
       label: 'Caller Access Mode (live immediately)',
       style: 'compact',
       spacing: botWideItems.length ? 'Small' : 'None',
-      value: 'open',
-      choices: [
-        { title: 'Block list — chat members allowed unless blocked', value: 'open' },
-        { title: 'Allow list — approve external callers first', value: 'allowlist' },
-      ],
+      value: pickChoice(draft?.userAccessMode, accessChoices, 'open'),
+      choices: accessChoices,
     });
   }
   if (input.unconfigured.includes('externalCreditLimit')) {
+    const creditChoices = [
+      { title: 'No cap', value: 'none' },
+      { title: '10,000 credits / mo', value: '10000' },
+      { title: '50,000 credits / mo', value: '50000' },
+      { title: '100,000 credits / mo', value: '100000' },
+      { title: '250,000 credits / mo', value: '250000' },
+      { title: '500,000 credits / mo', value: '500000' },
+    ];
     botWideItems.push({
       type: 'ColumnSet',
       spacing: botWideItems.length ? 'Small' : 'None',
@@ -430,15 +592,8 @@ export function buildGuardrailSetupCard(input: BuildGuardrailSetupCardInput): Re
             id: 'creditLimitPreset',
             label: 'External AI Credit Cap / month (live)',
             style: 'compact',
-            value: 'none',
-            choices: [
-              { title: 'No cap', value: 'none' },
-              { title: '10,000 credits / mo', value: '10000' },
-              { title: '50,000 credits / mo', value: '50000' },
-              { title: '100,000 credits / mo', value: '100000' },
-              { title: '250,000 credits / mo', value: '250000' },
-              { title: '500,000 credits / mo', value: '500000' },
-            ],
+            value: pickChoice(draft?.creditLimitPreset, creditChoices, 'none'),
+            choices: creditChoices,
           }],
         },
         {
@@ -450,6 +605,7 @@ export function buildGuardrailSetupCard(input: BuildGuardrailSetupCardInput): Re
             label: 'Or custom monthly cap',
             placeholder: 'e.g. 200000',
             maxLength: 32,
+            ...(draft?.creditLimitCustom ? { value: draft.creditLimitCustom } : {}),
           }],
         },
       ],
@@ -463,7 +619,7 @@ export function buildGuardrailSetupCard(input: BuildGuardrailSetupCardInput): Re
       valueOn: 'true',
       valueOff: 'false',
       spacing: 'Small',
-      value: 'true',
+      value: (draft?.enableRiskProtection ?? true) ? 'true' : 'false',
     });
   }
   if (input.unconfigured.includes('workingHours')) {
@@ -474,7 +630,7 @@ export function buildGuardrailSetupCard(input: BuildGuardrailSetupCardInput): Re
       valueOn: 'true',
       valueOff: 'false',
       spacing: 'Small',
-      value: 'false',
+      value: (draft?.enableWorkingHours ?? false) ? 'true' : 'false',
     });
   }
   if (botWideItems.length > 0 || (input.activeGuardrails && input.activeGuardrails.length > 0)) {

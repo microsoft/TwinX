@@ -155,10 +155,13 @@ import {
   buildGuardrailOwnerReminderActivity,
   buildGuardrailResolvedCard,
   buildGuardrailSetupCard,
+  buildSpaceIntroActivity,
+  draftFromGuardrailAction,
   isToggleChecked,
   parseGuardrailReviewCardState,
   parseGuardrailSetupCardAction,
   resolveHostTimeZone,
+  resolveIntroMessageText,
   serializeGuardrailReviewCardState,
   type GuardrailKey,
   type GuardrailReviewCardState,
@@ -1498,6 +1501,7 @@ export class Orchestrator {
       userAccessMode,
       defaultAgentMode: this.getDefaultMainAgentMode(),
       currentAgentMode: conv.agentMode,
+      botDisplayName: this.opts.mentionCompose?.displayName?.trim() || undefined,
       consoleBaseUrl: this.resolveGuardrailConsoleBaseUrl(),
     };
   }
@@ -2896,8 +2900,67 @@ export class Orchestrator {
         return { ok: true, decision, applied: [] };
       }
 
-      // operation === 'apply': validate external credit limit input BEFORE mutating any guardrail.
+      // operation === 'apply': validate intro message, external credit limit, and agent mode BEFORE mutating any guardrail.
       const shown = new Set<GuardrailKey>(matchedCard.shownGuardrails);
+      const spaceDesc = conversationKind === 'channel' ? 'channel' : 'group chat';
+      const wantSendIntro = isToggleChecked(parsed.sendIntroMessage);
+      const botDisplayName = this.opts.mentionCompose?.displayName?.trim() || undefined;
+      const initialAgentModeChoice = matchedCard.initialAgentModeChoice ?? 'inherit';
+      const currentAgentModeChoice = latestConv.agentMode ?? 'inherit';
+      const submittedDraft = draftFromGuardrailAction(parsed);
+      const renderValidationError = (
+        validationError: string,
+        opts?: { introEditorVisible?: boolean; refreshAgentMode?: boolean },
+      ) => {
+        const keepSubmittedAgentMode = opts?.refreshAgentMode !== true
+          && parsed.agentModeChoice !== undefined
+          && parsed.agentModeChoice !== initialAgentModeChoice;
+        const draft = keepSubmittedAgentMode
+          ? submittedDraft
+          : { ...submittedDraft, agentModeChoice: undefined };
+        return {
+          card: buildGuardrailSetupCard({
+            scopeId: actualScopeId,
+            deliveryConversationId: matchedCard.deliveryConversationId,
+            botAppId: expectedBotAppId,
+            conversationKind,
+            conversationLabel,
+            deliveredInPersonalChat: matchedCard.inPersonalChat === true,
+            unconfigured: matchedCard.shownGuardrails,
+            ...this.buildGuardrailCardContext(latestConv),
+            hostTimeZone: resolveHostTimeZone(),
+            lang: matchedCard.lang,
+            draft,
+            ...(opts?.introEditorVisible ? { introEditorVisible: true } : {}),
+            validationError,
+          }),
+          syncAgentModeSnapshot: !keepSubmittedAgentMode,
+        };
+      };
+
+      let resolvedIntroText: string | undefined;
+      if (wantSendIntro) {
+        const introResult = resolveIntroMessageText(parsed.introMessageText, {
+          botDisplayName,
+          conversationKind,
+        });
+        if (!introResult.ok) {
+          const { card: errorCard, syncAgentModeSnapshot } = renderValidationError(
+            introResult.error,
+            { introEditorVisible: true },
+          );
+          if (await updateCardsInPlace(errorCard, [matchedCard]) && syncAgentModeSnapshot) {
+            matchedCard.initialAgentModeChoice = currentAgentModeChoice;
+            this.opts.conversations.updateGuardrailReviewCard(
+              actualScopeId,
+              serializeGuardrailReviewCardState(cardState),
+            );
+          }
+          return { ok: false, code: 'INVALID_INTRO_MESSAGE', message: introResult.error };
+        }
+        resolvedIntroText = introResult.text;
+      }
+
       let chosenCreditLimit: string | null = null;
       if (shown.has('externalCreditLimit')) {
         const customRaw = parsed.creditLimitCustom?.trim() ?? '';
@@ -2908,21 +2971,11 @@ export class Orchestrator {
             creditsToNanoAiu(candidate);
             chosenCreditLimit = candidate;
           } catch {
-            const errorCard = buildGuardrailSetupCard({
-              scopeId: actualScopeId,
-              deliveryConversationId: matchedCard.deliveryConversationId,
-              botAppId: expectedBotAppId,
-              conversationKind,
-              conversationLabel,
-              deliveredInPersonalChat: matchedCard.inPersonalChat === true,
-              unconfigured: matchedCard.shownGuardrails,
-              ...this.buildGuardrailCardContext(latestConv),
-              hostTimeZone: resolveHostTimeZone(),
-              lang: matchedCard.lang,
-              validationError: 'External AI credit limit must be a non-negative number (for example, 50000 or 200000).',
-            });
-            if (await updateCardsInPlace(errorCard, [matchedCard])) {
-              matchedCard.initialAgentModeChoice = latestConv.agentMode ?? 'inherit';
+            const { card: errorCard, syncAgentModeSnapshot } = renderValidationError(
+              'External AI credit limit must be a non-negative number (for example, 50000 or 200000).',
+            );
+            if (await updateCardsInPlace(errorCard, [matchedCard]) && syncAgentModeSnapshot) {
+              matchedCard.initialAgentModeChoice = currentAgentModeChoice;
               this.opts.conversations.updateGuardrailReviewCard(
                 actualScopeId,
                 serializeGuardrailReviewCardState(cardState),
@@ -2936,24 +2989,13 @@ export class Orchestrator {
       // Check per-space Agent mode snapshot BEFORE mutating any guardrail:
       // - If the submitted value matches the card's initial snapshot, leave any newer Console choice untouched.
       // - If the user explicitly picked a conflicting choice after Console updated Agent mode, refresh the card first.
-      const initialAgentModeChoice = matchedCard.initialAgentModeChoice ?? 'inherit';
-      const currentAgentModeChoice = latestConv.agentMode ?? 'inherit';
       let applyAgentModeChoice: ConversationAgentMode | null | undefined;
       if (parsed.agentModeChoice !== undefined && parsed.agentModeChoice !== initialAgentModeChoice) {
         if (currentAgentModeChoice !== initialAgentModeChoice && parsed.agentModeChoice !== currentAgentModeChoice) {
-          const refreshedCard = buildGuardrailSetupCard({
-            scopeId: actualScopeId,
-            deliveryConversationId: matchedCard.deliveryConversationId,
-            botAppId: expectedBotAppId,
-            conversationKind,
-            conversationLabel,
-            deliveredInPersonalChat: matchedCard.inPersonalChat === true,
-            unconfigured: matchedCard.shownGuardrails,
-            ...this.buildGuardrailCardContext(latestConv),
-            hostTimeZone: resolveHostTimeZone(),
-            lang: matchedCard.lang,
-            validationError: 'Agent mode was updated in Console after this card was sent. Review the refreshed choice and click Apply selected again.',
-          });
+          const { card: refreshedCard } = renderValidationError(
+            'Agent mode was updated in Console after this card was sent. Review the refreshed choice and click Apply selected again.',
+            { refreshAgentMode: true },
+          );
           if (await updateCardsInPlace(refreshedCard, [matchedCard])) {
             matchedCard.initialAgentModeChoice = currentAgentModeChoice;
             this.opts.conversations.updateGuardrailReviewCard(
@@ -3093,6 +3135,8 @@ export class Orchestrator {
         applied.push(`Agent mode: ${modeLabel} (${spaceDesc}${reloadNote})`);
       }
 
+      // Persist applied state before any optional outbound intro so failures never roll back
+      // saved guardrails and duplicate/retried Apply submissions stay idempotent.
       const nextState: GuardrailReviewCardState = {
         ...cardState,
         decidedAt: nowMs,
@@ -3104,6 +3148,51 @@ export class Orchestrator {
         'applied',
         serializeGuardrailReviewCardState(nextState),
       );
+
+      if (wantSendIntro && resolvedIntroText !== undefined && cardState.introSentAt === undefined) {
+        const introTarget = this.opts.conversations.getEffective(actualScopeId) ?? latestConv;
+        if (introTarget.enabled !== 1) {
+          applied.push(`Intro message: skipped (${spaceDesc} is disabled)`);
+          olog.info('[guardrail-setup] space intro message skipped (conversation disabled)', {
+            scopeId: actualScopeId, conversationKind,
+          });
+        } else {
+          const introActivity = buildSpaceIntroActivity({
+            text: resolvedIntroText,
+            botAppId: expectedBotAppId,
+            botDisplayName,
+          });
+          try {
+            const sent = await this.sendViaRelay(introTarget, introActivity);
+            if (sent.messageId && !sent.error) {
+              nextState.introSentAt = nowMs;
+              nextState.introMessageId = sent.messageId;
+              applied.push(`Intro message: sent to ${spaceDesc}`);
+              olog.info('[guardrail-setup] space intro message sent', {
+                scopeId: actualScopeId, conversationKind, messageId: sent.messageId,
+              });
+            } else {
+              const reason = sent.error?.code ?? 'DELIVERY_UNCERTAIN';
+              applied.push(`Intro message: failed to send (${reason}) — guardrails were still saved`);
+              olog.warn('[guardrail-setup] space intro message send failed; guardrails preserved', {
+                scopeId: actualScopeId, conversationKind, errorCode: reason,
+              });
+            }
+          } catch (err) {
+            applied.push('Intro message: failed to send (SEND_FAILED) — guardrails were still saved');
+            olog.warn('[guardrail-setup] space intro message send threw; guardrails preserved', {
+              scopeId: actualScopeId, conversationKind,
+              err: err instanceof Error ? err.message : String(err),
+            });
+          }
+        }
+        nextState.appliedSummary = applied;
+        this.opts.conversations.updateGuardrailReviewCard(
+          actualScopeId,
+          serializeGuardrailReviewCardState(nextState),
+        );
+      }
+
       const resolvedCard = buildGuardrailResolvedCard({
         conversationKind,
         conversationLabel,

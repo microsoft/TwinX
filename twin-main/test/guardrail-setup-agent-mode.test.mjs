@@ -23,7 +23,12 @@ import { resolveWorkingHoursConfig } from '../dist/config.js';
 import {
   GUARDRAIL_SETUP_ACTION,
   GUARDRAIL_SETUP_RELAY_CAP,
+  MAX_INTRO_MESSAGE_LENGTH,
   OWNER_TARGETED_CARDS_RELAY_CAP,
+  buildDefaultIntroMessage,
+  buildGuardrailSetupCard,
+  buildSpaceIntroActivity,
+  resolveIntroMessageText,
 } from '../dist/agent/guardrail-setup-card.js';
 
 const OWNER_OID = '11111111-1111-4111-8111-111111111111';
@@ -69,12 +74,17 @@ function makeFixture(opts = {}) {
 
   const targetedSends = [];
   const targetedUpdates = [];
+  const sentActivities = [];
   let cardSeq = 0;
   const caps = new Set([OWNER_TARGETED_CARDS_RELAY_CAP, GUARDRAIL_SETUP_RELAY_CAP]);
   const relayStub = {
     isConnected: () => true,
     hasRelayCapability: (cap) => caps.has(cap),
-    sendActivity: async () => ({ messageId: 'msg-1' }),
+    sendActivity: async (req) => {
+      sentActivities.push(req);
+      if (opts.onSendActivity) return opts.onSendActivity(req);
+      return { messageId: `msg-${sentActivities.length}` };
+    },
     updateActivity: async (req) => ({ messageId: req.messageId }),
     deleteActivity: async (req) => ({ messageId: req.messageId }),
     reactActivity: async () => ({}),
@@ -115,6 +125,7 @@ function makeFixture(opts = {}) {
     workingHours: resolveWorkingHoursConfig({ enabled: false }),
     guardrailSetupPromptEnabled: true,
     guardrailSetupNow: () => Date.parse('2026-12-07T06:00:00.000Z'),
+    ...(opts.botDisplayName ? { mentionCompose: { displayName: opts.botDisplayName } } : {}),
     relay: relayStub,
     output: relayStub,
     createWorker: () => ({
@@ -137,6 +148,7 @@ function makeFixture(opts = {}) {
     orchestrator,
     targetedSends,
     targetedUpdates,
+    sentActivities,
     cleanup: () => {
       orchestrator.shutdownAllWorkers();
       db.close();
@@ -625,4 +637,214 @@ test('Failed card refresh (returned error or thrown exception) preserves origina
     );
     assert.ok(!retryRes.applied.some(line => /Agent mode:/i.test(line)));
   }
+});
+
+test('guardrail setup card intro toggle defaults unchecked, validates custom text, preserves draft on error, and posts once on opt-in Apply', async t => {
+  // 1. Card defaults & helper validation
+  const card = buildGuardrailSetupCard({
+    scopeId: CHANNEL_ROOT,
+    deliveryConversationId: CHANNEL_THREAD_1,
+    botAppId: SELF_BOT_ID,
+    conversationKind: 'channel',
+    conversationLabel: 'Team / General',
+    unconfigured: ['externalCreditLimit'],
+    workiqEnabled: false,
+    botDisplayName: 'Twin Dev',
+    hostTimeZone: 'UTC',
+  });
+  const cardJson = JSON.stringify(card);
+  assert.match(cardJson, /"id":"sendIntroMessage"/);
+  assert.match(cardJson, /"id":"introMessageEditor","isVisible":false/);
+  const defaultIntro = buildDefaultIntroMessage({ botDisplayName: 'Twin Dev', conversationKind: 'channel' });
+  assert.match(defaultIntro, /Twin Dev.*@mention Twin Dev.*@ Twin Dev/);
+  assert.deepEqual(resolveIntroMessageText('   ', { botDisplayName: 'Twin Dev', conversationKind: 'channel' }), { ok: true, text: defaultIntro });
+  assert.equal(resolveIntroMessageText('bad\x07bell', { botDisplayName: 'Twin Dev', conversationKind: 'channel' }).ok, false);
+  assert.equal(resolveIntroMessageText('x'.repeat(MAX_INTRO_MESSAGE_LENGTH + 1), { botDisplayName: 'Twin Dev', conversationKind: 'channel' }).ok, false);
+
+  const introActivity = buildSpaceIntroActivity({
+    text: 'Welcome!',
+    botAppId: SELF_BOT_ID,
+    botDisplayName: 'Twin Dev',
+  });
+  assert.equal(introActivity.textFormat, 'plain');
+  assert.equal(introActivity.text, 'Welcome!');
+  assert.equal(introActivity.suggestedActions?.actions?.length, 1);
+  assert.equal(introActivity.suggestedActions.actions[0].title, '@ Twin Dev');
+
+  // 2. Opt-in Apply with invalid intro preserves draft selections without mutating guardrails, then succeeds and posts once.
+  const f = makeFixture({ botDisplayName: 'Twin Dev' });
+  t.after(() => f.cleanup());
+  await f.orchestrator.handle({
+    conversationId: CHANNEL_THREAD_1,
+    serviceUrl: SERVICE_URL,
+    tenantId: TENANT_ID,
+    kind: 'channel',
+    text: 'hello bot',
+    provenanceSource: 'teams',
+    eventSource: 'user',
+    botMentioned: true,
+    actorAadId: OTHER_OID,
+    actorName: 'Alice',
+    activityId: 'intro-flow-1',
+  });
+  const initialSentCount = f.sentActivities.length;
+
+  const invalidIntro = await f.orchestrator.handleGuardrailSetupCardAction({
+    conversationId: CHANNEL_THREAD_1,
+    conversationType: 'channel',
+    tenantId: TENANT_ID,
+    actorAadId: OWNER_OID,
+    actorMri: `29:${OWNER_OID}`,
+    botAppId: SELF_BOT_ID,
+    replyToId: 'targeted-card-1',
+    value: {
+      action: GUARDRAIL_SETUP_ACTION,
+      operation: 'apply',
+      scopeId: CHANNEL_ROOT,
+      conversationId: CHANNEL_THREAD_1,
+      botAppId: SELF_BOT_ID,
+      workiqAccess: 'on',
+      creditLimitCustom: '75000',
+      sendIntroMessage: 'true',
+      introMessageText: 'a'.repeat(MAX_INTRO_MESSAGE_LENGTH + 5),
+    },
+  });
+  assert.equal(invalidIntro.ok, false);
+  assert.equal(invalidIntro.code, 'INVALID_INTRO_MESSAGE');
+  assert.equal(f.sentActivities.length, initialSentCount, 'invalid intro must not post');
+  const refreshedCardJson = JSON.stringify(f.targetedUpdates.at(-1).card);
+  assert.match(refreshedCardJson, /"id":"introMessageEditor","isVisible":true/);
+  assert.match(refreshedCardJson, /"id":"workiqAccess"[^}]*"value":"on"/);
+  assert.match(refreshedCardJson, /"id":"creditLimitCustom"[^}]*"value":"75000"/);
+
+  const applied = await f.orchestrator.handleGuardrailSetupCardAction({
+    conversationId: CHANNEL_THREAD_1,
+    conversationType: 'channel',
+    tenantId: TENANT_ID,
+    actorAadId: OWNER_OID,
+    actorMri: `29:${OWNER_OID}`,
+    botAppId: SELF_BOT_ID,
+    replyToId: 'targeted-card-1',
+    value: {
+      action: GUARDRAIL_SETUP_ACTION,
+      operation: 'apply',
+      scopeId: CHANNEL_ROOT,
+      conversationId: CHANNEL_THREAD_1,
+      botAppId: SELF_BOT_ID,
+      sendIntroMessage: 'true',
+      introMessageText: 'Hello team — mention @Twin Dev to start!',
+    },
+  });
+  assert.equal(applied.ok, true);
+  assert.ok(applied.applied.some(line => /Intro message: sent to channel/i.test(line)));
+  assert.equal(f.sentActivities.length, initialSentCount + 1);
+  const postedIntro = f.sentActivities.at(-1);
+  assert.equal(postedIntro.conversationId, CHANNEL_ROOT);
+  assert.equal(postedIntro.activity.text, 'Hello team — mention @Twin Dev to start!');
+  assert.equal(postedIntro.activity.textFormat, 'plain');
+  assert.equal(postedIntro.activity.suggestedActions?.actions?.[0]?.title, '@ Twin Dev');
+
+  // Re-submitting Apply is idempotent and never sends a second intro.
+  const duplicate = await f.orchestrator.handleGuardrailSetupCardAction({
+    conversationId: CHANNEL_THREAD_1,
+    conversationType: 'channel',
+    tenantId: TENANT_ID,
+    actorAadId: OWNER_OID,
+    actorMri: `29:${OWNER_OID}`,
+    botAppId: SELF_BOT_ID,
+    replyToId: 'targeted-card-1',
+    value: {
+      action: GUARDRAIL_SETUP_ACTION,
+      operation: 'apply',
+      scopeId: CHANNEL_ROOT,
+      conversationId: CHANNEL_THREAD_1,
+      botAppId: SELF_BOT_ID,
+      sendIntroMessage: 'true',
+    },
+  });
+  assert.equal(duplicate.ok, true);
+  assert.equal(duplicate.alreadyDecided, true);
+  assert.equal(f.sentActivities.length, initialSentCount + 1);
+});
+
+test('guardrail setup intro send failure preserves saved guardrails and Ignore never posts an intro', async t => {
+  // 1. Send failure still keeps guardrails applied.
+  const failFixture = makeFixture({
+    botDisplayName: 'Twin Dev',
+    onSendActivity: async (req) => {
+      if (req.activity?.textFormat === 'plain') return { error: { code: 'RELAY_DOWN', message: 'offline' } };
+      return { messageId: 'ok-msg' };
+    },
+  });
+  t.after(() => failFixture.cleanup());
+  await failFixture.orchestrator.handle({
+    conversationId: CHANNEL_THREAD_1,
+    serviceUrl: SERVICE_URL,
+    tenantId: TENANT_ID,
+    kind: 'channel',
+    text: 'hello bot',
+    provenanceSource: 'teams',
+    eventSource: 'user',
+    botMentioned: true,
+    actorAadId: OTHER_OID,
+    actorName: 'Alice',
+    activityId: 'intro-fail-1',
+  });
+  const res = await failFixture.orchestrator.handleGuardrailSetupCardAction({
+    conversationId: CHANNEL_THREAD_1,
+    conversationType: 'channel',
+    tenantId: TENANT_ID,
+    actorAadId: OWNER_OID,
+    actorMri: `29:${OWNER_OID}`,
+    botAppId: SELF_BOT_ID,
+    replyToId: 'targeted-card-1',
+    value: {
+      action: GUARDRAIL_SETUP_ACTION,
+      operation: 'apply',
+      scopeId: CHANNEL_ROOT,
+      conversationId: CHANNEL_THREAD_1,
+      botAppId: SELF_BOT_ID,
+      sendIntroMessage: 'true',
+    },
+  });
+  assert.equal(res.ok, true);
+  assert.equal(failFixture.conversations.getEffective(CHANNEL_ROOT).guardrailReviewState, 'applied');
+  assert.ok(res.applied.some(line => /Intro message: failed to send \(RELAY_DOWN\)/i.test(line)));
+
+  // 2. Ignore never posts an intro message even if sendIntroMessage was toggled.
+  const ignoreFixture = makeFixture({ botDisplayName: 'Twin Dev' });
+  t.after(() => ignoreFixture.cleanup());
+  await ignoreFixture.orchestrator.handle({
+    conversationId: CHANNEL_THREAD_1,
+    serviceUrl: SERVICE_URL,
+    tenantId: TENANT_ID,
+    kind: 'channel',
+    text: 'hello bot',
+    provenanceSource: 'teams',
+    eventSource: 'user',
+    botMentioned: true,
+    actorAadId: OTHER_OID,
+    actorName: 'Alice',
+    activityId: 'intro-ignore-1',
+  });
+  const beforeIgnore = ignoreFixture.sentActivities.length;
+  const ignored = await ignoreFixture.orchestrator.handleGuardrailSetupCardAction({
+    conversationId: CHANNEL_THREAD_1,
+    conversationType: 'channel',
+    tenantId: TENANT_ID,
+    actorAadId: OWNER_OID,
+    actorMri: `29:${OWNER_OID}`,
+    botAppId: SELF_BOT_ID,
+    replyToId: 'targeted-card-1',
+    value: {
+      action: GUARDRAIL_SETUP_ACTION,
+      operation: 'ignore_chat',
+      scopeId: CHANNEL_ROOT,
+      conversationId: CHANNEL_THREAD_1,
+      botAppId: SELF_BOT_ID,
+      sendIntroMessage: 'true',
+    },
+  });
+  assert.equal(ignored.ok, true);
+  assert.equal(ignoreFixture.sentActivities.length, beforeIgnore);
 });

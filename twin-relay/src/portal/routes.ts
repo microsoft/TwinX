@@ -99,6 +99,7 @@ import { getInstanceId, isTestEnvironment } from '../shared/instance-config.js';
 import { renderPortalNetwork, type PortalNetworkBot, type PortalNetworkScope } from './network-page.js';
 import { buildTeamsZip, bumpManifestVersion } from './teams-zip.js';
 import type { BotProfileSyncPayload } from '../relay/state.js';
+import { parseTopicFilterQuery, type BotEventBus } from '../relay/bot-events.js';
 import { registerManifestEditor } from './manifest-editor.js';
 import { normalizeTeamsManifestTemplate, ManifestTemplateValidationError } from './teams-manifest-template.js';
 import { resolveTeamsIcon } from './bot-icon.js';
@@ -293,6 +294,8 @@ export interface PortalDeps {
   ) => Promise<{ scopeId: string; displayName: string; updatedAt: string }>;
   /** Injectable store for focused routing tests; cloud uses the shared tables. */
   routingStore?: RoutingStore;
+  /** Optional generic owner-scoped SSE event bus (presence + ephemeral bot topics). */
+  botEvents?: BotEventBus;
   instanceId?: string;
   identities?: IdentityManager;
 }
@@ -551,6 +554,45 @@ export function buildPortalRouter(deps: PortalDeps): Router {
   // Cloud Portal cookies and embedded Teams writes must prove same-origin.
   // Auth routes above retain their own OIDC/logout/grant checks.
   router.use(auth.requireCsrf);
+  if (deps.botEvents) {
+    const botEvents = deps.botEvents;
+    router.get('/api/events', (req, res) => {
+      const session = (req as express.Request & { session?: PortalSession }).session!;
+      const topicFilter = parseTopicFilterQuery(req.query.topics);
+      const rows = (repo.listByOwnerOid ? repo.listByOwnerOid(session.oid) : [])
+        .slice()
+        .sort((a, b) => a.botAppId.localeCompare(b.botAppId));
+      const baseUrl = cfg.publicBaseUrl.replace(/\/$/, '');
+      const snapshot = {
+        bots: rows.map((bot) => {
+          const connection = getConnectionInfo(bot.botAppId);
+          return {
+            botAppId: bot.botAppId,
+            displayName: bot.displayName,
+            portalUrl: `${baseUrl}/portal/bots/${encodeURIComponent(bot.botAppId)}`,
+            presence: {
+              online: connection.connected,
+              connectedSince: connection.connected ? connection.connectedSince ?? null : null,
+              agentVersion: connection.agentVersion ?? null,
+              machineName: connection.machineName ?? null,
+              devBoxUniqueId: null,
+              devTunnel: {
+                status: 'unavailable' as const,
+                url: null,
+                tunnelId: null,
+              },
+            },
+            topics: botEvents.getBotTopics(bot.botAppId, topicFilter),
+          };
+        }),
+        ts: Date.now(),
+      };
+      botEvents.subscribe(session.oid, res, snapshot, {
+        topics: topicFilter,
+        expiresAt: session.exp,
+      });
+    });
+  }
   // Fixed one-minute windows, independent for writes and expensive Network renders.
   // ponytail: per-worker memory only; use shared admission if an aggregate quota is required.
   const ownerRateLimit = (bucket: string, limit: number): express.RequestHandler => {

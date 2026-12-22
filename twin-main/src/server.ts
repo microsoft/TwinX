@@ -1068,6 +1068,7 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
         bots: diag.bots,
         capabilities: diag.capabilities ?? { devtunnel: false, autoUpdate: false, keepWarm: false, tokenBroker: false },
         devtunnel: diag.devtunnel,
+        metrics: diag.metrics ?? null,
         machineConfig: configResp?.config ?? null,
         update: null,
         readiness,
@@ -2338,6 +2339,7 @@ async function connectIfReady(state: RuntimeState, opts: ServerOptions, app: Exp
   bundle.inactiveConversations.start();
   bundle.raiDailyDigest.start();
   bundle.orchestrator.startIdleWorkerEviction();
+  bundle.orchestrator.startRelayMetricsPublishing(30_000, opts.paths.dataDir);
 
     await adapter.start();
     if (state.closing) {

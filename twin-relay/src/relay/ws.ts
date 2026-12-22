@@ -36,6 +36,7 @@ import {
   type TokenVerifier,
 } from './auth.js';
 import type {
+  BotStatePayload,
   BufferedActivity,
   CommandResultPayload,
   KickPayload,
@@ -47,6 +48,7 @@ import type {
   DeleteActivityPayload,
   ReactActivityPayload,
 } from './types.js';
+import type { BotEventBus, BotPresenceData } from './bot-events.js';
 import { effectiveBotEnabled, type BotRecord, type BotsRepo } from '../registry/bots-repo.js';
 import { log } from '../shared/log.js';
 import { trackUsage } from '../shared/telemetry.js';
@@ -72,6 +74,7 @@ export interface MountWsOptions {
   peerService?: PeerRelayService;
   peerEnabled?: boolean;
   readNetworkUsers?: () => readonly string[];
+  botEvents?: BotEventBus;
 }
 
 interface SocketData {
@@ -236,7 +239,7 @@ export function mountTwinNamespace(ns: Namespace, opts: MountWsOptions): void {
     const storeId = socket.handshake.auth?.activityStoreId;
     botState.activityStoreId = reportedCaps.includes('activity-ack-v1')
       && typeof storeId === 'string' && storeId.length > 0 && storeId.length <= 64 ? storeId : undefined;
-    socket.emit('relayCapabilities', ['chat-threads-v1', 'owner-targeted-cards-v1', 'owner-targeted-card-delete-v1', 'native-permission-cards-v1', 'guardrail-setup-cards-v1', 'owner-personal-setup-cards-v1', 'peer-delivery-receipts-v1', 'teams-command-cards-v1', 'teams-command-suggested-actions-v1'] satisfies RelayCapabilitiesPayload);
+    socket.emit('relayCapabilities', ['chat-threads-v1', 'owner-targeted-cards-v1', 'owner-targeted-card-delete-v1', 'native-permission-cards-v1', 'guardrail-setup-cards-v1', 'owner-personal-setup-cards-v1', 'peer-delivery-receipts-v1', 'teams-command-cards-v1', 'teams-command-suggested-actions-v1', 'bot-state-v1'] satisfies RelayCapabilitiesPayload);
     const readTemplate = (): Promise<string | undefined> => opts.readTeamsManifestTemplate
       ? opts.readTeamsManifestTemplate().catch(() => undefined)
       : Promise.resolve(undefined);
@@ -268,7 +271,21 @@ export function mountTwinNamespace(ns: Namespace, opts: MountWsOptions): void {
           updatedAt: current.updatedAt,
         } satisfies BotProfileSyncPayload);
       });
+    const buildPresence = (online: boolean): BotPresenceData => ({
+      online,
+      connectedSince: online ? botState.connectedSince : null,
+      agentVersion: botState.agentVersion ?? null,
+      machineName: botState.machineName ?? null,
+      devBoxUniqueId: null,
+      devTunnel: {
+        status: 'unavailable',
+        url: null,
+        tunnelId: null,
+      },
+    });
     observeConnection(bot.botAppId, true, socket);
+    opts.botEvents?.resetBotTopics(bot.botAppId);
+    opts.botEvents?.publishPresence(bot.botAppId, oid, buildPresence(true));
     log.info('[ws] connection', { botAppId: bot.botAppId, validator: 'jose', outcome: 'connected', version: reportedVersion ?? 'unknown' });
     trackUsage('relay_usage', { dir: 'ws', kind: 'connect', bot: bot.botAppId, agentVersion: reportedVersion ?? 'unknown' });
 
@@ -662,6 +679,15 @@ export function mountTwinNamespace(ns: Namespace, opts: MountWsOptions): void {
       });
     });
 
+    // Generic ephemeral bot state updates (schema-agnostic per-topic JSON stored
+    // in memory and fanned out to the owner's /portal/api/events SSE streams).
+    socket.on('botState', (msg: BotStatePayload) => {
+      const s = state.bots.get(bot.botAppId);
+      if (!s || s.socket?.id !== socket.id) return;
+      s.lastSeenAt = Date.now();
+      opts.botEvents?.setBotTopic(bot.botAppId, oid, msg?.topic, msg?.data);
+    });
+
     socket.on('disconnect', (reason) => {
       socket.conn.off('heartbeat', onHeartbeat);
       const s = state.bots.get(bot.botAppId);
@@ -678,6 +704,7 @@ export function mountTwinNamespace(ns: Namespace, opts: MountWsOptions): void {
         }
         void checkpoint(s.lastSeenAt ?? s.lastConnectedAt ?? Date.now(), Date.now());
         observeConnection(bot.botAppId, false, socket);
+        opts.botEvents?.publishPresence(bot.botAppId, oid, buildPresence(false));
       }
       log.info('[ws] disconnect', {
         botAppId: bot.botAppId,

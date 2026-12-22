@@ -827,4 +827,42 @@ test('Non-owner and shared conversations isolate Copilot auth failures to a neut
   assert.equal(owner.replies.length, 1);
   assert.match(owner.replies[0], /This session is not signed in\./);
   assert.match(owner.replies[0], /\/login/);
+
+  // 4. source: 'web-ui' turns on a shared conversation (isOwnerOnlyAudience: false) still isolate
+  // Copilot auth failures because replies post to Teams for all members of that conversation.
+  const webUiReplies = [];
+  const webUiAuthEvents = [];
+  let resolveWebUi;
+  const webUiDone = new Promise(resolve => { resolveWebUi = resolve; });
+  const webUiSharedWorker = new ConversationWorker({
+    conversationId: 'conv-shared-webui-auth-isolation',
+    systemPrompt: 'system',
+    workspaceDir: process.cwd(),
+    isOwnerOnlyAudience: false,
+    onCopilotAuthFailure: info => webUiAuthEvents.push(info),
+    sessionFactory: async () => ({
+      sessionId: 'sess-shared-webui-auth-isolation',
+      on: () => () => {},
+      getEvents: async () => [],
+      send: async () => { throw new Error('This session is not signed in.'); },
+      abort: async () => {},
+      disconnect: async () => {},
+      setModel: async () => {},
+      rpc: {},
+    }),
+    onSessionId() {},
+    onReply: async text => {
+      webUiReplies.push(text);
+      resolveWebUi?.();
+    },
+  });
+  t.after(() => webUiSharedWorker.shutdownAndWait());
+  webUiSharedWorker.pushUserTurn('diagnose shared thread', { source: 'web-ui' });
+  await webUiDone;
+  assert.equal(webUiReplies.length, 1);
+  assert.equal(webUiReplies[0], NON_OWNER_UNAVAILABLE_REPLY);
+  assert.doesNotMatch(webUiReplies[0], /\/login|node dist\/index\.js login|Restart Copilot|not signed in/i);
+  assert.equal(webUiAuthEvents.length, 1);
+  assert.equal(webUiAuthEvents[0].kind, 'unauthenticated');
+  assert.equal(webUiAuthEvents[0].ownerOnlyAudience, false);
 });

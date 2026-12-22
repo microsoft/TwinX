@@ -4128,7 +4128,7 @@ export class ConversationWorker {
 
   private isOwnerOnlyAudience(meta?: TurnMeta): boolean {
     if (this.opts.isTestChat) return true;
-    if (meta?.source === 'web-ui' || meta?.source === 'test-chat') return true;
+    if (meta?.source === 'test-chat') return true;
     if (typeof this.opts.isOwnerOnlyAudience === 'boolean') return this.opts.isOwnerOnlyAudience;
     if (typeof this.opts.isOwnerPersonal === 'boolean') return this.opts.isOwnerPersonal;
     return true;

@@ -100,18 +100,49 @@ export class PeerBearerAuthenticator {
       ) {
         throw new Error('peer principal mismatch');
       }
+      const uti = typeof payload.uti === 'string' && payload.uti.length > 0 ? payload.uti : undefined;
+      const appId = typeof payload.azp === 'string' && payload.azp.length > 0
+        ? payload.azp
+        : typeof payload.appid === 'string' && payload.appid.length > 0
+          ? payload.appid
+          : undefined;
+      const clientIp = String(request.headers['x-forwarded-for'] ?? '').split(',', 1)[0].trim()
+        || request.ip
+        || request.socket?.remoteAddress
+        || '127.0.0.1';
+      const userAgent = typeof request.headers['user-agent'] === 'string'
+        ? request.headers['user-agent'].slice(0, 200)
+        : undefined;
+      const uriStem = (request.originalUrl || request.url || '/').split('?', 1)[0];
       log.info('[peer-auth]', {
         validator: 'jose',
         outcome: 'accepted',
+        oid,
+        ...(uti ? { uti } : {}),
+        ...(appId ? { appId } : {}),
+        clientIp,
+        ...(userAgent ? { userAgent } : {}),
+        uriStem,
       });
       (request as AuthenticatedPeerRequest)[PEER_PRINCIPAL] = {
         oid,
       };
       next();
     } catch (err) {
+      const clientIp = String(request.headers['x-forwarded-for'] ?? '').split(',', 1)[0].trim()
+        || request.ip
+        || request.socket?.remoteAddress
+        || '127.0.0.1';
+      const userAgent = typeof request.headers['user-agent'] === 'string'
+        ? request.headers['user-agent'].slice(0, 200)
+        : undefined;
+      const uriStem = (request.originalUrl || request.url || '/').split('?', 1)[0];
       log.warn('[peer-auth]', {
         validator: 'jose',
         outcome: 'rejected',
+        clientIp,
+        ...(userAgent ? { userAgent } : {}),
+        uriStem,
         errorClass: safeErrorClass(err),
         error: sanitizeErrorMessage(err),
       });

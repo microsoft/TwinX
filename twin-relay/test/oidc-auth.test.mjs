@@ -45,3 +45,31 @@ test('OIDC rejects wrong tenant/audience, expiry, missing identity and signature
   pieces[1] = Buffer.from(JSON.stringify({ ...identity, oid: 'attacker' })).toString('base64url');
   await assert.rejects(authorize(pieces.join('.'), verify, opts, 'oidc'), err => err.code === 'INVALID_TOKEN');
 });
+
+test('authorize exposes Entra uti and azp/appid claims for security audit logging', async () => {
+  const withAzp = await sign({
+    scp: 'twin.connect',
+    preferred_username: 'owner@example.test',
+    uti: 'uti-session-123',
+    azp: 'client-app-456',
+  });
+  assert.deepEqual(await authorize(withAzp, verify, opts), {
+    oid: 'owner',
+    upn: 'owner@example.test',
+    uti: 'uti-session-123',
+    appId: 'client-app-456',
+  });
+
+  const withAppId = await sign({
+    scp: 'twin.connect',
+    upn: 'fallback@example.test',
+    uti: 'uti-session-789',
+    appid: 'legacy-app-999',
+  });
+  assert.deepEqual(await authorize(withAppId, verify, opts), {
+    oid: 'owner',
+    upn: 'fallback@example.test',
+    uti: 'uti-session-789',
+    appId: 'legacy-app-999',
+  });
+});

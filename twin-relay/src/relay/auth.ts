@@ -42,6 +42,8 @@ export interface AuthorizeOptions {
 export interface AuthorizedClaims {
   oid: string;
   upn: string;
+  uti?: string;
+  appId?: string;
 }
 
 export type AuthErrorCode =
@@ -116,7 +118,19 @@ export async function authorize(
         ? payload.upn
         : 'unknown';
 
-  return { oid: payload.oid, upn };
+  const uti = typeof payload.uti === 'string' && payload.uti.length > 0 ? payload.uti : undefined;
+  const appId = typeof payload.azp === 'string' && payload.azp.length > 0
+    ? payload.azp
+    : typeof payload.appid === 'string' && payload.appid.length > 0
+      ? payload.appid
+      : undefined;
+
+  return {
+    oid: payload.oid,
+    upn,
+    ...(uti ? { uti } : {}),
+    ...(appId ? { appId } : {}),
+  };
 }
 
 export function buildAadTokenVerifier(

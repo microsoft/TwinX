@@ -139,6 +139,7 @@ import { disposeCopilotClient, getCopilotCliStatus, getOrCreateCopilotClient, ge
 import {
   CopilotAuthHealthController,
   OwnerAuthAlertCoordinator,
+  type CopilotAuthProbeInput,
   type CopilotAuthProbeStatus,
 } from './copilot-auth-health.js';
 import { restartCopilotRuntime, type CopilotRestartResult } from './agent/restart-copilot.js';
@@ -310,6 +311,11 @@ export interface ServerOptions {
   };
   /** Test-only injection for new-bot onboarding launch. */
   launchOnboardNewBot?: (opts: { dataRoot: string }) => Promise<{ pid: number | null }>;
+  /** Test-only override for Copilot CLI prewarm and auth probing. */
+  copilotAuth?: {
+    prewarm?: (onReady?: () => Promise<void>) => Promise<void>;
+    probe?: () => Promise<CopilotAuthProbeInput>;
+  };
   /** Local integration hosts own process replacement and isolated installation. */
   automaticUpdate?: Pick<AutoUpdateDependencies, 'install' | 'restart'>;
   /** Local integration hosts preserve their transport when replacing this client. */
@@ -480,30 +486,33 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
   const updateActivity = new UpdateActivity();
   let idleReason = 'Waiting for runtime readiness';
   let journalError: string | null = null;
+  const resolveAuthStateDataDir = (): string | null => (state.cfg ? opts.paths.dataDir : null);
   const ownerAuthAlerts = new OwnerAuthAlertCoordinator({
-    dataDir: opts.paths.dataDir,
+    dataDir: resolveAuthStateDataDir,
     resolveOwnerPersonal: () => state.bundle?.orchestrator.resolveVerifiedOwnerPersonal(),
     getRelay: () => state.relay,
     isRelayConnected: () => currentRelayConnected(state),
     lastUserActor: (conversationId) => state.bundle?.events.lastUserActor(conversationId),
   });
   const copilotAuthController = new CopilotAuthHealthController({
-    dataDir: opts.paths.dataDir,
+    dataDir: resolveAuthStateDataDir,
     usesCustomProvider: () => false,
     invalidateAuthCache: invalidateCopilotAuthCache,
-    probeAuth: async () => {
+    probeAuth: opts.copilotAuth?.probe ?? (async () => {
       const cliStatus = await getCopilotCliStatus();
       const status: CopilotAuthProbeStatus =
         cliStatus.state === 'connected' && cliStatus.auth
           ? (cliStatus.auth.isAuthenticated ? 'authenticated' : 'unauthenticated')
           : 'unknown';
       return { status, statusMessage: cliStatus.auth?.statusMessage?.trim() || null };
-    },
+    }),
     ownerAlerts: ownerAuthAlerts,
   });
   state.copilotAuthController = copilotAuthController;
+  const runPrewarmCopilotCli = opts.copilotAuth?.prewarm ?? prewarmCopilotCli;
   const refreshCopilotAuthHealth = async (): Promise<void> => {
-    await copilotAuthController.refresh();
+    if (state.closing) return;
+    await copilotAuthController.refresh({ invalidateCache: true });
   };
   trackUpdateActivity(app, updateActivity);
   const updateIdle = (): boolean => {
@@ -740,6 +749,7 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
     active.botAppId = cfg.botAppId;
     state.cfg = cfg;
     await initRuntime(state, opts);
+    void runPrewarmCopilotCli(refreshCopilotAuthHealth);
     blog.info('onboarding re-homed', { bot: cfg.botAppId.slice(0, 8), dataDir: newPaths.dataDir });
   }
 
@@ -1256,6 +1266,7 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
       );
     }
     const prevDisplayName = state.cfg?.displayName;
+    const wasUnconfigured = !state.cfg;
     if (!state.cfg && opts.rootDir) {
       // Onboarding boot: relocate into <root>/<botAppId> (acquires the lock).
       await rehomeOnboard(cfg, bundle.icon);
@@ -1275,6 +1286,9 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
         });
       }
       await initRuntime(state, opts);
+      if (wasUnconfigured) {
+        void runPrewarmCopilotCli(refreshCopilotAuthHealth);
+      }
     }
     void connectIfReady(state, opts, app).catch((err) => {
       blog.warn('post-onboard connect failed', { err: (err as Error).message });
@@ -1870,7 +1884,7 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
     // The client is process-wide and conversation-agnostic, so we can start
     // it eagerly here. Fire-and-forget + non-fatal: a warm-up failure must
     // never block boot (the per-turn path retries via getOrCreateCopilotClient).
-    void prewarmCopilotCli(refreshCopilotAuthHealth);
+    void runPrewarmCopilotCli(refreshCopilotAuthHealth);
   } else if (opts.onboarding) {
     blog.info('onboarding mode; waiting for a bundle upload or data-dir import');
   } else {

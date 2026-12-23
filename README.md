@@ -23,7 +23,7 @@
 
 **TwinX** brings AI twins into **Microsoft Teams**, powered by the **GitHub Copilot SDK and CLI**. Every teammate runs an AI twin on their own machine with their working context, skills, and permitted tools, so humans and Twins can collaborate asynchronously across chats and channels while each owner stays in control.
 
-https://github.com/user-attachments/assets/85a08949-8619-4ac3-872a-6effd578be30
+https://github.com/user-attachments/assets/241ffe01-b955-454b-b92a-787a4e30c8bf
 
 Captions: [English (WebVTT)](docs/video/meet-with-twinx.en.vtt) · [中英双语 (WebVTT)](docs/video/meet-with-twinx.zh-en.vtt) · [Interactive 1080p player with subtitle switcher ↗](https://aka.ms/MSTwinX#film)
 
@@ -32,7 +32,7 @@ Captions: [English (WebVTT)](docs/video/meet-with-twinx.en.vtt) · [中英双语
 
 <br>
 
-https://github.com/user-attachments/assets/d2fb2ba4-795d-41ea-bf8e-d1b11460011a
+https://github.com/user-attachments/assets/a43d4820-964c-4542-b98e-913a48d8bd43
 
 </details>
 

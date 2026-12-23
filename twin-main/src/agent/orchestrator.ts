@@ -93,6 +93,7 @@ import {
   ConversationWorker,
   RPC_CONTROL_TIMEOUT_CODE,
   isRpcControlTimeoutError,
+  isSessionInitTimeoutError,
   type ActiveTurnInterruptionSnapshot,
   type BuiltinMcpFallbackInfo,
   type CopilotAuthFailureInfo,
@@ -905,6 +906,7 @@ export class Orchestrator {
   private recentSessionInitTimeouts: SessionInitTimeoutInfo[] = [];
   private lastSessionInitTimeoutWarningKey: string | null = null;
   private readonly lastBuiltinMcpFallbackNotice = new Map<string, string>();
+  private activeWarmup: Promise<{ abortedOnTimeout: boolean }> | null = null;
 
   tryPauseForUpdate(): boolean {
     if (this.updatePaused || !this.isIdleForUpdate()) return false;
@@ -6157,80 +6159,120 @@ export class Orchestrator {
     failed: number;
     skipped: number;
   }> {
-    const cutoff = now - RECENT_SESSION_WARMUP_WINDOW_MS;
-    const candidates = this.opts.sessions.listRecentlyActive(
-      cutoff,
-      RECENT_SESSION_WARMUP_LIMIT,
-    );
-    const seenConversationIds = new Set<string>();
-    const seenSessionIds = new Set(
-      [...this.workers.values()]
-        .map(({ worker }) => worker.sessionIdForDedupe())
-        .filter((id): id is string => !!id),
-    );
-
-    olog.info('startup session warmup selected', {
-      cutoff,
-      limit: RECENT_SESSION_WARMUP_LIMIT,
-      count: candidates.length,
-      sessions: candidates.map((row) => ({
-        conversationId: row.conversationId,
-        sessionId: row.mainSessionId,
-        latestActivityAt: row.latestActivityAt,
-      })),
-    });
-
-    // Warm recent sessions sequentially so startup does not pile concurrent
-    // large-history resume/origin reads onto the single shared Copilot CLI.
-    const outcomes: Array<'warmed' | 'failed' | 'skipped'> = [];
-    for (const row of candidates) {
-      if (
-        seenConversationIds.has(row.conversationId)
-        || seenSessionIds.has(row.mainSessionId)
-      ) {
-        olog.info('startup session warmup skipped duplicate', {
-          conversationId: row.conversationId,
-          sessionId: row.mainSessionId,
-        });
-        outcomes.push('skipped');
-        continue;
-      }
-      seenConversationIds.add(row.conversationId);
-      seenSessionIds.add(row.mainSessionId);
-
-      try {
-        const conv = this.opts.conversations.getEffective(row.conversationId);
-        if (!conv) {
-          throw new Error(`conversation ${row.conversationId} not found`);
-        }
-        const worker = this.getOrCreateWorker(conv);
-        await worker.warmUp();
-        void worker.observeWarmedNativeSchedules?.()?.catch(() => {});
-        olog.info('startup session warmup completed', {
-          conversationId: row.conversationId,
-          sessionId: row.mainSessionId,
-          latestActivityAt: row.latestActivityAt,
-        });
-        outcomes.push('warmed');
-      } catch (err) {
-        olog.error('startup session warmup failed', {
-          conversationId: row.conversationId,
-          sessionId: row.mainSessionId,
-          latestActivityAt: row.latestActivityAt,
-          err: (err as Error).stack ?? String(err),
-        });
-        outcomes.push('failed');
+    while (this.activeWarmup) {
+      const prior = await this.activeWarmup;
+      if (prior.abortedOnTimeout) {
+        olog.warn('startup session warmup skipped after prior overlapping pass hit SESSION_INIT_TIMEOUT');
+        return { selected: 0, warmed: 0, failed: 0, skipped: 0 };
       }
     }
 
-    const result = {
-      selected: candidates.length,
-      warmed: outcomes.filter((outcome) => outcome === 'warmed').length,
-      failed: outcomes.filter((outcome) => outcome === 'failed').length,
-      skipped: outcomes.filter((outcome) => outcome === 'skipped').length,
-    };
-    olog.info('startup session warmup finished', result);
-    return result;
+    let resolveWarmup!: (state: { abortedOnTimeout: boolean }) => void;
+    const warmupGate = new Promise<{ abortedOnTimeout: boolean }>((resolve) => {
+      resolveWarmup = resolve;
+    });
+    this.activeWarmup = warmupGate;
+    let abortedOnTimeout = false;
+    try {
+      const cutoff = now - RECENT_SESSION_WARMUP_WINDOW_MS;
+      const candidates = this.opts.sessions.listRecentlyActive(
+        cutoff,
+        RECENT_SESSION_WARMUP_LIMIT,
+      );
+      const seenConversationIds = new Set<string>();
+      const seenSessionIds = new Set(
+        [...this.workers.values()]
+          .map(({ worker }) => worker.sessionIdForDedupe())
+          .filter((id): id is string => !!id),
+      );
+
+      olog.info('startup session warmup selected', {
+        cutoff,
+        limit: RECENT_SESSION_WARMUP_LIMIT,
+        count: candidates.length,
+        sessions: candidates.map((row) => ({
+          conversationId: row.conversationId,
+          sessionId: row.mainSessionId,
+          latestActivityAt: row.latestActivityAt,
+        })),
+      });
+
+      // Warm recent sessions sequentially so startup does not pile concurrent
+      // large-history resume/origin reads onto the single shared Copilot CLI.
+      // Fail fast on SESSION_INIT_TIMEOUT: the timed-out RPC stays wedged inside
+      // the shared CLI for 120s+, so continuing the loop stacks overlapping hung
+      // RPCs and triggers a cross-session timeout storm.
+      const outcomes: Array<'warmed' | 'failed' | 'skipped'> = [];
+      for (let i = 0; i < candidates.length; i += 1) {
+        const row = candidates[i]!;
+        if (
+          seenConversationIds.has(row.conversationId)
+          || seenSessionIds.has(row.mainSessionId)
+        ) {
+          olog.info('startup session warmup skipped duplicate', {
+            conversationId: row.conversationId,
+            sessionId: row.mainSessionId,
+          });
+          outcomes.push('skipped');
+          continue;
+        }
+        seenConversationIds.add(row.conversationId);
+        seenSessionIds.add(row.mainSessionId);
+
+        try {
+          const conv = this.opts.conversations.getEffective(row.conversationId);
+          if (!conv) {
+            throw new Error(`conversation ${row.conversationId} not found`);
+          }
+          const worker = this.getOrCreateWorker(conv);
+          await worker.warmUp();
+          void worker.observeWarmedNativeSchedules?.()?.catch(() => {});
+          olog.info('startup session warmup completed', {
+            conversationId: row.conversationId,
+            sessionId: row.mainSessionId,
+            latestActivityAt: row.latestActivityAt,
+          });
+          outcomes.push('warmed');
+        } catch (err) {
+          olog.error('startup session warmup failed', {
+            conversationId: row.conversationId,
+            sessionId: row.mainSessionId,
+            latestActivityAt: row.latestActivityAt,
+            err: (err as Error).stack ?? String(err),
+          });
+          outcomes.push('failed');
+          if (isSessionInitTimeoutError(err)) {
+            abortedOnTimeout = true;
+            const remainingSkipped = candidates.length - i - 1;
+            for (let j = i + 1; j < candidates.length; j += 1) {
+              outcomes.push('skipped');
+            }
+            olog.warn('startup session warmup aborted early after SESSION_INIT_TIMEOUT', {
+              conversationId: row.conversationId,
+              sessionId: row.mainSessionId,
+              remainingSkipped,
+              err: err instanceof Error ? err.message : String(err),
+            });
+            break;
+          }
+        }
+      }
+
+      const result = {
+        selected: candidates.length,
+        warmed: outcomes.filter((outcome) => outcome === 'warmed').length,
+        failed: outcomes.filter((outcome) => outcome === 'failed').length,
+        skipped: outcomes.filter((outcome) => outcome === 'skipped').length,
+      };
+      olog.info('startup session warmup finished', {
+        ...result,
+        ...(abortedOnTimeout ? { abortedOnTimeout: true } : {}),
+      });
+      return result;
+    } finally {
+      if (this.activeWarmup === warmupGate) this.activeWarmup = null;
+      resolveWarmup({ abortedOnTimeout });
+    }
   }
 
   async shutdown(): Promise<void> {

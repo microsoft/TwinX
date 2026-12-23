@@ -1071,6 +1071,8 @@ export class ConversationWorker {
    *  events/replies, and tracks any Twin messages steered into that busy CLI. */
   private sdkTurnInFlight = false;
   private nativeSdkTurnInFlight = false;
+  private syncTurnStartSeq = 0;
+  private ignoreTrailingSystemSessionIdleForSession: CopilotSession | null = null;
   private nativeTurnStarted = false;
   private nativeSteeredEventIds: string[] = [];
   private nativeGuardedStop = false;
@@ -5784,12 +5786,19 @@ export class ConversationWorker {
         }
         // Native turns can start in any session while an earlier reply is still
         // finalizing. Order root events, but observe activity immediately for Stop.
-        if (event.type === 'assistant.turn_start') this.nativeSdkTurnInFlight = true;
-        const terminal = (event.type === 'assistant.idle' && !this.waitsForNativeSessionIdle())
+        if (event.type === 'assistant.turn_start') {
+          this.nativeSdkTurnInFlight = true;
+          this.syncTurnStartSeq++;
+        }
+        const syncTurnStartSeq = this.syncTurnStartSeq;
+        const waitsForSessionIdle = this.waitsForNativeSessionIdle();
+        const terminal = (event.type === 'assistant.idle' && !waitsForSessionIdle)
           || event.type === 'session.idle' || event.type === 'session.autopilot_stopped'
           || event.type === 'session.error' || event.type === 'session.shutdown';
         if (terminal) {
-          this.nativeSdkTurnInFlight = false;
+          if (!(event.type === 'session.idle' && !waitsForSessionIdle && this.assistantIdleObserved)) {
+            this.nativeSdkTurnInFlight = false;
+          }
           this.terminalEventsPending++;
         }
         this.managedEventsPending++;
@@ -5800,14 +5809,14 @@ export class ConversationWorker {
             if (this.session !== session) return;
             if (consumedMessageId) this.settlePendingImmediateDelivery(consumedMessageId);
             const startsTurn = event.type === 'assistant.turn_start';
-            if (startsTurn) await this.handleSessionEvent(event, true);
+            if (startsTurn) await this.handleSessionEvent(event, true, syncTurnStartSeq);
             if (this.dispatcher.isActive() || this.sdkTurnInFlight) {
               try { this.opts.onTurnEvent?.(event, this.dispatcher.currentItem()?.meta); }
               catch (err) {
                 this.flog.error('onTurnEvent threw', { type: event.type, err: (err as Error).stack });
               }
             }
-            if (!startsTurn) await this.handleSessionEvent(event, true);
+            if (!startsTurn) await this.handleSessionEvent(event, true, syncTurnStartSeq);
           })
           .catch(err => {
             this.flog.error('managed session event failed', { type: event.type, err: (err as Error).stack });
@@ -6223,7 +6232,11 @@ export class ConversationWorker {
     })();
   }
 
-  private async handleSessionEvent(event: SessionEvent, admittedBeforeShutdown = false): Promise<void> {
+  private async handleSessionEvent(
+    event: SessionEvent,
+    admittedBeforeShutdown = false,
+    observedSyncTurnStartSeq?: number,
+  ): Promise<void> {
     if (this.done && !admittedBeforeShutdown) return;
     const type = String(event.type);
     // Skip sub-agent events from the main session — we don't drive any
@@ -6283,6 +6296,7 @@ export class ConversationWorker {
 
     if (event.type === 'assistant.turn_start') {
       this.runtimeStateVersion++;
+      this.ignoreTrailingSystemSessionIdleForSession = null;
       const startingNativeTurn = !this.dispatcher.isActive() && !this.sdkTurnInFlight;
       this.sdkTurnInFlight = true;
       if (!event.data?.parentToolCallId) this.turnRecovery = { turnId: event.data?.turnId };
@@ -6597,9 +6611,33 @@ export class ConversationWorker {
       return;
     }
 
-    if (type === 'assistant.idle' && this.waitsForNativeSessionIdle()) return;
+    const waitsForSessionIdle = this.waitsForNativeSessionIdle();
+    const completedSystemAutopilotIdle = type === 'assistant.idle'
+      && this.usesNativeAutopilot()
+      && this.dispatcher.isActive()
+      && this.dispatcher.currentItem()?.meta?.source === 'system'
+      && this.taskCompletions.length > 0;
+    if (type === 'assistant.idle' && waitsForSessionIdle && !completedSystemAutopilotIdle) return;
+    if (completedSystemAutopilotIdle) {
+      if (observedSyncTurnStartSeq === undefined || this.syncTurnStartSeq === observedSyncTurnStartSeq) {
+        this.nativeSdkTurnInFlight = false;
+      }
+      this.ignoreTrailingSystemSessionIdleForSession = this.session;
+    }
     if (type === 'assistant.idle') this.assistantIdleObserved = true;
-    if (type === 'session.idle' && this.assistantIdleObserved) {
+    const eventAborted = !!(event as { data?: { aborted?: boolean } }).data?.aborted;
+    if (type === 'session.idle'
+      && this.ignoreTrailingSystemSessionIdleForSession !== null
+      && this.ignoreTrailingSystemSessionIdleForSession === this.session) {
+      this.ignoreTrailingSystemSessionIdleForSession = null;
+      if (!eventAborted) {
+        this.flog.info('[msg-flow] session idle ignored after completed system assistant idle', {
+          generation: this.dispatcher.currentGeneration() ?? null,
+        });
+        return;
+      }
+    }
+    if (type === 'session.idle' && !waitsForSessionIdle && this.assistantIdleObserved) {
       this.flog.info('[msg-flow] session idle ignored after assistant idle', {
         generation: this.dispatcher.currentGeneration() ?? null,
       });

@@ -61,6 +61,7 @@ function makeFakeSession() {
   return {
     sessionId: 'sess-steer-test',
     sends,
+    abortCalls: 0,
     rpc: {
       mode: {
         set: async ({ mode }) => { currentMode = mode; return { modeApplied: true }; },
@@ -84,7 +85,7 @@ function makeFakeSession() {
       return messageId;
     },
     async getEvents() { return []; },
-    async abort() {},
+    async abort() { this.abortCalls++; },
     async disconnect() {},
   };
 }
@@ -582,5 +583,110 @@ test('queued immediate user.message arriving during slow task_complete reply del
   await settle();
 
   assert.deepEqual(calls.completed, [['part-a', 'owner-steer'], ['part-b']]);
+  assert.equal(worker.isBusy(), false);
+});
+
+const prompts = (session) => session.sends.map((s) => s.prompt);
+
+test('native autopilot source=system turn finalizes on assistant.idle after task_complete when background work suppresses session.idle', async t => {
+  const session = makeFakeSession();
+  const { worker, calls } = makeWorker(session, { ownerAadId: 'owner', agentMode: 'autopilot' });
+  t.after(() => worker.shutdownAndWait());
+  worker.pushUserTurn('Monitor event', { source: 'system', scenario: 'external-monitor' });
+  await settle();
+  assert.equal(session.sends[0].source, 'system');
+  assert.equal(session.sends[0].agentMode, 'autopilot');
+  session.emit({ type: 'assistant.turn_start', data: {} });
+  worker.pushUserTurn('Owner follow-up', meta('owner-1', 'teams', { actorAadId: 'owner' }), undefined, steeringNormal);
+  await settle();
+  assert.deepEqual(prompts(session), ['Monitor event']);
+  session.emit({ type: 'session.task_complete', id: 'sys-done', data: { summary: '<silent/>' } });
+  session.emit({ type: 'assistant.turn_end', data: {} });
+  session.emit({ type: 'assistant.idle', data: {} });
+  await settle();
+  assert.deepEqual(calls.completed, [[]]);
+  assert.deepEqual(prompts(session), ['Monitor event', 'Owner follow-up']);
+  session.emit({ type: 'assistant.turn_start', data: {} });
+  session.emit({ type: 'session.task_complete', id: 'owner-done', data: { summary: '<reply>All good.</reply>' } });
+  session.emit({ type: 'session.autopilot_stopped', data: { requestId: 'sdk-message-2', reason: 'task_complete' } });
+  await settle();
+  assert.deepEqual(calls.completed, [[], ['owner-1']]);
+  assert.equal(worker.isBusy(), false);
+});
+
+test('trailing session.idle after completed source=system assistant.idle does not prematurely finalize a queued source=system turn', async t => {
+  const session = makeFakeSession();
+  const { worker, calls } = makeWorker(session, { ownerAadId: 'owner', agentMode: 'autopilot' });
+  t.after(() => worker.shutdownAndWait());
+  worker.pushUserTurn('System one', { source: 'system', scenario: 'external-monitor' });
+  await settle();
+  session.emit({ type: 'assistant.turn_start', data: {} });
+  worker.pushUserTurn('System two', { source: 'system' });
+  await settle();
+  session.emit({ type: 'session.task_complete', id: 'sys-1-done', data: { summary: '<silent/>' } });
+  session.emit({ type: 'assistant.idle', data: {} });
+  await settle();
+  assert.deepEqual(prompts(session), ['System one', 'System two']);
+  session.emit({ type: 'session.idle', data: { mode: 'autopilot' } });
+  await settle();
+  assert.deepEqual(calls.completed, [[]], 'trailing session.idle from System one must not finalize System two before it runs');
+  assert.equal(worker.isBusy(), true);
+  session.emit({ type: 'assistant.turn_start', data: {} });
+  session.emit({ type: 'assistant.message', data: { content: '<reply>System two done.</reply>' } });
+  session.emit({ type: 'session.idle', data: { mode: 'autopilot' } });
+  await settle();
+  assert.deepEqual(calls.completed, [[], []]);
+  assert.equal(worker.isBusy(), false);
+});
+
+test('aborted session.idle before turn_start is not swallowed after completed source=system assistant.idle', async t => {
+  const session = makeFakeSession();
+  const { worker, calls } = makeWorker(session, { ownerAadId: 'owner', agentMode: 'autopilot' });
+  t.after(() => worker.shutdownAndWait());
+  worker.pushUserTurn('System A', { source: 'system', scenario: 'external-monitor' });
+  await settle();
+  session.emit({ type: 'assistant.turn_start', data: {} });
+  worker.pushUserTurn('System B', { source: 'system' });
+  worker.pushUserTurn('Owner C', meta('owner-c', 'teams', { actorAadId: 'owner' }), undefined, steeringNormal);
+  await settle();
+  session.emit({ type: 'session.task_complete', id: 'sys-a-done', data: { summary: '<silent/>' } });
+  session.emit({ type: 'assistant.idle', data: {} });
+  await settle();
+  assert.deepEqual(prompts(session), ['System A', 'System B']);
+  const aborted = await worker.abortCurrentTurn();
+  assert.equal(aborted, true);
+  session.emit({ type: 'session.idle', data: { mode: 'autopilot', aborted: true } });
+  await settle();
+  assert.deepEqual(prompts(session), ['System A', 'System B', 'Owner C']);
+  session.emit({ type: 'assistant.turn_start', data: {} });
+  session.emit({ type: 'session.task_complete', id: 'owner-c-done', data: { summary: '<reply>C done.</reply>' } });
+  session.emit({ type: 'session.autopilot_stopped', data: { requestId: 'sdk-message-3', reason: 'task_complete' } });
+  await settle();
+  assert.deepEqual(calls.completed, [[], [], ['owner-c']]);
+  assert.equal(worker.isBusy(), false);
+});
+
+test('back-to-back native turn_start after completed source=system assistant.idle preserves stopGuardedTurn visibility during onTurnEnd', async t => {
+  const session = makeFakeSession();
+  const holdTurnEnd = deferred();
+  const { worker } = makeWorker(session, {
+    ownerAadId: 'owner',
+    agentMode: 'autopilot',
+    onTurnEnd: async () => { await holdTurnEnd.promise; },
+  });
+  t.after(async () => { holdTurnEnd.resolve(); await worker.shutdownAndWait(); });
+  worker.pushUserTurn('System A', { source: 'system', scenario: 'external-monitor' });
+  await settle();
+  session.emit({ type: 'assistant.turn_start', data: {} });
+  session.emit({ type: 'session.task_complete', id: 'sys-a-done', data: { summary: '<silent/>' } });
+  session.emit({ type: 'assistant.idle', data: {} });
+  session.emit({ type: 'assistant.turn_start', data: {} });
+  await settle();
+  const stop = await worker.stopGuardedTurn();
+  assert.equal(stop.active, true);
+  assert.equal(session.abortCalls, 1);
+  holdTurnEnd.resolve();
+  session.emit({ type: 'session.idle', data: { mode: 'autopilot', aborted: true } });
+  await settle();
   assert.equal(worker.isBusy(), false);
 });

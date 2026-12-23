@@ -3,6 +3,8 @@
 
 import { Activity, type ConversationReference } from '@microsoft/agents-activity';
 import type { ConnectorClient } from '@microsoft/agents-hosting';
+import MarkdownIt from 'markdown-it';
+import sanitizeHtml from 'sanitize-html';
 import type { TeamsLayer } from '../relay/teams.js';
 import type { MemberRef } from '../relay/members.js';
 import { state } from '../relay/state.js';
@@ -19,6 +21,49 @@ import type {
 
 const ROSTER_TIMEOUT_MS = 15_000;
 const MAX_ROSTER_BYTES = 2 * 1024 * 1024;
+
+const peerMarkdown = new MarkdownIt({
+  html: false,
+  linkify: true,
+  breaks: true,
+});
+peerMarkdown.disable(['image']);
+peerMarkdown.linkify.set({ fuzzyLink: false, fuzzyEmail: false, fuzzyIP: false });
+peerMarkdown.validateLink = (url) => /^(?:https?:\/\/|mailto:)/i.test(url.trim());
+
+const PEER_DISPLAY_SANITIZE_OPTS: sanitizeHtml.IOptions = {
+  allowedTags: [
+    'p', 'br', 'hr',
+    'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
+    'ul', 'ol', 'li',
+    'strong', 'em', 's', 'del', 'b', 'i',
+    'blockquote',
+    'code', 'pre',
+    'a',
+    'table', 'thead', 'tbody', 'tr', 'th', 'td',
+  ],
+  allowedAttributes: {
+    a: ['href', 'title'],
+  },
+  allowedSchemes: ['http', 'https', 'mailto'],
+  allowProtocolRelative: false,
+  disallowedTagsMode: 'discard',
+};
+
+export function composePeerMentionActivity(mentioned: RosterBot, text: string) {
+  const marker = botMentionMarker(escapeMentionText(mentioned.displayName), 'xml');
+  const rendered = sanitizeHtml(peerMarkdown.render(text), PEER_DISPLAY_SANITIZE_OPTS).trim();
+  const html = rendered.startsWith('<p>')
+    ? `<p>${marker} ${rendered.slice(3)}`
+    : rendered
+      ? `<p>${marker}</p>\n${rendered}`
+      : `<p>${marker}</p>`;
+  return {
+    type: 'message',
+    text: html,
+    textFormat: 'xml',
+  };
+}
 
 export class PeerQualificationError extends Error {}
 
@@ -164,14 +209,10 @@ export function createPeerMentionPoster(
 ): PeerMentionPoster {
   const postActivity = createPeerActivityPoster(getLayer, tenantId);
   return async (botAppId, conversationId, mentioned, text, taskDisplay) => {
-    // Teams drops bot mention entities and mis-binds their placeholders (#484).
+    // Teams drops bot mention entities and mis-binds their placeholders.
     return postActivity(botAppId, conversationId, Activity.fromObject(taskDisplay
       ? composePeerTaskActivity(mentioned, text, taskDisplay)
-      : {
-        type: 'message',
-        text: `${botMentionMarker(escapeMentionText(mentioned.displayName), 'plain')} ${text}`,
-        textFormat: 'plain',
-      }));
+      : composePeerMentionActivity(mentioned, text)));
   };
 }
 

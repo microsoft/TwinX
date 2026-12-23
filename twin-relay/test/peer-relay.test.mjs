@@ -2344,13 +2344,85 @@ test('Teams mention poster addresses the bot as marker text and rejects stale re
     displayName: 'Target & Twin',
   }, 'hello');
   assert.equal(sent.length, 1);
-  // The poster sends `textFormat: 'plain'`, where Teams escapes markup instead of
-  // rendering it, so the addressee is carried as the bare name — and no `@`, which
-  // reading bots would otherwise learn to imitate.
-  assert.equal(sent[0].text, 'Target & Twin hello');
-  assert.doesNotMatch(sent[0].text, /<at>|<span|@/);
+  // Uses the same styled blue-underlined bot mention marker as public Peer mentions
+  // (no literal `@`, no native mention entity) and safe HTML Markdown.
+  assert.equal(sent[0].textFormat, 'xml');
+  assert.equal(sent[0].text, `<p>${botMentionMarker('Target &amp; Twin', 'xml')} hello</p>`);
+  assert.doesNotMatch(sent[0].text, /<at>|@/);
   assert.equal(sent[0].entities?.length ?? 0, 0);
   assert.equal(sent[0].attachments?.length ?? 0, 0);
+
+  // Labeled links, emphasis, inline/fenced code, line breaks, and special-char names
+  // render safely while blocking raw HTML injection, unsafe schemes, images, and extra mentions.
+  const markdownBody = [
+    '[Download guide](https://example.com/guide?a=1&b=2)',
+    '',
+    '**Verify:** run `check <tag> & **raw** [not-link](https://x.test) "q"` before installing.',
+    'Line 1',
+    'Line 2',
+    'Raw <img src=x onerror=alert(1)> <script>alert(1)</script> <at>Alex Example</at> [bad](javascript:alert(1)) [data](data:text/html,hi) [proto](//evil.example/x) [rel](/admin) ![pixel](https://evil.example/p.png) README.md',
+    '',
+    '```html',
+    '<b>literal</b> & **raw**',
+    '```',
+  ].join('\n');
+  await poster(SOURCE, CONVERSATION, {
+    botId: TARGET,
+    mri: `28:${TARGET}`,
+    displayName: 'Target & <Twin> *Dev*',
+  }, markdownBody);
+  const mdActivity = sent.at(-1);
+  assert.equal(mdActivity.textFormat, 'xml');
+  assert.equal(mdActivity.entities?.length ?? 0, 0);
+  assert.equal(mdActivity.attachments?.length ?? 0, 0);
+  assert.ok(mdActivity.text.startsWith(`<p>${botMentionMarker('Target &amp; &lt;Twin&gt; *Dev*', 'xml')} <a href="https://example.com/guide?a=1&amp;b=2">Download guide</a></p>`));
+  assert.ok(mdActivity.text.includes('<strong>Verify:</strong> run <code>check &lt;tag&gt; &amp; **raw** [not-link](https://x.test) "q"</code> before installing.'));
+  assert.ok(mdActivity.text.includes('Line 1<br />\nLine 2'));
+  assert.ok(mdActivity.text.includes('&lt;img src=x onerror=alert(1)&gt;'));
+  assert.ok(mdActivity.text.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+  assert.ok(mdActivity.text.includes('&lt;at&gt;Alex Example&lt;/at&gt;'));
+  assert.ok(mdActivity.text.includes('[bad](javascript:alert(1))'));
+  assert.ok(mdActivity.text.includes('[proto](//evil.example/x)'));
+  assert.ok(mdActivity.text.includes('[rel](/admin)'));
+  assert.ok(mdActivity.text.includes('<pre><code>&lt;b&gt;literal&lt;/b&gt; &amp; **raw**\n</code></pre>'));
+  assert.doesNotMatch(mdActivity.text, /<img\b|<script\b|<at>|href="javascript:|href="data:|href="\/\/|href="\/admin|http:\/\/README\.md/i);
+
+  // Leading `@` in a display name never doubles to `@@`; block-first bodies keep valid HTML.
+  await poster(SOURCE, CONVERSATION, {
+    botId: TARGET,
+    mri: `28:${TARGET}`,
+    displayName: '@Example Twin',
+  }, '- item 1\n- item 2');
+  const listActivity = sent.at(-1);
+  assert.equal(listActivity.textFormat, 'xml');
+  assert.equal(
+    listActivity.text,
+    `<p>${botMentionMarker('@Example Twin', 'xml')}</p>\n<ul>\n<li>item 1</li>\n<li>item 2</li>\n</ul>`,
+  );
+  assert.doesNotMatch(listActivity.text, /@@/);
+  assert.equal(listActivity.entities?.length ?? 0, 0);
+
+  // End-to-end sendFromLaptop with the real mention poster: Teams display is styled HTML
+  // posted once, while the central A2A payload and target routing keep exact raw Markdown.
+  const originalMarkdown = '[Download guide](https://example.com/guide)\n\n**Verify:** run `check` before installing.';
+  const beforeCount = sent.length;
+  const fixture = serviceFixture({ postMention: poster });
+  await fixture.service.sendFromLaptop(SOURCE, {
+    requestId: 'req-markdown-display',
+    conversationId: CONVERSATION,
+    targetBotId: TARGET,
+    text: originalMarkdown,
+  });
+  assert.equal(sent.length, beforeCount + 1);
+  assert.equal(sent.at(-1).textFormat, 'xml');
+  assert.equal(sent.at(-1).entities?.length ?? 0, 0);
+  assert.equal(
+    sent.at(-1).text,
+    `<p>${botMentionMarker('Target Twin', 'xml')} <a href="https://example.com/guide">Download guide</a></p>\n<p><strong>Verify:</strong> run <code>check</code> before installing.</p>`,
+  );
+  const a2aSend = fixture.calls.find((call) => call.kind === 'send');
+  assert.equal(a2aSend?.route.targetBotId, TARGET);
+  assert.equal(a2aSend?.message.parts[0].content.value, originalMarkdown);
 
   const noticePoster = createPeerNoticePoster(() => layer, TENANT);
   await noticePoster(SOURCE, CONVERSATION, 'System notice: resume at 2026-11-02T10:00:00.000Z (UTC).');

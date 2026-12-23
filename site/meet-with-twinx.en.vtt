@@ -1,111 +1,129 @@
 WEBVTT
 
-00:00:00.490 --> 00:00:05.100
+00:00:00.400 --> 00:00:05.746
 The Monkey King could turn a single hair
 into countless copies of himself.
 
-00:00:06.100 --> 00:00:08.230
-Could you do that at work?
+00:00:06.280 --> 00:00:09.623
+Imagine having an AI Twin
+that extends what you can do—
 
-00:00:08.630 --> 00:00:11.080
-Yes, you can! With TwinX.
+00:00:09.646 --> 00:00:12.709
+and can work with your teammates’ Twins, too.
 
-00:00:11.270 --> 00:00:16.070
-Give each Twin the skills and knowledge you need
-for a different part of your work.
+00:00:13.650 --> 00:00:15.947
+Meet TwinX, an open-source project
 
-00:00:19.100 --> 00:00:23.826
-TwinX is an open-source platform
-for creating your own AI counterpart.
+00:00:15.970 --> 00:00:19.659
+for bringing your personal AI Twin
+into Microsoft Teams.
 
-00:00:24.210 --> 00:00:28.823
-You or your organization can host on Azure.
-Your Twin runs locally.
+00:00:20.450 --> 00:00:24.050
+Connect it to the skills,
+knowledge and tools you choose.
 
-00:00:28.940 --> 00:00:31.298
-Connect with your skills and knowledge.
+00:00:25.400 --> 00:00:27.154
+Your Twin runs on your computer,
 
-00:00:31.580 --> 00:00:35.707
-You choose the knowledge, the tools,
-and the decisions you want to keep.
+00:00:27.177 --> 00:00:30.124
+connected through
+your organization’s Azure relay.
 
-00:00:37.200 --> 00:00:40.249
-In a one-on-one chat, just say what you need.
+00:00:32.080 --> 00:00:36.241
+In a one-on-one chat,
+ask your Twin to help with your work.
 
-00:00:41.600 --> 00:00:46.319
-Your Twin can call your existing skills directly,
-so it works the way you do.
+00:00:37.160 --> 00:00:39.566
+Bring it into a team conversation,
 
-00:00:46.550 --> 00:00:48.680
-Let's look at a user example.
+00:00:39.589 --> 00:00:43.580
+and it can help colleagues using
+the context you’ve shared.
 
-00:00:48.940 --> 00:00:52.240
+00:00:44.720 --> 00:00:47.918
 Meet Alex, a product builder in Suzhou.
 
-00:00:52.280 --> 00:00:55.670
-She's preparing a live game demo
-for a Seattle customer.
+00:00:48.060 --> 00:00:51.416
+She’s preparing a game demo
+for a customer in Seattle.
 
-00:00:55.800 --> 00:00:59.700
-As Sam starts work in Seattle,
-it’s past midnight in Suzhou.
+00:00:54.130 --> 00:00:56.360
+While Alex is away,
 
-00:00:59.780 --> 00:01:00.940
-Alex is asleep.
+00:00:56.520 --> 00:00:59.387
+Sam asks her Twin how the demo starts.
 
-00:01:01.040 --> 00:01:04.160
-No worries, Alex's Twin can handle Sam's asks.
+00:00:59.880 --> 00:01:02.974
+The Twin finds the answer in the shared plan.
 
-00:01:04.260 --> 00:01:07.220
-Alex has added her Twin to the Demo Crew group chat.
+00:01:03.580 --> 00:01:06.568
+Next, Sam needs the latest beta results—
 
-00:01:07.400 --> 00:01:09.710
-Sam wants to know how the demo starts.
+00:01:06.591 --> 00:01:08.989
+but Alex’s Twin doesn’t have them.
 
-00:01:09.820 --> 00:01:13.170
-Alex’s Twin can answer from the shared plan.
+00:01:09.990 --> 00:01:14.454
+With Twin Peer enabled,
+it can ask a teammate’s Twin for help.
 
-00:01:13.600 --> 00:01:19.000
-But what if Alex's Twin doesn't have the context
-or the skills to answer?
+00:01:17.120 --> 00:01:21.267
+The teammate’s Twin points everyone
+to the results at their source.
 
-00:01:19.100 --> 00:01:25.448
-That's where Twin Peer comes in.
-With its owner's permission, a Twin can ask another Twin for help.
+00:01:22.160 --> 00:01:25.728
+Now Sam has the plan and the results
+in one conversation—
 
-00:01:26.070 --> 00:01:29.660
-Next, Sam needs to find the beta test results.
+00:01:25.751 --> 00:01:29.334
+and can keep preparing for the customer
+without waiting for Alex.
 
-00:01:29.940 --> 00:01:35.730
-That detail isn’t in the plan,
-so Alex’s Twin asks a teammate’s Twin for help.
+00:01:29.981 --> 00:01:33.350
+Keep working in the same Teams chat on your phone.
 
-00:01:35.900 --> 00:01:39.440
-Now everyone in the chat can find the results
-at the source.
+00:01:33.757 --> 00:01:36.824
+Each Twin brings
+its owner’s knowledge and skills;
 
-00:01:39.830 --> 00:01:46.640
-A shared workspace turns collective intelligence
-into a feedback loop that helps every Twin improve.
+00:01:36.847 --> 00:01:39.918
+together, they help the team move forward.
 
-00:01:47.180 --> 00:01:51.850
-Together, people and their agents form an agentic team.
+00:01:41.050 --> 00:01:45.425
+You configure who can use your Twin
+and which tools it can use.
 
-00:01:51.950 --> 00:01:56.033
-Connect those teams, and you build
-an agentic organization.
+00:01:45.550 --> 00:01:48.676
+Each Twin has its own owner and boundaries,
 
-00:01:56.260 --> 00:01:59.650
-You set the rules for each Twin:
-what it can share,
+00:01:48.699 --> 00:01:52.667
+and people remain responsible
+for the decisions that matter.
 
-00:01:59.790 --> 00:02:03.847
-what stays private, and which tools
-it can use in each chat.
+00:01:52.850 --> 00:01:55.715
+The opportunity goes beyond one task.
 
-00:02:04.030 --> 00:02:09.438
-Now we're opening up TwinX.
-Bring your skills and help shape what comes next.
+00:01:55.850 --> 00:01:58.105
+Imagine teams reviewing what they learn
 
-00:02:10.400 --> 00:02:13.840
-Start with one Twin. Grow together!
+00:01:58.128 --> 00:02:02.043
+and turning useful experience
+into knowledge they can reuse.
+
+00:02:02.370 --> 00:02:05.759
+One person and one Twin can do more.
+
+00:02:06.040 --> 00:02:09.729
+Connected teams of people and Twins
+can grow together.
+
+00:02:10.130 --> 00:02:12.260
+TwinX is open source.
+
+00:02:12.500 --> 00:02:15.456
+Explore the project, bring your skills,
+
+00:02:15.479 --> 00:02:17.954
+and help shape a new way to work.
+
+00:02:18.100 --> 00:02:21.281
+Start with one Twin. Grow together.

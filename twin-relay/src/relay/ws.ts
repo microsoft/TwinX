@@ -177,8 +177,21 @@ export function mountTwinNamespace(ns: Namespace, opts: MountWsOptions): void {
       if ('expiresAt' in claims && typeof claims.expiresAt === 'number') {
         data.sessionExpiresAt = claims.expiresAt;
       }
+      const clientIp = String(socket.handshake.headers['x-forwarded-for'] ?? '').split(',', 1)[0].trim()
+        || socket.handshake.address;
+      const userAgent = typeof socket.handshake.headers['user-agent'] === 'string'
+        ? socket.handshake.headers['user-agent'].slice(0, 200)
+        : undefined;
+      const claimUti = 'uti' in claims && typeof claims.uti === 'string' ? claims.uti : undefined;
+      const claimAppId = 'appId' in claims && typeof claims.appId === 'string' ? claims.appId : undefined;
       log.info('[ws-auth]', {
         botAppId: finalBot.botAppId,
+        oid: claims.oid,
+        ...(claimUti ? { uti: claimUti } : {}),
+        ...(claimAppId ? { appId: claimAppId } : {}),
+        clientIp,
+        ...(userAgent ? { userAgent } : {}),
+        uriStem: ns.name,
         validator: 'jose',
         tokenType: tokenType ?? 'access',
         outcome: 'accepted',
@@ -187,8 +200,16 @@ export function mountTwinNamespace(ns: Namespace, opts: MountWsOptions): void {
       next();
     } catch (err) {
       const code = err instanceof AuthError ? err.code : 'INVALID_TOKEN';
+      const clientIp = String(socket.handshake.headers['x-forwarded-for'] ?? '').split(',', 1)[0].trim()
+        || socket.handshake.address;
+      const userAgent = typeof socket.handshake.headers['user-agent'] === 'string'
+        ? socket.handshake.headers['user-agent'].slice(0, 200)
+        : undefined;
       log.info('[ws-auth]', {
         ...(botAppId ? { botAppId } : {}),
+        clientIp,
+        ...(userAgent ? { userAgent } : {}),
+        uriStem: ns.name,
         validator: 'jose',
         outcome: 'rejected',
         version: clientVersion,

@@ -54,6 +54,10 @@ export interface PortalSession {
   sessionId?: string;
   /** Request-only CSRF proof derived from the exact verified cookie, never signed into it. */
   csrfToken?: string;
+  /** Request-only AAD token unique identifier (uti) for security audit correlation. */
+  uti?: string;
+  /** Request-only calling application ID (azp/appid) for security audit correlation. */
+  appId?: string;
 }
 
 export interface AuthMiddleware {
@@ -248,8 +252,33 @@ export function buildAuth(cfg: AppConfig, hooks: AuthHooks = {}): AuthMiddleware
           ? payload.upn
           : 'unknown';
     const name = typeof payload.name === 'string' && payload.name.length > 0 ? payload.name : upn;
+    const uti = typeof payload.uti === 'string' && payload.uti.length > 0 ? payload.uti : undefined;
+    const appId = typeof payload.azp === 'string' && payload.azp.length > 0
+      ? payload.azp
+      : typeof payload.appid === 'string' && payload.appid.length > 0
+        ? payload.appid
+        : undefined;
     const tokenExpMs = typeof payload.exp === 'number' && Number.isFinite(payload.exp) ? payload.exp * 1000 : Infinity;
-    return { oid, upn, name, exp: Math.min(Date.now() + SESSION_TTL_MS, tokenExpMs) };
+    return {
+      oid,
+      upn,
+      name,
+      exp: Math.min(Date.now() + SESSION_TTL_MS, tokenExpMs),
+      ...(uti ? { uti } : {}),
+      ...(appId ? { appId } : {}),
+    };
+  };
+
+  const reqAudit = (req: Request): { clientIp: string; userAgent?: string; uriStem: string } => {
+    const clientIp = String(req.headers['x-forwarded-for'] ?? '').split(',', 1)[0].trim()
+      || req.ip
+      || req.socket?.remoteAddress
+      || '127.0.0.1';
+    const userAgent = typeof req.headers['user-agent'] === 'string'
+      ? req.headers['user-agent'].slice(0, 200)
+      : undefined;
+    const uriStem = (req.originalUrl || req.url || '/').split('?', 1)[0];
+    return { clientIp, ...(userAgent ? { userAgent } : {}), uriStem };
   };
 
   const startOidc = (res: Response, target: string): void => {
@@ -315,19 +344,31 @@ export function buildAuth(cfg: AppConfig, hooks: AuthHooks = {}): AuthMiddleware
     // Bearer-token path (headless / scripted). Never triggers the AAD redirect —
     // an explicit `Authorization: Bearer` either validates or 401s as JSON.
     if (typeof req.headers.authorization === 'string' && /^Bearer\s+/i.test(req.headers.authorization)) {
+      const audit = reqAudit(req);
       verifyBearerSession(req)
         .then((bs) => {
           if (bs) {
             (req as Request & { session?: PortalSession }).session = bs;
-            log.info('[portal-auth] bearer session', { outcome: 'authorized' });
+            log.info('[portal-auth] bearer session', {
+              outcome: 'authorized',
+              oid: bs.oid,
+              ...(bs.uti ? { uti: bs.uti } : {}),
+              ...(bs.appId ? { appId: bs.appId } : {}),
+              ...audit,
+            });
             next();
             return;
           }
+          log.warn('[portal-auth] bearer verify rejected', {
+            outcome: 'rejected',
+            ...audit,
+          });
           res.status(401).json({ error: 'invalid or unauthorized bearer token' });
         })
         .catch((err) => {
           log.warn('[portal-auth] bearer verify rejected', {
             outcome: 'rejected',
+            ...audit,
             errorClass: safeErrorClass(err),
             error: sanitizeErrorMessage(err),
           });
@@ -532,6 +573,8 @@ export function buildAuth(cfg: AppConfig, hooks: AuthHooks = {}): AuthMiddleware
         const oid = typeof payload.oid === 'string' ? payload.oid : null;
         const upn = typeof payload.preferred_username === 'string' ? payload.preferred_username : 'unknown';
         const name = typeof payload.name === 'string' ? payload.name : upn;
+        const uti = typeof payload.uti === 'string' && payload.uti.length > 0 ? payload.uti : undefined;
+        const audit = reqAudit(req);
         if (!oid) {
           failCallback(401, 'id token missing oid');
           return;
@@ -552,7 +595,12 @@ export function buildAuth(cfg: AppConfig, hooks: AuthHooks = {}): AuthMiddleware
           cookieAttrs(STATE_COOKIE, '', 0),
           cookieAttrs(SESSION_COOKIE, cookieVal, Math.floor(SESSION_TTL_MS / 1000)),
         ]);
-        log.info('[portal-auth] signed in', { outcome: 'authorized' });
+        log.info('[portal-auth] signed in', {
+          outcome: 'authorized',
+          oid,
+          ...(uti ? { uti } : {}),
+          ...audit,
+        });
         // Fire the sign-in hook (e.g. UsersRepo.upsertSignIn). Best-effort —
         // hook errors must not block the redirect.
         try {
@@ -568,6 +616,7 @@ export function buildAuth(cfg: AppConfig, hooks: AuthHooks = {}): AuthMiddleware
       } catch (err) {
         log.warn('[portal-auth] id token verify failed', {
           outcome: 'rejected',
+          ...reqAudit(req),
           errorClass: safeErrorClass(err),
           error: sanitizeErrorMessage(err),
         });

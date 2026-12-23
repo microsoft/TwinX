@@ -3,10 +3,16 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { pathToFileURL } from 'node:url';
+import JSZip from 'jszip';
 import {
+  COPILOT_AUTH_STATE_FILE,
   CopilotAuthHealthController,
   evaluateCopilotAuthProbe,
   OwnerAuthAlertCoordinator,
@@ -15,6 +21,7 @@ import {
   recordCopilotAuthenticated,
   recordCopilotExplicitLogout,
 } from '../dist/copilot-auth-health.js';
+import { markShortcutsBootstrapped, resolveConfigPaths, writeBundle } from '../dist/config.js';
 
 function makeOwnerPersonal() {
   return {
@@ -507,4 +514,293 @@ test('pending offline alert does not fire after restarting with BYOK or before c
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test('dynamic dataDir skips writes before configuration, persists baseline to re-homed bot dir, and alerts Owner once on later auth loss', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'twin-auth-rehome-'));
+  try {
+    const onboardingDir = join(root, '.onboarding');
+    const botADir = join(root, '11111111-1111-4111-8111-111111111111');
+    const botBDir = join(root, '22222222-2222-4222-8222-222222222222');
+    // Create .onboarding on disk too so we prove unconfigured mode skips writing even when it exists.
+    await mkdir(onboardingDir, { recursive: true });
+    await mkdir(botADir, { recursive: true });
+    await mkdir(botBDir, { recursive: true });
+
+    let activeDir = null;
+    let probeCalls = 0;
+    let nextProbe = { status: 'authenticated', statusMessage: 'Signed in' };
+    const sent = [];
+
+    const resolveDataDir = () => activeDir;
+    const ownerAlerts = new OwnerAuthAlertCoordinator({
+      dataDir: resolveDataDir,
+      resolveOwnerPersonal: () => makeOwnerPersonal(),
+      getRelay: () => ({
+        sendActivity: async (req) => {
+          sent.push(req);
+          return { messageId: `rehome-alert-${sent.length}` };
+        },
+      }),
+      isRelayConnected: () => true,
+      now: () => 20_000,
+    });
+    const controller = new CopilotAuthHealthController({
+      dataDir: resolveDataDir,
+      usesCustomProvider: () => false,
+      probeAuth: async () => {
+        probeCalls += 1;
+        return nextProbe;
+      },
+      ownerAlerts,
+      now: () => 20_000,
+    });
+
+    // 1. Before configuration (!state.cfg -> null dataDir): no probe, no write to .onboarding, no alert.
+    const preRefresh = await controller.refresh();
+    assert.equal(preRefresh.status, 'unknown');
+    const preRuntime = await controller.handleRuntimeUnauthenticatedFailure({
+      raw: 'This session is not signed in.',
+      ownerOnlyAudience: false,
+      source: 'teams',
+    });
+    assert.equal(preRuntime.status, 'unknown');
+    assert.equal(await controller.flushPendingAlert(), null);
+    assert.equal((await ownerAlerts.notifyOnce({ reason: 'boot-auth-loss' })).status, 'not_configured');
+    controller.recordExplicitLogout();
+    assert.equal(probeCalls, 0);
+    assert.equal(existsSync(join(onboardingDir, COPILOT_AUTH_STATE_FILE)), false);
+    assert.equal(sent.length, 0);
+
+    // 2. Re-home to botA: refresh persists authenticatedBaseline in <root>/<botA>, never .onboarding.
+    activeDir = botADir;
+    const postRehome = await controller.refresh({ invalidateCache: true });
+    assert.equal(postRehome.status, 'authenticated');
+    assert.equal(existsSync(join(onboardingDir, COPILOT_AUTH_STATE_FILE)), false);
+    assert.equal(existsSync(join(botADir, COPILOT_AUTH_STATE_FILE)), true);
+    assert.equal(readCopilotAuthState(botADir).authenticatedBaseline, true);
+
+    // 3. Subsequent unexpected auth loss on botA alerts Owner once and persists ownerAlertSent in botA.
+    nextProbe = { status: 'unauthenticated', statusMessage: 'Token revoked' };
+    const lostA = await controller.handleRuntimeUnauthenticatedFailure({
+      raw: 'This session is not signed in.',
+      ownerOnlyAudience: false,
+      source: 'teams',
+    });
+    assert.equal(lostA.isNewAuthLoss, true);
+    assert.equal(sent.length, 1);
+    assert.equal(readCopilotAuthState(botADir).ownerAlertSent?.episodeId, lostA.authLoss?.episodeId);
+    assert.equal(existsSync(join(onboardingDir, COPILOT_AUTH_STATE_FILE)), false);
+
+    // Repeated runtime failures and flush stay deduplicated for botA.
+    await controller.handleRuntimeUnauthenticatedFailure({
+      raw: 'This session is not signed in.',
+      ownerOnlyAudience: false,
+      source: 'teams',
+    });
+    assert.equal((await controller.flushPendingAlert())?.status, 'already_sent');
+    assert.equal(sent.length, 1);
+
+    // 4. Isolation across bots: botB has its own independent baseline and alert state,
+    // and botA's unauthenticated controller status cannot flush a pre-existing disk loss in botB before botB is probed.
+    recordCopilotAuthenticated(botBDir, 21_000);
+    evaluateCopilotAuthProbe(botBDir, { status: 'unauthenticated', statusMessage: 'Stale botB loss' }, 22_000);
+    activeDir = botBDir;
+    assert.equal(await controller.flushPendingAlert(), null, 'stale status from botA must not flush botB before botB is probed');
+    assert.equal(sent.length, 1);
+
+    // Probing botB confirms its own state and alerts independently without touching botA or .onboarding.
+    const lostB = await controller.refresh();
+    assert.equal(lostB.status, 'unauthenticated');
+    assert.equal(sent.length, 2);
+    assert.equal(readCopilotAuthState(botBDir).ownerAlertSent?.episodeId, lostB.authLoss?.episodeId);
+    assert.equal(readCopilotAuthState(botADir).ownerAlertSent?.episodeId, lostA.authLoss?.episodeId);
+    assert.equal(existsSync(join(onboardingDir, COPILOT_AUTH_STATE_FILE)), false);
+
+    // 5. Mid-flight dataDir change (reset to null while send is pending) skips persisting ownerAlertSent.
+    let activeMid = botBDir;
+    recordCopilotAuthenticated(botBDir, 25_000);
+    const epMid = evaluateCopilotAuthProbe(botBDir, { status: 'unauthenticated', statusMessage: 'Mid-flight loss' }, 26_000);
+    let releaseSend = null;
+    let sendStarted = null;
+    const sendStartedPromise = new Promise((resolve) => { sendStarted = resolve; });
+    const midAlerts = new OwnerAuthAlertCoordinator({
+      dataDir: () => activeMid,
+      resolveOwnerPersonal: () => makeOwnerPersonal(),
+      getRelay: () => ({
+        sendActivity: async () => {
+          sendStarted();
+          return new Promise((resolve) => {
+            releaseSend = () => resolve({ messageId: 'mid-msg-1' });
+          });
+        },
+      }),
+      isRelayConnected: () => true,
+      now: () => 27_000,
+    });
+    const sendPromise = midAlerts.notifyOnce({
+      reason: 'runtime-auth-loss',
+      detail: 'Mid-flight loss',
+      episodeId: epMid.authLoss?.episodeId,
+    });
+    await sendStartedPromise;
+    activeMid = null;
+    releaseSend();
+    await sendPromise;
+    assert.equal(readCopilotAuthState(botBDir).ownerAlertSent, null);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('startServer onboarding re-home and unconfigured bundle onboard establish bot-specific Copilot auth baseline without restart', async (t) => {
+  const BOT_ID = '33333333-3333-4333-8333-333333333333';
+  const OWNER_OID = '44444444-4444-4444-8444-444444444444';
+  const rootDir = await mkdtemp(join(tmpdir(), 'twin-srv-rehome-root-'));
+  const sourceDir = await mkdtemp(join(tmpdir(), 'twin-srv-rehome-src-'));
+  const directDir = await mkdtemp(join(tmpdir(), 'twin-srv-direct-onboard-'));
+  const relayServer = createServer((_req, res) => {
+    res.writeHead(404, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ error: 'Not found' }));
+  });
+  await new Promise((resolve) => relayServer.listen(0, '127.0.0.1', resolve));
+  const relayPort = relayServer.address().port;
+  const relayOrigin = `http://127.0.0.1:${relayPort}`;
+  const relayWsUrl = `ws://127.0.0.1:${relayPort}`;
+  const children = [];
+
+  t.after(async () => {
+    for (const child of children) {
+      if (child.exitCode === null) {
+        child.kill();
+        await new Promise((resolve) => child.once('exit', resolve));
+      }
+    }
+    await new Promise((resolve) => relayServer.close(resolve));
+    await rm(rootDir, { recursive: true, force: true });
+    await rm(sourceDir, { recursive: true, force: true });
+    await rm(directDir, { recursive: true, force: true });
+  });
+
+  const makeCfg = (displayName) => ({
+    version: 1,
+    botAppId: BOT_ID,
+    ownerOid: OWNER_OID,
+    ownerUpn: 'owner@example.test',
+    displayName,
+    relayUrl: relayWsUrl,
+    relayPublicBaseUrl: relayOrigin,
+    aadTenantId: '55555555-5555-4555-8555-555555555555',
+    aadAudience: '66666666-6666-4666-8666-666666666666',
+    aadScope: 'api://66666666-6666-4666-8666-666666666666/twin.connect',
+    createdAt: 1,
+    importedAt: 1,
+  });
+
+  const waitForFile = async (filePath, timeoutMs = 5_000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (existsSync(filePath)) return;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    throw new Error(`Timed out waiting for ${filePath}`);
+  };
+
+  const spawnOnboardingServer = async ({ dataDir, rootDirOpt, onboarding }) => {
+    const probe = createServer();
+    await new Promise((resolve) => probe.listen(0, '127.0.0.1', resolve));
+    const preferredPort = probe.address().port;
+    await new Promise((resolve) => probe.close(resolve));
+
+    const serverModuleUrl = pathToFileURL(join(process.cwd(), 'dist', 'server.js')).href;
+    const configModuleUrl = pathToFileURL(join(process.cwd(), 'dist', 'config.js')).href;
+    const child = spawn(process.execPath, [
+      '--input-type=module', '-e',
+      `import { resolveConfigPaths } from ${JSON.stringify(configModuleUrl)};
+       import { startServer } from ${JSON.stringify(serverModuleUrl)};
+       let prewarms = 0;
+       const h = await startServer({
+         port: ${preferredPort},
+         paths: resolveConfigPaths(${JSON.stringify(dataDir)}),
+         ${rootDirOpt ? `rootDir: ${JSON.stringify(rootDirOpt)},` : ''}
+         onboarding: ${Boolean(onboarding)},
+         daemonClient: null,
+         copilotAuth: {
+           prewarm: async (onReady) => {
+             prewarms += 1;
+             console.log('PREWARM:' + prewarms);
+             await onReady?.();
+           },
+           probe: async () => ({ status: 'authenticated', statusMessage: 'Signed in' }),
+         },
+       });
+       console.log('READY:' + h.port);`,
+    ], { stdio: ['ignore', 'pipe', 'pipe'] });
+    children.push(child);
+
+    let stdout = '';
+    let stderr = '';
+    child.stderr.on('data', (chunk) => { stderr += chunk.toString(); });
+    const port = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`Server timed out: ${stdout}\n${stderr}`)), 15_000);
+      child.stdout.on('data', (chunk) => {
+        stdout += chunk.toString();
+        const match = stdout.match(/READY:(\d+)/);
+        if (match) { clearTimeout(timer); resolve(Number(match[1])); }
+      });
+      child.once('exit', (code) => { clearTimeout(timer); reject(new Error(`Server exited ${code}: ${stderr}`)); });
+    });
+    return { child, port, getStdout: () => stdout };
+  };
+
+  // Case A: Onboarding mode (<root>/.onboarding) -> POST /api/import-data-dir -> rehomeOnboard()
+  const onboardingDir = join(rootDir, '.onboarding');
+  const srcPaths = resolveConfigPaths(sourceDir);
+  await writeBundle(srcPaths, { config: makeCfg('Imported Auth Bot'), icon: null });
+  await markShortcutsBootstrapped(srcPaths);
+
+  const onboardSrv = await spawnOnboardingServer({ dataDir: onboardingDir, rootDirOpt: rootDir, onboarding: true });
+  assert.doesNotMatch(onboardSrv.getStdout(), /PREWARM:/, 'prewarm must not run before configuration');
+  assert.equal(existsSync(join(onboardingDir, COPILOT_AUTH_STATE_FILE)), false);
+
+  const importRes = await fetch(`http://127.0.0.1:${onboardSrv.port}/api/import-data-dir`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({ sourcePath: sourceDir }),
+  });
+  assert.equal(importRes.status, 200);
+  const imported = await importRes.json();
+  assert.equal(imported.ok, true);
+  assert.equal(imported.activated, BOT_ID);
+
+  const rehomedDir = join(rootDir, BOT_ID);
+  await waitForFile(join(rehomedDir, COPILOT_AUTH_STATE_FILE));
+  assert.equal(readCopilotAuthState(rehomedDir).authenticatedBaseline, true);
+  assert.equal(existsSync(join(onboardingDir, COPILOT_AUTH_STATE_FILE)), false);
+  assert.match(onboardSrv.getStdout(), /PREWARM:1/);
+
+  // Case B: Unconfigured --data <dir> boot (no rootDir) -> POST /api/onboard -> applyBundleBuffer()
+  const directPaths = resolveConfigPaths(directDir);
+  await markShortcutsBootstrapped(directPaths);
+  const directSrv = await spawnOnboardingServer({ dataDir: directDir, rootDirOpt: null, onboarding: false });
+  assert.doesNotMatch(directSrv.getStdout(), /PREWARM:/, 'prewarm must not run before bundle onboard');
+  assert.equal(existsSync(join(directDir, COPILOT_AUTH_STATE_FILE)), false);
+
+  const zip = new JSZip();
+  zip.file('twin-config.json', JSON.stringify(makeCfg('Direct Onboard Bot')));
+  const zipBuf = await zip.generateAsync({ type: 'nodebuffer' });
+  const form = new FormData();
+  form.set('bundle', new Blob([zipBuf], { type: 'application/zip' }), 'bundle.zip');
+  const onboardRes = await fetch(`http://127.0.0.1:${directSrv.port}/api/onboard`, {
+    method: 'POST',
+    headers: { Accept: 'application/json' },
+    body: form,
+  });
+  assert.equal(onboardRes.status, 200);
+  const onboarded = await onboardRes.json();
+  assert.equal(onboarded.ok, true);
+
+  await waitForFile(join(directDir, COPILOT_AUTH_STATE_FILE));
+  assert.equal(readCopilotAuthState(directDir).authenticatedBaseline, true);
+  assert.match(directSrv.getStdout(), /PREWARM:1/);
 });

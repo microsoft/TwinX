@@ -69,6 +69,7 @@ import { NATIVE_SCHEDULE_SCENARIO, NativeScheduleOrigins, type NativeScheduleOri
 import { isNativeSessionToolOverride, SESSION_MESSAGE_INPUT_SOURCE } from './native-session-message.js';
 import { SDK_SNAPSHOT_EVENT_TYPES } from '../web/sdk-event-log.js';
 import { isDefaultConfigDirectory, isSameConfigDirectory } from './session-store-migration.js';
+import { getDiscoveredCliMcpServers } from './copilot-builtin-plugins.js';
 import { GeminiToolTurnReplayTracker } from './gemini-tool-turn-replay.js';
 import { parseAssistantMessages } from './response-envelope.js';
 import { listInuseLocks, summarizeLocks, toLogShape } from './sdk-session-locks.js';
@@ -430,6 +431,15 @@ const DEFAULT_QUEUED_IMMEDIATE_IDLE_GRACE_MS = 5_000;
 const PENDING_QUEUE_PROBE_TIMEOUT_MS = 2_000;
 export const RPC_CONTROL_TIMEOUT_CODE = 'RPC_CONTROL_TIMEOUT';
 export const SESSION_INIT_TIMEOUT_CODE = 'SESSION_INIT_TIMEOUT';
+export const SESSION_INIT_TIMEOUT_MS = 60_000;
+/**
+ * Copilot CLI enforces a 60_000 ms per-MCP lifecycle negotiation timeout during
+ * session open. Granting bounded extra margin once `createSession`/`resumeSession`
+ * starts with enabled MCP servers lets CLI finish its 60s MCP timeout and
+ * degrade by skipping the stalled server instead of Twin aborting the turn at
+ * 60s right before CLI recovers.
+ */
+export const SESSION_INIT_MCP_DEGRADATION_MARGIN_MS = 30_000;
 
 export const TOOL_ORIGIN_PAGE_SIZE = 128;
 export const MAX_TOOL_ORIGIN_TAIL_PAGES = 16;
@@ -4320,8 +4330,14 @@ export class ConversationWorker {
     const captureSession = (session: CopilotSession) => { openedSession = session; };
     const transcriptRepairAbort = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let deadlineMs = SESSION_INIT_TIMEOUT_MS;
+    let deadlineSettled = false;
+    let extendDeadline: (nextDeadlineMs: number) => void = () => {};
     const deadline = new Promise<never>((_, reject) => {
-      timer = this.setTimer(() => {
+      const onDeadline = () => {
+        if (deadlineSettled) return;
+        deadlineSettled = true;
+        timer = undefined;
         const error = new Error('Copilot session initialization timed out. Retry after cleanup, or restart Twin if it stays stuck. '
           + 'Queued input was canceled and will not be replayed. Prior native activity may have unknown outcomes. '
           + 'The pending SDK operation remains isolated until cleanup completes. '
@@ -4367,6 +4383,7 @@ export class ConversationWorker {
         this.flog.error('session initialization deadline exceeded', {
           stage,
           elapsedMs,
+          deadlineMs,
           stageElapsedMs: timedOutAtMs - stageStartedAt,
           ...(stageDurations['transcript preparation'] !== undefined ? { transcriptPrepMs: stageDurations['transcript preparation'] } : {}),
           ...(stageDurations['resumeSession'] !== undefined ? { resumeSessionMs: stageDurations['resumeSession'] } : {}),
@@ -4391,7 +4408,15 @@ export class ConversationWorker {
           }
         }
         reject(error);
-      }, 60_000);
+      };
+      extendDeadline = (nextDeadlineMs: number) => {
+        if (deadlineSettled || nextDeadlineMs <= deadlineMs) return;
+        if (timer !== undefined) this.clearTimer(timer);
+        deadlineMs = nextDeadlineMs;
+        const remainingMs = Math.max(1, startedAt + deadlineMs - this.now());
+        timer = this.setTimer(onDeadline, remainingMs);
+      };
+      timer = this.setTimer(onDeadline, deadlineMs);
     });
     const restoreToolOrigins = async (session: CopilotSession, resumed: boolean): Promise<void> => {
       if (!resolveSnapshot) return;
@@ -4652,7 +4677,13 @@ export class ConversationWorker {
               err: (err as Error).message,
             });
           }
+          const extendForMcpIfNeeded = () => {
+            if (this.hasSessionOpenMcpServers(cfg)) {
+              extendDeadline(SESSION_INIT_TIMEOUT_MS + SESSION_INIT_MCP_DEGRADATION_MARGIN_MS);
+            }
+          };
           try {
+            extendForMcpIfNeeded();
             session = await step('resumeSession', () => client.resumeSession(this.opts.resumeSessionId!, cfg), captureSession);
             this.interruptedSessionId = undefined;
             resumed = true;
@@ -4674,9 +4705,13 @@ export class ConversationWorker {
             this.geminiToolTurnReplay?.setModel(this.opts.model);
             inference = await step('model catalog', () => this.resolveConfiguredInference(client));
             cfg = this.buildSessionConfig(inference);
+            extendForMcpIfNeeded();
             session = await step('createSession', () => client.createSession(cfg), captureSession);
           }
         } else {
+          if (this.hasSessionOpenMcpServers(cfg)) {
+            extendDeadline(SESSION_INIT_TIMEOUT_MS + SESSION_INIT_MCP_DEGRADATION_MARGIN_MS);
+          }
           session = await step('createSession', () => client.createSession(cfg), captureSession);
         }
       };
@@ -4831,9 +4866,27 @@ export class ConversationWorker {
       });
     this.sessionInitialization = initialization;
     this.sessionPromise = Promise.race([initialization, deadline]).finally(() => {
-      if (timer !== undefined) this.clearTimer(timer);
+      deadlineSettled = true;
+      if (timer !== undefined) {
+        this.clearTimer(timer);
+        timer = undefined;
+      }
     });
     return this.sessionPromise;
+  }
+
+  private hasSessionOpenMcpServers(cfg: CreateSessionOptions): boolean {
+    const disabled = new Set(cfg.mcp?.disabledServers ?? []);
+    for (const id of Object.keys(cfg.mcp?.servers ?? {})) {
+      if (!disabled.has(id)) return true;
+    }
+    if (cfg.enableConfigDiscovery === true
+      && isDefaultConfigDirectory(cfg.configDirectory ?? this.currentConfigDirectory())) {
+      for (const id of Object.keys(getDiscoveredCliMcpServers())) {
+        if (!disabled.has(id)) return true;
+      }
+    }
+    return false;
   }
 
   private waitsForNativeSessionIdle(): boolean {

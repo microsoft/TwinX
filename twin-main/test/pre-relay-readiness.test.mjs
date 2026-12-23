@@ -663,3 +663,110 @@ test('boot auto-connect retries transient pre-Relay auth failures with bounded b
     await f5.cleanup();
   }
 });
+
+test('startup defers warmRecentSessions while offline (relayConnected=false) and runs it once on first Relay connect', async (t) => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'twin-offline-warmup-'));
+  let handle;
+  t.after(async () => {
+    try { await handle?.close(); } catch { /* ignore */ }
+    try { await disposeCopilotClient(true); } catch { /* ignore */ }
+    await rm(dataDir, { recursive: true, force: true });
+  });
+
+  const botAppId = randomUUID();
+  const paths = resolveConfigPaths(dataDir);
+  await writeFile(join(dataDir, 'config.json'), JSON.stringify({
+    botAppId,
+    displayName: 'Offline Warmup Bot',
+    ownerOid: '22222222-2222-4222-8222-222222222222',
+    ownerUpn: 'owner@example.test',
+    aadTenantId: '33333333-3333-4333-8333-333333333333',
+    aadAudience: 'api://44444444-4444-4444-8444-444444444444',
+    aadScope: 'api://44444444-4444-4444-8444-444444444444/twin.connect',
+    relayUrl: 'http://127.0.0.1:1',
+    relayPublicBaseUrl: 'https://relay.example.test',
+  }));
+  await writeFile(join(dataDir, 'local-overrides.json'), JSON.stringify({
+    autoUpdate: false,
+    devTunnel: { enabled: false },
+    terminus: { enabled: false },
+    shortcutsBootstrappedAt: Date.now(),
+  }));
+
+  const reservation = createServer();
+  await new Promise(resolve => reservation.listen(0, '127.0.0.1', resolve));
+  const reservedPort = reservation.address().port;
+  await new Promise(resolve => reservation.close(resolve));
+
+  let connected = false;
+  let capturedCallbacks;
+  let warmupCalls = 0;
+  let resolveFirstWarmup;
+  const firstWarmup = new Promise(resolve => { resolveFirstWarmup = resolve; });
+
+  const validToken = { accessToken: 'stub-token', expiresOnTimestamp: Date.now() + 3600_000, upn: 'owner@example.test' };
+  handle = await startServer({
+    port: reservedPort,
+    paths,
+    botAppId,
+    daemonClient: null,
+    tokenSourceFactory: () => ({
+      async getToken() { return validToken; },
+      async ensureToken() { return validToken; },
+      async clearCache() {},
+    }),
+    onLocalOrchestratorReady: (orch) => {
+      orch.warmRecentSessions = async () => {
+        warmupCalls += 1;
+        resolveFirstWarmup();
+        return { selected: 0, warmed: 0, failed: 0, skipped: 0 };
+      };
+    },
+    relayClientFactory: (clientOpts) => {
+      capturedCallbacks = clientOpts;
+      return {
+        async start() {},
+        stop() {},
+        isConnected: () => connected,
+        isReconnecting: () => !connected,
+        setBotState() {},
+        sendActivity: async () => ({}),
+        updateActivity: async () => ({}),
+        deleteActivity: async () => ({}),
+        sendTyping: async () => ({}),
+        readMembers: async () => ({ members: [] }),
+        getPeerNetworkEligibility: async () => ({ ok: true, eligible: false }),
+        request: async () => ({}),
+        sendPeerMessage: async () => ({}),
+      };
+    },
+  });
+
+  const base = `http://127.0.0.1:${handle.port}`;
+  let health;
+  for (let i = 0; i < 60; i++) {
+    health = await (await fetch(`${base}/api/healthz`)).json();
+    if (health.uiMounted && !health.relayStarting) break;
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
+  assert.equal(health.uiMounted, true);
+  assert.equal(health.relayConnected, false);
+  assert.equal(warmupCalls, 0, 'warmRecentSessions must not run while offline at startup');
+
+  // Once Relay later connects, deferred startup warmup executes exactly once.
+  connected = true;
+  capturedCallbacks.onConnected();
+  await Promise.race([
+    firstWarmup,
+    new Promise((_, reject) => setTimeout(() => reject(new Error('timed out waiting for deferred warmup')), 3_000)),
+  ]);
+  assert.equal(warmupCalls, 1, 'deferred startup warmup must run once after Relay connects');
+
+  // Subsequent reconnects do not re-trigger the one-shot deferred startup warmup.
+  capturedCallbacks.onDisconnected('transport close');
+  connected = false;
+  connected = true;
+  capturedCallbacks.onConnected();
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(warmupCalls, 1, 'subsequent reconnects must not duplicate deferred startup warmup');
+});

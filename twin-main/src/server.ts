@@ -302,6 +302,8 @@ export interface ServerOptions {
   force?: boolean;
   /** In-process dependency injection for loopback integration hosts, never exposed by the CLI. */
   tokenSourceFactory?: (config: AgentConfig) => TokenSource;
+  /** Test-only injection for the Relay client adapter. */
+  relayClientFactory?: typeof createRelayClient;
   /** Test-only injection for the per-dataRoot daemon client (bypasses auto-spawn). */
   daemonClient?: DaemonClient | null;
   /** Optional bounded backoff schedule for transient boot auto-connect failures. */
@@ -2155,6 +2157,7 @@ async function connectIfReady(state: RuntimeState, opts: ServerOptions, app: Exp
   state.relayConnecting = true;
   state.relayStarting = !state.relayEverConnected;
   let bundle: OrchestratorBundle;
+  let pendingStartupWarmup = false;
   try {
     try {
       const token = await state.pkce.getToken();
@@ -2195,7 +2198,7 @@ async function connectIfReady(state: RuntimeState, opts: ServerOptions, app: Exp
       if (state.closing || state.connectAttempt !== attempt || state.relay) return;
       bundle = state.bundle;
 
-    const adapter = createRelayClient({
+    const adapter = (opts.relayClientFactory ?? createRelayClient)({
     activityReceipts: bundle.activityReceipts,
     relayUrl: state.cfg.relayUrl,
     botAppId: state.cfg.botAppId,
@@ -2323,35 +2326,52 @@ async function connectIfReady(state: RuntimeState, opts: ServerOptions, app: Exp
       void bundle.orchestrator.reconcileMainAgentCards();
       void state.copilotAuthController?.flushPendingAlert();
       void (async () => {
-        const result = await adapter.getPeerNetworkEligibility();
-        if (state.relay !== adapter) return;
-        if (!result.ok || typeof result.eligible !== 'boolean') {
-          throw new Error(result.error?.message ?? 'Relay did not return Peer Network eligibility');
-        }
-        if (!adapter.isConnected()) return;
-        const enabled = await initializeTwinPeerNetwork(opts.paths, result.eligible);
-        await bundle.orchestrator.setTwinPeerNetworkEnabled(enabled);
-        bundle.orchestrator.setTwinPeerNetworkEligible(result.eligible);
-        blog.info('Peer Network eligibility loaded', { eligible: result.eligible, enabled });
-        // Peer workers cannot warm before the relay has admitted this bot.
-        if (enabled && bundle.orchestrator.getTwinPeerV2Enabled()) {
-          try { await bundle.orchestrator.warmRecentSessions(); }
-          catch (error) {
-            blog.error('Peer session warmup failed after eligibility', { err: error instanceof Error ? error.stack : String(error) });
+        let warmupExecuted = false;
+        try {
+          const result = await adapter.getPeerNetworkEligibility();
+          if (state.relay !== adapter) return;
+          if (!result.ok || typeof result.eligible !== 'boolean') {
+            throw new Error(result.error?.message ?? 'Relay did not return Peer Network eligibility');
+          }
+          if (!adapter.isConnected()) return;
+          const enabled = await initializeTwinPeerNetwork(opts.paths, result.eligible);
+          await bundle.orchestrator.setTwinPeerNetworkEnabled(enabled);
+          bundle.orchestrator.setTwinPeerNetworkEligible(result.eligible);
+          blog.info('Peer Network eligibility loaded', { eligible: result.eligible, enabled });
+          // Peer workers cannot warm before the relay has admitted this bot.
+          if (enabled && bundle.orchestrator.getTwinPeerV2Enabled()) {
+            warmupExecuted = true;
+            pendingStartupWarmup = false;
+            try { await bundle.orchestrator.warmRecentSessions(); }
+            catch (error) {
+              blog.error('Peer session warmup failed after eligibility', { err: error instanceof Error ? error.stack : String(error) });
+            }
+          }
+        } catch (error: unknown) {
+          if (state.relay !== adapter) return;
+          bundle.orchestrator.setTwinPeerNetworkEligible(false);
+          blog.warn('Peer Network eligibility failed', {
+            err: error instanceof Error ? error.stack : String(error),
+          });
+          try {
+            await bundle.orchestrator.setTwinPeerNetworkEnabled(false);
+          } catch (disableErr: unknown) {
+            blog.error('Peer Network disable failed', {
+              err: disableErr instanceof Error ? disableErr.stack : String(disableErr),
+            });
+          }
+        } finally {
+          if (!warmupExecuted && pendingStartupWarmup && state.relay === adapter && adapter.isConnected() && !state.closing) {
+            pendingStartupWarmup = false;
+            try { await bundle.orchestrator.warmRecentSessions(); }
+            catch (error) {
+              blog.error('deferred startup session warmup failed after relay connect', {
+                err: error instanceof Error ? error.stack : String(error),
+              });
+            }
           }
         }
-      })().catch(async (error: unknown) => {
-        if (state.relay !== adapter) return;
-        bundle.orchestrator.setTwinPeerNetworkEligible(false);
-        blog.warn('Peer Network eligibility failed', {
-          err: error instanceof Error ? error.stack : String(error),
-        });
-        await bundle.orchestrator.setTwinPeerNetworkEnabled(false);
-      }).catch((error: unknown) => {
-        blog.error('Peer Network disable failed', {
-          err: error instanceof Error ? error.stack : String(error),
-        });
-      });
+      })();
     },
     onRelayCapabilities: (caps) => {
       if (state.relay !== adapter || !state.relayConnected || caps.length === 0) return;
@@ -2478,11 +2498,18 @@ async function connectIfReady(state: RuntimeState, opts: ServerOptions, app: Exp
   }
 
   if (state.closing || state.connectAttempt !== attempt) return;
-  try {
-    await bundle.orchestrator.warmRecentSessions();
-  } catch (err) {
-    blog.error('warmRecentSessions failed', {
-      err: (err as Error).stack ?? String(err),
+  if (state.relayConnected) {
+    try {
+      await bundle.orchestrator.warmRecentSessions();
+    } catch (err) {
+      blog.error('warmRecentSessions failed', {
+        err: (err as Error).stack ?? String(err),
+      });
+    }
+  } else {
+    pendingStartupWarmup = true;
+    blog.info('deferring startup session warmup until relay connects', {
+      relayConnected: false,
     });
   }
   if (state.closing || state.connectAttempt !== attempt) return;

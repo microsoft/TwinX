@@ -269,20 +269,98 @@ async function routeCommittedPeerMentions(
   }
 }
 
+type PeerRoutingOutcome = Omit<Awaited<ReturnType<typeof routeCommittedPeerMentions>>, 'error'> & {
+  error?: { code: string; message: string };
+};
+
+function peerBackendState(peerResult: PeerRoutingOutcome): string {
+  return peerResult.peerRateLimited ? 'rate-limited'
+    : peerResult.error
+      ? (peerResult.acceptedPeerTargetIds?.length ? 'partial-failed' : 'failed')
+      : peerResult.acceptedPeerTargetIds?.length ? 'accepted' : 'not-applicable';
+}
+
+async function forwardCommittedPeerMentions(
+  socket: Socket,
+  peerService: PeerRelayService | undefined,
+  callerBotAppId: string,
+  msg: SendActivityPayload,
+  messageId: string,
+): Promise<PeerRoutingOutcome> {
+  // ponytail: no durable Relay outbox yet; failed forwarding is logged and reported to the sender, not replayed.
+  // Teams success must never become SEND_FAILED merely because Peer is unavailable.
+  const deliveryConversationId = peerConversationAfterSend(msg.conversationId, messageId);
+  const peerResult = await routeCommittedPeerMentions(peerService, callerBotAppId, {
+    ...msg,
+    conversationId: deliveryConversationId,
+  }).catch((error) => {
+    log.error('[outbound-peer] forwarding failed after Teams send', {
+      requestId: msg.requestId, messageId, botAppId: callerBotAppId, conversationId: msg.conversationId,
+      err: error instanceof Error ? error.stack : String(error),
+    });
+    return {
+      clientMessageId: msg.clientMessageId,
+      acceptedPeerTargetIds: [] as string[],
+      acceptedPeers: [] as PeerDeliveryAcceptedItem[],
+      failedPeerTargets: [] as PeerDeliveryFailureItem[],
+      peerRateLimited: false,
+      error: { code: 'PEER_FAILED', message: 'Peer forwarding failed' },
+    };
+  });
+  if (peerResult.acceptedPeers?.length) {
+    emitPeerDeliveryAccepted(socket, {
+      type: 'peerDeliveryAccepted',
+      requestId: msg.requestId,
+      clientMessageId: peerResult.clientMessageId ?? msg.clientMessageId ?? '',
+      messageId,
+      conversationId: deliveryConversationId,
+      accepted: peerResult.acceptedPeers,
+    });
+  }
+  if (peerResult.failedPeerTargets?.length) {
+    emitPeerDeliveryFailed(socket, {
+      type: 'peerDeliveryFailed',
+      requestId: msg.requestId,
+      clientMessageId: peerResult.clientMessageId ?? msg.clientMessageId ?? '',
+      messageId,
+      conversationId: deliveryConversationId,
+      reason: peerResult.peerRateLimited ? 'rate-limited' : 'failed',
+      failures: peerResult.failedPeerTargets,
+      acceptedTargetBotIds: peerResult.acceptedPeerTargetIds ?? [],
+    });
+  }
+  return peerResult;
+}
+
 async function handleChatThreadOutbound(
-  socket: Socket, layer: TeamsLayer, botAppId: string, msg: ChatThreadPayload, operation: ChatThreadOperation,
+  socket: Socket,
+  layer: TeamsLayer,
+  botAppId: string,
+  msg: ChatThreadPayload,
+  operation: ChatThreadOperation,
+  peerService?: PeerRelayService,
+  callerBotAppId: string = botAppId,
 ): Promise<void> {
   state.outboundInFlight++;
   const startedAt = Date.now();
   try {
     const result = await deliverChatThread(layer, botAppId, msg, operation);
     emitResult(socket, { type: 'sendResult', requestId: msg.requestId, ...result });
+    const peerResult = operation === 'send' && !result.error && result.messageId
+      ? await forwardCommittedPeerMentions(socket, peerService, callerBotAppId, msg as SendActivityPayload, result.messageId)
+      : undefined;
     const parts = splitConversation(msg.conversationId);
     const dur = Date.now() - startedAt;
     log.info('[outbound] chat thread result', { req: msg.requestId, bot: botAppId, operation, dur,
       chatId: msg.chatThread?.chatId, rootMessageId: msg.chatThread?.rootMessageId,
       upstreamStatus: result.upstreamStatus, errorCode: result.error?.code,
-      connectorCode: result.error?.connectorCode });
+      connectorCode: result.error?.connectorCode,
+      ...(peerResult ? {
+        peerTargetCount: peerResult.acceptedPeerTargetIds?.length ?? 0,
+        peerFailedTargetCount: peerResult.failedPeerTargets?.length ?? 0,
+        backendState: peerBackendState(peerResult),
+        displayState: 'posted',
+      } : {}) });
     trackUsage('relay_usage', { dir: 'out', kind: result.error ? `${operation}_failed` : operation,
       bot: botAppId, conv: parts.conv, channel: parts.channel, thread: parts.thread,
       ...(result.messageId ? { msg: truncMsgId(result.messageId) } : {}) }, { durMs: dur });
@@ -332,7 +410,7 @@ export async function handleOutbound(
   }
 
   if (msg.chatThread !== undefined) {
-    await handleChatThreadOutbound(socket, layer, bot.botAppId, msg, 'send');
+    await handleChatThreadOutbound(socket, layer, bot.botAppId, msg, 'send', peerService, callerBotAppId);
     return;
   }
 
@@ -413,46 +491,7 @@ export async function handleOutbound(
     emitResult(socket, { type: 'sendResult', requestId, messageId });
     // ponytail: no durable Relay outbox yet; failed forwarding is logged and reported to the sender, not replayed.
     // Teams success must never become SEND_FAILED merely because Peer is unavailable.
-    const deliveryConversationId = peerConversationAfterSend(msg.conversationId, messageId);
-    const peerResult = await routeCommittedPeerMentions(peerService, callerBotAppId, {
-      ...msg,
-      conversationId: deliveryConversationId,
-    }).catch((error) => {
-      log.error('[outbound-peer] forwarding failed after Teams send', {
-        requestId, messageId, botAppId: callerBotAppId, conversationId: msg.conversationId,
-        err: error instanceof Error ? error.stack : String(error),
-      });
-      return {
-        clientMessageId: msg.clientMessageId,
-        acceptedPeerTargetIds: [] as string[],
-        acceptedPeers: [] as PeerDeliveryAcceptedItem[],
-        failedPeerTargets: [] as PeerDeliveryFailureItem[],
-        peerRateLimited: false,
-        error: { code: 'PEER_FAILED', message: 'Peer forwarding failed' },
-      };
-    });
-    if (peerResult.acceptedPeers?.length) {
-      emitPeerDeliveryAccepted(socket, {
-        type: 'peerDeliveryAccepted',
-        requestId,
-        clientMessageId: peerResult.clientMessageId ?? msg.clientMessageId ?? '',
-        messageId,
-        conversationId: deliveryConversationId,
-        accepted: peerResult.acceptedPeers,
-      });
-    }
-    if (peerResult.failedPeerTargets?.length) {
-      emitPeerDeliveryFailed(socket, {
-        type: 'peerDeliveryFailed',
-        requestId,
-        clientMessageId: peerResult.clientMessageId ?? msg.clientMessageId ?? '',
-        messageId,
-        conversationId: deliveryConversationId,
-        reason: peerResult.peerRateLimited ? 'rate-limited' : 'failed',
-        failures: peerResult.failedPeerTargets,
-        acceptedTargetBotIds: peerResult.acceptedPeerTargetIds ?? [],
-      });
-    }
+    const peerResult = await forwardCommittedPeerMentions(socket, peerService, callerBotAppId, msg, messageId);
     const okParts = splitConversation(msg.conversationId);
     const okDur = Date.now() - t0;
     log.info('[outbound] ok', {
@@ -463,10 +502,7 @@ export async function handleOutbound(
       conv: okParts.conv,
       peerTargetCount: peerResult.acceptedPeerTargetIds?.length ?? 0,
       peerFailedTargetCount: peerResult.failedPeerTargets?.length ?? 0,
-      backendState: peerResult.peerRateLimited ? 'rate-limited'
-        : peerResult.error
-          ? (peerResult.acceptedPeerTargetIds?.length ? 'partial-failed' : 'failed')
-          : peerResult.acceptedPeerTargetIds?.length ? 'accepted' : 'not-applicable',
+      backendState: peerBackendState(peerResult),
       displayState: 'posted',
       aiLabel: Array.isArray(teamsActivity.entities) && teamsActivity.entities.some(
         (e) => !!e && typeof e === 'object' && (e as { type?: unknown }).type === 'https://schema.org/Message',

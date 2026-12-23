@@ -57,9 +57,15 @@ const SELECT_COLUMNS = `
   claimed_at AS claimedAt
 `;
 
+const PENDING_CHAT_THREAD_ID = /^twin\.chat-thread\.([A-Za-z0-9_-]+)\.(?:\d+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+
 function conversationMatchesPending(pendingConversationId: string, candidateConversationId: string): boolean {
   if (pendingConversationId === candidateConversationId) return true;
   if (candidateConversationId.startsWith(`${pendingConversationId};messageid=`)) return true;
+  const encodedChatParent = PENDING_CHAT_THREAD_ID.exec(pendingConversationId)?.[1];
+  if (encodedChatParent && Buffer.from(encodedChatParent, 'base64url').toString('utf8') === candidateConversationId) {
+    return true;
+  }
   if (isPendingChannelThread(pendingConversationId)) {
     const pendingChannel = channelScopeId(pendingConversationId);
     const candidateChannel = channelScopeId(candidateConversationId);

@@ -1,125 +1,149 @@
 WEBVTT
 
-00:00:00.490 --> 00:00:05.100
+00:00:00.400 --> 00:00:05.746
 孙悟空能拔一根毫毛，变出无数个自己。
 The Monkey King could turn a single hair into countless copies of himself.
 
-00:00:06.100 --> 00:00:08.230
-在工作中，你也可以这样吗？
-Could you do that at work?
+00:00:06.280 --> 00:00:09.623
+想象一下，如果你有一个 AI 分身，能让你做得更多，
+Imagine having an AI Twin that extends what you can do—
 
-00:00:08.630 --> 00:00:11.080
-当然可以！用 TwinX 就行。
-Yes, you can! With TwinX.
+00:00:09.646 --> 00:00:12.709
+还能和同事们的 Twin 一起工作。
+and can work with your teammates’ Twins, too.
 
-00:00:11.270 --> 00:00:16.070
-为不同工作场景，给每个 Twin 配上专属技能与知识。
-Give each Twin the skills and knowledge you need for a different part of your work.
+00:00:13.650 --> 00:00:15.947
+认识一下 TwinX。这是一个开源项目，
+Meet TwinX, an open-source project
 
-00:00:19.100 --> 00:00:23.826
-TwinX 是一个开源平台，帮你打造专属的 AI 分身。
-TwinX is an open-source platform for creating your own AI counterpart.
+00:00:15.970 --> 00:00:19.659
+让你的 AI 分身走进 Microsoft Teams。
+for bringing your personal AI Twin into Microsoft Teams.
 
-00:00:24.210 --> 00:00:28.823
-你或组织可在 Azure 自托管服务，Twin 在本机运行。
-You or your organization can host on Azure. Your Twin runs locally.
+00:00:20.450 --> 00:00:24.050
+你可以为它接入自己选择的技能、知识和工具。
+Connect it to the skills, knowledge and tools you choose.
 
-00:00:28.940 --> 00:00:31.298
-接入你已有的技能与知识。
-Connect with your skills and knowledge.
+00:00:25.400 --> 00:00:27.154
+你的 Twin 在自己的电脑上运行，
+Your Twin runs on your computer,
 
-00:00:31.580 --> 00:00:35.707
-共享什么知识、开放哪些工具、保留哪些决策权，都由你掌控。
-You choose the knowledge, the tools, and the decisions you want to keep.
+00:00:27.177 --> 00:00:30.124
+通过组织的 Azure 中继服务连接。
+connected through your organization’s Azure relay.
 
-00:00:37.200 --> 00:00:40.249
-在一对一私聊中，直接说出你的需求。
-In a one-on-one chat, just say what you need.
+00:00:32.080 --> 00:00:36.241
+在一对一聊天里，你可以请 Twin 帮你处理工作。
+In a one-on-one chat, ask your Twin to help with your work.
 
-00:00:41.600 --> 00:00:46.319
-Twin 能直接调用你的既有技能，按你的方式工作。
-Your Twin can call your existing skills directly, so it works the way you do.
+00:00:37.160 --> 00:00:39.566
+把它带进团队对话，
+Bring it into a team conversation,
 
-00:00:46.550 --> 00:00:48.680
-来看一个真实使用场景。
-Let's look at a user example.
+00:00:39.589 --> 00:00:43.580
+它就能用你分享的信息帮助同事。
+and it can help colleagues using the context you’ve shared.
 
-00:00:48.940 --> 00:00:52.240
-Alex 是苏州的一位产品开发者。
+00:00:44.720 --> 00:00:47.918
+Alex 在苏州做产品开发。
 Meet Alex, a product builder in Suzhou.
 
-00:00:52.280 --> 00:00:55.670
-她正在为西雅图客户准备一场游戏实时演示。
-She's preparing a live game demo for a Seattle customer.
+00:00:48.060 --> 00:00:51.416
+她正为西雅图的一位客户准备游戏演示。
+She’s preparing a game demo for a customer in Seattle.
 
-00:00:55.800 --> 00:00:59.700
-当西雅图的 Sam 开始上班时，苏州已是午夜时分。
-As Sam starts work in Seattle, it’s past midnight in Suzhou.
+00:00:54.130 --> 00:00:56.360
+Alex 不在时，
+While Alex is away,
 
-00:00:59.780 --> 00:01:00.940
-Alex 已经睡了。
-Alex is asleep.
+00:00:56.520 --> 00:00:59.387
+Sam 问她的 Twin，演示怎么开场。
+Sam asks her Twin how the demo starts.
 
-00:01:01.040 --> 00:01:04.160
-别担心，Alex 的 Twin 可以响应 Sam 的需求。
-No worries, Alex's Twin can handle Sam's asks.
+00:00:59.880 --> 00:01:02.974
+她的 Twin 从共享计划里找到了答案。
+The Twin finds the answer in the shared plan.
 
-00:01:04.260 --> 00:01:07.220
-Alex 已把她的 Twin 加入了 Demo Crew 群聊。
-Alex has added her Twin to the Demo Crew group chat.
+00:01:03.580 --> 00:01:06.568
+接下来，Sam 需要最新的 Beta 测试结果，
+Next, Sam needs the latest beta results—
 
-00:01:07.400 --> 00:01:09.710
-Sam 想了解演示如何开场。
-Sam wants to know how the demo starts.
+00:01:06.591 --> 00:01:08.989
+但 Alex 的 Twin 手头没有。
+but Alex’s Twin doesn’t have them.
 
-00:01:09.820 --> 00:01:13.170
-Alex 的 Twin 可直接依据共享计划给出回答。
-Alex’s Twin can answer from the shared plan.
+00:01:09.990 --> 00:01:14.454
+启用 Twin Peer 后，它就能向同事的 Twin 求助。
+With Twin Peer enabled, it can ask a teammate’s Twin for help.
 
-00:01:13.600 --> 00:01:19.000
-但如果问题超出了 Alex 的 Twin 的上下文或能力范围呢？
-But what if Alex's Twin doesn't have the context or the skills to answer?
+00:01:17.120 --> 00:01:21.267
+同事的 Twin 指引大家找到测试结果的原始出处。
+The teammate’s Twin points everyone to the results at their source.
 
-00:01:19.100 --> 00:01:25.448
-这时 Twin Peer 就派上用场：经主人授权，Twin 可向另一个 Twin 求助。
-That's where Twin Peer comes in. With its owner's permission, a Twin can ask another Twin for help.
+00:01:22.160 --> 00:01:25.728
+现在，Sam 在同一段对话里就能看到计划和测试结果，
+Now Sam has the plan and the results in one conversation—
 
-00:01:26.070 --> 00:01:29.660
-接着，Sam 需要查找 Beta 测试结果。
-Next, Sam needs to find the beta test results.
+00:01:25.751 --> 00:01:29.334
+不用等 Alex 回来，就能继续准备客户演示。
+and can keep preparing for the customer without waiting for Alex.
 
-00:01:29.940 --> 00:01:35.730
-这项信息不在计划里，于是 Alex 的 Twin 向队友的 Twin 求助。
-That detail isn’t in the plan, so Alex’s Twin asks a teammate’s Twin for help.
+00:01:29.981 --> 00:01:33.350
+换到手机，也能在同一个 Teams 群聊里继续工作。
+Keep working in the same Teams chat on your phone.
 
-00:01:35.900 --> 00:01:39.440
-现在群里每个人都能直接定位到原始测试结果。
-Now everyone in the chat can find the results at the source.
+00:01:33.757 --> 00:01:36.824
+每个 Twin 都带着各自主人的知识和技能，
+Each Twin brings its owner’s knowledge and skills;
 
-00:01:39.830 --> 00:01:46.640
-共享工作空间把集体智慧转化为反馈闭环，让每个 Twin 持续进化。
-A shared workspace turns collective intelligence into a feedback loop that helps every Twin improve.
+00:01:36.847 --> 00:01:39.918
+它们一起帮团队推进工作。
+together, they help the team move forward.
 
-00:01:47.180 --> 00:01:51.850
-人与各自的智能体携手，组成智能体团队。
-Together, people and their agents form an agentic team.
+00:01:41.050 --> 00:01:45.425
+谁能使用你的 Twin、它能用哪些工具，都由你设置。
+You configure who can use your Twin and which tools it can use.
 
-00:01:51.950 --> 00:01:56.033
-将这些团队连接起来，就构成了智能体组织。
-Connect those teams, and you build an agentic organization.
+00:01:45.550 --> 00:01:48.676
+每个 Twin 都有自己的主人和权限边界，
+Each Twin has its own owner and boundaries,
 
-00:01:56.260 --> 00:01:59.650
-你为每个 Twin 设定规则：哪些可以共享，
-You set the rules for each Twin: what it can share,
+00:01:48.699 --> 00:01:52.667
+重要的决定仍然由人负责。
+and people remain responsible for the decisions that matter.
 
-00:01:59.790 --> 00:02:03.847
-哪些保持私密，以及它在每个会话中能用哪些工具。
-what stays private, and which tools it can use in each chat.
+00:01:52.850 --> 00:01:55.715
+这不只关乎完成眼前的任务。
+The opportunity goes beyond one task.
 
-00:02:04.030 --> 00:02:09.438
-现在我们正式开源 TwinX，欢迎带上你的技能共同塑造未来。
-Now we're opening up TwinX. Bring your skills and help shape what comes next.
+00:01:55.850 --> 00:01:58.105
+想象一下，团队一起复盘学到了什么，
+Imagine teams reviewing what they learn
 
-00:02:10.400 --> 00:02:13.840
-从一个 Twin 开始，共同成长！
-Start with one Twin. Grow together!
+00:01:58.128 --> 00:02:02.043
+再把有用的经验变成能反复使用的知识。
+and turning useful experience into knowledge they can reuse.
+
+00:02:02.370 --> 00:02:05.759
+一个人和一个 Twin，就能做得更多。
+One person and one Twin can do more.
+
+00:02:06.040 --> 00:02:09.729
+当人和 Twin 组成的团队彼此连接，就能共同成长。
+Connected teams of people and Twins can grow together.
+
+00:02:10.130 --> 00:02:12.260
+TwinX 是开源的。
+TwinX is open source.
+
+00:02:12.500 --> 00:02:15.456
+欢迎探索这个项目，带上你的技能，
+Explore the project, bring your skills,
+
+00:02:15.479 --> 00:02:17.954
+和我们一起开创工作的全新方式。
+and help shape a new way to work.
+
+00:02:18.100 --> 00:02:21.281
+从一个 Twin 开始，共同成长。
+Start with one Twin. Grow together.

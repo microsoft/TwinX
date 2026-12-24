@@ -29,7 +29,7 @@ export const SETTINGS_GROUPS = [
     blocks: [['Replies', ['message-checks', 'suggestions', 'editing', 'progress', 'trackers']],
       ['Incoming messages', ['processing', 'receipts', 'personal-threads', 'working-hours']]] },
   { id: 'tools', title: 'Tools & collaboration', description: 'Choose tools, manage access and work with other Twins.',
-    blocks: [['Tools', ['conversation-tools', 'access', 'workiq', 'local-history']], ['Collaboration', ['peer']],
+    blocks: [['Tools', ['access', 'workiq', 'local-history']], ['Collaboration', ['peer']],
       ['Experimental', ['peer-v2']]] },
   { id: 'connection', title: 'Connection & identity', description: 'Check sign-in and manage this bot in Portal.',
     blocks: [[null, ['status', 'bot']]] },
@@ -56,7 +56,6 @@ const SETTING_PRESENTATION = {
   trackers: [SETTING_LABELS.taskProgress, 'Choose progress displays and visibility separately for the main agent and native Copilot sub-agents.'],
   peer: ['Twin Peer Network', 'Find and work with peer bots. Saving can interrupt affected replies.'],
   'peer-v2': ['Channel Peer collaboration 2.0', 'Choose the experimental channel collaboration workflow.', 'experimental'],
-  'conversation-tools': ['Tools for a conversation', 'Choose a chat or channel, then set its Copilot agent and MCP tools.', 'primary'],
   access: ['Access, tools & credits', 'Choose callers to manage their permissions and usage.'],
   bot: ['Bot identity & Portal', 'Edit this bot’s name, persona or avatar, or open its Portal management pages.'],
   status: ['Connection and sign-in', 'Check relay, sign-in, quota and readiness information.', 'primary'],
@@ -66,15 +65,18 @@ const SETTING_PRESENTATION = {
   inactivity: ['Inactive conversations', 'Disable conversations after a period of inactivity.', 'careful'],
   'idle-workers': ['Idle conversation workers', 'Automatically unload idle workers from RAM while keeping session history resumable.'],
 };
-const COMMON_TASKS = [
-  ['model', 'Change the AI model'],
+export const ESSENTIAL_SETTINGS = Object.freeze([
+  ['model', 'Change the AI model and working directory'],
   ['agent-mode', 'Choose Autopilot or Interactive'],
   ['message-checks', 'Review replies before they are sent'],
-  ['processing', 'Handle messages that arrive mid-reply'],
-  ['conversation-tools', 'Set tools for one chat or channel'],
-  ['status', 'Check connection and sign-in'],
-  ['updates', 'Check for updates'],
-];
+  ['bot', 'Edit bot name, avatar or Portal settings'],
+  ['updates', 'Check version, release channel and automatic updates'],
+]);
+const ESSENTIAL_SETTING_KEYS = new Set(ESSENTIAL_SETTINGS.map(([key]) => key));
+const SETTING_ALIASES = Object.freeze({
+  'main-tracker': 'trackers',
+  'conversation-tools': 'workiq',
+});
 const SECTION_ICONS = { overview: 'overview', runtime: 'chip', appearance: 'sun', messages: 'chat', tools: 'wrench',
   connection: 'plug', machine: 'layers', maintenance: 'refresh' };
 const SETTING_ICONS = {
@@ -82,7 +84,7 @@ const SETTING_ICONS = {
   model: 'chip', 'agent-mode': 'route',
   'message-checks': 'shield-check', suggestions: 'lightbulb', editing: 'pencil', progress: 'activity',
   processing: 'queue', receipts: 'smile', 'personal-threads': 'thread', 'working-hours': 'clock',
-  'conversation-tools': 'wrench', access: 'key', workiq: 'briefcase', 'local-history': 'chat', trackers: 'list-check',
+  access: 'key', workiq: 'briefcase', 'local-history': 'chat', trackers: 'list-check',
   peer: 'network', 'peer-v2': 'network',
   status: 'signal', bot: 'bot',
   'machine-bots': 'bot', 'machine-health': 'signal',
@@ -130,12 +132,11 @@ export const SETTINGS_ENTRIES = {
   receipts: { group: 'messages', title: 'Receipt reactions', aliases: 'reaction ack emoji 表情 确认', scope: 'bot', applies: { when: ['next-message'], detail: 'New inbound messages in the selected chat/channel types; receipt does not mean model processing is complete.' } },
   'personal-threads': { group: 'messages', title: 'Owner 1:1 message threads', aliases: 'personal owner threading query 私聊 线程 分支', scope: 'bot', applies: { when: ['next-message'], detail: 'New top-level owner 1:1 messages only; existing sessions and follow-up threads are unchanged.' } },
   'working-hours': { group: 'messages', title: 'Working hours', aliases: 'working hours quiet hours schedule window 24/7 allowlist 工作时段 响应时间 免打扰', scope: 'bot', applies: { when: ['live'], detail: 'Applies immediately to inbound and outbound delivery for non-allowlisted senders; owner-only.' } },
-  workiq: { group: 'tools', title: 'WorkIQ default', aliases: 'MCP work iq 工具 默认', scope: 'bot', applies: { when: ['new-conversation'], detail: 'Existing conversations are unchanged. New threads inherit their chat or channel settings.' } },
+  workiq: { group: 'tools', title: 'WorkIQ default', aliases: 'WorkIQ default MCP work iq conversation tools skills agents plugins channel 工具 技能 会话 频道 默认', scope: 'bot', applies: { when: ['new-conversation'], detail: 'Existing conversations are unchanged. New threads inherit their chat or channel settings.' } },
   trackers: { group: 'messages', title: SETTING_LABELS.taskProgress, aliases: 'main agent tracking tracker Main-agent task cards Sub-agent tracking Copilot native task progress work record visibility public private owner everyone 主代理 子代理 任务 跟踪 进度 工作记录 公开 私有 仅自己', scope: 'bot', applies: { when: ['next-turn', 'next-card'], detail: 'Main agent choices apply to the next turn; Default is On in Preview and Off in Stable. Each tracker has an independent Only you / Everyone choice for new cards. Native Copilot tracking is bot-wide.' } },
   peer: { group: 'tools', title: 'Twin Peer Network', aliases: 'peer 机器人 协作', scope: 'bot', applies: { when: ['reload-worker'], detail: 'Saving refreshes affected workers and can interrupt their turns. Relay reception/eligibility remain separate.' } },
   'peer-v2': { group: 'tools', title: 'Channel Peer collaboration', aliases: 'peer 2.0 PoC 频道 协作', scope: 'bot', applies: { when: ['restart-twin', 'new-worker'], detail: 'Channel Peer sessions only. Restart Twin, not only Copilot; fresh channel sessions are required for native management.' } },
   'local-history': { group: 'tools', title: 'Local chat history', aliases: 'history search collaboration local chat channel 历史 搜索 协作', scope: 'bot', previewDefault: true, applies: { when: ['next-turn'], detail: 'History folder metadata and proactive guidance refresh next turn without restarting. Native file permissions and saved transcripts are unchanged.' } },
-  'conversation-tools': { group: 'tools', title: 'Tools for a conversation', aliases: 'MCP built-in skills agents plugins tools 工具 技能 会话', scope: 'conversation', applies: { when: ['external-action'], detail: 'Choose a chat/channel to configure its Copilot agent and MCP tools; existing workers may need scoped reloading. Inspect loaded sources in advanced diagnostics.' }, stateful: false },
   bot: { group: 'connection', title: 'Bot identity & Portal', aliases: 'identity persona introduction tone portal capability card teams zip package manifest sideload avatar icon display name emoji onboard new bot add second bot 人设 自我介绍 名称 身份 头像 图标 改名 能力卡 上传 更新包 新增 绑定', scope: 'bot', applies: { when: ['live'], detail: 'Persona is local and applies on the next turn. Name and avatar changes apply immediately to Console, Azure Bot Service and Relay. Upload the updated Teams zip to show changes in Teams; capability cards stay in Portal.' } },
   status: { group: 'connection', title: 'Connection & sign-in status', aliases: 'relay login diagnostics 登录 连接 诊断' },
   'machine-bots': { group: 'machine', title: 'Bots on this machine', aliases: 'machine bots local instances start stop restart switch 本机 机器人 启动 停止 重启 切换', scope: 'machine', applies: { when: ['live'], detail: 'Controls bots stored in this machine folder for the same signed-in owner.' } },
@@ -195,7 +196,7 @@ function formatApplies(applies) {
 }
 
 export function settingsHash({ section = '', setting = '', q = '' } = {}) {
-  if (setting === 'main-tracker') setting = 'trackers';
+  if (Object.hasOwn(SETTING_ALIASES, setting)) setting = SETTING_ALIASES[setting];
   const query = new URLSearchParams();
   if (section) query.set('section', section);
   if (setting) query.set('setting', setting);
@@ -448,7 +449,15 @@ export function mountSettingsNavigation(page, location = window.location, histor
     settingsIcon(SECTION_ICONS.overview), h('span', { class: 'settings-rail-text' }, 'Overview'))));
   rail.append(h('p', { class: 'settings-rail-label' }, 'Sections'), railList);
   const tasks = h('ul', { class: 'settings-tasks' });
-  const directory = h('nav', { class: 'settings-directory', 'aria-label': 'All settings' });
+  const directory = h('nav', { class: 'settings-directory', 'aria-label': 'More settings' });
+  const moreCount = h('span', { class: 'settings-more-count' }, '0');
+  const moreSettings = h('details', { class: 'settings-more' },
+    h('summary', { class: 'settings-more-summary' },
+      settingsIcon('layers'),
+      h('span', { class: 'settings-more-title' }, 'More settings'),
+      moreCount,
+      h('span', { class: 'settings-more-hint' }, 'Advanced, collaboration and maintenance controls')),
+    directory);
   const version = h('p', { class: 'settings-snapshot-meta' }, 'Twin version: Not checked');
   const snapshotGrid = h('div', { class: 'settings-snapshot-grid' });
   const snapshotFields = new Map();
@@ -490,14 +499,14 @@ export function mountSettingsNavigation(page, location = window.location, histor
       h('div', { class: 'settings-snapshot-head' },
         h('h2', { id: 'settings-overview-title', tabindex: '-1' }, 'Current configuration'), version),
       snapshotGrid, keySettings),
-    h('h2', {}, 'Common tasks'),
-    h('p', { class: 'settings-overview-intro' }, 'Open the setting you need. Each task links to its existing controls.'),
-    tasks, h('h2', {}, 'All settings'), h('p', { class: 'settings-overview-intro' }, 'Every setting, by section.'), directory);
+    h('h2', {}, 'Essential settings'),
+    h('p', { class: 'settings-overview-intro' }, 'The settings most owners configure first. Each opens its existing controls.'),
+    tasks, moreSettings);
   const empty = h('div', { class: 'settings-empty', hidden: true },
     h('h2', {}, 'No matching settings'), h('p', {}, 'Try another term, or clear the search.'),
     h('button', { type: 'button', class: 'ghost', onclick: clearSearch }, 'Clear search'));
   const content = h('div', { class: 'settings-content' }, count, overview, empty);
-  const groups = new Map(), blocks = new Map(), directoryLists = new Map(), directoryItems = new Map(), taskItems = new Map();
+  const groups = new Map(), blocks = new Map(), directoryLists = new Map(), directorySections = new Map(), directoryItems = new Map(), taskItems = new Map();
   for (const group of SETTINGS_GROUPS) {
     const section = h('section', { class: 'settings-section', id: `settings-${group.id}`, 'aria-labelledby': `settings-${group.id}-title` },
       h('h2', { id: `settings-${group.id}-title`, tabindex: '-1' }, settingsIcon(SECTION_ICONS[group.id]), group.title),
@@ -510,9 +519,11 @@ export function mountSettingsNavigation(page, location = window.location, histor
     content.appendChild(section);
     groups.set(group.id, section);
     const list = h('ul');
-    directory.appendChild(h('section', {}, h('h3', {}, h('a', { href: settingsHash({ section: group.id }) },
-      settingsIcon(SECTION_ICONS[group.id]), group.title)), list));
+    const dirSection = h('section', {}, h('h3', {}, h('a', { href: settingsHash({ section: group.id }) },
+      settingsIcon(SECTION_ICONS[group.id]), group.title)), list);
+    directory.appendChild(dirSection);
     directoryLists.set(group.id, list);
+    directorySections.set(group.id, dirSection);
     railList.appendChild(h('li', {}, h('a', { class: 'settings-rail-link', href: settingsHash({ section: group.id }), 'data-section': group.id },
       settingsIcon(SECTION_ICONS[group.id]), h('span', { class: 'settings-rail-text' }, group.title),
       h('span', { class: 'settings-rail-count' }))));
@@ -554,12 +565,14 @@ export function mountSettingsNavigation(page, location = window.location, histor
       continue;
     }
     target.appendChild(card);
-    const item = h('li', {}, h('a', { href: settingsHash({ setting: key }), title: entry.description },
-      settingsIcon(SETTING_ICONS[key] || SECTION_ICONS[entry.group]), entry.label));
-    directoryLists.get(entry.group)?.appendChild(item);
-    directoryItems.set(key, item);
+    if (!ESSENTIAL_SETTING_KEYS.has(key)) {
+      const item = h('li', {}, h('a', { href: settingsHash({ setting: key }), title: entry.description },
+        settingsIcon(SETTING_ICONS[key] || SECTION_ICONS[entry.group]), entry.label));
+      directoryLists.get(entry.group)?.appendChild(item);
+      directoryItems.set(key, item);
+    }
   }
-  for (const [key, task] of COMMON_TASKS) {
+  for (const [key, task] of ESSENTIAL_SETTINGS) {
     if (!cards.some(card => card.dataset.setting === key)) continue;
     const entry = entryFor(key);
     const group = SETTINGS_GROUPS.find(group => group.id === entry.group);
@@ -629,23 +642,28 @@ export function mountSettingsNavigation(page, location = window.location, histor
       const match = available(card) && (searching || !section || entry.group === section) && matchesSetting(entry, query);
       card.classList.toggle('settings-filtered', !match);
       card.classList.remove('is-target');
-      directoryItems.get(key).hidden = !available(card);
+      if (directoryItems.has(key)) directoryItems.get(key).hidden = !available(card);
       if (taskItems.has(key)) taskItems.get(key).hidden = !available(card);
       if (match) matches++;
     }
+    let moreTotal = 0;
     for (const [id, group] of groups) {
       const groupCards = cards.filter(card => entryFor(card.dataset.setting).group === id);
       const total = groupCards.filter(available).length;
+      const moreInGroup = groupCards.filter(card => available(card) && !ESSENTIAL_SETTING_KEYS.has(card.dataset.setting)).length;
+      moreTotal += moreInGroup;
       const shown = groupCards.filter(card => available(card) && !card.classList.contains('settings-filtered')).length;
       group.hidden = !(searching || section) || !shown;
       group.querySelectorAll('.settings-group').forEach(block => {
         block.hidden = ![...block.querySelectorAll('[data-setting]')].some(card => available(card) && !card.classList.contains('settings-filtered'));
       });
-      directoryLists.get(id).parentElement.hidden = !total;
+      directorySections.get(id).hidden = !moreInGroup;
       const link = rail.querySelector(`[data-section="${id}"]`);
       link.querySelector('.settings-rail-count').textContent = String(searching ? shown : total);
       link.querySelector('.settings-rail-count').setAttribute('aria-label', `${searching ? shown : total} ${searching ? 'matching ' : ''}settings`);
     }
+    moreCount.textContent = String(moreTotal);
+    moreSettings.hidden = moreTotal === 0;
     for (const link of rail.querySelectorAll('.settings-rail-link')) {
       if (!searching && link.dataset.section === section) link.setAttribute('aria-current', 'page');
       else link.removeAttribute('aria-current');
@@ -675,7 +693,7 @@ export function mountSettingsNavigation(page, location = window.location, histor
     if (!page.isConnected) return false;
     const params = new URLSearchParams(location.hash.split('?')[1] || '');
     const requestedKey = params.get('setting');
-    const key = requestedKey === 'main-tracker' ? 'trackers' : requestedKey;
+    const key = requestedKey && Object.hasOwn(SETTING_ALIASES, requestedKey) ? SETTING_ALIASES[requestedKey] : requestedKey;
     const requestedSection = params.get('section');
     const card = cards.find(item => item.dataset.setting === key && available(item));
     const section = card ? entryFor(card.dataset.setting).group : groups.has(requestedSection) ? requestedSection : '';

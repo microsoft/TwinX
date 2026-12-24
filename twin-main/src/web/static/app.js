@@ -11633,10 +11633,6 @@ async function renderSettings() {
     page.appendChild(runtime);
     void form.load('default');
 
-    const conversationTools = settingsCard('Tools for a conversation', 'Choose a chat or channel', false, 'conversation-tools');
-    conversationTools.append(h('p', {}, `Select a chat or channel, then open Capabilities & behavior for ${SETTING_LABELS.agent} and ${SETTING_LABELS.mcp}.`),
-      h('a', { href: '#/conversations' }, 'Choose a conversation'));
-    page.appendChild(conversationTools);
     const access = settingsCard('Access, tools & credits', 'Permissions and usage', false, 'access');
     access.appendChild(h('a', { href: '#/users' }, 'Open access & credits'));
     page.appendChild(access);
@@ -12029,6 +12025,9 @@ async function renderSettings() {
             `Detected ${label}${transport}. Twin uses its built-in WorkIQ and the conversation’s selected tools instead.`));
         }
         workiqChildren.push(h('p', { class: 'small muted' }, `WorkIQ is off by default for new conversations unless enabled here or per conversation (and falls back to disabled for the session if startup fails). For existing chats and channels, turn WorkIQ on or off in their ${SETTING_LABELS.mcp}.`));
+        workiqChildren.push(h('p', { class: 'small muted' },
+          `Configure per-chat or per-channel ${SETTING_LABELS.agent} and ${SETTING_LABELS.mcp} in `,
+          h('a', { href: '#/conversations' }, 'Conversations'), '.'));
         body.replaceChildren(...workiqChildren);
       } catch (err) {
         setSettingsValue(card, 'Unavailable');

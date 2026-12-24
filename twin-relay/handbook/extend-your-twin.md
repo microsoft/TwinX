@@ -17,7 +17,7 @@ Cloud MCP services already connected in **GitHub Copilot App** (such as Azure De
 
 Each chat or channel can limit which tools it uses:
 
-1. Open **Console > Settings > Tools & collaboration > Tools for a conversation** and select the chat or channel.
+1. Open **Console > Conversations** and select the chat or channel.
 2. Under **Capabilities & behavior > MCP tools**, choose the servers and tools you want, then select **Save & Restart** when safe.
 
 Select **WorkIQ** to pick individual tools. Only search, read and discovery tools are checked by default. Enable `accept_eula`, `get_debug_link`, writes or recipes only if needed. **Save** applies on the next worker start; test chats inherit their base selection.

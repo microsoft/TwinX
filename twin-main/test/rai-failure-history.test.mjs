@@ -12,6 +12,7 @@ import { EventsRepo } from '../dist/repo/events.js';
 import { BotMessagesRepo } from '../dist/repo/bot-messages.js';
 import { DAILY_AUDIT_COST_CONSENT, MessageChecks } from '../dist/agent/message-checks.js';
 import {
+  ActivityAuditOutputSchema,
   ActivityAuditReportsRepo,
   buildActivityAuditPromptPayload,
   formatDailyActivityAuditDigest,
@@ -21,6 +22,7 @@ import {
   RaiDigestStateRepo,
   runIsolatedActivityAudit,
   sendStructured,
+  toPortableJsonSchema,
 } from '../dist/agent/rai-history.js';
 import { registerWebRoutes } from '../dist/web/server.js';
 import { mountMessageChecks, openRaiFailureHistoryModal } from '../src/web/static/message-checks.js';
@@ -448,8 +450,56 @@ test('sendStructured and runIsolatedActivityAudit parse plain and markdown-fence
   }, { prompt: 'hello' }, schema, 12_345);
   assert.deepEqual(parsed, { ok: true, lang: 'en' });
   assert.equal(seen.options.prompt, 'hello');
-  assert.equal(seen.options.responseSchema, schema);
+  assert.deepEqual(seen.options.responseSchema, toPortableJsonSchema(schema));
   assert.equal(seen.timeout, 12_345);
+
+  // Provider-portable wire schema strips Anthropic-unsupported constraint keywords while preserving
+  // strict object shape, map property names that collide with keyword names, and local Zod parsing.
+  const constrainedSchema = z.object({
+    minimum: z.number().min(1).max(10).multipleOf(2),
+    maxLength: z.string().min(2).max(8),
+    tags: z.array(z.string().min(1).max(12)).min(1).max(5),
+    mode: z.enum(['minimum', 'maxItems']),
+  }).strict();
+  const portable = toPortableJsonSchema(constrainedSchema);
+  assert.equal(portable.additionalProperties, false);
+  assert.deepEqual(portable.required, ['minimum', 'maxLength', 'tags', 'mode']);
+  assert.ok(portable.properties.minimum, 'property named minimum inside properties map must be preserved');
+  assert.ok(portable.properties.maxLength, 'property named maxLength inside properties map must be preserved');
+  assert.deepEqual(portable.properties.mode.enum, ['minimum', 'maxItems']);
+  const unsupportedKeys = new Set([
+    'minItems', 'maxItems', 'uniqueItems', 'minLength', 'maxLength',
+    'minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'multipleOf',
+  ]);
+  const assertNoUnsupportedKeywords = (node, path = '$') => {
+    if (Array.isArray(node)) {
+      node.forEach((item, i) => assertNoUnsupportedKeywords(item, `${path}[${i}]`));
+      return;
+    }
+    if (!node || typeof node !== 'object') return;
+    for (const [key, value] of Object.entries(node)) {
+      assert.equal(unsupportedKeys.has(key), false, `${path} must not contain ${key}`);
+      if (key === 'properties' || key === '$defs' || key === 'definitions') {
+        for (const [childKey, childVal] of Object.entries(value)) {
+          assertNoUnsupportedKeywords(childVal, `${path}.${key}.${childKey}`);
+        }
+      } else if (key !== 'enum' && key !== 'const' && key !== 'default' && key !== 'examples') {
+        assertNoUnsupportedKeywords(value, `${path}.${key}`);
+      }
+    }
+  };
+  assertNoUnsupportedKeywords(portable);
+  assertNoUnsupportedKeywords(toPortableJsonSchema(ActivityAuditOutputSchema));
+  await assert.rejects(
+    sendStructured({
+      sendAndWait: async () => ({
+        type: 'assistant.message',
+        data: { content: JSON.stringify({ minimum: 0, maxLength: 'x', tags: [], mode: 'minimum' }) },
+      }),
+    }, { prompt: 'hello' }, constrainedSchema, 1000),
+    /Too small/,
+    'local Zod validation must still enforce stripped wire constraints',
+  );
 
   await assert.rejects(
     sendStructured({ sendAndWait: async () => undefined }, { prompt: 'hello' }, schema, 1000),
@@ -486,7 +536,7 @@ test('sendStructured and runIsolatedActivityAudit parse plain and markdown-fence
     windowStartTs: 0, windowEndTs: 100, conversations: [],
   }, new AbortController().signal);
   assert.equal(auditResult.output.overview, 'Fenced audit summary');
-  assert.ok(auditCall.options.responseSchema);
+  assert.deepEqual(auditCall.options.responseSchema, toPortableJsonSchema(ActivityAuditOutputSchema));
 });
 
 test('audit prompt bounds the first conversation even when JSON escaping expands each message', () => {

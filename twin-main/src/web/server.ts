@@ -1748,6 +1748,64 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
     await handleConsolePermissionDecision(req, res, conv.id);
   });
 
+  const decideElicitationBody = z.object({
+    botAppId: z.string().trim().min(1).max(128),
+    sessionId: z.string().trim().min(1).max(256),
+    promptDigest: z.string().regex(/^[0-9a-f]{32}$/),
+    action: z.enum(['accept', 'decline', 'cancel']),
+    content: z.record(z.string(), z.unknown()).optional(),
+  }).strict();
+
+  const handleConsoleElicitationDecision = async (
+    req: express.Request,
+    res: express.Response,
+    conversationId: string,
+  ) => {
+    const site = req.get('sec-fetch-site');
+    if (site && site !== 'same-origin' && site !== 'none') {
+      res.status(403).json({ ok: false, code: 'CROSS_SITE_FORBIDDEN', message: 'Cross-site elicitation decision rejected.' });
+      return;
+    }
+    const parsed = decideElicitationBody.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ ok: false, code: 'INVALID_BODY', message: 'Missing or invalid elicitation response payload.' });
+      return;
+    }
+    const outcome = await opts.orchestrator.nativeElicitations.submitDecision({
+      botAppId: parsed.data.botAppId,
+      conversationId,
+      sessionId: parsed.data.sessionId,
+      requestId: String(req.params.requestId ?? '').trim(),
+      promptDigest: parsed.data.promptDigest,
+      action: parsed.data.action,
+      content: parsed.data.content,
+      surface: 'console',
+      principal: opts.ownerUpn || opts.ownerAadId || 'console-owner',
+    });
+    if (!outcome.ok) {
+      const status = outcome.code === 'NOT_FOUND' ? 404
+        : outcome.code === 'ALREADY_DECIDED' || outcome.code === 'ALREADY_RESOLVED' || outcome.code === 'SESSION_INACTIVE' ? 409
+          : outcome.code === 'BOT_MISMATCH' || outcome.code === 'DIGEST_MISMATCH' ? 403
+            : outcome.code === 'INVALID_ACTION' || outcome.code === 'INVALID_CONTENT' ? 400
+              : 502;
+      res.status(status).json(outcome);
+      return;
+    }
+    res.json(outcome);
+  };
+
+  app.get('/api/twin/conversations/:id/pending-elicitations', (req, res) => {
+    const conv = opts.conversations.get(req.params.id);
+    if (!conv) { res.status(404).json({ error: 'NOT_FOUND' }); return; }
+    res.json({ items: opts.orchestrator.nativeElicitations.listForConversation(conv.id) });
+  });
+
+  app.post('/api/twin/conversations/:id/pending-elicitations/:requestId/decide', async (req, res) => {
+    const conv = opts.conversations.get(req.params.id);
+    if (!conv) { res.status(404).json({ error: 'NOT_FOUND' }); return; }
+    await handleConsoleElicitationDecision(req, res, conv.id);
+  });
+
   // ── Scope intents ──────────────────────────────────────────────────────
   // Pre-register a context_prompt for a conversation that doesn't exist
   // yet. The orchestrator consumes the intent file on the conversation's
@@ -3119,6 +3177,12 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
     req.on('close', teardown);
   });
 
+  app.get('/api/twin/stream/pending-elicitations', (req, res) => {
+    const conv = typeof req.query.conv === 'string' && req.query.conv.length > 0 ? req.query.conv : null;
+    const teardown = opts.sseBroker.subscribe(res, 'pending-elicitations', conv);
+    req.on('close', teardown);
+  });
+
   app.get('/api/twin/stream/test-chat-events', (req, res) => {
     const id = typeof req.query.conv === 'string' && req.query.conv.length > 0 ? req.query.conv : null;
     const teardown = opts.sseBroker.subscribe(res, 'test-chat-events', id);
@@ -3350,6 +3414,18 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
     const tc = opts.testChats.get(req.params.id);
     if (!tc) { res.status(404).json({ error: 'NOT_FOUND' }); return; }
     await handleConsolePermissionDecision(req, res, testChatConversationId(tc.id));
+  });
+
+  app.get('/api/twin/test-chats/:id/pending-elicitations', (req, res) => {
+    const tc = opts.testChats.get(req.params.id);
+    if (!tc) { res.status(404).json({ error: 'NOT_FOUND' }); return; }
+    res.json({ items: opts.orchestrator.nativeElicitations.listForConversation(testChatConversationId(tc.id)) });
+  });
+
+  app.post('/api/twin/test-chats/:id/pending-elicitations/:requestId/decide', async (req, res) => {
+    const tc = opts.testChats.get(req.params.id);
+    if (!tc) { res.status(404).json({ error: 'NOT_FOUND' }); return; }
+    await handleConsoleElicitationDecision(req, res, testChatConversationId(tc.id));
   });
 
   app.delete('/api/twin/test-chats/:id', (req, res) => {

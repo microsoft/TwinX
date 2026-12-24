@@ -151,6 +151,12 @@ import {
   type NativePermissionView,
 } from './native-permissions.js';
 import {
+  NATIVE_ELICITATION_RELAY_CAP,
+  NativeElicitationManager,
+  parseNativeElicitationCardAction,
+  type NativeElicitationView,
+} from './native-elicitations.js';
+import {
   GUARDRAIL_SETUP_RELAY_CAP,
   OWNER_TARGETED_CARDS_RELAY_CAP,
   DEFAULT_GUARDRAIL_PING_THROTTLE_MS,
@@ -513,6 +519,8 @@ export interface OrchestratorOptions {
   onSdkMessage?: (conversationId: string, event: SessionEvent) => void;
   /** Optional callback invoked whenever pending native permission requests change for a conversation. */
   onNativePermissionsChanged?: (conversationId: string, items: NativePermissionView[]) => void;
+  /** Optional callback invoked whenever pending native elicitation requests change for a conversation. */
+  onNativeElicitationsChanged?: (conversationId: string, items: NativeElicitationView[]) => void;
   /** Optional callback invoked once after each (re)created session with the
    *  SDK's persisted event history. Used by the SDK debug panel to backfill
    *  the snapshot header on warm/resumed sessions. */
@@ -2231,6 +2239,7 @@ export class Orchestrator {
   private readonly deferredPersonalSetupReloadWorkers = new Map<string, { preserveMode: boolean }>();
   private readonly preservedPersonalSetupModeOverrides = new Map<string, PreservedSessionModeOverride>();
   private _nativePermissions?: NativePermissionManager;
+  private _nativeElicitations?: NativeElicitationManager;
   private legacyDiagnosticSource?: (conversationId: string) => string | undefined;
   private _idleWorkerEviction?: IdleWorkerEvictionConfig;
   private idleWorkerEvictionTimer?: NodeJS.Timeout;
@@ -2348,6 +2357,7 @@ export class Orchestrator {
     if (this.opts.pendingEvents.depth(conversationId) > 0) return true;
     if (this.typingPulsers.has(conversationId)) return true;
     if (this._nativePermissions?.hasPendingForConversation(conversationId)) return true;
+    if (this._nativeElicitations?.hasPendingForConversation(conversationId)) return true;
     if ((this.opts.sessions.listActiveDiagnosticTasks?.(conversationId).length ?? 0) > 0) return true;
     const entry = this.workers.get(conversationId);
     if (!entry) return false;
@@ -2396,6 +2406,9 @@ export class Orchestrator {
     if (this.typingPulsers.has(conversationId)) return 'typing-active';
     if (this._nativePermissions?.hasPendingForConversation(conversationId)) {
       return 'native-permission-pending';
+    }
+    if (this._nativeElicitations?.hasPendingForConversation(conversationId)) {
+      return 'native-elicitation-pending';
     }
     if ((this.opts.sessions.listActiveDiagnosticTasks?.(conversationId).length ?? 0) > 0) {
       return 'diagnostic-task-persisted';
@@ -2904,6 +2917,132 @@ export class Orchestrator {
       });
     }
     return this._nativePermissions;
+  }
+
+  get nativeElicitations(): NativeElicitationManager {
+    if (!this._nativeElicitations) {
+      this._nativeElicitations = new NativeElicitationManager({
+        botAppId: this.opts.botAppId ?? '',
+        ownerAadId: this.opts.ownerAadId,
+        resolveConversationId: (conversationId) => this.resolveNativePermissionConversationId(conversationId),
+        onChanged: (conversationId, items) => {
+          this.opts.onNativeElicitationsChanged?.(conversationId, items);
+          const teamsThreadId = this.boundChannelThreadId(conversationId);
+          if (teamsThreadId && teamsThreadId !== conversationId) {
+            this.opts.onNativeElicitationsChanged?.(teamsThreadId, items);
+          }
+        },
+        teams: {
+          sendCard: async ({ conversationId, card }) => {
+            const relay = this.opts.relay;
+            if (!relay?.sendOwnerTargetedCard) return { unavailableReason: 'RELAY_UNAVAILABLE' };
+            if (typeof relay.hasRelayCapability === 'function'
+              && (!relay.hasRelayCapability('owner-targeted-cards-v1') || !relay.hasRelayCapability(NATIVE_ELICITATION_RELAY_CAP))) {
+              return { unavailableReason: 'RELAY_UPGRADE_REQUIRED' };
+            }
+            const resolved = this.resolveNativePermissionTeamsTarget(conversationId);
+            if ('unavailableReason' in resolved) return resolved;
+            const { targetConversationId, chatThread } = resolved;
+            const res = await relay.sendOwnerTargetedCard({
+              conversationId: targetConversationId,
+              ...(chatThread ? { chatThread } : {}),
+              card,
+              notifyOwner: false,
+            });
+            if (res.error || !res.messageId) {
+              return { unavailableReason: res.error?.code ?? 'DELIVERY_UNCERTAIN' };
+            }
+            return {
+              delivery: {
+                conversationId: targetConversationId,
+                messageId: res.messageId,
+                ...(chatThread ? { chatThread } : {}),
+              },
+            };
+          },
+          updateCard: async ({ delivery, card }) => {
+            const relay = this.opts.relay;
+            if (!relay?.updateOwnerTargetedCard) return;
+            await relay.updateOwnerTargetedCard({
+              conversationId: delivery.conversationId,
+              messageId: delivery.messageId,
+              ...(delivery.chatThread ? { chatThread: delivery.chatThread } : {}),
+              card,
+              notifyOwner: false,
+            });
+          },
+        },
+      });
+    }
+    return this._nativeElicitations;
+  }
+
+  hasPendingNativeElicitation(conversationId: string): boolean {
+    return !!this._nativeElicitations?.hasPendingForConversation(conversationId);
+  }
+
+  async handleNativeElicitationCardAction(input: {
+    conversationId: string;
+    conversationType?: string;
+    tenantId?: string;
+    personalIdentity?: PersonalChatIdentity;
+    actorAadId?: string;
+    actorMri?: string;
+    botAppId?: string;
+    replyToId?: string;
+    value: unknown;
+  }) {
+    const parsed = parseNativeElicitationCardAction(input.value);
+    if (!parsed) {
+      olog.info('native elicitation card action rejected', { conversationId: input.conversationId, reason: 'invalid-payload' });
+      return { ok: false as const, code: 'INVALID_PAYLOAD', message: 'Invalid elicitation card payload.' };
+    }
+    const ownerAadId = this.opts.ownerAadId?.trim();
+    const expectedBotAppId = this.opts.botAppId?.trim();
+    const expectedTenantId = this.opts.tenantId?.trim();
+    const same = (a: string | undefined, b: string) => !!a && a.toLowerCase() === b.toLowerCase();
+    const replyToId = input.replyToId?.trim();
+    if (!ownerAadId || !same(input.actorAadId, ownerAadId)
+      || !input.actorMri || !/^(?:29:|8:orgid:)/i.test(input.actorMri)
+      || !expectedBotAppId || !same(input.botAppId, expectedBotAppId)
+      || (expectedTenantId && !same(input.tenantId, expectedTenantId))
+      || !replyToId) {
+      olog.warn('native elicitation card action rejected', {
+        conversationId: input.conversationId, requestId: parsed.requestId,
+        hasReplyToId: !!replyToId, reason: 'unauthorized',
+      });
+      return { ok: false as const, code: 'UNAUTHORIZED', message: 'Only the bot owner can answer elicitation requests.' };
+    }
+    return this.nativeElicitations.submitDecision({
+      botAppId: parsed.botAppId,
+      conversationId: parsed.conversationId,
+      sessionId: parsed.sessionId,
+      requestId: parsed.requestId,
+      promptDigest: parsed.digest,
+      action: parsed.elicitationAction,
+      ...(parsed.presetField !== undefined && parsed.presetValue !== undefined
+        ? { teamsPreset: { field: parsed.presetField, value: parsed.presetValue } }
+        : { teamsIndexedInputs: parsed.indexedInputs }),
+      surface: 'teams',
+      principal: input.actorAadId!,
+      replyToId,
+      matchesConversation: (targetId) => {
+        const targetConv = this.opts.conversations.get(targetId);
+        const deliveryId = targetConv?.chatParentId ?? targetId;
+        if (input.conversationId === targetId || input.conversationId === deliveryId) return true;
+        const resolved = this.resolveNativePermissionTeamsTarget(targetId);
+        const resolvedTargetId = 'targetConversationId' in resolved ? resolved.targetConversationId : undefined;
+        const resolvedAliasId = 'targetConversationId' in resolved ? resolved.deliveryAliasId : undefined;
+        if (resolvedTargetId && input.conversationId === resolvedTargetId) return true;
+        if (resolvedAliasId && input.conversationId === resolvedAliasId) return true;
+        if (input.conversationType === 'personal' && input.personalIdentity) {
+          return this.opts.conversations.hasPersonalIdentity(input.personalIdentity, targetId)
+            || this.opts.conversations.hasPersonalIdentity(input.personalIdentity, deliveryId)
+            || (!!resolvedTargetId && this.opts.conversations.hasPersonalIdentity(input.personalIdentity, resolvedTargetId));
+        }
+        return false;
+      },
+    });
   }
 
   async handleNativePermissionCardAction(input: {
@@ -10336,6 +10475,7 @@ export class Orchestrator {
       },
       log: this.log,
       nativePermissions: this.nativePermissions,
+      nativeElicitations: this.nativeElicitations,
       isTestChat: false,
     };
     worker = this.opts.createWorker?.(workerOptions)

@@ -17,6 +17,7 @@ export type SseChannel =
   | 'events'
   | 'sdk'
   | 'pending-permissions'
+  | 'pending-elicitations'
   | 'subagent-calls'
   | 'subagent-events'
   | 'test-chat-events'

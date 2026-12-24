@@ -318,7 +318,7 @@ const state = {
   twinApiReady: false,
   routeWaitingForApi: false,
   sse: {
-    events: null, sdk: null, 'pending-permissions': null, 'subagent-calls': null,
+    events: null, sdk: null, 'pending-permissions': null, 'pending-elicitations': null, 'subagent-calls': null,
     'test-chat-events': null, 'test-chat-sdk': null, 'test-chat-subagent-calls': null,
   },
 };
@@ -5667,6 +5667,242 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
     } catch { /* ignore transient refresh error */ }
   }
 
+  const pendingElicitationsHost = h('div', { class: 'pending-permissions-host pending-elicitations-host', style: 'display:none;' });
+  // Preserve unsent form values across SSE rerenders (e.g. teamsCardStatus update or sibling item changes).
+  const elicitationDrafts = new Map();
+  function renderPendingElicitations(items) {
+    if (detailDisposed) return;
+    const list = Array.isArray(items) ? items : [];
+    const activePendingKeys = new Set();
+    for (const item of list) {
+      if (item && (item.state === 'pending' || item.state === 'deciding')) {
+        activePendingKeys.add(`${item.requestId}:${item.promptDigest}`);
+      }
+    }
+    for (const key of elicitationDrafts.keys()) {
+      if (!activePendingKeys.has(key)) elicitationDrafts.delete(key);
+    }
+    const visible = list.filter((item) => item && (item.state === 'pending' || item.state === 'deciding' || item.outcomeMessage));
+    pendingElicitationsHost.replaceChildren();
+    if (!visible.length) {
+      pendingElicitationsHost.style.display = 'none';
+      return;
+    }
+    pendingElicitationsHost.style.display = 'flex';
+    for (const item of visible) {
+      const draftKey = `${item.requestId}:${item.promptDigest}`;
+      const draft = elicitationDrafts.get(draftKey) || {};
+      const setDraftField = (name, value) => {
+        const cur = elicitationDrafts.get(draftKey) || {};
+        cur[name] = value;
+        elicitationDrafts.set(draftKey, cur);
+      };
+      const isPending = item.state === 'pending';
+      const isDeciding = item.state === 'deciding';
+      const statusLabel = {
+        pending: 'Input / approval required',
+        deciding: 'Submitting response…',
+        accepted: 'Submitted',
+        declined: 'Declined',
+        cancelled: 'Cancelled',
+        expired: 'Expired',
+      }[item.state] || item.state;
+      const stateClass = item.state === 'accepted' ? 'approved'
+        : item.state === 'declined' ? 'denied' : item.state;
+      const fields = Array.isArray(item.fields) ? item.fields : [];
+      const unsupportedFields = Array.isArray(item.unsupportedFields) ? item.unsupportedFields : [];
+      const fieldReaders = [];
+      const formHost = h('div', { class: 'elicitation-form' });
+      const sendResponse = async (action, content, btn) => {
+        if (btn) btn.disabled = true;
+        try {
+          const r = await post(`${sdkApiBase}/pending-elicitations/${encodeURIComponent(item.requestId)}/decide`, {
+            botAppId: item.botAppId,
+            sessionId: item.sessionId,
+            promptDigest: item.promptDigest,
+            action,
+            ...(action === 'accept' ? { content: content || {} } : {}),
+          });
+          if (r && r.ok) {
+            elicitationDrafts.delete(draftKey);
+            showToast(action === 'accept' ? 'Response submitted.' : action === 'decline' ? 'Declined.' : 'Cancelled.');
+          } else {
+            showToast(r?.message || 'Response was not applied.', { error: true });
+          }
+        } catch (err) {
+          showToast(err.message || 'Elicitation response failed.', { error: true });
+        } finally {
+          void refreshPendingElicitations();
+        }
+      };
+
+      const actionsRow = h('div', { class: 'perm-card-actions' });
+      if (isPending || isDeciding) {
+        const isQuickButtons = item.teamsFormMode === 'quick-buttons'
+          && fields.length === 1 && fields[0].kind === 'enum' && unsupportedFields.length === 0;
+        if (isQuickButtons) {
+          const field = fields[0];
+          for (const opt of field.options || []) {
+            const isAlways = /^(?:always|allow_always|always_allow)$/i.test(opt.value || '')
+              || /\balways\s+allow\b/i.test(opt.label || '');
+            actionsRow.appendChild(h('button', {
+              class: isAlways ? 'secondary' : 'primary',
+              disabled: !isPending,
+              onclick: (ev) => void sendResponse('accept', { [field.name]: opt.value }, ev.currentTarget),
+            }, opt.label || opt.value));
+          }
+        } else {
+          if (unsupportedFields.length > 0) {
+            formHost.appendChild(h('div', { class: 'elicitation-warn' },
+              `Unsupported form field(s): ${unsupportedFields.join(', ')}. Decline or cancel this request.`));
+          } else {
+            for (const field of fields) {
+              const inputId = `elicit-${item.requestId}-${field.name}`;
+              const wrap = h('div', { class: 'elicitation-field' });
+              const labelText = field.required ? `${field.title} *` : field.title;
+              const hasDraft = Object.prototype.hasOwnProperty.call(draft, field.name);
+              if (field.kind === 'enum') {
+                const initialVal = hasDraft ? draft[field.name] : field.defaultValue;
+                const sel = h('select', {
+                  id: inputId,
+                  disabled: !isPending,
+                  onchange: (ev) => setDraftField(field.name, ev.currentTarget.value),
+                },
+                  ...(!field.required ? [h('option', { value: '' }, '(none)')] : []),
+                  ...(field.options || []).map((opt) => h('option', {
+                    value: opt.value,
+                    selected: initialVal === opt.value,
+                  }, opt.label || opt.value)),
+                );
+                if (initialVal !== undefined) sel.value = initialVal;
+                wrap.append(h('label', { for: inputId }, labelText), sel);
+                if (field.description) wrap.append(h('span', { class: 'small muted' }, field.description));
+                fieldReaders.push(() => [field.name, sel.value === '' ? undefined : sel.value]);
+              } else if (field.kind === 'multi-select') {
+                const initialArr = hasDraft && Array.isArray(draft[field.name])
+                  ? draft[field.name]
+                  : (Array.isArray(field.defaultValue) ? field.defaultValue : []);
+                const defaults = new Set(initialArr);
+                const boxes = [];
+                const multiWrap = h('div', { class: 'elicitation-multi' });
+                for (const opt of field.options || []) {
+                  const cb = h('input', {
+                    type: 'checkbox',
+                    value: opt.value,
+                    checked: defaults.has(opt.value),
+                    disabled: !isPending,
+                    onchange: () => setDraftField(field.name, boxes.filter((b) => b.checked).map((b) => b.value)),
+                  });
+                  boxes.push(cb);
+                  multiWrap.appendChild(h('label', { class: 'elicitation-check-row' }, cb, opt.label || opt.value));
+                }
+                wrap.append(h('label', {}, labelText), multiWrap);
+                if (field.description) wrap.append(h('span', { class: 'small muted' }, field.description));
+                fieldReaders.push(() => [field.name, boxes.filter((b) => b.checked).map((b) => b.value)]);
+              } else if (field.kind === 'boolean') {
+                const initialChecked = hasDraft ? !!draft[field.name] : !!field.defaultValue;
+                const cb = h('input', {
+                  type: 'checkbox',
+                  id: inputId,
+                  checked: initialChecked,
+                  disabled: !isPending,
+                  onchange: (ev) => setDraftField(field.name, !!ev.currentTarget.checked),
+                });
+                wrap.append(h('label', { class: 'elicitation-check-row', for: inputId }, cb, labelText));
+                if (field.description) wrap.append(h('span', { class: 'small muted' }, field.description));
+                fieldReaders.push(() => [field.name, !!cb.checked]);
+              } else if (field.kind === 'number' || field.kind === 'integer') {
+                const initialStr = hasDraft
+                  ? String(draft[field.name] ?? '')
+                  : (field.defaultValue !== undefined ? String(field.defaultValue) : '');
+                const numInput = h('input', {
+                  type: 'number',
+                  id: inputId,
+                  step: field.kind === 'integer' ? '1' : 'any',
+                  ...(field.minimum !== undefined ? { min: String(field.minimum) } : {}),
+                  ...(field.maximum !== undefined ? { max: String(field.maximum) } : {}),
+                  ...(initialStr !== '' ? { value: initialStr } : {}),
+                  disabled: !isPending,
+                  oninput: (ev) => setDraftField(field.name, ev.currentTarget.value),
+                });
+                wrap.append(h('label', { for: inputId }, labelText), numInput);
+                if (field.description) wrap.append(h('span', { class: 'small muted' }, field.description));
+                fieldReaders.push(() => [field.name, numInput.value.trim() === '' ? undefined : Number(numInput.value)]);
+              } else {
+                const inputType = field.format === 'email' ? 'email'
+                  : field.format === 'uri' ? 'url'
+                    : field.format === 'date' ? 'date'
+                      : field.format === 'date-time' ? 'datetime-local'
+                        : 'text';
+                const initialText = hasDraft
+                  ? String(draft[field.name] ?? '')
+                  : (field.defaultValue !== undefined ? field.defaultValue : '');
+                const txt = h('input', {
+                  type: inputType,
+                  id: inputId,
+                  ...(field.minLength !== undefined ? { minLength: String(field.minLength) } : {}),
+                  ...(field.maxLength !== undefined ? { maxLength: String(field.maxLength) } : {}),
+                  ...(initialText !== '' ? { value: initialText } : {}),
+                  disabled: !isPending,
+                  oninput: (ev) => setDraftField(field.name, ev.currentTarget.value),
+                });
+                wrap.append(h('label', { for: inputId }, labelText), txt);
+                if (field.description) wrap.append(h('span', { class: 'small muted' }, field.description));
+                fieldReaders.push(() => [field.name, txt.value]);
+              }
+              formHost.appendChild(wrap);
+            }
+            actionsRow.appendChild(h('button', {
+              class: 'primary',
+              disabled: !isPending,
+              onclick: (ev) => {
+                const content = {};
+                for (const read of fieldReaders) {
+                  const [name, val] = read();
+                  if (val !== undefined) content[name] = val;
+                }
+                void sendResponse('accept', content, ev.currentTarget);
+              },
+            }, fields.length === 0 ? 'Accept' : 'Submit'));
+          }
+        }
+        actionsRow.appendChild(h('button', {
+          class: 'danger',
+          disabled: !isPending,
+          onclick: (ev) => void sendResponse('decline', undefined, ev.currentTarget),
+        }, 'Decline'));
+        actionsRow.appendChild(h('button', {
+          class: 'ghost',
+          disabled: !isPending,
+          onclick: (ev) => void sendResponse('cancel', undefined, ev.currentTarget),
+        }, 'Cancel'));
+      }
+
+      const card = h('div', { class: `perm-card perm-state-${stateClass}` },
+        h('div', { class: 'perm-card-head' },
+          h('strong', {}, statusLabel),
+          h('span', { class: 'small muted' }, item.summary?.sourceDisplayName ? `[${item.summary.sourceDisplayName}]` : ''),
+        ),
+        h('div', { class: 'perm-card-meta' },
+          h('div', {}, item.summary?.message || 'Input requested by tool.'),
+          h('div', { class: 'small muted' }, h('strong', {}, 'Identity: '), item.summary?.executionIdentity || 'Owner session'),
+          item.summary?.persistenceWarning ? h('div', { class: 'elicitation-warn' }, `⚠️ ${item.summary.persistenceWarning}`) : null,
+          item.outcomeMessage ? h('div', { class: 'small muted' }, item.outcomeMessage) : null,
+        ),
+        formHost.childNodes.length > 0 ? formHost : null,
+        (isPending || isDeciding) ? actionsRow : null,
+      );
+      pendingElicitationsHost.appendChild(card);
+    }
+  }
+  async function refreshPendingElicitations() {
+    if (detailDisposed || isChatSettings || isChannelSettings) return;
+    try {
+      const res = await get(`${sdkApiBase}/pending-elicitations`);
+      renderPendingElicitations(res?.items ?? []);
+    } catch { /* ignore transient refresh error */ }
+  }
+
   const ssePrefix = isTest ? 'test-chat-' : '';
   // Always subscribe to events + subagent-calls SSE on live views. Occurrence
   // views filter the conversation-wide streams to the active scheduled fire.
@@ -5701,10 +5937,16 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
       openSse('pending-permissions', pendingPermissionConvId, (payload) => {
         renderPendingPermissions(payload?.items ?? []);
       }, () => void refreshPendingPermissions());
+      openSse('pending-elicitations', pendingPermissionConvId, (payload) => {
+        renderPendingElicitations(payload?.items ?? []);
+      }, () => void refreshPendingElicitations());
     }
   }
   if (commandsAvailable) void refreshCommands();
-  if (!dayParam && !isChatSettings && !isChannelSettings) void refreshPendingPermissions();
+  if (!dayParam && !isChatSettings && !isChannelSettings) {
+    void refreshPendingPermissions();
+    void refreshPendingElicitations();
+  }
 
   let panelPollHandle = null;
   let panelPollEnabled = true;
@@ -8277,6 +8519,7 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
       )
     : h('div', { class: 'chat-compose' },
       pendingPermissionsHost,
+      pendingElicitationsHost,
       commandInput?.switcher, textMeta, sessionStateError, commandInput?.commandMeta,
       commandInput?.inputNode ?? textarea,
       h('div', { class: 'row', style: 'justify-content:flex-end; margin-top:6px;' },

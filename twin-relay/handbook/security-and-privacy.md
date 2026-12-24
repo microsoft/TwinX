@@ -37,6 +37,14 @@ When a managed Copilot permission rule requires confirmation before a tool runs,
 - **Choices**: **Allow once** (single displayed operation) or **Deny**. Deciding in either Teams or Console updates the other surface immediately.
 - **Requirements & safe failure**: Active automatically for main and local test chats. Requires Copilot SDK `2.0.2` / CLI `1.0.115`+; Teams cards require a Relay advertising `native-permission-cards-v1` (older Relays fall back to Console). Restarting, disconnecting, or cancelling clears pending requests without approving them.
 
+## Pending MCP input and app approval prompts (elicitations)
+
+When an MCP tool sends a form-based elicitation prompt in a headless Twin conversation, Twin pauses the tool call and presents it to the **bot owner only**—never auto-approving it, even in Autopilot or when external tool permissions are off:
+
+- **Where to respond**: Local Console (above the message box in active conversations and test chats, supporting single/multi-select, text, number/integer, and boolean fields) and an **owner-private Teams card** (1-click buttons for simple choices, compact inline inputs for small forms, or a Console fallback + **Decline** for complex forms).
+- **Persistence warning**: When a tool offers an **Always allow** option, Twin warns that choosing it persists approval beyond the current turn.
+- **Safe defaults & failure**: URL-mode (`mode: "url"`) elicitations are declined automatically. Teams cards require a Relay advertising `native-elicitation-cards-v1` (older Relays fall back to Console). Deciding in either surface updates the other; restarting, disconnecting, or stopping a turn cancels pending prompts without accepting them.
+
 ## Configuration presets (Strict / Standard / Aggressive)
 
 In **Console > Settings > Overview**, apply one of three curated configuration baselines—**Strict**, **Standard / Balanced** (Recommended), or **Aggressive / Max Efficiency**—instead of toggling controls individually:

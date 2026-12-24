@@ -5492,6 +5492,34 @@ button.primary.wh-save-btn { display: inline-flex; align-items: center; justify-
 .perm-card-meta { display: flex; flex-direction: column; gap: 2px; line-height: 1.4; }
 .perm-target { word-break: break-all; }
 .perm-card-actions { display: flex; gap: 8px; margin-top: 4px; flex-wrap: wrap; }
+.elicitation-warn {
+  color: var(--warn-fg);
+  background: color-mix(in srgb, var(--warn-fg) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--warn-fg) 35%, transparent);
+  border-radius: var(--radius-1);
+  padding: 6px 8px;
+  font-size: var(--fs-xs);
+}
+.elicitation-form { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
+.elicitation-field { display: flex; flex-direction: column; gap: 3px; }
+.elicitation-field label { font-weight: 600; font-size: var(--fs-xs); }
+.elicitation-field input[type="text"],
+.elicitation-field input[type="email"],
+.elicitation-field input[type="url"],
+.elicitation-field input[type="date"],
+.elicitation-field input[type="datetime-local"],
+.elicitation-field input[type="number"],
+.elicitation-field select {
+  max-width: 420px;
+  padding: 5px 8px;
+  border-radius: var(--radius-1);
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  color: var(--text);
+  font-size: var(--fs-sm);
+}
+.elicitation-check-row { display: flex; align-items: center; gap: 6px; font-weight: 500; }
+.elicitation-multi { display: flex; flex-wrap: wrap; gap: 6px 12px; }
 
 /* --- Bot identity (Name & Avatar) editor in Settings --- */
 .bi-root { display: grid; gap: var(--sp-4); }

@@ -18,6 +18,7 @@ import type { SessionEvent } from '@microsoft/copilot-sdk';
 import { ConversationWorker, isRpcControlTimeoutError, type WorkerOptions } from '../agent/worker.js';
 import type { UpdateIdleBlocker } from '../agent/orchestrator.js';
 import type { NativePermissionManager } from '../agent/native-permissions.js';
+import type { NativeElicitationManager } from '../agent/native-elicitations.js';
 import { classifyLlmMessage } from '../agent/message-dispatcher.js';
 import type { MessageAdmission } from '../agent/message-dispatcher.js';
 import { buildActorContext, wrapPrompt, type Provenance } from '../agent/provenance.js';
@@ -119,6 +120,8 @@ export interface TestChatRegistryOptions {
   onSdkMessage?: (testChatId: string, event: SessionEvent) => void;
   /** Shared pending native permission manager (local Console only for test chats). */
   nativePermissions?: NativePermissionManager;
+  /** Shared pending native elicitation manager (local Console only for test chats). */
+  nativeElicitations?: NativeElicitationManager;
   /** Fan-out: one-shot SDK history backfill (snapshot-only, no SSE/JSONL),
    *  fired after each test-chat worker (re)creates its session. */
   onSdkBackfill?: (testChatId: string, events: SessionEvent[]) => void;
@@ -800,6 +803,7 @@ export class TestChatRegistry {
       },
       log: this.log,
       nativePermissions: this.opts.nativePermissions,
+      nativeElicitations: this.opts.nativeElicitations,
       isTestChat: true,
     };
     worker = this.opts.createWorker?.(workerOptions)

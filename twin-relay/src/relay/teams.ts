@@ -277,17 +277,19 @@ export async function handleInboundTurn(
     }
     return;
   }
-  if (value?.action === 'mainAgentStop' || value?.action === 'nativePermissionDecision' || value?.action === 'guardrailSetup' || value?.action === 'ownerPersonalSetup' || value?.action === 'commandCard') {
+  if (value?.action === 'mainAgentStop' || value?.action === 'nativePermissionDecision' || value?.action === 'nativeElicitationDecision' || value?.action === 'guardrailSetup' || value?.action === 'ownerPersonalSetup' || value?.action === 'commandCard') {
     // Consume even stale/invalid/offline clicks before generic command, disabled and offline replies.
     const actionTag = value.action === 'nativePermissionDecision'
       ? '[native-permission-card]'
-      : value.action === 'guardrailSetup'
-        ? '[guardrail-setup-card]'
-        : value.action === 'ownerPersonalSetup'
-          ? '[owner-personal-setup-card]'
-          : value.action === 'commandCard'
-            ? '[command-card]'
-            : '[main-agent-stop]';
+      : value.action === 'nativeElicitationDecision'
+        ? '[native-elicitation-card]'
+        : value.action === 'guardrailSetup'
+          ? '[guardrail-setup-card]'
+          : value.action === 'ownerPersonalSetup'
+            ? '[owner-personal-setup-card]'
+            : value.action === 'commandCard'
+              ? '[command-card]'
+              : '[main-agent-stop]';
     const current = getBotState(aud), tenant = layer.authConfig.tenantId?.toLowerCase();
     const dataTenant = (activity.channelData as { tenant?: { id?: string } } | undefined)?.tenant?.id;
     const convType = activity.conversation?.conversationType;
@@ -298,7 +300,7 @@ export async function handleInboundTurn(
       : convType === 'channel'
         ? channelThread.test(convId)
         : (convType === 'groupChat' || convType === 'personal') && convId.length > 0 && convId.length <= 2048;
-    const maxBytes = value.action === 'guardrailSetup' ? 8_192 : 4_096;
+    const maxBytes = value.action === 'guardrailSetup' || value.action === 'nativeElicitationDecision' ? 8_192 : 4_096;
     const checks = {
       message: activity.type === 'message', activityId: !!activity.id, enabled: effectiveBotEnabled(bot),
       connected: !!current.socket?.connected, connectedOwner: current.ownerOid?.toLowerCase() === bot.ownerOid.toLowerCase(),

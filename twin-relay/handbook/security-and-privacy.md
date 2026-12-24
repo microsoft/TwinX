@@ -37,6 +37,14 @@ When a managed Copilot permission rule requires confirmation before a tool runs,
 - **Choices**: **Allow once** (single displayed operation) or **Deny**. Deciding in either Teams or Console updates the other surface immediately.
 - **Requirements & safe failure**: Active automatically for main and local test chats. Requires Copilot SDK `2.0.2` / CLI `1.0.115`+; Teams cards require a Relay advertising `native-permission-cards-v1` (older Relays fall back to Console). Restarting, disconnecting, or cancelling clears pending requests without approving them.
 
+## Configuration presets (Strict / Standard / Aggressive)
+
+In **Console > Settings > Overview**, apply one of three curated configuration baselines—**Strict**, **Standard / Balanced** (Recommended), or **Aggressive / Max Efficiency**—instead of toggling controls individually:
+
+- **Live baselines**: Twin compares live settings dynamically (showing **Matches `<Tier>`** or **Custom · N overrides** with a **View N diffs** inspector) without locking individual controls.
+- **Tiers**: **Strict** keeps `interactive`, Local Config Discovery/WorkIQ/Connectors off, AI reply review on + retry, sequential queue, allow-list access, and chat-only external tools. **Standard** enables `autopilot`, Local Config Discovery, Owner 1:1 WorkIQ/Connectors, AI reply review on + retry, guarded steering, block-list access, and `Limited` external tools (no shell). **Aggressive** adds new-shared-chat WorkIQ default, AI reply review off, open steering, and `All tools` for external callers.
+- **Preview, consent & guardrails**: Applying opens a digest-bound field diff (`409 STALE_PREVIEW` on concurrent edits), requires cost consent to enable AI reply review and explicit risk confirmation for any nonempty Aggressive apply, preserves OS sandboxing, risk protection, approvals, and existing per-chat overrides, reloads only idle workers, and rejects tool-gate off→on flips while turns are active or queued (`409 ACTIVE_TURNS_IN_PROGRESS`).
+
 ## Owner 1:1 quick setup card
 
 When your verified **Owner 1:1** chat is enabled and an eligible 1:1 setting is off or `interactive`, Twin sends a one-time, **non-blocking** opt-in card (never in non-owner 1:1s, shared chats, or test chats; pre-upgrade chats are backfilled):

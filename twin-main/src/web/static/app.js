@@ -4,6 +4,7 @@
 // Twin Local Console — vanilla JS SPA.
 import { inferRelayEnvFromUrl, portalUrlFromStatus, portalBotUrlFromStatus, updatePortalLink, wireExternalLink } from './external-links.js';
 import { mountSettingsNavigation, previewDefaultBadge, configurationNote, updateConfigurationNote, setSettingState, setSettingOverview, conversationSettingState, settingsHash, SETTING_LABELS, SETTINGS_ENTRIES } from './settings-navigation.js';
+import { createSettingsPresetsSection } from './settings-presets.js';
 import { h, fmtTs, findScrollParent, formatRelative, truncate, renderMarkdown, renderMarkdownNodes, sortConversationRows, conversationTitle } from './presentation.js';
 import { rawEvent, raiMetadata, isRaiAuxiliaryEvent, raiFooterChip, deliveryFooterChip, openRaiAudit } from './rai-metadata.js';
 import { openModal, confirmDialog, promptDialog } from './dialogs.js';
@@ -487,6 +488,7 @@ async function api(method, path, body, options = {}) {
     throw Object.assign(new Error(msg), {
       status: res.status,
       ...(typeof data?.error === 'string' ? { code: data.error } : {}),
+      ...(data && typeof data === 'object' ? { body: data } : {}),
     });
   }
   return data;
@@ -11514,6 +11516,8 @@ function buildThemeCard() {
   return card;
 }
 
+let pendingPresetBanner = null;
+
 async function renderSettings() {
   settingsNavigation?.dispose();
   settingsNavigation = null;
@@ -13409,9 +13413,36 @@ async function renderSettings() {
     page.appendChild(ac);
   }
 
+  const initialBanner = pendingPresetBanner;
+  pendingPresetBanner = null;
+  const presetsPanel = status.cfgLoaded
+    ? createSettingsPresetsSection({
+        get,
+        post,
+        showToast,
+        initialBanner,
+        onApplied: async (_result, banner) => {
+          pendingPresetBanner = banner ?? null;
+          await renderSettings();
+        },
+      })
+    : null;
+
+  if (presetsPanel) {
+    let presetRefreshTimer = null;
+    page.addEventListener('settings-overview-change', () => {
+      if (presetRefreshTimer) clearTimeout(presetRefreshTimer);
+      presetRefreshTimer = setTimeout(() => {
+        presetRefreshTimer = null;
+        void presetsPanel.refresh();
+      }, 180);
+    });
+  }
+
   main.appendChild(page);
   settingsNavigation = mountSettingsNavigation(page, window.location, window.history, {
     headerAction: createOnboardNewBotButton({ id: 'settings-header-onboard-new-bot', className: 'settings-header-action' }),
+    presetsSection: presetsPanel?.element || null,
   });
 }
 

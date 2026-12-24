@@ -128,6 +128,14 @@ import type { ChannelMetadataHydrator } from '../connector-channel-metadata.js';
 import { TestChatLifecycleError, type TestChatRegistry } from '../test-chats/registry.js';
 import { REPO_DATA_DIR, type ConfigPaths } from '../config.js';
 import { ConsoleSettings, ConsoleUpdateSchema, MessageProcessingSettingModes, MonologueSettingModes, ReactionAckSettingEmoji, ReactionAckSettingModes } from '../console-settings.js';
+import {
+  applySettingsPreset,
+  computeSettingsPresetsStatus,
+  SettingsPresetApplySchema,
+  SettingsPresetConflictError,
+  SettingsPresetConsentError,
+  type SettingsPresetsHost,
+} from '../settings-presets.js';
 import { ConsoleHomeRouteSchema, ConsoleThemeSchema, patchLocalOverridesConsoleHomeTab, patchLocalOverridesConsoleTheme, readAutoUpdateChannel, readConsoleHomeTab, readConsoleTheme, readTwinPeerV2Enabled } from '../config.js';
 import { patchLocalOverridesChannelAgentDefaults, patchLocalOverridesPersonalThreads, patchLocalOverridesTwinPeerNetwork, patchLocalOverridesRiskProtection, patchLocalOverridesWorkingHours } from '../config.js';
 import { REACTION_CATALOG, RANDOM_EMOJI } from '../agent/reaction-ack.js';
@@ -3988,6 +3996,176 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
       res.json(saved.configured);
     } catch (err) {
       res.status(500).json({ error: (err as Error).message });
+    }
+  });
+
+  // ---- 3-tier Console Settings Presets -----------------------------------
+  const buildSettingsPresetsHost = (): SettingsPresetsHost => {
+    const readDefaultFrontmatter = () => {
+      const def = loadMainAgent('default');
+      const overrides = typeof opts.mainOverrides.getEffective === 'function'
+        ? opts.mainOverrides.getEffective(def.slug)
+        : opts.mainOverrides.getAll(def.slug);
+      return applyMainOverrides(def, overrides).frontmatter;
+    };
+    const findOwnerPersonalScopes = () => {
+      const topLevel = opts.conversations.listTopLevel()
+        .filter((row) => !isPersonalTaskConversationId(row.id));
+      return topLevel.filter((row) => (
+        opts.conversations.isOwnerPersonalChat?.(row.id, {
+          tenantId: row.tenantId ?? undefined,
+          botAppId: opts.botAppId,
+          ownerAadId: opts.ownerAadId,
+        }) === true
+      ));
+    };
+    const findOwnerPersonalScope = () => findOwnerPersonalScopes()[0] ?? null;
+    const host: SettingsPresetsHost = {
+      getDefaultAgentMode: () => readDefaultFrontmatter().agentMode,
+      setDefaultAgentMode: async (mode) => {
+        await consoleSettings.update({ setting: 'agent-mode', mode });
+      },
+      getConfigDiscoveryEnabled: () => readDefaultFrontmatter().enableConfigDiscovery === true,
+      setConfigDiscoveryEnabled: async (enabled) => {
+        const current = opts.mainOverrides.getAll('default');
+        opts.mainOverrides.replaceAll('default', { ...current, enableConfigDiscovery: enabled });
+      },
+      getWorkiqState: () => {
+        const defaultEnabled = opts.conversations.getAutoEnabledBuiltinMcp().includes(WORKIQ_MCP_ID);
+        const topLevel = opts.conversations.listTopLevel()
+          .filter((row) => !isPersonalTaskConversationId(row.id));
+        const ownerIds = new Set(findOwnerPersonalScopes().map((row) => row.id));
+        const sharedExplicitCount = topLevel.filter((row) => !ownerIds.has(row.id) && row.enabledBuiltinMcp !== null).length;
+        return {
+          defaultEnabled,
+          sharedExplicitCount,
+        };
+      },
+      setWorkiqDefaultForNewShared: async (enabled) => {
+        await consoleSettings.update({ setting: 'workiq-default', enabled });
+      },
+      getOwnerPersonalState: () => {
+        const ownerRow = findOwnerPersonalScope();
+        if (!ownerRow) return null;
+        return {
+          scopeId: opts.conversations.configScopeId(ownerRow.id),
+          workiqEnabled: (ownerRow.enabledBuiltinMcp ?? []).includes(WORKIQ_MCP_ID),
+          connectorsEnabled: ownerRow.copilotConnectorsEnabled === true,
+          agentModeOverride: ownerRow.agentMode,
+        };
+      },
+      setOwnerPersonalWorkiq: async (scopeId, enabled) => {
+        const owners = findOwnerPersonalScopes();
+        if (owners.length === 0) {
+          opts.conversations.setConversationWorkiqEnabled(scopeId, enabled);
+          return;
+        }
+        for (const ownerRow of owners) {
+          opts.conversations.setConversationWorkiqEnabled(ownerRow.id, enabled);
+        }
+      },
+      setOwnerPersonalConnectors: async (scopeId, enabled) => {
+        opts.conversations.setCopilotConnectorsEnabled(scopeId, enabled);
+      },
+      clearOwnerPersonalAgentModeOverride: async (scopeId) => {
+        opts.conversations.setAgentMode(scopeId, null);
+      },
+      getMessageChecksStatus: () => opts.orchestrator.getMessageCheckStatus().config,
+      setMessageChecks: async (config, acknowledgeCost) => {
+        await opts.orchestrator.configureMessageChecks(config, acknowledgeCost);
+      },
+      getMessageProcessingMode: () => opts.orchestrator.getGlobalMessageProcessingMode(),
+      setMessageProcessingMode: async (mode) => {
+        await consoleSettings.update({ setting: 'message-processing', mode });
+      },
+      getUserAccessMode: () => opts.users.getAccessMode(),
+      setUserAccessMode: async (mode) => {
+        opts.users.setAccessMode(mode);
+      },
+      getExternalToolConfig: () => opts.orchestrator.getExternalToolConfig(),
+      setExternalToolConfig: async (mode, tools, enabled, lockOpts) => (
+        opts.orchestrator.setExternalToolMode(mode, tools, enabled, lockOpts)
+      ),
+      getSuggestedActionsMode: () => opts.orchestrator.getSuggestedActionsMode(),
+      setSuggestedActionsMode: async (mode) => {
+        await consoleSettings.update({ setting: 'suggested-actions', mode });
+      },
+      getMessageEditingEnabled: () => opts.orchestrator.getMessageEditingEnabled(),
+      setMessageEditingEnabled: async (enabled) => {
+        await consoleSettings.update({ setting: 'message-editing', enabled });
+      },
+      getMainAgentTrackerEnabled: () => opts.orchestrator.getMainAgentTrackerEnabled(),
+      setMainAgentTrackerEnabled: async (enabled) => {
+        await consoleSettings.update({ setting: 'main-agent-tracker', enabled });
+      },
+      getActiveWorkersCount: () => opts.orchestrator.loadedWorkerIds?.().length ?? 0,
+      hasBusyOrQueuedWorkers: () => opts.orchestrator.hasBusyOrQueuedWorkers(),
+      ...(typeof opts.orchestrator.runWhileIdleForToolGate === 'function' ? {
+        runWhileIdleForToolGate: <T>(action: () => Promise<T>, onBusy: () => Error) => (
+          opts.orchestrator.runWhileIdleForToolGate(action, onBusy)
+        ),
+      } : {}),
+      reloadIdleWorkers: (reloadOpts) => opts.orchestrator.reloadIdleWorkers(reloadOpts),
+    };
+
+    if (typeof opts.orchestrator.getLocalHistoryEnabled === 'function') {
+      host.getLocalHistoryEnabled = () => opts.orchestrator.getLocalHistoryEnabled();
+      host.setLocalHistoryEnabled = async (enabled) => {
+        await consoleSettings.update({ setting: 'local-history', enabled });
+      };
+    }
+    return host;
+  };
+
+  app.get('/api/twin/settings/presets', localApiRateLimit, (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    if (!requireOwnerConsoleRequest(req, res)) return;
+    try {
+      res.json(computeSettingsPresetsStatus(buildSettingsPresetsHost()));
+    } catch (err) {
+      webRouteLog.error('settings presets status failed', { err: err instanceof Error ? err.stack : String(err) });
+      res.status(500).json({ error: 'SETTINGS_PRESETS_STATUS_FAILED', message: (err as Error).message });
+    }
+  });
+
+  app.post('/api/twin/settings/presets/apply', localApiRateLimit, async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    if (!requireOwnerConsoleRequest(req, res)) return;
+    const site = req.get('sec-fetch-site');
+    if (site && site !== 'same-origin' && site !== 'none') {
+      res.status(403).json({ error: 'OWNER_CONSOLE_ONLY' });
+      return;
+    }
+    const parsed = SettingsPresetApplySchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'INVALID_PRESET_REQUEST', issues: parsed.error.issues });
+      return;
+    }
+    try {
+      const result = await applySettingsPreset(buildSettingsPresetsHost(), parsed.data);
+      webRouteLog.info('settings preset applied', {
+        presetId: result.presetId,
+        appliedCount: result.appliedCount,
+        reloadedIdleWorkers: result.reloadedIdleWorkers,
+        deferredBusyWorkers: result.deferredBusyWorkers,
+        restartedForToolGate: result.restartedForToolGate,
+      });
+      res.json(result);
+    } catch (err) {
+      if (err instanceof SettingsPresetConsentError) {
+        res.status(400).json({ error: err.code, message: err.message });
+        return;
+      }
+      if (err instanceof SettingsPresetConflictError) {
+        res.status(409).json({
+          error: err.code,
+          message: err.message,
+          ...(err.status ? { status: err.status } : {}),
+        });
+        return;
+      }
+      webRouteLog.error('settings preset apply failed', { err: err instanceof Error ? err.stack : String(err) });
+      res.status(500).json({ error: 'SETTINGS_PRESET_APPLY_FAILED', message: (err as Error).message });
     }
   });
 

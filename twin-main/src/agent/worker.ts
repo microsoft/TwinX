@@ -73,6 +73,7 @@ import { getDiscoveredCliMcpServers } from './copilot-builtin-plugins.js';
 import { GeminiToolTurnReplayTracker } from './gemini-tool-turn-replay.js';
 import { parseAssistantMessages } from './response-envelope.js';
 import { listInuseLocks, summarizeLocks, toLogShape } from './sdk-session-locks.js';
+import { ReviewFault } from './review-errors.js';
 import { mkdirSync } from 'node:fs';
 import { getLogger, type Logger } from '../log.js';
 
@@ -2325,7 +2326,7 @@ export class ConversationWorker {
       && (generation === undefined || this.guardedStopGeneration !== generation);
     const owned = new Set<string>();
     const deleteFork = async (id: string): Promise<void> => {
-      if (!owned.has(id) || id === sessionId) throw new Error('REVIEW_FORK_NOT_OWNED');
+      if (!owned.has(id) || id === sessionId) throw new ReviewFault('REVIEW_FORK_NOT_OWNED');
       if (configDirectory && !isDefaultConfigDirectory(configDirectory))
         await withCopilotSessionStore(configDirectory, store => store.deleteSession(id));
       else await client.deleteSession!(id);
@@ -2354,12 +2355,12 @@ export class ConversationWorker {
         drainContext: () => reviewTurn.events?.splice(0) ?? [] } } : {}),
       config: this.sourceConfig,
       systemMessage: async (legacyTextOnly = false) => {
-        if (!current()) throw new Error('REVIEW_SOURCE_SESSION_CHANGED');
+        if (!current()) throw new ReviewFault('REVIEW_SOURCE_SESSION_CHANGED');
         const cached = this.sourceSystemEvent;
         const { events } = cached?.session === session ? { events: [cached.event] }
           : await session.rpc.eventLog.read({ view: 'replay', direction: 'backward',
             types: ['system.message'], agentScope: 'primary', max: 1, includeEphemeral: false });
-        if (!current()) throw new Error('REVIEW_SOURCE_SESSION_CHANGED');
+        if (!current()) throw new ReviewFault('REVIEW_SOURCE_SESSION_CHANGED');
         const prefix = resolvedReviewSystemMessage(events, legacyTextOnly);
         if (reviewTurn && this.reviewTurn === reviewTurn) reviewTurn.sourcePrefix ??= prefixFingerprint(prefix);
         return prefix;
@@ -2367,12 +2368,12 @@ export class ConversationWorker {
       configDirectory,
       auth,
       fork: async (isCurrent = () => true) => {
-        if (!current() || !isCurrent()) throw new Error('REVIEW_SOURCE_SESSION_CHANGED');
+        if (!current() || !isCurrent()) throw new ReviewFault('REVIEW_SOURCE_SESSION_CHANGED');
         const request = { sessionId, name: 'outbound-review' };
         const fork = configDirectory && !isDefaultConfigDirectory(configDirectory)
           ? await withCopilotSessionStore(configDirectory, store => store.rpc.sessions.fork(request))
           : await client.rpc!.sessions.fork(request);
-        if (!fork.sessionId?.trim() || fork.sessionId === sessionId) throw new Error('REVIEW_FORK_NOT_ISOLATED');
+        if (!fork.sessionId?.trim() || fork.sessionId === sessionId) throw new ReviewFault('REVIEW_FORK_NOT_ISOLATED');
         owned.add(fork.sessionId);
         return fork.sessionId;
       },

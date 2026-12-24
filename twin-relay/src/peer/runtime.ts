@@ -38,6 +38,7 @@ export function createRelayPeer(
       return socket?.connected ? socket : undefined;
     },
     readMessagesEnabled: () => adminSettings.readPeerMessagesEnabled(),
+    readTeamsMessageIdEnabled: () => adminSettings.readPeerTeamsMessageIdEnabled(),
     readMessageRateLimit: () => adminSettings.readPeerMessageRateLimit(),
   });
 }

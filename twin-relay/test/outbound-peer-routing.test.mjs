@@ -507,3 +507,37 @@ test('mixed-image Adaptive Card Peer failure still preserves the successful Team
   assert.equal(result.events[1].value.conversationId, '19:channel@thread.tacv2;messageid=790');
   assert.equal(result.events[1].value.failures[0].targetBotId, TARGET);
 });
+
+test('committed sendActivity forwards confirmed teamsMessageId to sendMentionsFromOutbound', async () => {
+  const seen = [];
+  const adapter = {
+    async continueConversation(_botId, _ref, handler) {
+      await handler({ async sendActivity() { return { id: '1798039197508' }; } });
+    },
+  };
+  await handleOutbound(
+    { emit() {} },
+    { adapters: new Map([[SOURCE, adapter]]) },
+    { getByBotAppId: () => ({ botAppId: SOURCE }) },
+    SOURCE,
+    {
+      requestId: 'req-tid-1',
+      clientMessageId: 'client-tid-1',
+      conversationId: CONVERSATION,
+      serviceUrl: 'https://smba.trafficmanager.net/amer/',
+      activity: {
+        type: 'message',
+        text: '<at>Target Twin</at> hello',
+        entities: [mention(`28:${TARGET}`)],
+        channelData: { twinCommittedMessage: true, twinClientMessageId: 'client-tid-1', twinPeerNetworkEnabled: true },
+      },
+    },
+    {
+      async sendMentionsFromOutbound(_source, input) {
+        seen.push(input.teamsMessageId);
+        return { rateLimited: false, accepted: [] };
+      },
+    },
+  );
+  assert.deepEqual(seen, ['1798039197508']);
+});

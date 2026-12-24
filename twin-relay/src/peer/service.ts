@@ -117,6 +117,7 @@ export interface PeerRelayServiceOptions {
   readNetworkUsers: () => Promise<readonly string[]>;
   getSocket: (botAppId: string) => Pick<Socket, 'id' | 'connected' | 'emit'> | undefined;
   readMessagesEnabled?: () => Promise<boolean>;
+  readTeamsMessageIdEnabled?: () => Promise<boolean>;
   readMessageRateLimit: () => Promise<{ enabled: boolean; perHour: number }>;
   now?: () => number;
 }
@@ -222,6 +223,32 @@ function payloadHash(messageJson: string, routing: PeerRouting): string {
       scopeId: routing.scopeId,
     }))
     .digest('hex');
+}
+
+function validTeamsMessageId(value: unknown): string | undefined {
+  if (typeof value !== 'string' || !value || value.length > 512 || /[\s\u0000-\u001f\u007f]/.test(value)) {
+    return undefined;
+  }
+  return value;
+}
+
+function teamsMessageIdIdentifier(value: unknown): string {
+  const valid = validTeamsMessageId(value);
+  if (!valid) {
+    throw new PeerRequestError('BAD_REQUEST', `${PEER_MESSAGE_METADATA.teamsMessageId} is invalid`);
+  }
+  return valid;
+}
+
+function messageJsonForHash(message: Message): string {
+  if (!message.metadata || !(PEER_MESSAGE_METADATA.teamsMessageId in message.metadata)) {
+    return JSON.stringify(MessageCodec.toJSON(message));
+  }
+  const { [PEER_MESSAGE_METADATA.teamsMessageId]: _ignored, ...rest } = message.metadata;
+  return JSON.stringify(MessageCodec.toJSON({
+    ...message,
+    metadata: Object.keys(rest).length > 0 ? rest : undefined,
+  }));
 }
 
 function identifier(value: unknown, name: string, max = 512): string {
@@ -351,7 +378,12 @@ function createMessage(input: {
   contextId: string;
   text: string;
   replyTo?: string;
+  teamsMessageId?: string;
 }): Message {
+  const metadata: Record<string, unknown> = {
+    ...(input.replyTo ? { [PEER_MESSAGE_METADATA.replyTo]: input.replyTo } : {}),
+    ...(input.teamsMessageId ? { [PEER_MESSAGE_METADATA.teamsMessageId]: input.teamsMessageId } : {}),
+  };
   return {
     messageId: input.messageId,
     contextId: input.contextId,
@@ -363,9 +395,7 @@ function createMessage(input: {
       filename: '',
       mediaType: 'text/plain',
     }],
-    metadata: input.replyTo
-      ? { [PEER_MESSAGE_METADATA.replyTo]: input.replyTo }
-      : undefined,
+    metadata: Object.keys(metadata).length > 0 ? metadata : undefined,
     extensions: [],
     referenceTaskIds: [],
   };
@@ -822,7 +852,12 @@ export class PeerRelayService {
         return { ...result, role: Role.ROLE_AGENT, metadata: { teamsMessageId, peerStatus: 'rate-limited' } };
       }
       const result = await this.sendText(sourceBotId, {
-        ...input, conversationId: deliveryConversationId, replyTo,
+        requestId: input.requestId,
+        targetBotId: input.targetBotId,
+        text: input.text,
+        conversationId: deliveryConversationId,
+        replyTo,
+        teamsMessageId,
       });
       return { ...result, metadata: { ...result.metadata, teamsMessageId, peerStatus: 'accepted' } };
     } catch (error) {
@@ -846,6 +881,7 @@ export class PeerRelayService {
       clientMessageId: unknown;
       conversationId?: unknown;
       text?: unknown;
+      teamsMessageId?: unknown;
       targets?: Array<{
         requestId?: unknown;
         targetBotId?: unknown;
@@ -867,6 +903,7 @@ export class PeerRelayService {
     const clientMessageId = identifier(input.clientMessageId, 'clientMessageId', 256);
     peerDeliveryConversation(peerScopeId(conversationId), { [PEER_CONVERSATION_ID]: conversationId });
     const text = modelText(input.text);
+    const confirmedTeamsMessageId = validTeamsMessageId(input.teamsMessageId);
     if (!await this.allowMessage(sourceBotId, conversationId, clientMessageId)) {
       return { rateLimited: true, accepted: [] };
     }
@@ -876,6 +913,7 @@ export class PeerRelayService {
       targetBotId,
       text,
       ...(target.replyTo === undefined ? {} : { replyTo: target.replyTo }),
+      ...(confirmedTeamsMessageId ? { teamsMessageId: confirmedTeamsMessageId } : {}),
     })));
     const acceptedTargetIds: string[] = [];
     const acceptedTargets: PeerOutboundAcceptedTarget[] = [];
@@ -971,6 +1009,7 @@ export class PeerRelayService {
       targetBotId?: unknown;
       text?: unknown;
       replyTo?: unknown;
+      teamsMessageId?: unknown;
     },
   ): Promise<Message> {
     const sourceBotId = botId(sourceBotIdValue, 'sourceBotId');
@@ -990,6 +1029,23 @@ export class PeerRelayService {
     const replyTo = input.replyTo === undefined
       ? undefined
       : identifier(input.replyTo, PEER_MESSAGE_METADATA.replyTo, 256);
+    const confirmedTeamsMessageId = validTeamsMessageId(input.teamsMessageId);
+    let includeTeamsMessageId = false;
+    if (confirmedTeamsMessageId !== undefined && this.options.readTeamsMessageIdEnabled) {
+      try {
+        includeTeamsMessageId = await this.options.readTeamsMessageIdEnabled();
+      } catch (error) {
+        // Optional metadata lookup failure must never block Peer forwarding after Teams already posted.
+        log.warn('[peer] teamsMessageId setting read failed; forwarding without teamsMessageId', {
+          event: 'peer.teams-message-id.policy.unavailable',
+          sourceBotId,
+          targetBotId,
+          conversationId: scopeId,
+          requestId: correlation,
+          ...errorLogFields(error),
+        });
+      }
+    }
     const message = createMessage({
       messageId: scopeId === conversationId
         ? stableId('peer-message', sourceBotId, correlation)
@@ -997,6 +1053,7 @@ export class PeerRelayService {
       contextId: stableId('peer-context', conversationId, sourceBotId, targetBotId),
       text,
       replyTo,
+      ...(includeTeamsMessageId ? { teamsMessageId: confirmedTeamsMessageId } : {}),
     });
     if (scopeId !== conversationId) {
       message.metadata = {
@@ -1327,6 +1384,10 @@ export class PeerRelayService {
     const replyTo = replyToValue === undefined
       ? undefined
       : identifier(replyToValue, PEER_MESSAGE_METADATA.replyTo, 256);
+    const teamsMessageIdValue = message.metadata?.[PEER_MESSAGE_METADATA.teamsMessageId];
+    const teamsMessageId = teamsMessageIdValue === undefined
+      ? undefined
+      : teamsMessageIdIdentifier(teamsMessageIdValue);
     const messageJson = JSON.stringify(MessageCodec.toJSON(message));
     if (messageJson.length > MAX_MESSAGE_JSON_CHARS) {
       throw new PeerRequestError(
@@ -1340,10 +1401,11 @@ export class PeerRelayService {
       messageId,
       contextId: message.contextId || ack.contextId,
       messageJson,
-      payloadHash: payloadHash(messageJson, routing),
+      payloadHash: payloadHash(messageJsonForHash(message), routing),
       acknowledgementJson: JSON.stringify(MessageCodec.toJSON(ack)),
       text,
       ...(replyTo ? { replyTo } : {}),
+      ...(teamsMessageId ? { teamsMessageId } : {}),
       receivedAtMs: this.now(),
     };
     const existing = await this.options.inbox.get(routing.targetBotId, messageId);
@@ -2205,6 +2267,7 @@ export class PeerRelayService {
         text: record.text,
         message: JSON.parse(record.messageJson),
         ...(record.replyTo ? { replyTo: record.replyTo } : {}),
+        ...(record.teamsMessageId ? { teamsMessageId: record.teamsMessageId } : {}),
       } satisfies PeerMessageEvent, (result: { ok?: unknown; error?: unknown }) => {
         clearTimeout(timer);
         if (result?.ok === true) resolve();

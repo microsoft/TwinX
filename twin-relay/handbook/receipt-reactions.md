@@ -7,7 +7,7 @@ Go to Console > Settings > Messages & replies > Receipt reactions.
 1. Choose where reactions appear: Always, Off, chats only or channels only.
 2. Choose the emoji, or select Random.
 
-Twin reacts to incoming messages from people.
+Twin reacts to incoming messages from people and to verified Peer bot messages when a confirmed Teams post ID is available.
 
 ## What a receipt means
 

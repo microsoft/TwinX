@@ -44,6 +44,7 @@ export interface AdminSettings {
   botOfflineAutoReply: string;
   presenceNotificationsEnabled: boolean;
   peerMessagesEnabled: boolean;
+  peerTeamsMessageIdEnabled: boolean;
   creatorSelfEnrollmentEnabled?: boolean;
   peerSelfEnrollmentEnabled?: boolean;
   peerMessageRateLimitEnabled: boolean;
@@ -63,6 +64,7 @@ export interface AdminSettingsInput {
   /** Omitted by older clients: preserve the durable current value. */
   presenceNotificationsEnabled?: boolean;
   peerMessagesEnabled?: boolean;
+  peerTeamsMessageIdEnabled?: boolean;
   creatorSelfEnrollmentEnabled?: boolean;
   peerSelfEnrollmentEnabled?: boolean;
   peerMessageRateLimitEnabled?: boolean;
@@ -86,6 +88,7 @@ interface AdminSettingsEntity extends TableEntity, RetentionFields {
   botOfflineAutoReply: string;
   presenceNotificationsEnabled?: boolean;
   peerMessagesEnabled?: boolean;
+  peerTeamsMessageIdEnabled?: boolean;
   peerMessageRateLimitEnabled?: boolean;
   peerMessageRateLimitPerHour?: number;
   connectorFallbackEnabled?: boolean;
@@ -102,6 +105,7 @@ interface LocalSettingsFile extends RetentionFields {
   botOfflineAutoReply: string;
   presenceNotificationsEnabled?: boolean;
   peerMessagesEnabled?: boolean;
+  peerTeamsMessageIdEnabled?: boolean;
   peerMessageRateLimitEnabled?: boolean;
   peerMessageRateLimitPerHour?: number;
   connectorFallbackEnabled?: boolean;
@@ -246,6 +250,9 @@ function normalizeInput(input: AdminSettingsInput): AdminSettingsInput {
   if (input.peerMessagesEnabled !== undefined && typeof input.peerMessagesEnabled !== 'boolean') {
     throw new AdminSettingsValidationError('Peer messages must be enabled or disabled.');
   }
+  if (input.peerTeamsMessageIdEnabled !== undefined && typeof input.peerTeamsMessageIdEnabled !== 'boolean') {
+    throw new AdminSettingsValidationError('Peer Teams message ID passthrough must be enabled or disabled.');
+  }
   if (input.peerMessageRateLimitEnabled !== undefined && typeof input.peerMessageRateLimitEnabled !== 'boolean') {
     throw new AdminSettingsValidationError('Peer message rate limiting must be enabled or disabled.');
   }
@@ -258,6 +265,7 @@ function normalizeInput(input: AdminSettingsInput): AdminSettingsInput {
     botOfflineAutoReply: normalizeBotOfflineAutoReply(input.botOfflineAutoReply),
     presenceNotificationsEnabled: input.presenceNotificationsEnabled,
     peerMessagesEnabled: input.peerMessagesEnabled,
+    peerTeamsMessageIdEnabled: input.peerTeamsMessageIdEnabled,
     creatorSelfEnrollmentEnabled: input.creatorSelfEnrollmentEnabled,
     peerSelfEnrollmentEnabled: input.peerSelfEnrollmentEnabled,
     peerMessageRateLimitEnabled: input.peerMessageRateLimitEnabled,
@@ -319,6 +327,7 @@ function localSnapshot(data: LocalSettingsFile): AdminSettings {
     botOfflineAutoReply: storedOfflineReply(data.botOfflineAutoReply),
     presenceNotificationsEnabled: data.presenceNotificationsEnabled === true,
     peerMessagesEnabled: data.peerMessagesEnabled === true,
+    peerTeamsMessageIdEnabled: data.peerTeamsMessageIdEnabled === true,
     creatorSelfEnrollmentEnabled: data.creatorSelfEnrollmentEnabled,
     peerSelfEnrollmentEnabled: data.peerSelfEnrollmentEnabled,
     peerMessageRateLimitEnabled: data.peerMessageRateLimitEnabled !== false,
@@ -511,6 +520,7 @@ export class AdminSettingsStore {
         teamsManifestTemplate: defaultTeamsManifestTemplate(),
         presenceNotificationsEnabled: false,
         peerMessagesEnabled: false,
+        peerTeamsMessageIdEnabled: false,
         connectorFallbackEnabled: false,
       };
       try {
@@ -584,6 +594,12 @@ export class AdminSettingsStore {
     return current.peerMessagesEnabled;
   }
 
+  async readPeerTeamsMessageIdEnabled(): Promise<boolean> {
+    const current = await this.readPersisted();
+    if (!current) throw new Error('admin settings are missing');
+    return current.peerTeamsMessageIdEnabled;
+  }
+
   async readPeerMessageRateLimit(): Promise<{ enabled: boolean; perHour: number }> {
     const current = await this.readPersisted();
     if (!current) throw new Error('admin settings are missing');
@@ -649,6 +665,8 @@ export class AdminSettingsStore {
         ?? await this.readPresenceNotificationsEnabled(),
       peerMessagesEnabled: normalized.peerMessagesEnabled
         ?? await this.readPeerMessagesEnabled(),
+      peerTeamsMessageIdEnabled: normalized.peerTeamsMessageIdEnabled
+        ?? await this.readPeerTeamsMessageIdEnabled(),
       creatorSelfEnrollmentEnabled: normalized.creatorSelfEnrollmentEnabled
         ?? current.creatorSelfEnrollmentEnabled ?? (process.env.TWIN_CREATOR_SELF_ENROLLMENT_ENABLED === 'true'),
       peerSelfEnrollmentEnabled: normalized.peerSelfEnrollmentEnabled
@@ -685,6 +703,7 @@ export class AdminSettingsStore {
           botOfflineAutoReply: storedOfflineReply(entity.botOfflineAutoReply),
           presenceNotificationsEnabled: entity.presenceNotificationsEnabled === true,
           peerMessagesEnabled: entity.peerMessagesEnabled === true,
+          peerTeamsMessageIdEnabled: entity.peerTeamsMessageIdEnabled === true,
           creatorSelfEnrollmentEnabled: entity.creatorSelfEnrollmentEnabled,
           peerSelfEnrollmentEnabled: entity.peerSelfEnrollmentEnabled,
           peerMessageRateLimitEnabled: entity.peerMessageRateLimitEnabled !== false,
@@ -712,6 +731,7 @@ export class AdminSettingsStore {
       teamsManifestTemplate: normalizeTeamsManifestTemplate(input.teamsManifestTemplate ?? defaultTeamsManifestTemplate()),
       presenceNotificationsEnabled: input.presenceNotificationsEnabled ?? false,
       peerMessagesEnabled: input.peerMessagesEnabled ?? false,
+      peerTeamsMessageIdEnabled: input.peerTeamsMessageIdEnabled ?? false,
       creatorSelfEnrollmentEnabled: input.creatorSelfEnrollmentEnabled ?? (process.env.TWIN_CREATOR_SELF_ENROLLMENT_ENABLED === 'true'),
       peerSelfEnrollmentEnabled: input.peerSelfEnrollmentEnabled ?? true,
       peerMessageRateLimitEnabled: input.peerMessageRateLimitEnabled ?? true,

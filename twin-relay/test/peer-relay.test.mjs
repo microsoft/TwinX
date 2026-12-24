@@ -50,7 +50,7 @@ import {
 import { refCacheKey } from '../dist/relay/refs-store.js';
 import { state } from '../dist/relay/state.js';
 import { mountTwinNamespace } from '../dist/relay/ws.js';
-import { handleOutbound } from '../dist/relay/outbound.js';
+import { handleOutbound, handleReaction } from '../dist/relay/outbound.js';
 import { log } from '../dist/shared/log.js';
 import { messageStats } from '../dist/shared/message-stats.js';
 
@@ -177,6 +177,7 @@ function serviceFixture(overrides = {}) {
       return 'teams-notice-1';
     }),
     readMessagesEnabled: overrides.readMessagesEnabled ?? (async () => true),
+    readTeamsMessageIdEnabled: overrides.readTeamsMessageIdEnabled,
     readMessageRateLimit: overrides.readMessageRateLimit ?? (async () => ({ enabled: true, perHour: 60 })),
     homeRelayUrl: 'https://relay.example.test/peer/a2a',
     readBotPolicy: overrides.readBotPolicy ?? (async botAppId => getBot(botAppId) ?? null),
@@ -2990,4 +2991,295 @@ test('Peer message text limit accepts up to 28,000 chars end-to-end and reports 
       && error.code === 'BAD_REQUEST'
       && error.message === 'text is invalid',
   );
+});
+
+test('sendFromLaptop gates twin.peer.teamsMessageId behind readTeamsMessageIdEnabled and ignores client-supplied teamsMessageId', async () => {
+  // Default off (Phase 1 safe): no twin.peer.teamsMessageId emitted on the wire.
+  const offFixture = serviceFixture();
+  await offFixture.service.sendFromLaptop(SOURCE, {
+    requestId: 'req-off-1',
+    conversationId: CONVERSATION,
+    targetBotId: TARGET,
+    text: 'hello default off',
+    teamsMessageId: 'client-spoofed-id',
+  });
+  const offSend = offFixture.calls.find((c) => c.kind === 'send');
+  assert.equal(offSend.message.metadata?.[PEER_MESSAGE_METADATA.teamsMessageId], undefined);
+
+  // Enabled (Phase 2): stamps Relay-confirmed postMention ID and ignores client-supplied ID.
+  const onFixture = serviceFixture({
+    readTeamsMessageIdEnabled: async () => true,
+    postMention: async () => '1798039197508',
+  });
+  await onFixture.service.sendFromLaptop(SOURCE, {
+    requestId: 'req-on-1',
+    conversationId: CONVERSATION,
+    targetBotId: TARGET,
+    text: 'hello enabled',
+    teamsMessageId: 'client-spoofed-id',
+  });
+  const onSend = onFixture.calls.find((c) => c.kind === 'send');
+  assert.equal(onSend.message.metadata?.[PEER_MESSAGE_METADATA.teamsMessageId], '1798039197508');
+});
+
+test('readTeamsMessageIdEnabled failure degrades gracefully without blocking Peer forwarding on both send paths', async () => {
+  const readFailure = async () => { throw new Error('storage read timed out'); };
+
+  // 1. sendPeerMessage (sendFromLaptop): one Teams display post, one central submission, omitted teamsMessageId.
+  const direct = serviceFixture({
+    readTeamsMessageIdEnabled: readFailure,
+    postMention: async (botId, conversationId, mentioned, text) => {
+      direct.calls.push({ kind: 'mention', botId, conversationId, mentioned, text });
+      return '1798039197777';
+    },
+  });
+  const directResult = await direct.service.sendFromLaptop(SOURCE, {
+    requestId: 'req-read-fail-direct',
+    conversationId: CONVERSATION,
+    targetBotId: TARGET,
+    text: 'direct message survives setting read failure',
+  });
+  assert.equal(directResult.metadata?.peerStatus, 'accepted');
+  assert.equal(directResult.metadata?.teamsMessageId, '1798039197777');
+  assert.equal(direct.calls.filter((c) => c.kind === 'mention').length, 1);
+  const directSends = direct.calls.filter((c) => c.kind === 'send');
+  assert.equal(directSends.length, 1);
+  assert.equal(directSends[0].message.metadata?.[PEER_MESSAGE_METADATA.teamsMessageId], undefined);
+
+  // 2. Committed sendActivity (handleOutbound -> sendMentionsFromOutbound): one Teams post, one central submission per target, omitted teamsMessageId.
+  const outbound = serviceFixture({
+    readTeamsMessageIdEnabled: readFailure,
+    getBot: (id) => (id === SOURCE || id === TARGET || id === OTHER
+      ? { botAppId: id, displayName: id }
+      : undefined),
+  });
+  let teamsPosts = 0;
+  const socketEvents = [];
+  const adapter = {
+    async continueConversation(_botId, _ref, handler) {
+      await handler({
+        async sendActivity() {
+          teamsPosts++;
+          return { id: '1798039197888' };
+        },
+      });
+    },
+  };
+  await handleOutbound(
+    { emit: (event, value) => socketEvents.push({ event, value }) },
+    { adapters: new Map([[SOURCE, adapter]]) },
+    { getByBotAppId: () => ({ botAppId: SOURCE }) },
+    SOURCE,
+    {
+      requestId: 'req-read-fail-outbound',
+      clientMessageId: 'client-read-fail-1',
+      conversationId: CONVERSATION,
+      serviceUrl: 'https://smba.trafficmanager.net/amer/',
+      activity: {
+        type: 'message',
+        text: '<at>Target Twin</at> <at>Other Twin</at> survives setting read failure',
+        entities: [
+          { type: 'mention', mentioned: { id: `28:${TARGET}`, name: 'Target Twin' }, text: '<at>Target Twin</at>' },
+          { type: 'mention', mentioned: { id: `28:${OTHER}`, name: 'Other Twin' }, text: '<at>Other Twin</at>' },
+        ],
+        channelData: {
+          twinCommittedMessage: true,
+          twinClientMessageId: 'client-read-fail-1',
+          twinPeerNetworkEnabled: true,
+        },
+      },
+    },
+    outbound.service,
+  );
+  assert.equal(teamsPosts, 1);
+  const outboundSends = outbound.calls.filter((c) => c.kind === 'send');
+  assert.equal(outboundSends.length, 2);
+  for (const sendCall of outboundSends) {
+    assert.equal(sendCall.message.metadata?.[PEER_MESSAGE_METADATA.teamsMessageId], undefined);
+  }
+  assert.equal(socketEvents.some((e) => e.event === 'peerDeliveryFailed'), false);
+  const acceptedEvent = socketEvents.find((e) => e.event === 'peerDeliveryAccepted');
+  assert.ok(acceptedEvent);
+  assert.equal(acceptedEvent.value.accepted.length, 2);
+});
+
+test('destination inbox persists teamsMessageId across Table round-trip and redelivery, validates format, and treats teamsMessageId drift as duplicate', async () => {
+  const entities = new Map();
+  const fakeTableClient = {
+    async createEntity(entity) {
+      const key = `${entity.partitionKey}\0${entity.rowKey}`;
+      if (entities.has(key)) throw Object.assign(new Error('conflict'), { statusCode: 409 });
+      entities.set(key, structuredClone(entity));
+    },
+    async getEntity(pk, rk) {
+      const row = entities.get(`${pk}\0${rk}`);
+      if (!row) throw Object.assign(new Error('not found'), { statusCode: 404 });
+      return structuredClone(row);
+    },
+    async *listEntities() {
+      for (const row of entities.values()) yield structuredClone(row);
+    },
+    async updateEntity(patch) {
+      const key = `${patch.partitionKey}\0${patch.rowKey}`;
+      entities.set(key, { ...entities.get(key), ...patch });
+    },
+  };
+  const inbox = new TablePeerInboxStore(fakeTableClient);
+  const fixture = serviceFixture({ inbox });
+
+  // Invalid teamsMessageId is rejected with BAD_REQUEST.
+  await assert.rejects(
+    fixture.service.acceptFromPeer({
+      tenant: '',
+      message: textMessage('peer-bad-tid', 'hello', { [PEER_MESSAGE_METADATA.teamsMessageId]: 'bad id' }),
+      configuration: undefined,
+      metadata: routing(),
+    }, PEER_OID),
+    (error) => error instanceof PeerRequestError && error.code === 'BAD_REQUEST',
+  );
+
+  // Accepted while disconnected → persisted in Table → delivered on reconnect with teamsMessageId intact.
+  await fixture.service.acceptFromPeer({
+    tenant: '',
+    message: textMessage('peer-tid-1', 'Can you review the guide?', { [PEER_MESSAGE_METADATA.teamsMessageId]: '1798039197508' }),
+    configuration: undefined,
+    metadata: routing(),
+  }, PEER_OID);
+
+  // Retry with same messageId + same text but different teamsMessageId is an idempotent duplicate.
+  const dup = await fixture.service.acceptFromPeer({
+    tenant: '',
+    message: textMessage('peer-tid-1', 'Can you review the guide?', { [PEER_MESSAGE_METADATA.teamsMessageId]: '1798039199999' }),
+    configuration: undefined,
+    metadata: routing(),
+  }, PEER_OID);
+  assert.equal(dup.role, Role.ROLE_AGENT);
+
+  fixture.connect();
+  await fixture.service.deliverPending(TARGET);
+  assert.equal(fixture.events.length, 1);
+  assert.equal(fixture.events[0].event, 'peerMessage');
+  assert.equal(fixture.events[0].value.messageId, 'peer-tid-1');
+  assert.equal(fixture.events[0].value.teamsMessageId, '1798039197508');
+
+  // Message without teamsMessageId delivers cleanly with teamsMessageId omitted.
+  await fixture.service.acceptFromPeer({
+    tenant: '',
+    message: textMessage('peer-no-tid', 'legacy sender'),
+    configuration: undefined,
+    metadata: routing(),
+  }, PEER_OID);
+  await delay(20);
+  const legacyEvent = fixture.events.find((e) => e.value.messageId === 'peer-no-tid');
+  assert.ok(legacyEvent);
+  assert.equal('teamsMessageId' in legacyEvent.value, false);
+});
+
+test('relay-to-recipient contract: identical posts and group-chat threaded reply deliver exact teamsMessageId for reactActivity without history lookup', async () => {
+  const fixture = serviceFixture({
+    readTeamsMessageIdEnabled: async () => true,
+  });
+  fixture.connect();
+  // Wire central.sendMessage directly into destination acceptFromPeer to exercise full Relay->Peer->Relay->Recipient contract.
+  const originalSend = fixture.service.options.central;
+  const centralDirect = {
+    async forScope() {
+      return {
+        key: 'test',
+        config: { url: 'https://peer.example.test', callerOid: PEER_OID },
+        central: {
+          async getReception() { return true; },
+          async registerBot() {},
+          async listPeers() { return [{ botId: SOURCE, displayName: 'Source Twin' }, { botId: TARGET, displayName: 'Target Twin' }]; },
+          async sendMessage(message, route) {
+            return fixture.service.acceptFromPeer({
+              tenant: '',
+              message,
+              configuration: undefined,
+              metadata: {
+                [PEER_ROUTING_METADATA.senderBotId]: route.senderBotId,
+                [PEER_ROUTING_METADATA.targetBotId]: route.targetBotId,
+                [PEER_ROUTING_METADATA.scopeId]: route.scopeId,
+                ...(route.requestId ? { [PEER_ROUTING_METADATA.requestId]: route.requestId } : {}),
+              },
+            }, PEER_OID);
+          },
+        },
+      };
+    },
+    async forManagement() { return this.forScope(); },
+    async assertScopeCaller() { return this.forScope(); },
+  };
+  void originalSend;
+  const contractFixture = serviceFixture({
+    router: centralDirect,
+    readTeamsMessageIdEnabled: async () => true,
+  });
+  contractFixture.connect();
+
+  // Two distinct posts with identical text in the same group chat (one top-level, one threaded reply).
+  await contractFixture.service.sendMentionsFromOutbound(SOURCE, {
+    clientMessageId: 'same-text-1',
+    conversationId: CONVERSATION,
+    text: 'Can you review the guide?',
+    teamsMessageId: '1798039197508',
+    targets: [{ requestId: `same-text-1:${TARGET}`, targetBotId: TARGET }],
+  });
+  await contractFixture.service.sendMentionsFromOutbound(SOURCE, {
+    clientMessageId: 'same-text-2',
+    conversationId: CONVERSATION,
+    text: 'Can you review the guide?',
+    teamsMessageId: '1798039198888',
+    targets: [{ requestId: `same-text-2:${TARGET}`, targetBotId: TARGET }],
+  });
+  await delay(30);
+
+  const delivered = fixture.events.filter((e) => e.event === 'peerMessage').map((e) => e.value);
+  assert.equal(delivered.length, 2);
+  assert.equal(delivered[0].teamsMessageId, '1798039197508');
+  assert.equal(delivered[1].teamsMessageId, '1798039198888');
+  assert.notEqual(delivered[0].messageId, delivered[0].teamsMessageId);
+  assert.notEqual(delivered[1].messageId, delivered[1].teamsMessageId);
+
+  // Recipient reacts directly using delivered conversationId + teamsMessageId (no history lookup).
+  const putUrls = [];
+  const reactionResults = [];
+  const adapter = {
+    ConnectorClientKey: 'connector',
+    async continueConversation(botId, _ref, handler) {
+      assert.equal(botId, TARGET);
+      await handler({
+        turnState: new Map([['connector', {
+          axiosInstance: {
+            async put(url) { putUrls.push(url); return { status: 200 }; },
+          },
+        }]]),
+      });
+    },
+  };
+  for (const [idx, ev] of delivered.entries()) {
+    await handleReaction(
+      { emit: (_e, v) => reactionResults.push(v) },
+      { adapters: new Map([[TARGET, adapter]]) },
+      { getByBotAppId: () => ({ botAppId: TARGET }) },
+      TARGET,
+      {
+        type: 'reactActivity',
+        requestId: `react-${idx}`,
+        conversationId: ev.conversationId,
+        activityId: ev.teamsMessageId,
+        reactionType: 'like',
+        op: 'add',
+        serviceUrl: 'https://smba.trafficmanager.net/amer/',
+      },
+    );
+  }
+  assert.deepEqual(putUrls, [
+    `v3/conversations/${CONVERSATION}/activities/1798039197508/reactions/like`,
+    `v3/conversations/${CONVERSATION}/activities/1798039198888/reactions/like`,
+  ]);
+  assert.deepEqual(reactionResults.map((r) => ({ id: r.messageId, err: r.error })), [
+    { id: '1798039197508', err: undefined },
+    { id: '1798039198888', err: undefined },
+  ]);
 });

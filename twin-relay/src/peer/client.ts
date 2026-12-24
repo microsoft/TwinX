@@ -43,6 +43,7 @@ export const PEER_MESSAGE_METADATA = {
   conversationId: PEER_CONVERSATION_ID,
   legacyHop: 'twin.peer.hop',
   replyTo: 'twin.peer.replyTo',
+  teamsMessageId: 'twin.peer.teamsMessageId',
 } as const;
 const REQUEST_TIMEOUT_MS = 20_000;
 

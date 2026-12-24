@@ -40,6 +40,7 @@ export interface PeerInboxRecord extends PeerRouting {
   acknowledgementJson: string;
   text: string;
   replyTo?: string;
+  teamsMessageId?: string;
   receivedAtMs: number;
   emittedAtMs?: number;
 }

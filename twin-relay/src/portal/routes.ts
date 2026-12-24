@@ -3060,7 +3060,7 @@ export function buildPortalRouter(deps: PortalDeps): Router {
     reason: string,
   ): void => {
     log.info('[portal-audit] admin_settings', {
-      settings: ['botOfflineAutoReply', 'presenceNotificationsEnabled', 'peerMessagesEnabled', 'creatorSelfEnrollmentEnabled', 'peerSelfEnrollmentEnabled', 'peerMessageRateLimitEnabled', 'peerMessageRateLimitPerHour', 'connectorFallbackEnabled', 'strongCspMode', 'cspReportUri', 'presenceRetention'],
+      settings: ['botOfflineAutoReply', 'presenceNotificationsEnabled', 'peerMessagesEnabled', 'peerTeamsMessageIdEnabled', 'creatorSelfEnrollmentEnabled', 'peerSelfEnrollmentEnabled', 'peerMessageRateLimitEnabled', 'peerMessageRateLimitPerHour', 'connectorFallbackEnabled', 'strongCspMode', 'cspReportUri', 'presenceRetention'],
       requestId,
       instancePid: process.pid,
       source: 'settings',
@@ -3108,6 +3108,7 @@ export function buildPortalRouter(deps: PortalDeps): Router {
         botOfflineAutoReply: normalizeBotOfflineAutoReply(input.botOfflineAutoReply),
         presenceNotificationsEnabled: input.presenceNotificationsEnabled,
         peerMessagesEnabled: input.peerMessagesEnabled,
+        peerTeamsMessageIdEnabled: input.peerTeamsMessageIdEnabled,
         creatorSelfEnrollmentEnabled: input.creatorSelfEnrollmentEnabled,
         peerSelfEnrollmentEnabled: input.peerSelfEnrollmentEnabled,
         peerMessageRateLimitEnabled: input.peerMessageRateLimitEnabled,
@@ -3223,6 +3224,7 @@ export function buildPortalRouter(deps: PortalDeps): Router {
       teamsManifestTemplate?: unknown;
       presenceNotificationsEnabled?: unknown;
       peerMessagesEnabled?: unknown;
+      peerTeamsMessageIdEnabled?: unknown;
       creatorSelfEnrollmentEnabled?: unknown;
       peerSelfEnrollmentEnabled?: unknown;
       peerMessageRateLimitEnabled?: unknown;
@@ -3250,6 +3252,8 @@ export function buildPortalRouter(deps: PortalDeps): Router {
       ? current.presenceNotificationsEnabled : presenceEnabledValue(body.presenceNotificationsEnabled);
     const peerMessagesEnabled = body.peerMessagesEnabled === undefined
       ? current.peerMessagesEnabled : presenceEnabledValue(body.peerMessagesEnabled);
+    const peerTeamsMessageIdEnabled = body.peerTeamsMessageIdEnabled === undefined
+      ? current.peerTeamsMessageIdEnabled : presenceEnabledValue(body.peerTeamsMessageIdEnabled);
     const creatorSelfEnrollmentEnabled = body.creatorSelfEnrollmentEnabled === undefined
       ? current.creatorSelfEnrollmentEnabled ?? cfg.creatorSelfEnrollmentEnabled ?? false
       : presenceEnabledValue(body.creatorSelfEnrollmentEnabled);
@@ -3270,6 +3274,7 @@ export function buildPortalRouter(deps: PortalDeps): Router {
       return;
     }
     if (!expectedRevision || presenceEnabled === null || peerMessagesEnabled === null
+      || peerTeamsMessageIdEnabled === null
       || creatorSelfEnrollmentEnabled === null || peerSelfEnrollmentEnabled === null
       || peerMessageRateLimitEnabled === null || connectorFallbackEnabled === null) {
       auditRejectedInput(requestId, 'invalid_request');
@@ -3281,6 +3286,7 @@ export function buildPortalRouter(deps: PortalDeps): Router {
       botOfflineAutoReply: scalar(body.botOfflineAutoReply) as string,
       presenceNotificationsEnabled: presenceEnabled,
       peerMessagesEnabled,
+      peerTeamsMessageIdEnabled,
       creatorSelfEnrollmentEnabled,
       peerSelfEnrollmentEnabled,
       peerMessageRateLimitEnabled,
@@ -3298,7 +3304,7 @@ export function buildPortalRouter(deps: PortalDeps): Router {
             maxRecordsPerBot: typeof body.presenceMaxRecordsPerBot === 'string' && /^\d+$/.test(body.presenceMaxRecordsPerBot) ? Number(body.presenceMaxRecordsPerBot) : NaN,
           }),
         } : body.presenceRetention) as AdminSettingsInput['presenceRetention'],
-    }, expectedRevision, current, requestId, ['botOfflineAutoReply', 'teamsManifestTemplate', 'presenceNotificationsEnabled', 'peerMessagesEnabled', 'creatorSelfEnrollmentEnabled', 'peerSelfEnrollmentEnabled', 'peerMessageRateLimitEnabled', 'peerMessageRateLimitPerHour', 'connectorFallbackEnabled', 'presenceRetention']);
+    }, expectedRevision, current, requestId, ['botOfflineAutoReply', 'teamsManifestTemplate', 'presenceNotificationsEnabled', 'peerMessagesEnabled', 'peerTeamsMessageIdEnabled', 'creatorSelfEnrollmentEnabled', 'peerSelfEnrollmentEnabled', 'peerMessageRateLimitEnabled', 'peerMessageRateLimitPerHour', 'connectorFallbackEnabled', 'presenceRetention']);
     if (!result.ok) {
       const snapshot = result.code === 'SETTINGS_CONFLICT'
         ? await adminSettings.reload(true).catch(() => current)

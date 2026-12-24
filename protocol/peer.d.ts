@@ -82,6 +82,8 @@ export interface PeerMessageEvent {
   text: string;
   requestId?: string;
   replyTo?: string;
+  /** Confirmed native Teams activity ID of the posted Teams message (or reply), omitted when unavailable. */
+  teamsMessageId?: string;
   channelContext?: PeerChannelContext;
   /** Serialized A2A Message forwarded by twin-relay; optional for minimal fixtures. */
   message?: unknown;

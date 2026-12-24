@@ -280,3 +280,81 @@ export async function maybeAckInboundMessage(deps: MaybeAckDeps): Promise<void> 
     log?.('[ack] threw (ignored)', { err: (err as Error).message });
   }
 }
+
+export interface InboundPeerReactionTarget {
+  conversationId: string;
+  teamsMessageId?: string;
+  serviceUrl?: string;
+  tenantId?: string;
+  conversationName?: string;
+  isChannel: boolean;
+}
+
+export interface MaybeAckPeerDeps {
+  target: InboundPeerReactionTarget;
+  config: ReactionAckConfig;
+  send: ReactionSender;
+  limiter: TokenBucket;
+  now?: () => number;
+  rnd?: () => number;
+  log?: (msg: string, meta?: Record<string, unknown>) => void;
+}
+
+/**
+ * Add an emoji reaction to a brand-new inbound Peer message when a confirmed
+ * native Teams post ID (`teamsMessageId`) is present. Mirrors
+ * `maybeAckInboundMessage` (same mode/emoji/limiter/silent-failure contract).
+ */
+export async function maybeAckInboundPeerMessage(deps: MaybeAckPeerDeps): Promise<void> {
+  const { target, config, send, limiter } = deps;
+  const now = deps.now ?? Date.now;
+  const rnd = deps.rnd ?? Math.random;
+  const log = deps.log;
+  try {
+    if (config.mode === 'off') return;
+    const conversationId = target.conversationId;
+    const activityId = target.teamsMessageId;
+    if (
+      !conversationId
+      || typeof activityId !== 'string'
+      || !activityId
+      || activityId.length > 512
+      || /[\s\u0000-\u001f\u007f]/.test(activityId)
+      || activityId.startsWith('f:')
+    ) {
+      return;
+    }
+    if (!modeAllows(config.mode, target.isChannel)) return;
+
+    if (!limiter.tryTake(now())) {
+      log?.('[ack] skipped (rate limit)', { conv: conversationId.slice(0, 14), source: 'peer' });
+      return;
+    }
+
+    const reactionType = pickReactionType(config.emoji, rnd);
+    const res = await send({
+      conversationId,
+      serviceUrl: typeof target.serviceUrl === 'string' ? target.serviceUrl : '',
+      tenantId: target.tenantId,
+      conversationName: target.conversationName,
+      activityId,
+      reactionType,
+      op: 'add',
+    });
+    if (res && typeof res === 'object' && 'error' in res && res.error) {
+      log?.('[ack] failed (ignored)', { code: res.error.code, conv: conversationId.slice(0, 14), source: 'peer' });
+      return;
+    }
+    log?.('[ack] reacted', {
+      conv: conversationId.slice(0, 14),
+      msg: activityId.length > 16 ? activityId.slice(0, 14) + '..' : activityId,
+      type: reactionType,
+      isChannel: target.isChannel,
+      mode: config.mode,
+      source: 'peer',
+    });
+  } catch (err) {
+    // Fail silently — an ack must never break inbound Peer handling or the turn.
+    log?.('[ack] threw (ignored)', { err: (err as Error).message, source: 'peer' });
+  }
+}

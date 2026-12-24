@@ -310,3 +310,90 @@ test('isReconnecting accurately distinguishes ongoing background retries from co
   socket.emitReserved('disconnect', 'io server disconnect');
   assert.equal(client.isReconnecting(), false, 'terminal server disconnect stops retries');
 });
+
+test('send, update, and delete wait for transient reconnect while typing fails fast', async t => {
+  const { client, socket } = await fixture(t);
+  const emitted = [];
+  t.mock.method(socket, 'emit', (event, payload) => {
+    emitted.push({ event, payload });
+    if (event === 'sendActivity' || event === 'updateActivity' || event === 'deleteActivity') {
+      const cb = client.pendingSends.get(payload.requestId);
+      assert.ok(cb);
+      client.pendingSends.delete(payload.requestId);
+      cb({ messageId: `msg-${event}` });
+    }
+    return socket;
+  });
+
+  const base = { conversationId: '19:conv@thread.tacv2;messageid=1', serviceUrl: 'https://smba.trafficmanager.net/amer/' };
+
+  // Before the first successful connect, sends/updates/deletes fail fast even while initial connect retries are active.
+  assert.equal(client.isReconnecting(), true);
+  assert.equal((await client.send({ ...base, activity: { type: 'message', text: 'pre-connect' } })).error?.code, 'NOT_CONNECTED');
+  assert.equal((await client.update({ ...base, messageId: 'm0', activity: { type: 'message', text: 'pre-connect' } })).error?.code, 'NOT_CONNECTED');
+  assert.equal((await client.deleteActivity({ ...base, messageId: 'm0' })).error?.code, 'NOT_CONNECTED');
+
+  socket.emitReserved('connect');
+  socket.emitReserved('disconnect', 'transport close');
+  assert.equal(client.isReconnecting(), true);
+
+  // Ephemeral typing must fail fast without waiting for reconnect.
+  const typingRes = await client.send({ ...base, activity: { type: 'typing' } });
+  assert.equal(typingRes.error?.code, 'NOT_CONNECTED');
+
+  // Non-typing send/update/delete wait for reconnect and deliver once connected.
+  const sendPromise = client.send({ ...base, activity: { type: 'message', text: 'final reply' } });
+  const updatePromise = client.update({ ...base, messageId: 'm1', activity: { type: 'message', text: 'edited' } });
+  const deletePromise = client.deleteActivity({ ...base, messageId: 'm1' });
+  await flush();
+  assert.deepEqual(emitted.filter(e => e.event !== 'ping'), []);
+
+  t.mock.timers.tick(252);
+  socket.emitReserved('connect');
+  const [sendRes, updateRes, deleteRes] = await Promise.all([sendPromise, updatePromise, deletePromise]);
+  assert.equal(sendRes.messageId, 'msg-sendActivity');
+  assert.equal(updateRes.messageId, 'msg-updateActivity');
+  assert.equal(deleteRes.messageId, 'msg-deleteActivity');
+  assert.deepEqual(emitted.map(e => e.event), ['sendActivity', 'updateActivity', 'deleteActivity']);
+});
+
+test('chatThread send waits briefly for relayCapabilities after reconnect and enforces capability checks', async t => {
+  const { client, socket } = await fixture(t);
+  t.mock.method(socket, 'emit', (event, payload) => {
+    if (event === 'sendActivity') {
+      const cb = client.pendingSends.get(payload.requestId);
+      client.pendingSends.delete(payload.requestId);
+      cb({ messageId: 'thread-msg-1' });
+    }
+    return socket;
+  });
+
+  socket.emitReserved('connect');
+  socket.emitReserved('disconnect', 'transport close');
+
+  const opts = {
+    conversationId: '19:chat@thread.v2',
+    serviceUrl: 'https://smba.trafficmanager.net/amer/',
+    chatThread: { chatId: '19:chat@thread.v2', rootMessageId: 'root-1' },
+    activity: { type: 'message', text: 'thread reply' },
+  };
+  const sendPromise = client.send(opts);
+  t.mock.timers.tick(250);
+  socket.emitReserved('connect');
+  await flush();
+  // Capabilities arrive 28ms after connect.
+  t.mock.timers.tick(28);
+  socket.emitEvent(['relayCapabilities', ['chat-threads-v1']]);
+  const res = await sendPromise;
+  assert.equal(res.messageId, 'thread-msg-1');
+
+  // Reconnect against an older relay that sends no relayCapabilities within 1s still reports RELAY_UPGRADE_REQUIRED.
+  socket.emitReserved('disconnect', 'transport close');
+  const oldRelayPromise = client.send(opts);
+  t.mock.timers.tick(200);
+  socket.emitReserved('connect');
+  await flush();
+  t.mock.timers.tick(1000);
+  const oldRes = await oldRelayPromise;
+  assert.equal(oldRes.error?.code, 'RELAY_UPGRADE_REQUIRED');
+});

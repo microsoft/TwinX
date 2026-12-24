@@ -68,6 +68,8 @@ import { InteractiveSignInRequired, type TokenSource } from '../auth/az-cli-sour
 const MAX_RETRY_WINDOW_MS = 3 * 24 * 60 * 60 * 1000;
 const PROACTIVE_TOKEN_REFRESH_BUFFER_MS = 2 * 60_000;
 const WAKE_DISCONNECT_WINDOW_MS = 30_000;
+const RECONNECT_SEND_WAIT_MS = 15_000;
+const CAPABILITIES_SETTLE_WAIT_MS = 1_000;
 
 export interface RelayClientOptions {
   activityStoreId?: string;
@@ -202,6 +204,9 @@ export class RelayClient extends EventEmitter {
   private pendingSends = new Map<string, (r: SendResult) => void>();
   private pendingMemberReads = new Map<string, (r: MembersResult) => void>();
   private relayCapabilities = new Set<string>();
+  private hasConnectedOnce = false;
+  private awaitingCapabilities = false;
+  private readonly reconnectWaiters = new Set<() => void>();
   private readonly botStates = new Map<string, { data: Record<string, unknown>; json: string }>();
   private machineName: Promise<string | undefined> | null = null;
 
@@ -417,6 +422,8 @@ export class RelayClient extends EventEmitter {
     if (this.intentionalShutdown) return;
     const url = this.opts.relayUrl;
     this.relayCapabilities.clear();
+    this.hasConnectedOnce = false;
+    this.awaitingCapabilities = false;
     log.info('[relay] connecting', { url, botAppId: this.opts.botAppId, tokenLen: token.length });
     this.socket = io(`${url}/twin`, {
       transports: ['websocket'],
@@ -438,6 +445,8 @@ export class RelayClient extends EventEmitter {
     this.socket.on('connect', () => {
       if (this.stopIfRetryWindowExpired()) return;
       this.connected = true;
+      this.hasConnectedOnce = true;
+      this.awaitingCapabilities = true;
       if (this.retryWindowTimer) clearTimeout(this.retryWindowTimer);
       this.retryWindowTimer = null;
       this.retryDeadline = null;
@@ -450,11 +459,13 @@ export class RelayClient extends EventEmitter {
         this.emitBotState(topic, entry.data);
       }
       this.emit('connected');
+      this.wakeReconnectWaiters();
     });
 
     const socket = this.socket;
     socket.on('disconnect', (reason) => {
       this.connected = false;
+      this.awaitingCapabilities = false;
       this.relayCapabilities.clear();
       this.failMemberReads();
       log.warn('[relay] disconnected', { reason, intentional: this.intentionalShutdown });
@@ -478,6 +489,7 @@ export class RelayClient extends EventEmitter {
             });
           }
         }
+        this.wakeReconnectWaiters();
       }
     });
 
@@ -720,8 +732,10 @@ export class RelayClient extends EventEmitter {
     this.socket.on('relayCapabilities', (caps: unknown) => {
       const list = Array.isArray(caps) ? caps.filter((cap): cap is string => typeof cap === 'string') : [];
       this.relayCapabilities = new Set(list);
+      this.awaitingCapabilities = false;
       log.info('[relay] capabilities received', { caps: list });
       this.emit('relayCapabilities', list);
+      this.wakeReconnectWaiters();
     });
 
     this.socket.on('botProfile', (raw: unknown) => {
@@ -960,6 +974,8 @@ export class RelayClient extends EventEmitter {
     if (this.pingInterval) clearInterval(this.pingInterval);
     this.pingInterval = null;
     this.failMemberReads();
+    this.hasConnectedOnce = false;
+    this.awaitingCapabilities = false;
     this.relayCapabilities.clear();
     if (this.socket) {
       this.socket.removeAllListeners();
@@ -967,6 +983,7 @@ export class RelayClient extends EventEmitter {
       this.socket = null;
     }
     this.connected = false;
+    this.wakeReconnectWaiters();
   }
 
   async listPeers(conversationId: string, includePresence = false): Promise<PeerResult> {
@@ -1019,27 +1036,90 @@ export class RelayClient extends EventEmitter {
     this.pendingMemberReads.clear();
   }
 
+  private waitForWake(ms: number): Promise<void> {
+    return new Promise<void>((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        this.reconnectWaiters.delete(finish);
+        resolve();
+      };
+      const timer = setTimeout(finish, ms);
+      this.reconnectWaiters.add(finish);
+    });
+  }
+
+  private wakeReconnectWaiters(): void {
+    const waiters = [...this.reconnectWaiters];
+    this.reconnectWaiters.clear();
+    for (const wake of waiters) wake();
+  }
+
+  private async waitForConnected(
+    op: 'send' | 'update' | 'delete',
+    conv: string,
+    requiredCap?: string,
+  ): Promise<boolean> {
+    if (this.socket && this.connected) return true;
+    if (!this.hasConnectedOnce || !this.isReconnecting()) return false;
+    const startedAt = this.currentTime();
+    const deadline = startedAt + RECONNECT_SEND_WAIT_MS;
+    log.info(`[relay] ${op} waiting for reconnect`, {
+      conv: shortConv(conv),
+      waitMs: RECONNECT_SEND_WAIT_MS,
+    });
+    let capDeadline: number | null = null;
+    while (true) {
+      if (this.socket && this.connected) {
+        if (!requiredCap || this.relayCapabilities.has(requiredCap) || !this.awaitingCapabilities) {
+          log.info(`[relay] ${op} resumed after reconnect`, {
+            conv: shortConv(conv),
+            waitedMs: Math.max(0, this.currentTime() - startedAt),
+          });
+          return true;
+        }
+        capDeadline ??= Math.min(deadline, this.currentTime() + CAPABILITIES_SETTLE_WAIT_MS);
+        const capRemaining = capDeadline - this.currentTime();
+        if (capRemaining <= 0) return true;
+        await this.waitForWake(capRemaining);
+        continue;
+      }
+      capDeadline = null;
+      if (!this.hasConnectedOnce || !this.isReconnecting()) return false;
+      const remaining = deadline - this.currentTime();
+      if (remaining <= 0) return false;
+      await this.waitForWake(remaining);
+    }
+  }
+
   /**
    * Send an outbound activity (the agent's reply). Resolves with the
    * sendResult from the relay (success or error). Times out at 30s.
    */
-  send(opts: SendOpts): Promise<SendResult> {
-    if (!this.socket || !this.connected) {
+  async send(opts: SendOpts): Promise<SendResult> {
+    const act = opts.activity as { type?: string; text?: string } | undefined;
+    const isTyping = act?.type === 'typing';
+    const requiredCap = opts.chatThread !== undefined ? 'chat-threads-v1' : undefined;
+    const ready = isTyping
+      ? !!(this.socket && this.connected)
+      : await this.waitForConnected('send', opts.conversationId, requiredCap);
+    if (!ready || !this.socket || !this.connected) {
       log.warn('[relay] send rejected — not connected', {
         conv: shortConv(opts.conversationId),
         hadSocket: !!this.socket,
         connected: this.connected,
       });
-      return Promise.resolve({ error: { code: 'NOT_CONNECTED', message: 'relay not connected' } });
+      return { error: { code: 'NOT_CONNECTED', message: 'relay not connected' } };
     }
     if (opts.chatThread !== undefined && !this.relayCapabilities.has('chat-threads-v1')) {
-      return Promise.resolve({ error: {
+      return { error: {
         code: 'RELAY_UPGRADE_REQUIRED', message: 'Relay does not advertise chat-threads-v1; upgrade Relay before sending chat threads',
-      } });
+      } };
     }
     const requestId = randomUUID();
     const startedAt = Date.now();
-    const act = opts.activity as { type?: string; text?: string } | undefined;
     log.info('[relay] send', {
       requestId,
       conv: shortConv(opts.conversationId),
@@ -1080,20 +1160,22 @@ export class RelayClient extends EventEmitter {
   }
 
   /** Update a previously-posted activity (Teams edit). */
-  update(opts: UpdateOpts): Promise<SendResult> {
-    if (!this.socket || !this.connected) {
+  async update(opts: UpdateOpts): Promise<SendResult> {
+    const requiredCap = opts.chatThread !== undefined ? 'chat-threads-v1' : undefined;
+    const ready = await this.waitForConnected('update', opts.conversationId, requiredCap);
+    if (!ready || !this.socket || !this.connected) {
       log.warn('[relay] update rejected — not connected', {
         conv: shortConv(opts.conversationId),
         messageId: opts.messageId,
         hadSocket: !!this.socket,
         connected: this.connected,
       });
-      return Promise.resolve({ error: { code: 'NOT_CONNECTED', message: 'relay not connected' } });
+      return { error: { code: 'NOT_CONNECTED', message: 'relay not connected' } };
     }
     if (opts.chatThread !== undefined && !this.relayCapabilities.has('chat-threads-v1')) {
-      return Promise.resolve({ error: {
+      return { error: {
         code: 'RELAY_UPGRADE_REQUIRED', message: 'Relay does not advertise chat-threads-v1; upgrade Relay before editing chat threads',
-      } });
+      } };
     }
     const requestId = randomUUID();
     const startedAt = Date.now();
@@ -1137,20 +1219,22 @@ export class RelayClient extends EventEmitter {
    * Resolves with the (echoed) messageId on success, or an error. Times out
    * at 30s, mirroring send()/update().
    */
-  deleteActivity(opts: DeleteOpts): Promise<SendResult> {
-    if (!this.socket || !this.connected) {
+  async deleteActivity(opts: DeleteOpts): Promise<SendResult> {
+    const requiredCap = opts.chatThread !== undefined ? 'chat-threads-v1' : undefined;
+    const ready = await this.waitForConnected('delete', opts.conversationId, requiredCap);
+    if (!ready || !this.socket || !this.connected) {
       log.warn('[relay] delete rejected — not connected', {
         conv: shortConv(opts.conversationId),
         messageId: opts.messageId,
         hadSocket: !!this.socket,
         connected: this.connected,
       });
-      return Promise.resolve({ error: { code: 'NOT_CONNECTED', message: 'relay not connected' } });
+      return { error: { code: 'NOT_CONNECTED', message: 'relay not connected' } };
     }
     if (opts.chatThread !== undefined && !this.relayCapabilities.has('chat-threads-v1')) {
-      return Promise.resolve({ error: {
+      return { error: {
         code: 'RELAY_UPGRADE_REQUIRED', message: 'Relay does not advertise chat-threads-v1; upgrade Relay before deleting chat threads',
-      } });
+      } };
     }
     const requestId = randomUUID();
     const startedAt = Date.now();

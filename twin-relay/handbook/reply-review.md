@@ -2,7 +2,7 @@ A separate model checks eligible outgoing replies only, before Twin sends them.
 
 ## Default and configuration
 
-On by default with one retry. In Console > Settings > Messages & replies > AI reply review, choose Off and save to disable, or follow the panel's processing and cost approval to customize.
+On by default with one retry. In Console > Settings > Messages & replies > AI reply review, choose Off and save to disable, or follow the panel's processing and cost approval to customize. The Reviewer model list offers **Follow business session (default)** plus verified Reviewer models and your bot's current main model that are available on your Copilot account. If an upgrade or a main-model change leaves a saved Reviewer model unsupported, cross-model replies are held (`REVIEW_MODEL_NOT_SUPPORTED`) with no Reviewer inference; switch to **Follow business session (default)** or another supported model and save (or turn review **Off**) to recover.
 
 ## What it reviews
 

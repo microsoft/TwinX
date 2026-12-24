@@ -8,6 +8,7 @@ const PUBLIC_FAILURES = {
   REVIEW_SOURCE_FILES_LOCKED: 'A source-session file is locked, so the Reviewer could not copy it. Keep live browser profiles outside session-state/<id>/files/. Ask the task owner to release only task-owned resources when safe, then request a new check. Preserve shared browsers and session history. The draft remains withheld.',
   REVIEW_COMPACTION_FAILED: 'The Reviewer could not reduce its context through compaction. The draft remains withheld.',
   REVIEW_MODEL_NOT_ENABLED: 'The configured Reviewer model is not enabled for this Copilot account. Select an enabled model or restore follow-business.',
+  REVIEW_MODEL_NOT_SUPPORTED: 'The configured Reviewer model is not in the supported Reviewer model list. Select a verified Reviewer model, the current main model, or restore follow-business.',
   REVIEW_AUTH_IDENTITY_UNAVAILABLE: 'An authenticated identity and valid GitHub host could not be established for both runtimes.',
   REVIEW_AUTH_IDENTITY_MISMATCH: 'The authenticated business and Reviewer accounts or GitHub hosts do not match.',
   REVIEW_SOURCE_PREFIX_UNAVAILABLE: 'The effective business system/cache prefix is unavailable or invalid.',
@@ -132,7 +133,9 @@ export function reviewFailureReason(error: unknown, context: {
       : error instanceof Error ? error.name : 'UNKNOWN_ERROR';
   const explanation = code === 'REVIEW_MODEL_NOT_ENABLED'
     ? 'The configured Reviewer model is absent from the current Copilot account enabled-model list; no inference was submitted for this check. Select an enabled Reviewer model or restore follow-business.'
-    : code === 'REVIEW_AUTH_IDENTITY_MISMATCH'
+    : code === 'REVIEW_MODEL_NOT_SUPPORTED'
+      ? 'The configured Reviewer model is not in the supported Reviewer model list; no inference was submitted for this check. Select a verified Reviewer model, the current main model, or restore follow-business.'
+      : code === 'REVIEW_AUTH_IDENTITY_MISMATCH'
       ? 'The authenticated business and Reviewer identities or GitHub hosts do not match.'
       : code === 'REVIEW_AUTH_IDENTITY_UNAVAILABLE'
         ? 'The authenticated identity/host could not be established for both runtimes.'

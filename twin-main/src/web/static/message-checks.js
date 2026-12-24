@@ -8,6 +8,20 @@ import { openModal } from './dialogs.js';
 import { openRaiAudit } from './rai-metadata.js';
 import { wireExternalLink } from './external-links.js';
 
+/** Intersect the user's live Copilot model catalog with the supported Reviewer
+ *  model allowlist so models unavailable on this account are never shown. */
+export function selectAvailableReviewerModels(catalogModels, allowedReviewerModels, currentMainModel) {
+  const allowed = Array.isArray(allowedReviewerModels) ? new Set(allowedReviewerModels) : null;
+  const available = (catalogModels ?? []).filter(model =>
+    model && typeof model.id === 'string'
+    && model.id !== 'auto' && model.id !== 'fusion'
+    && (!allowed || allowed.has(model.id)));
+  const main = typeof currentMainModel === 'string' && currentMainModel.trim() ? currentMainModel.trim() : null;
+  if (!main) return available;
+  const mainEntry = available.find(model => model.id === main);
+  return mainEntry ? [mainEntry, ...available.filter(model => model.id !== main)] : available;
+}
+
 const DEFAULT_DAILY_AUDIT_TIME = '09:00';
 const RANGE_MS = {
   '24h': 24 * 60 * 60 * 1000,
@@ -368,7 +382,18 @@ export async function mountMessageChecks(container, { get, put, post, onStatus, 
   onStatus?.('Loading...');
   container.replaceChildren(h('p', { class: 'muted' }, `Loading ${SETTING_LABELS.review} settings...`));
   try {
-    const { config } = await get('/api/twin/message-checks/status');
+    const status = await get('/api/twin/message-checks/status');
+    const { config } = status;
+    const allowedModels = Array.isArray(status.allowedReviewerModels)
+      ? new Set(status.allowedReviewerModels)
+      : null;
+    const currentMainModel = typeof status.currentMainModel === 'string' && status.currentMainModel.trim()
+      ? status.currentMainModel.trim()
+      : null;
+    const isUnsupportedModel = (id) => Boolean(id) && (
+      (allowedModels ? !allowedModels.has(id) : false)
+      || (id === config.reviewerModel && config.reviewerModelUnsupported === true)
+    );
     onStatus?.({ off: 'Off', on: 'On', 'per-conv': SETTING_LABELS.perChat }[config.mode]);
     onConfig?.(config);
     const mode = h('select', { id: 'ai-check-mode', style: 'max-width:100%' },
@@ -381,7 +406,10 @@ export async function mountMessageChecks(container, { get, put, post, onStatus, 
     const reviewerModel = h('select', { id: 'ai-check-model' },
       h('option', { value: '' }, 'Follow business session (default)'));
     if (config.reviewerModel) {
-      reviewerModel.append(h('option', { value: config.reviewerModel }, config.reviewerModel));
+      const initialLabel = isUnsupportedModel(config.reviewerModel)
+        ? `${config.reviewerModel} (not supported as Reviewer)`
+        : config.reviewerModel;
+      reviewerModel.append(h('option', { value: config.reviewerModel }, initialLabel));
       reviewerModel.value = config.reviewerModel;
     }
 
@@ -404,24 +432,33 @@ export async function mountMessageChecks(container, { get, put, post, onStatus, 
     let newlyAcknowledgedDailyAudit = false;
 
     const modelStatus = h('p', { class: 'muted small', role: 'status' }, 'Loading available models...');
-    const populateModelSelect = (selectEl, defaultLabel, models) => {
+    const populateModelSelect = (selectEl, defaultLabel, models, options = {}) => {
+      const { labelFor = (model) => model.name, missingSuffix = () => '(not currently available)' } = options;
       const selected = selectEl.value;
       selectEl.replaceChildren(h('option', { value: '' }, defaultLabel),
-        ...models.map(model => h('option', { value: model.id }, model.name)));
+        ...models.map(model => h('option', { value: model.id }, labelFor(model))));
       if (selected && !models.some(model => model.id === selected)) {
-        selectEl.append(h('option', { value: selected }, `${selected} (not currently available)`));
+        selectEl.append(h('option', { value: selected }, `${selected} ${missingSuffix(selected)}`));
       }
       selectEl.value = selected;
     };
     const catalog = createModelCatalogLoader(() => get('/api/twin/copilot-models'), () => {
       const models = catalog.models.filter(model => model.id !== 'auto' && model.id !== 'fusion');
-      populateModelSelect(reviewerModel, 'Follow business session (default)', models);
+      const allowedReviewer = selectAvailableReviewerModels(catalog.models, status.allowedReviewerModels, currentMainModel);
+      populateModelSelect(reviewerModel, 'Follow business session (default)', allowedReviewer, {
+        labelFor: model => (model.id === currentMainModel ? `${model.name} (current main model)` : model.name),
+        missingSuffix: selected => (isUnsupportedModel(selected)
+          ? '(not supported as Reviewer)'
+          : '(not currently available)'),
+      });
       populateModelSelect(dailyAuditModel, 'Default Copilot model', models);
       modelStatus.textContent = catalog.error
         ? `Models unavailable: ${catalog.error.message}. Your saved selection is retained; reload to retry.`
-        : 'Only the Reviewer uses this model. Costs and context limits depend on the selected model.'
+        : 'Only verified Reviewer models and your current main model that are available on your Copilot account are shown.'
+          + ' Costs and context limits depend on the selected model.'
           + ' The SDK caches this list for the current Copilot connection. A Settings reload does not refresh it.';
       modelStatus.setAttribute('role', catalog.error ? 'alert' : 'status');
+      update();
     });
 
     const consent = h('input', { id: 'ai-check-cost', type: 'checkbox' });
@@ -438,7 +475,8 @@ export async function mountMessageChecks(container, { get, put, post, onStatus, 
       && dailyAuditModel.value === (config.dailyAuditModel ?? '');
     const note = h('p', { role: 'status', 'aria-live': 'polite' });
     const update = () => {
-      const missingPreSendConsent = mode.value !== 'off' && !consent.checked;
+      const unsupportedSelected = isUnsupportedModel(reviewerModel.value);
+      const missingPreSendConsent = mode.value !== 'off' && (!consent.checked || unsupportedSelected);
       const missingDailyAuditConsent = dailyAudit.checked && !dailyAuditConsent.checked;
       save.disabled = missingPreSendConsent || missingDailyAuditConsent;
       retryOutput.disabled = mode.value === 'off';
@@ -464,10 +502,11 @@ export async function mountMessageChecks(container, { get, put, post, onStatus, 
     const save = h('button', { type: 'button', onclick: async () => {
       save.disabled = true;
       try {
+        const omitDisallowed = mode.value === 'off' && isUnsupportedModel(reviewerModel.value);
         const nextConfig = {
           mode: mode.value,
           ...(retryOutput.checked ? { retryRejectedOutput: true } : {}),
-          ...(reviewerModel.value ? { reviewerModel: reviewerModel.value } : {}),
+          ...(reviewerModel.value && !omitDisallowed ? { reviewerModel: reviewerModel.value } : {}),
           ...(dailyAudit.checked || config.dailyAuditEnabled !== undefined
             ? { dailyAuditEnabled: dailyAudit.checked } : {}),
           ...(dailyAudit.checked && dailyAuditTime.value
@@ -525,6 +564,8 @@ export async function mountMessageChecks(container, { get, put, post, onStatus, 
       h('p', {}, h('label', { for: mode.id }, 'Mode ', mode)),
       h('p', {}, h('label', { for: reviewerModel.id }, 'Reviewer model ', reviewerModel)),
       modelStatus,
+      ...(config.reviewerModelUnsupported ? [h('p', { role: 'alert' },
+        'Your saved Reviewer model is not in the supported Reviewer model list. Select a verified Reviewer model, your current main model, or Follow business session (default) and save, or switch Mode to Off.')] : []),
       h('p', {}, h('label', { for: retryOutput.id }, retryOutput,
         ' Revise a rejected reply once')),
       ...(config.legacyConversationId !== undefined || config.requiresAuthorizationConsent ? [h('p', { role: 'alert' },

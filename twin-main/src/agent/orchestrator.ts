@@ -3318,7 +3318,8 @@ export class Orchestrator {
         await this.configureMessageChecks({
           mode: nextMode,
           ...(status.retryRejectedOutput !== undefined ? { retryRejectedOutput: status.retryRejectedOutput } : {}),
-          ...(status.reviewerModel !== undefined ? { reviewerModel: status.reviewerModel } : {}),
+          ...(status.reviewerModel !== undefined && !status.reviewerModelUnsupported
+            ? { reviewerModel: status.reviewerModel } : {}),
           ...(status.dailyAuditEnabled !== undefined ? { dailyAuditEnabled: status.dailyAuditEnabled } : {}),
           ...(status.dailyAuditTime !== undefined ? { dailyAuditTime: status.dailyAuditTime } : {}),
           ...(status.dailyAuditModel !== undefined ? { dailyAuditModel: status.dailyAuditModel } : {}),
@@ -5157,10 +5158,16 @@ export class Orchestrator {
       }
   }
 
-  getMessageCheckStatus(): { config: ReturnType<MessageChecks['status']> } {
+  getMessageCheckStatus(): {
+    config: ReturnType<MessageChecks['status']>;
+    allowedReviewerModels: string[];
+    currentMainModel: string | null;
+  } {
     if (!this.opts.messageChecks) throw new Error('Message checks are unavailable in this runtime.');
     return {
       config: this.opts.messageChecks.status(),
+      allowedReviewerModels: this.opts.messageChecks.allowedReviewerModels(),
+      currentMainModel: this.opts.messageChecks.currentMainModel(),
     };
   }
 

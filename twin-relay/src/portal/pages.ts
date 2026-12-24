@@ -354,6 +354,13 @@ const CSS = `
     animation: btn-spin 0.7s linear infinite;
   }
   @keyframes btn-spin { to { transform: rotate(360deg); } }
+  /* Submit-button loading state. */
+  button.btn-loading { position: relative; padding-left: 28px; opacity: 0.75; cursor: progress; }
+  button.btn-loading::before {
+    content: ''; position: absolute; left: 10px; top: 50%; width: 12px; height: 12px;
+    margin-top: -6px; border: 2px solid currentColor; border-right-color: transparent;
+    border-radius: 50%; animation: btn-spin 0.7s linear infinite;
+  }
   /* Version tag: one consistent muted style for every row (no padded badge),
      with an amber ⬆ marker only when an update is available. */
   .ver { display: inline-block; font-size: 13px; color: var(--text-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -1943,14 +1950,6 @@ const ICON_WIDGET_CSS = `
       .upload-pane[hidden] { display: none; }
       .icon-section [hidden] { display: none !important; }
       .outline-pane[hidden] { display: none; }
-      /* Submit-button loading state. */
-      button.btn-loading { position: relative; padding-left: 28px; opacity: 0.75; cursor: progress; }
-      button.btn-loading::before {
-        content: ''; position: absolute; left: 10px; top: 50%; width: 12px; height: 12px;
-        margin-top: -6px; border: 2px solid currentColor; border-right-color: transparent;
-        border-radius: 50%; animation: btn-spin 0.7s linear infinite;
-      }
-      @keyframes btn-spin { to { transform: rotate(360deg); } }
 `;
 
 function renderIconWidgetScript(): string {

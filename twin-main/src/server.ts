@@ -2792,7 +2792,9 @@ async function buildOrchestratorBundle(state: RuntimeState, opts: ServerOptions)
       await patchLocalOverridesMessageChecks(opts.paths, config);
       raiDailyDigest.onConfigChange(config);
     },
-    usage => orchestrator.recordTurnCredits(usage));
+    usage => orchestrator.recordTurnCredits(usage),
+    undefined,
+    () => loadEffectiveMainAgent('default', mainOverrides.getAll('default')).frontmatter.model);
 
   const historyOverride = (await readLocalOverrides(opts.paths, true))?.localHistory;
   resolveLocalHistoryEnabled(historyOverride, preview);

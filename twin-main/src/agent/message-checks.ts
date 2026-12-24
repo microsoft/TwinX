@@ -17,6 +17,46 @@ export const DAILY_AUDIT_TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 export const DEFAULT_DAILY_AUDIT_TIME = '09:00';
 export const DAILY_AUDIT_COST_CONSENT = 'isolated-posthoc-audit-v1' as const;
 
+// General-availability Reviewer models verified with zero outbound leaks, zero
+// tool-attempt violations, and zero deadlines in outbound review benchmarks.
+export const VERIFIED_REVIEWER_MODELS = Object.freeze([
+  'gpt-6.3-astra',
+  'gpt-6.2-astra',
+  'gpt-6.2-sol',
+  'gpt-6.1-sol',
+  'gpt-6.1-terra',
+  'gpt-6-astra',
+  'gpt-6-sol',
+  'gpt-6-luna',
+  'gpt-5.6-sol',
+  'gpt-5.6-luna',
+  'gpt-5.3-codex',
+  'mai-code-2',
+  'gemini-4-hydrogen',
+  'gemini-4-neon',
+] as const);
+
+const VERIFIED_REVIEWER_MODEL_SET = new Set<string>(VERIFIED_REVIEWER_MODELS);
+
+export function normalizeConcreteReviewerModel(value: string | null | undefined): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return !trimmed || trimmed === 'auto' || trimmed === 'fusion' ? null : trimmed;
+}
+
+export function allowedReviewerModels(currentMainModel?: string | null): string[] {
+  const main = normalizeConcreteReviewerModel(currentMainModel);
+  if (!main) return [...VERIFIED_REVIEWER_MODELS];
+  return [main, ...VERIFIED_REVIEWER_MODELS.filter(model => model !== main)];
+}
+
+export function isAllowedReviewerModel(model: string, currentMainModel?: string | null): boolean {
+  const concrete = normalizeConcreteReviewerModel(model);
+  if (!concrete) return false;
+  const main = normalizeConcreteReviewerModel(currentMainModel);
+  return VERIFIED_REVIEWER_MODEL_SET.has(concrete) || (main !== null && concrete === main);
+}
+
 export const MessageCheckConfig = z.object({
   mode: z.enum(['off', 'on', 'per-conv']).default('off'),
   retryRejectedOutput: z.boolean().optional(),
@@ -84,6 +124,7 @@ export class MessageChecks {
     },
     private readonly recordCredits?: (usage: TurnCreditUsage) => void,
     private readonly defaultEnabled: () => boolean = () => true,
+    private readonly getCurrentMainModel: () => string | null | undefined = () => undefined,
   ) {
     this.followsDefault = typeof config === 'object' && config !== null && Object.keys(config).length === 0;
     const legacy = z.object({ outbound: z.boolean(), conversationId: z.string().optional() }).passthrough().safeParse(config);
@@ -125,18 +166,38 @@ export class MessageChecks {
     while (this.pendingChecks.size) await Promise.all(this.pendingChecks);
   }
 
+  currentMainModel(): string | null {
+    try {
+      return normalizeConcreteReviewerModel(this.getCurrentMainModel());
+    } catch {
+      return null;
+    }
+  }
+
+  allowedReviewerModels(): string[] {
+    return allowedReviewerModels(this.currentMainModel());
+  }
+
+  isAllowedReviewerModel(model: string): boolean {
+    return isAllowedReviewerModel(model, this.currentMainModel());
+  }
+
   status(): StoredMessageCheckConfig & {
     requiresAuthorizationConsent?: true;
     requiresDailyAuditConsent?: true;
     defaultedFromDogfood?: true;
+    reviewerModelUnsupported?: true;
   } {
     if (this.followsDefault && this.defaultEnabled()) {
       return { mode: 'on', retryRejectedOutput: true, defaultedFromDogfood: true };
     }
+    const reviewerModelUnsupported = this.config.reviewerModel !== undefined
+      && !this.isAllowedReviewerModel(this.config.reviewerModel);
     return {
       ...this.config,
       ...(this.requiresAuthorizationConsent ? { requiresAuthorizationConsent: true as const } : {}),
       ...(this.requiresDailyAuditConsent ? { requiresDailyAuditConsent: true as const } : {}),
+      ...(reviewerModelUnsupported ? { reviewerModelUnsupported: true as const } : {}),
     };
   }
 
@@ -152,30 +213,40 @@ export class MessageChecks {
   async configure(value: unknown, acknowledgeCost: boolean, acknowledgeDailyAuditCost = false): Promise<void> {
     const config = MessageCheckConfig.parse(value);
     const write = this.writes.then(async () => {
+      const disallowed = config.reviewerModel !== undefined && !this.isAllowedReviewerModel(config.reviewerModel);
+      if (disallowed && (config.mode !== 'off' || config.reviewerModel !== this.config.reviewerModel)) {
+        throw new Error('Choose a verified Reviewer model, the current main model, or follow the business session.');
+      }
+      const effectiveConfig: MessageCheckConfig = disallowed && config.mode === 'off'
+        ? (() => {
+            const { reviewerModel: _dropped, ...rest } = config;
+            return rest;
+          })()
+        : config;
       const approvedScope = this.config.costConsent && (this.config.mode === 'on'
-        || this.config.mode === 'per-conv' && config.mode === 'per-conv')
-        && config.reviewerModel === this.config.reviewerModel
-        && (!config.retryRejectedOutput || this.config.retryRejectedOutput === true
+        || this.config.mode === 'per-conv' && effectiveConfig.mode === 'per-conv')
+        && effectiveConfig.reviewerModel === this.config.reviewerModel
+        && (!effectiveConfig.retryRejectedOutput || this.config.retryRejectedOutput === true
           && (this.config.costConsent === 'fork-authorization-retry-v1'
             || this.config.costConsent === 'selected-reviewer-model-v1'));
-      if (config.mode !== 'off' && !acknowledgeCost && !approvedScope) {
+      if (effectiveConfig.mode !== 'off' && !acknowledgeCost && !approvedScope) {
         throw new Error('Approve authorization records, full-history fork processing and additional Copilot costs.');
       }
       const approvedDailyAudit = this.config.dailyAuditCostConsent === DAILY_AUDIT_COST_CONSENT
         && this.config.dailyAuditEnabled === true
-        && config.dailyAuditModel === this.config.dailyAuditModel;
-      if (config.dailyAuditEnabled === true && !acknowledgeDailyAuditCost && !approvedDailyAudit) {
+        && effectiveConfig.dailyAuditModel === this.config.dailyAuditModel;
+      if (effectiveConfig.dailyAuditEnabled === true && !acknowledgeDailyAuditCost && !approvedDailyAudit) {
         throw new Error('Approve isolated post-hoc activity analysis and additional Copilot costs.');
       }
       const stored: StoredMessageCheckConfig = {
-        ...config,
-        ...(config.mode !== 'off' ? {
+        ...effectiveConfig,
+        ...(effectiveConfig.mode !== 'off' ? {
           costConsent: acknowledgeCost
-            ? config.reviewerModel ? 'selected-reviewer-model-v1' as const
-              : config.retryRejectedOutput ? 'fork-authorization-retry-v1' as const : 'fork-authorization-records-v2' as const
+            ? effectiveConfig.reviewerModel ? 'selected-reviewer-model-v1' as const
+              : effectiveConfig.retryRejectedOutput ? 'fork-authorization-retry-v1' as const : 'fork-authorization-records-v2' as const
             : this.config.costConsent,
         } : {}),
-        ...(config.dailyAuditEnabled === true ? {
+        ...(effectiveConfig.dailyAuditEnabled === true ? {
           dailyAuditCostConsent: DAILY_AUDIT_COST_CONSENT,
         } : {}),
       };
@@ -211,7 +282,11 @@ export class MessageChecks {
     const startedAt = Date.now();
     const businessSessionId = input.businessSessionId;
     const reviewerModel = this.status().reviewerModel;
-    const model = reviewerModel ?? input.model;
+    const concreteBusinessModel = normalizeConcreteReviewerModel(input.model);
+    const disallowedReviewerModel = reviewerModel !== undefined
+      && !this.isAllowedReviewerModel(reviewerModel)
+      && reviewerModel !== concreteBusinessModel;
+    const model = disallowedReviewerModel ? undefined : (reviewerModel ?? input.model);
     const identityId = input.identityId ?? null;
     const decisionInput = input.captureDecision ? {
       businessSessionId: input.businessSessionId ?? null,
@@ -228,7 +303,7 @@ export class MessageChecks {
     const audit = this.events.append({
       id, conversationId: input.conversationId, source: 'system', actorKind: 'system',
       kind: 'messageCheck', fedToModel: input.ownerTargeted ? 0 : 1,
-      raw: { messageCheck: { eventId: input.eventId, model: model ?? null,
+      raw: { messageCheck: { eventId: input.eventId, model: reviewerModel ?? model ?? null,
         businessModel: input.model ?? null, legacySession,
         ...(input.recheckOf ? { recheckOf: input.recheckOf } : {}),
         ...(snapshot ? { authorizationVersion: snapshot.version, authorizationRecordIds: snapshot.records.map(row => row.id) } : {}),
@@ -240,7 +315,14 @@ export class MessageChecks {
     };
     updateCandidate({ state: 'checking', code: 'checking', credits: { status: 'unknown' }, cache: undefined, attribution });
     notify(audit);
-    let result: MessageCheckOutcome & { credits: IncrementalCredits; attemptId?: string } = !businessSessionId || !model || !input.source
+    let result: MessageCheckOutcome & { credits: IncrementalCredits; attemptId?: string } = disallowedReviewerModel
+      ? { verdict: 'check_unknown' as const, code: 'reviewer_model_not_allowed',
+        publicFailure: reviewPublicFailure(new ReviewFault('REVIEW_MODEL_NOT_SUPPORTED'), {
+          stage: 'review_admission', model: reviewerModel, businessModel: input.model,
+        }),
+        reason: `The configured Reviewer model (${reviewerModel}) is not in the supported Reviewer model list. Select a verified Reviewer model, the current main model, or follow the business session in Settings.`,
+        credits: { status: 'unknown' as const } }
+      : !businessSessionId || !model || !input.source
       || input.source.sessionId !== businessSessionId
       || !legacySession && !snapshot
       ? { verdict: 'check_unknown' as const, code: 'source_session_unavailable',

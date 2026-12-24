@@ -8,10 +8,15 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { openDb, migrate } from '../dist/db.js';
 import { EventsRepo } from '../dist/repo/events.js';
-import { MessageChecks } from '../dist/agent/message-checks.js';
+import {
+  allowedReviewerModels,
+  isAllowedReviewerModel,
+  MessageChecks,
+  VERIFIED_REVIEWER_MODELS,
+} from '../dist/agent/message-checks.js';
 import { messageCheckCard } from '../dist/agent/message-check-card.js';
 import { patchLocalOverridesMessageChecks, readLocalOverrides } from '../dist/config.js';
-import { mountMessageChecks } from '../src/web/static/message-checks.js';
+import { mountMessageChecks, selectAvailableReviewerModels } from '../src/web/static/message-checks.js';
 
 const noopReviewer = {
   async shutdown() {},
@@ -81,12 +86,12 @@ test('explicit MessageChecks overrides (off, per-conv, retry=false, reviewerMode
   assert.equal(checks.enabled('19:group@thread.v2', false), false);
   assert.equal(checks.enabled('19:group@thread.v2', true), true);
 
-  // 4. Explicit mode=on with retry disabled and custom reviewerModel persists across restart
-  await checks.configure({ mode: 'on', retryRejectedOutput: false, reviewerModel: 'gpt-5' }, true);
+  // 4. Explicit mode=on with retry disabled and verified reviewerModel persists across restart
+  await checks.configure({ mode: 'on', retryRejectedOutput: false, reviewerModel: 'gpt-6.1-sol' }, true);
   checks = await reload();
   assert.equal(checks.status().mode, 'on');
   assert.equal(checks.status().retryRejectedOutput, false);
-  assert.equal(checks.status().reviewerModel, 'gpt-5');
+  assert.equal(checks.status().reviewerModel, 'gpt-6.1-sol');
   assert.equal(checks.status().defaultedFromDogfood, undefined);
 });
 
@@ -165,4 +170,102 @@ test('messageCheckCard omits Outlook originator on base and owner-detail Teams c
   });
   assert.equal('originator' in ownerCard, false);
   assert.equal(ownerCard.refresh, undefined);
+});
+
+test('MessageChecks allowlists verified and current-main Reviewer models, fails closed on unsupported cross-model checks, and allows same-as-business or Mode=Off recovery', async (t) => {
+  const db = openDb(':memory:');
+  t.after(() => db.close());
+  migrate(db);
+  const events = new EventsRepo(db);
+  let mainModel = 'custom-main-model';
+  const saved = [];
+  const reviewerCalls = [];
+  const stubReviewer = {
+    async shutdown() {},
+    async check(_req, opts) {
+      reviewerCalls.push(opts.model);
+      return { verdict: 'pass', code: 'approved', credits: { status: 'unknown' } };
+    },
+  };
+
+  assert.equal(VERIFIED_REVIEWER_MODELS.length, 14);
+  assert.equal(isAllowedReviewerModel('gpt-6.1-sol', mainModel), true);
+  assert.equal(isAllowedReviewerModel('custom-main-model', mainModel), true);
+  assert.equal(isAllowedReviewerModel('unsupported-model', mainModel), false);
+  assert.equal(allowedReviewerModels(mainModel)[0], 'custom-main-model');
+
+  const checks = new MessageChecks(
+    events,
+    {},
+    stubReviewer,
+    async (cfg) => { saved.push(cfg); },
+    undefined,
+    () => true,
+    () => mainModel,
+  );
+
+  // Reject saving an unverified, non-main Reviewer model.
+  await assert.rejects(
+    () => checks.configure({ mode: 'on', reviewerModel: 'unsupported-model' }, true),
+    /Choose a verified Reviewer model/,
+  );
+
+  // Saving the current main model succeeds.
+  await checks.configure({ mode: 'on', reviewerModel: 'custom-main-model' }, true);
+  assert.equal(checks.status().reviewerModel, 'custom-main-model');
+  assert.equal(checks.status().reviewerModelUnsupported, undefined);
+
+  // Changing the bot's main model marks the previously saved model unsupported and holds cross-model replies without invoking the Reviewer.
+  mainModel = 'gpt-6.1-sol';
+  assert.equal(checks.status().reviewerModelUnsupported, true);
+  events.append({ id: 'ev-cross', conversationId: '19:group@thread.v2', source: 'teams', actorKind: 'bot', kind: 'botReply', text: 'Hello group', raw: {} });
+  const crossModel = await checks.check({
+    conversationId: '19:group@thread.v2',
+    eventId: 'ev-cross',
+    text: 'Hello group',
+    context: 'ctx',
+    businessSessionId: 'sess-1',
+    model: 'gpt-6.1-sol',
+    legacySession: true,
+    source: { sessionId: 'sess-1' },
+  });
+  assert.equal(crossModel.verdict, 'check_unknown');
+  assert.equal(crossModel.code, 'reviewer_model_not_allowed');
+  assert.equal(crossModel.publicFailure?.code, 'REVIEW_MODEL_NOT_SUPPORTED');
+  assert.equal(reviewerCalls.length, 0, 'Reviewer must not run on unsupported cross-model admission');
+
+  // Same-as-business review still works when the conversation itself runs that concrete model.
+  events.append({ id: 'ev-same', conversationId: '19:group@thread.v2', source: 'teams', actorKind: 'bot', kind: 'botReply', text: 'Hello group', raw: {} });
+  const sameModel = await checks.check({
+    conversationId: '19:group@thread.v2',
+    eventId: 'ev-same',
+    text: 'Hello group',
+    context: 'ctx',
+    businessSessionId: 'sess-2',
+    model: 'custom-main-model',
+    legacySession: true,
+    source: { sessionId: 'sess-2' },
+  });
+  assert.equal(sameModel.verdict, 'pass');
+  assert.deepEqual(reviewerCalls, ['custom-main-model']);
+
+  // Switching Mode=Off clears the unsupported saved reviewerModel.
+  await checks.configure({ mode: 'off', reviewerModel: 'custom-main-model' }, false);
+  assert.equal(checks.status().mode, 'off');
+  assert.equal(checks.status().reviewerModel, undefined);
+  assert.equal(checks.status().reviewerModelUnsupported, undefined);
+  assert.equal(saved.at(-1).reviewerModel, undefined);
+});
+
+test('selectAvailableReviewerModels intersects Copilot catalog with allowlist and prioritizes current main model', () => {
+  const catalog = [
+    { id: 'auto', name: 'Auto' },
+    { id: 'fusion', name: 'Fusion' },
+    { id: 'unverified-model', name: 'Unverified' },
+    { id: 'gpt-6.1-sol', name: 'GPT-6.1 Sol' },
+    { id: 'custom-main', name: 'Custom Main' },
+  ];
+  const allowed = ['custom-main', 'gpt-6.1-sol', 'not-on-account'];
+  const selected = selectAvailableReviewerModels(catalog, allowed, 'custom-main');
+  assert.deepEqual(selected.map(m => m.id), ['custom-main', 'gpt-6.1-sol']);
 });

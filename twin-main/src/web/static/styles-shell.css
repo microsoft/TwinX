@@ -336,7 +336,7 @@ main {
 @media (max-width: 1464px) {
   header {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto;
     gap: var(--sp-3);
   }
   header nav { display: none; }
@@ -646,21 +646,28 @@ main {
   .teams-app-banner, .tz-banner { transition: none; animation: none; }
 }
 
+@media (max-width: 780px) {
+  header { padding: var(--sp-2) 10px; gap: var(--sp-2); }
+  .status { gap: 6px; }
+  .restart-menu > summary.primary-link { padding: 4px 8px; }
+  .status-card summary { padding: 4px 8px; }
+  .status-summary-sep,
+  #status-summary-latency { display: none; }
+}
+
 @media (max-width: 640px) {
   header { padding: var(--sp-2); }
-  .brand .instance-name,
   .brand .muted { display: none; }
 }
 
-/* Phones: keep the header to one row so the page below keeps its height.
-   The page menu already names the current page, so the brand can go. */
-@media (max-width: 460px) {
+/* Narrow panes & phones: keep the header to one row so the page below keeps its height.
+   The page menu already names the current page, so the brand can go without clipping status. */
+@media (max-width: 520px) {
   header { grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-2); }
   .page-switcher { grid-column: 1; grid-row: 1; }
   .brand { display: none; }
   .status { grid-column: 2; grid-row: 1; gap: 6px; }
-  .restart-menu > summary.primary-link { padding: 4px 8px; }
-  .restart-menu .route-menu { left: 0; right: auto; }
+  .restart-menu .route-menu { left: auto; right: 0; }
   .status-card summary { padding: 4px 6px; }
   .status-panel { right: 0; width: calc(100vw - 16px); }
 }

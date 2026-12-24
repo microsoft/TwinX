@@ -288,3 +288,31 @@ test('every botSetting key mapped in app.js makeConfigSection exists in SETTINGS
     );
   }
 });
+
+test('Console header compacts cleanly across narrow viewports without clipping status', () => {
+  const html = asset('index.html');
+  const shellCss = asset('styles-shell.css');
+  const mediaBlock = (source, query) => {
+    const start = source.indexOf(query);
+    assert.ok(start >= 0, `missing ${query} block`);
+    const open = source.indexOf('{', start);
+    let depth = 0;
+    for (let i = open; i < source.length; i++) {
+      if (source[i] === '{') depth++;
+      else if (source[i] === '}' && --depth === 0) return source.slice(open + 1, i);
+    }
+    throw new Error(`unclosed ${query} block`);
+  };
+
+  assert.ok(html.includes('class="status-summary-sep"'), 'status summary separator is selectable for narrow compaction');
+  const media1464 = mediaBlock(shellCss, '@media (max-width: 1464px)');
+  assert.match(media1464, /header\s*\{[^}]*grid-template-columns:\s*minmax\(0, auto\) minmax\(0, 1fr\) auto/);
+  const media780 = mediaBlock(shellCss, '@media (max-width: 780px)');
+  assert.match(media780, /\.status-summary-sep,\s*#status-summary-latency\s*\{\s*display:\s*none;\s*\}/);
+  const media640 = mediaBlock(shellCss, '@media (max-width: 640px)');
+  assert.match(media640, /\.brand \.muted\s*\{\s*display:\s*none;\s*\}/);
+  const media520 = mediaBlock(shellCss, '@media (max-width: 520px)');
+  assert.match(media520, /header\s*\{\s*grid-template-columns:\s*minmax\(0, 1fr\) auto;/);
+  assert.match(media520, /\.brand\s*\{\s*display:\s*none;\s*\}/);
+  assert.match(media520, /\.restart-menu \.route-menu\s*\{\s*left:\s*auto;\s*right:\s*0;\s*\}/);
+});

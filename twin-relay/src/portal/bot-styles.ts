@@ -86,6 +86,8 @@ export const botStyles = `
   min-height:var(--ctl-h-sm); padding:0 11px; font-size:13.5px; border-radius:var(--ctl-r-sm);
 }
 .owner-ui :is(button,.btn):disabled { cursor:not-allowed; opacity:.5 }
+.owner-ui button.btn-loading, .owner-ui button.btn-loading:disabled { position:relative; padding-left:32px; opacity:0.75; cursor:progress }
+.owner-ui button.btn-loading::before { content:''; position:absolute; left:12px; top:50%; width:12px; height:12px; margin-top:-6px; border:2px solid currentColor; border-right-color:transparent; border-radius:50%; animation:btn-spin .7s linear infinite }
 .owner-ui :is(input[type=text],input[type=search],input[type=file],select) {
   font:inherit; border:1px solid var(--edge); padding:9px 13px; border-radius:var(--ctl-r); color:var(--text); background:var(--paper); max-width:100%;
   transition:border-color var(--t),box-shadow var(--t),background-color var(--t);

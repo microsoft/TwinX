@@ -488,6 +488,7 @@ async function api(method, path, body, options = {}) {
     throw Object.assign(new Error(msg), {
       status: res.status,
       ...(typeof data?.error === 'string' ? { code: data.error } : {}),
+      ...(data && typeof data === 'object' ? { body: data } : {}),
     });
   }
   return data;

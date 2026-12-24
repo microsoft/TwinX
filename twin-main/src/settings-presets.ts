@@ -701,7 +701,7 @@ function buildFieldEvaluations(host: SettingsPresetsHost, presetId: SettingsPres
     },
   });
 
-  // 13–16. Capability-gated internal features (auto-omitted when host omits them in OSS)
+  // 13–16. Capability-gated optional features (omitted when the host does not expose them)
   if (host.getAutoMemoryEnabled && host.setAutoMemoryEnabled) {
     const current = host.getAutoMemoryEnabled();
     const target = presetId !== 'strict';

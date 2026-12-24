@@ -26,7 +26,7 @@ import { EventsRepo } from '../dist/repo/events.js';
 import { registerWebRoutes } from '../dist/web/server.js';
 import { mountSettingsNavigation } from '../src/web/static/settings-navigation.js';
 
-function createFakeHost(overrides = {}, { includeInternal = true, ownerPersonal = true } = {}) {
+function createFakeHost(overrides = {}, { includeOptional = true, ownerPersonal = true } = {}) {
   const state = {
     agentMode: 'interactive',
     enableConfigDiscovery: false,
@@ -119,7 +119,7 @@ function createFakeHost(overrides = {}, { includeInternal = true, ownerPersonal 
     reloadIdleWorkers: async (opts) => { calls.push(['reloadIdleWorkers', opts]); return state.reloadResult; },
   };
 
-  if (includeInternal) {
+  if (includeOptional) {
     host.getAutoMemoryEnabled = () => state.autoMemory;
     host.setAutoMemoryEnabled = async (enabled) => { calls.push(['autoMemory', enabled]); state.autoMemory = enabled; };
     host.getWorkspaceEnabled = () => state.workspace;
@@ -354,7 +354,7 @@ test('enabling tool policy from off rejects before any mutation while turns are 
 });
 
 test('fresh bot with zero chats has zero phantom drift after Strict/Standard/Aggressive and honestly reports unavailable 1:1 fields (P0 #5)', async () => {
-  const { host } = createFakeHost({}, { includeInternal: false, ownerPersonal: false });
+  const { host } = createFakeHost({}, { includeOptional: false, ownerPersonal: false });
   const status = computeSettingsPresetsStatus(host);
   assert.equal(status.ownerPersonalObserved, false);
   assert.deepEqual(status.unavailableFields, ['Owner 1:1 WorkIQ MCP', 'Owner 1:1 GitHub Copilot Connectors']);
@@ -888,6 +888,28 @@ test('settings-presets.js binds modal to reviewed digest across delayed GET refr
     await new Promise((r) => setImmediate(r));
     assert.equal(posts.length, 3);
     assert.equal(body.querySelectorAll((n) => n.tagName === 'DIALOG').length, 0, 'modal closes on successful retry');
+
+    // Code-only STALE_PREVIEW (without err.body) refreshes via GET and shows toast when diffCount drops to 0.
+    const toasts = [];
+    let codeGetCount = 0;
+    const codePanel = createSettingsPresetsSection({
+      get: async () => (++codeGetCount === 1 ? statusA : statusMatched),
+      post: async () => {
+        const err = new Error('Conflict');
+        err.status = 409;
+        err.code = 'STALE_PREVIEW';
+        throw err;
+      },
+      showToast: (msg) => { toasts.push(msg); },
+      onApplied: async () => {},
+    });
+    await new Promise((r) => setImmediate(r));
+    codePanel.element.querySelectorAll((n) => n.dataset?.presetAction === 'standard')[0].click();
+    body.querySelectorAll((n) => n.tagName === 'BUTTON' && n.className === 'primary')[0].click();
+    await new Promise((r) => setImmediate(r));
+    assert.equal(codeGetCount, 2, 'code-only STALE_PREVIEW triggers GET refresh');
+    assert.equal(body.querySelectorAll((n) => n.tagName === 'DIALOG').length, 0, 'modal closes when refreshed diffCount is 0');
+    assert.ok(toasts.some((m) => m.includes('already matches Standard')), 'toast announces already-matched preset');
   } finally {
     globalThis.document = oldDocument;
     globalThis.Node = oldNode;

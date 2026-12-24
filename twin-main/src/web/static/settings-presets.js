@@ -197,7 +197,7 @@ export function createSettingsPresetsSection({ get, post, showToast, onApplied, 
           }
           return;
         }
-        if (/STALE_PREVIEW|changed since this preview/i.test(err?.message || '')) {
+        if (err?.code === 'STALE_PREVIEW' || /STALE_PREVIEW|changed since this preview/i.test(err?.message || '')) {
           await refresh();
           const refreshed = state?.presets?.find((p) => p.id === preset.id);
           close();
@@ -207,6 +207,8 @@ export function createSettingsPresetsSection({ get, post, showToast, onApplied, 
               state?.snapshotDigest || '',
               'Settings changed since you opened this preview. Review the updated diff below before applying.',
             );
+          } else {
+            showToast(`Your configuration already matches ${preset.shortName}.`);
           }
           return;
         }

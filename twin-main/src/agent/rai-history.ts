@@ -356,6 +356,69 @@ export function buildActivityAuditPromptPayload(input: ActivityAuditRunnerInput)
   return JSON.stringify(activityAuditPayload(input));
 }
 
+const UNSUPPORTED_WIRE_SCHEMA_KEYS = new Set([
+  'minItems',
+  'maxItems',
+  'uniqueItems',
+  'minLength',
+  'maxLength',
+  'minimum',
+  'maximum',
+  'exclusiveMinimum',
+  'exclusiveMaximum',
+  'multipleOf',
+]);
+
+const SCHEMA_MAP_KEYS = new Set([
+  'properties',
+  '$defs',
+  'definitions',
+  'patternProperties',
+  'dependentSchemas',
+]);
+
+const LITERAL_VALUE_KEYS = new Set([
+  'enum',
+  'const',
+  'default',
+  'examples',
+]);
+
+function stripUnsupportedSchemaKeywords(node: unknown): unknown {
+  if (Array.isArray(node)) {
+    return node.map(stripUnsupportedSchemaKeywords);
+  }
+  if (!node || typeof node !== 'object') {
+    return node;
+  }
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(node as Record<string, unknown>)) {
+    if (UNSUPPORTED_WIRE_SCHEMA_KEYS.has(key)) continue;
+    if (LITERAL_VALUE_KEYS.has(key)) {
+      out[key] = value;
+    } else if (SCHEMA_MAP_KEYS.has(key) && value && typeof value === 'object' && !Array.isArray(value)) {
+      const mapped: Record<string, unknown> = {};
+      for (const [entryKey, entryValue] of Object.entries(value as Record<string, unknown>)) {
+        mapped[entryKey] = stripUnsupportedSchemaKeywords(entryValue);
+      }
+      out[key] = mapped;
+    } else {
+      out[key] = stripUnsupportedSchemaKeywords(value);
+    }
+  }
+  return out;
+}
+
+/**
+ * Convert a Zod schema into a provider-portable JSON Schema for structured-output wire transport:
+ * strips constraint keywords rejected by Anthropic Claude while preserving strict object shape
+ * (`additionalProperties: false`, `required`, `enum`, `pattern`, `anyOf`). Callers still enforce
+ * the full Zod schema locally via `parseStructuredJson`.
+ */
+export function toPortableJsonSchema(schema: z.ZodType): Record<string, unknown> {
+  return stripUnsupportedSchemaKeywords(z.toJSONSchema(schema)) as Record<string, unknown>;
+}
+
 export function parseStructuredJson<T>(raw: string, schema: z.ZodType<T>): T {
   const trimmed = raw.trim();
   const fenced = /^```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```$/i.exec(trimmed);
@@ -363,9 +426,10 @@ export function parseStructuredJson<T>(raw: string, schema: z.ZodType<T>): T {
 }
 
 /**
- * Send a structured-output prompt using MessageOptions.responseSchema so providers that wrap
- * valid JSON in a Markdown code fence are parsed cleanly instead of failing inside the SDK's
- * raw JSON.parse.
+ * Send a structured-output prompt using MessageOptions.responseSchema with a provider-portable
+ * JSON Schema so providers that reject strict length/count keywords (e.g. Anthropic Claude) or
+ * wrap valid JSON in a Markdown code fence succeed, while still enforcing the full local Zod
+ * schema on the parsed response.
  */
 export async function sendStructured<T>(
   session: Pick<CopilotSession, 'sendAndWait'>,
@@ -373,7 +437,10 @@ export async function sendStructured<T>(
   schema: z.ZodType<T>,
   timeoutMs: number,
 ): Promise<T> {
-  const result = await session.sendAndWait({ ...options, responseSchema: schema }, timeoutMs);
+  const result = await session.sendAndWait(
+    { ...options, responseSchema: toPortableJsonSchema(schema) },
+    timeoutMs,
+  );
   if (!result || typeof result !== 'object') {
     throw new Error('The requested run completed without a structured assistant response.');
   }

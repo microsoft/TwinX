@@ -499,6 +499,7 @@ export function mountSettingsNavigation(page, location = window.location, histor
       h('div', { class: 'settings-snapshot-head' },
         h('h2', { id: 'settings-overview-title', tabindex: '-1' }, 'Current configuration'), version),
       snapshotGrid, keySettings),
+    options?.presetsSection || null,
     h('h2', {}, 'Essential settings'),
     h('p', { class: 'settings-overview-intro' }, 'The settings most owners configure first. Each opens its existing controls.'),
     tasks, moreSettings);

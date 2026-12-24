@@ -1230,26 +1230,42 @@ export class Orchestrator {
       .sort((a, b) => a.id.localeCompare(b.id));
   }
 
-  async setExternalToolMode(mode: ExternalToolMode, tools: string[] | undefined, enabled: boolean): Promise<{ restartedWorkers: number }> {
+  private async applyExternalToolModeLocked(
+    mode: ExternalToolMode,
+    tools: string[] | undefined,
+    enabled: boolean,
+  ): Promise<{ restartedWorkers: number }> {
     const policy = this.opts.externalToolPolicy;
     if (!policy) throw new Error('External tool policy is unavailable.');
-    return this.withRuntimeRestart(async () => {
-      if (enabled === policy.enabled()) {
-        policy.set(mode, tools, enabled);
-        return { restartedWorkers: 0 };
-      }
-      const suspended = await this.suspendWorkersForRestart();
-      const operations: Promise<unknown>[] = [];
-      try { policy.set(mode, tools, enabled); }
-      catch (error) {
-        olog.error('tool policy update failed', { enabled, error: error instanceof Error ? error.stack : String(error) });
-        operations.push(Promise.reject(error));
-      }
-      operations.push(suspended.resume());
-      await settleLifecycleOperations(operations);
-      olog.info('tool permission feature set', { enabled, restartedWorkers: suspended.stopped });
-      return { restartedWorkers: suspended.stopped };
-    });
+    if (enabled === policy.enabled()) {
+      policy.set(mode, tools, enabled);
+      return { restartedWorkers: 0 };
+    }
+    const suspended = await this.suspendWorkersForRestart();
+    const operations: Promise<unknown>[] = [];
+    try { policy.set(mode, tools, enabled); }
+    catch (error) {
+      olog.error('tool policy update failed', { enabled, error: error instanceof Error ? error.stack : String(error) });
+      operations.push(Promise.reject(error));
+    }
+    operations.push(suspended.resume());
+    await settleLifecycleOperations(operations);
+    olog.info('tool permission feature set', { enabled, restartedWorkers: suspended.stopped });
+    return { restartedWorkers: suspended.stopped };
+  }
+
+  async setExternalToolMode(
+    mode: ExternalToolMode,
+    tools: string[] | undefined,
+    enabled: boolean,
+    opts?: { underRuntimeLock?: boolean },
+  ): Promise<{ restartedWorkers: number }> {
+    if (!this.opts.externalToolPolicy) throw new Error('External tool policy is unavailable.');
+    if (opts?.underRuntimeLock) {
+      this.lifecycle.assertAllLocked();
+      return this.applyExternalToolModeLocked(mode, tools, enabled);
+    }
+    return this.withRuntimeRestart(() => this.applyExternalToolModeLocked(mode, tools, enabled));
   }
 
   private canExecuteTools(caller?: TurnMeta, tool?: string): boolean {
@@ -4111,10 +4127,10 @@ export class Orchestrator {
     });
   }
 
-  private async reloadIdlePersonalWorker(
+  private async reloadIdleScopeWorkersDetailed(
     scopeId: string,
     opts?: { preserveMode?: boolean },
-  ): Promise<'reloaded' | 'deferred_busy' | 'not_loaded'> {
+  ): Promise<{ reloaded: number; deferredBusy: number; matched: number }> {
     const preserveMode = opts?.preserveMode !== false;
     if (!preserveMode) {
       for (const convId of this.preservedPersonalSetupModeOverrides.keys()) {
@@ -4129,7 +4145,7 @@ export class Orchestrator {
         matchingIds.push(convId);
       }
     }
-    if (matchingIds.length === 0) return 'not_loaded';
+    if (matchingIds.length === 0) return { reloaded: 0, deferredBusy: 0, matched: 0 };
 
     let reloadedCount = 0;
     let deferredCount = 0;
@@ -4176,8 +4192,84 @@ export class Orchestrator {
         }
       }
     }
-    if (deferredCount > 0) return 'deferred_busy';
-    return reloadedCount > 0 ? 'reloaded' : 'not_loaded';
+    return { reloaded: reloadedCount, deferredBusy: deferredCount, matched: matchingIds.length };
+  }
+
+  private async reloadIdlePersonalWorker(
+    scopeId: string,
+    opts?: { preserveMode?: boolean },
+  ): Promise<'reloaded' | 'deferred_busy' | 'not_loaded'> {
+    const res = await this.reloadIdleScopeWorkersDetailed(scopeId, opts);
+    if (res.matched === 0) return 'not_loaded';
+    if (res.deferredBusy > 0) return 'deferred_busy';
+    return res.reloaded > 0 ? 'reloaded' : 'not_loaded';
+  }
+
+  loadedWorkerIds(): string[] {
+    return [...this.workers.keys()];
+  }
+
+  /** Returns true if any conversation has an active turn, lifecycle lock, or queued pending event. */
+  hasBusyOrQueuedWorkers(opts?: { ignoreGlobalLock?: boolean }): boolean {
+    if (this.opts.pendingEvents.listGroupedByConversation().size > 0) return true;
+    if (this.typingPulsers.size > 0) return true;
+    const ignoreGlobalLock = opts?.ignoreGlobalLock === true;
+    for (const [convId, entry] of this.workers.entries()) {
+      if ((!ignoreGlobalLock && this.lifecycle.isLocked(convId)) || this.isWorkerBusyForPersonalSetupReload(convId, entry)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Reserve the global lifecycle admission boundary before any preset write when
+   * enabling external tool permissions from off, verifying inside the lock that
+   * no turn is active or queued so concurrent deliveries wait safely instead of
+   * racing into `suspendWorkersForRestart`.
+   */
+  async runWhileIdleForToolGate<T>(
+    action: () => Promise<T>,
+    onBusy: () => Error,
+  ): Promise<T> {
+    try {
+      return await this.withRuntimeRestart(async () => {
+        if (this.hasBusyOrQueuedWorkers({ ignoreGlobalLock: true })) {
+          throw onBusy();
+        }
+        return action();
+      });
+    } catch (err) {
+      if (err instanceof ConversationLifecycleError && err.code === 'CONVERSATION_BUSY') {
+        throw onBusy();
+      }
+      throw err;
+    }
+  }
+
+  /** Reload all currently idle loaded workers without interrupting busy turns. */
+  async reloadIdleWorkers(opts?: {
+    scopeIds?: readonly string[];
+    preserveMode?: boolean;
+  }): Promise<{ reloaded: number; deferredBusy: number }> {
+    const scopeFilter = opts?.scopeIds ? new Set(opts.scopeIds) : null;
+    const preserveMode = opts?.preserveMode !== false;
+    const targetScopes = new Set<string>();
+    for (const convId of this.workers.keys()) {
+      if (isPersonalTaskConversationId(convId)) continue;
+      const scopeId = this.opts.conversations.configScopeId(convId);
+      if (!scopeFilter || scopeFilter.has(scopeId)) {
+        targetScopes.add(scopeId);
+      }
+    }
+    let reloaded = 0;
+    let deferredBusy = 0;
+    for (const scopeId of targetScopes) {
+      const outcome = await this.reloadIdleScopeWorkersDetailed(scopeId, { preserveMode });
+      reloaded += outcome.reloaded;
+      deferredBusy += outcome.deferredBusy;
+    }
+    return { reloaded, deferredBusy };
   }
 
   private async flushDeferredPersonalSetupReload(conversationId: string): Promise<void> {

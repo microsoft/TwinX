@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { currentConversationContext } from '../dist/conversation-context.js';
 import { HostMetricsSampler } from '../dist/daemon/host-metrics.js';
-import { buildRelayActivityPayload, RELAY_ACTIVITY_MAX_BYTES } from '../dist/agent/orchestrator.js';
+import { buildRelayActivityPayload, Orchestrator, RELAY_ACTIVITY_MAX_BYTES } from '../dist/agent/orchestrator.js';
 import { teamsMessageUrl } from '../dist/teams-links.js';
 import { RelayClient as SharedRelayClient } from '../dist/relay/client.js';
 
@@ -117,4 +117,100 @@ test('buildRelayActivityPayload preserves exact activeTurns, fits multibyte Chin
 
   // Return to idle
   assert.deepEqual(buildRelayActivityPayload([]), { activeTurns: 0, activeThreads: [] });
+});
+
+test('Orchestrator.publishRelayActivity publishes explicit idle payload when online and null only on shutdown', () => {
+  const calls = [];
+  let active = [];
+  const fakeOrchestrator = {
+    closed: false,
+    relayActivityTimer: null,
+    opts: {
+      relay: {
+        setBotState(topic, data) {
+          calls.push({ topic, data });
+        },
+      },
+    },
+    activeThreadsSnapshot() {
+      return active;
+    },
+  };
+
+  // Boot / online idle -> explicit idle payload (NOT null), so Relay snapshots retain activity.
+  Orchestrator.prototype.publishRelayActivity.call(fakeOrchestrator, true);
+  assert.deepEqual(calls.at(-1), {
+    topic: 'activity',
+    data: { activeTurns: 0, activeThreads: [] },
+  });
+
+  // Active turn -> non-empty payload.
+  active = [{
+    conversationId: 'conv-1',
+    title: 'Thread 1',
+    kind: 'personal',
+    inFlight: true,
+    pendingDepth: 0,
+    detail: 'Active turn',
+    consolePath: '#/conversations/conv-1',
+    teamsThreadUrl: null,
+    currentTurnMessage: 'hello',
+    actorName: 'Owner',
+    source: 'teams',
+    startedAt: 1_700_000_000_000,
+  }];
+  Orchestrator.prototype.publishRelayActivity.call(fakeOrchestrator, true);
+  assert.equal(calls.at(-1).topic, 'activity');
+  assert.equal(calls.at(-1).data.activeTurns, 1);
+  assert.equal(calls.at(-1).data.activeThreads.length, 1);
+
+  // Return to idle -> explicit idle payload again (NOT null).
+  active = [];
+  Orchestrator.prototype.publishRelayActivity.call(fakeOrchestrator, true);
+  assert.deepEqual(calls.at(-1), {
+    topic: 'activity',
+    data: { activeTurns: 0, activeThreads: [] },
+  });
+
+  // Shutdown -> explicit null clear (rate-limit exempt on Relay).
+  fakeOrchestrator.closed = true;
+  Orchestrator.prototype.publishRelayActivity.call(fakeOrchestrator, true);
+  assert.deepEqual(calls.at(-1), {
+    topic: 'activity',
+    data: null,
+  });
+});
+
+test('SharedRelayClient caches explicit idle activity before connect, deduplicates, and replays on reconnect', () => {
+  const emitted = [];
+  const client = new SharedRelayClient({
+    relayUrl: 'wss://relay.example',
+    botAppId: '11111111-1111-4111-8111-111111111111',
+    pkce: { ensureToken: async () => ({ accessToken: 'tok' }) },
+  });
+
+  // Seeded before connect (mirroring connectIfReady): stored in botStates without emitting yet.
+  client.setBotState('activity', { activeTurns: 0, activeThreads: [] });
+  client.setBotState('activity', { activeTurns: 0, activeThreads: [] });
+  assert.equal(emitted.length, 0);
+  assert.deepEqual(client.botStates.get('activity')?.data, { activeTurns: 0, activeThreads: [] });
+
+  // Simulate socket connect replay loop and verify steady-state idle remains deduplicated.
+  client.socket = {
+    connected: true,
+    emit(event, payload) { emitted.push({ event, payload }); },
+  };
+  for (const [topic, entry] of client.botStates.entries()) {
+    client.emitBotState(topic, entry.data);
+  }
+  assert.equal(emitted.length, 1);
+  assert.deepEqual(emitted[0].payload, {
+    type: 'botState',
+    topic: 'activity',
+    data: { activeTurns: 0, activeThreads: [] },
+  });
+
+  // Calling setBotState again with the same idle payload (e.g. from onConnected) emits 0 extra frames.
+  client.setBotState('activity', { activeTurns: 0, activeThreads: [] });
+  assert.equal(emitted.length, 1);
 });

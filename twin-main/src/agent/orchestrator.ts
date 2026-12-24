@@ -1099,14 +1099,17 @@ export class Orchestrator {
       clearTimeout(this.relayActivityTimer);
       this.relayActivityTimer = null;
     }
-    const rawThreads = this.closed ? [] : this.activeThreadsSnapshot();
-    if (rawThreads.length === 0) {
-      // Clear via explicit null (rate-limit exempt on Relay) so returning to idle
-      // takes effect immediately even right after a burst of turn transitions.
+    if (this.closed) {
+      // Clear via explicit null (rate-limit exempt on Relay) on shutdown.
       relay.setBotState('activity', null);
-    } else {
-      relay.setBotState('activity', buildRelayActivityPayload(rawThreads));
+      return;
     }
+    // Always publish an explicit payload — including `{ activeTurns: 0, activeThreads: [] }`
+    // when idle — so Relay retains `topics.activity` in SSE snapshots and SharedRelayClient
+    // replays idle state across Socket.IO reconnects. Older bots that never report `activity`
+    // omit the topic so SSE consumers can distinguish unknown from idle.
+    const rawThreads = this.activeThreadsSnapshot();
+    relay.setBotState('activity', buildRelayActivityPayload(rawThreads));
   }
 
   updateIdleBlockers(): UpdateIdleBlocker[] {

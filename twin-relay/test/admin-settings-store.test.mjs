@@ -243,3 +243,24 @@ test('offline reply validation preserves line breaks and rejects unsafe input', 
     assert.throws(() => normalizeBotOfflineAutoReply(bad));
   }
 });
+
+test('peerTeamsMessageIdEnabled defaults to false, persists updates, and is preserved when omitted', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'twin-admin-peer-tid-'));
+  try {
+    const store = AdminSettingsStore.local(join(dir, 'settings.json'));
+    await store.init();
+    assert.equal(await store.readPeerTeamsMessageIdEnabled(), false);
+
+    const initial = store.getCached();
+    const enabled = await store.update({ ...initial, peerTeamsMessageIdEnabled: true }, initial.revision);
+    assert.equal(enabled.peerTeamsMessageIdEnabled, true);
+    assert.equal(await store.readPeerTeamsMessageIdEnabled(), true);
+
+    // Omitting peerTeamsMessageIdEnabled (older caller) preserves the persisted value.
+    const { peerTeamsMessageIdEnabled: _omitted, ...legacyInput } = enabled;
+    const preserved = await store.update(legacyInput, enabled.revision);
+    assert.equal(preserved.peerTeamsMessageIdEnabled, true);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

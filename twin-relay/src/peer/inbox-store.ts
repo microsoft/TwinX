@@ -39,6 +39,7 @@ interface PeerInboxEntity extends TableEntity {
   acknowledgementJson: string;
   text: string;
   replyTo?: string;
+  teamsMessageId?: string;
   receivedAtMs: number;
   emittedAtMs?: number;
 }
@@ -69,6 +70,7 @@ function fromEntity(entity: PeerInboxEntity): PeerInboxRecord {
     acknowledgementJson: entity.acknowledgementJson,
     text: entity.text,
     ...(entity.replyTo ? { replyTo: entity.replyTo } : {}),
+    ...(entity.teamsMessageId ? { teamsMessageId: entity.teamsMessageId } : {}),
     receivedAtMs: entity.receivedAtMs,
     ...(entity.emittedAtMs === undefined ? {} : { emittedAtMs: entity.emittedAtMs }),
   };

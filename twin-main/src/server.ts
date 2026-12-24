@@ -2253,6 +2253,7 @@ async function connectIfReady(state: RuntimeState, opts: ServerOptions, app: Exp
         requestId: message.requestId ?? message.messageId,
         correlationId: message.contextId,
         replyTo: message.replyTo,
+        ...(message.teamsMessageId ? { teamsMessageId: message.teamsMessageId } : {}),
         conversationId: message.conversationId,
         senderBotId: message.senderBotId,
         targetBotId: message.targetBotId,
@@ -2863,6 +2864,10 @@ async function buildOrchestratorBundle(state: RuntimeState, opts: ServerOptions)
     monologueFilterMode,
     reactionAckMode,
     reactionAckEmoji,
+    reactionSender: (instr) =>
+      state.relay
+        ? state.relay.reactActivity(instr)
+        : Promise.resolve({ error: { code: 'NOT_CONNECTED', message: 'no relay' } }),
     sandboxOverride,
     conversations,
     sessions,

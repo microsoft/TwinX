@@ -849,3 +849,81 @@ test('PEER_MAX_MESSAGE_CHARS defaults to 64,000, accepts 28,000-char CJK message
     /task message exceeds the 64000-character limit \(got \d+ characters\)/,
   );
 });
+
+test('immediate message carries twin.peer.teamsMessageId, rejects invalid values, and ignores teamsMessageId drift on duplicate retries', async (t) => {
+  const { PeerService } = await import('../dist/peer-service.js');
+  const { InMemoryPeerStore } = await import('../dist/memory-store.js');
+  const { RetryWorker } = await import('../dist/retry-worker.js');
+  const store = new InMemoryPeerStore();
+  const delivered = [];
+  const delivery = {
+    async send(homeRelayUrl, message, route) {
+      delivered.push({ homeRelayUrl, message, route });
+    },
+  };
+  const service = new PeerService(store, {
+    messageTtlMs: 60_000,
+    maxMessageChars: 64_000,
+    allowInsecureRelayUrls: true,
+    now: () => 1_000,
+  }, delivery);
+  const botOne = 'aaaaaaaa-1111-4111-8111-111111111111';
+  const botTwo = 'bbbbbbbb-2222-4222-8222-222222222222';
+  const relayOid = '11111111-1111-4111-8111-111111111111';
+  await service.registerBot(relayOid, { botId: botOne, homeRelayUrl: 'http://relay-1.test/peer/a2a', displayName: 'One', acceptPeerMessages: true });
+  await service.registerBot(relayOid, { botId: botTwo, homeRelayUrl: 'http://relay-2.test/peer/a2a', displayName: 'Two', acceptPeerMessages: true });
+  await service.reportParticipation(relayOid, { botId: botOne, scopeId: '19:chat@thread.v2', active: true });
+  await service.reportParticipation(relayOid, { botId: botTwo, scopeId: '19:chat@thread.v2', active: true });
+
+  const makeReq = (messageId, text, teamsMessageId) => ({
+    tenant: '',
+    message: {
+      messageId,
+      contextId: 'ctx-1',
+      taskId: '',
+      role: Role.ROLE_USER,
+      parts: [{ content: { $case: 'text', value: text }, metadata: undefined, filename: '', mediaType: 'text/plain' }],
+      metadata: teamsMessageId === undefined ? undefined : { 'twin.peer.teamsMessageId': teamsMessageId },
+      extensions: [],
+      referenceTaskIds: [],
+    },
+    configuration: undefined,
+    metadata: {
+      [ROUTING_METADATA.senderBotId]: botOne,
+      [ROUTING_METADATA.targetBotId]: botTwo,
+      [ROUTING_METADATA.scopeId]: '19:chat@thread.v2',
+    },
+  });
+
+  // Invalid values are rejected with HTTP 400.
+  for (const bad of ['', 'has space', 'bad\nid', 'x'.repeat(513), 123]) {
+    await assert.rejects(
+      service.acceptMessage(relayOid, makeReq(`bad-${String(bad).slice(0, 6)}`, 'hi', bad)),
+      (err) => err?.status === 400 && /twin\.peer\.teamsMessageId is invalid/.test(err.message),
+    );
+  }
+
+  // Valid teamsMessageId is accepted, persisted, and forwarded on retry delivery.
+  const firstAck = await service.acceptMessage(relayOid, makeReq('msg-teams-1', 'Can you review the guide?', '1798039197508'));
+  assert.ok(firstAck.messageId);
+
+  // Duplicate retry with same messageId + same text but different teamsMessageId (or omitted) is idempotent, NOT 409.
+  const dupDiffId = await service.acceptMessage(relayOid, makeReq('msg-teams-1', 'Can you review the guide?', '1798039199999'));
+  assert.equal(dupDiffId.messageId, firstAck.messageId);
+  const dupOmitted = await service.acceptMessage(relayOid, makeReq('msg-teams-1', 'Can you review the guide?', undefined));
+  assert.equal(dupOmitted.messageId, firstAck.messageId);
+
+  // Same messageId with DIFFERENT text still conflicts with 409.
+  await assert.rejects(
+    service.acceptMessage(relayOid, makeReq('msg-teams-1', 'Different text', '1798039197508')),
+    (err) => err?.status === 409,
+  );
+
+  const worker = new RetryWorker(store, delivery, {
+    maxAttempts: 3, baseRetryMs: 100, maxRetryMs: 1000, batchSize: 10, leaseMs: 10_000, intervalMs: 60_000, now: () => 1_000,
+  });
+  await worker.tick();
+  assert.equal(delivered.length, 1);
+  assert.equal(delivered[0].message.metadata?.['twin.peer.teamsMessageId'], '1798039197508');
+  void t;
+});

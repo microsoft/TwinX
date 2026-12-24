@@ -330,6 +330,7 @@ test('committed group-chat thread reply strips bot mentions for Teams, forwards 
   assert.equal(peer.calls[0].sourceBotId, BOT);
   assert.equal(peer.calls[0].input.conversationId, CHAT);
   assert.equal(peer.calls[0].input.clientMessageId, 'evt-thread-1');
+  assert.equal(peer.calls[0].input.teamsMessageId, '12345');
   assert.equal(peer.calls[0].input.text, text);
   assert.deepEqual(peer.calls[0].input.targets, [
     { requestId: `evt-thread-1:${OTHER}`, targetBotId: OTHER, replyTo: 'peer-origin-1' },

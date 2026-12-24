@@ -3001,6 +3001,7 @@ export function renderAdminSettings(opts: {
   teamsManifestTemplate?: string;
   presenceNotificationsEnabled?: boolean;
   peerMessagesEnabled?: boolean;
+  peerTeamsMessageIdEnabled?: boolean;
   creatorSelfEnrollmentEnabled?: boolean;
   peerSelfEnrollmentEnabled?: boolean;
   peerMessageRateLimitEnabled?: boolean;
@@ -3053,6 +3054,9 @@ export function renderAdminSettings(opts: {
           <input type="hidden" name="peerMessagesEnabled" value="off">
           <label class="settings-toggle"><input type="checkbox" name="peerMessagesEnabled" value="on"${opts.peerMessagesEnabled ? ' checked' : ''}> Allow Peer message and task traffic</label>
           <p class="help">Off by default. Metadata, participation and directory management remain available.</p>
+          <input type="hidden" name="peerTeamsMessageIdEnabled" value="off">
+          <label class="settings-toggle"><input type="checkbox" name="peerTeamsMessageIdEnabled" value="on"${opts.peerTeamsMessageIdEnabled ? ' checked' : ''}> Include native Teams post ID in outbound Peer messages</label>
+          <p class="help">Off by default for two-phase rollout. Enable only after the Peer service and all destination relays support <code>twin.peer.teamsMessageId</code>.</p>
           <input type="hidden" name="peerMessageRateLimitEnabled" value="off">
           <label class="settings-toggle"><input type="checkbox" name="peerMessageRateLimitEnabled" value="on"${opts.peerMessageRateLimitEnabled !== false ? ' checked' : ''}> Limit Peer text forwarding</label>
           <label for="peerMessageRateLimitPerHour">Messages per bot per thread/chat per rolling hour</label>

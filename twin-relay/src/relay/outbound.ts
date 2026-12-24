@@ -96,6 +96,7 @@ async function routeCommittedPeerMentions(
   peerService: PeerRelayService | undefined,
   sourceBotId: string,
   msg: SendActivityPayload,
+  teamsMessageId?: string,
 ): Promise<{
   error?: SendResultPayload['error'];
   clientMessageId?: string;
@@ -187,6 +188,7 @@ async function routeCommittedPeerMentions(
       conversationId: msg.conversationId,
       text: content.text,
       targets: targetInputs,
+      ...(teamsMessageId ? { teamsMessageId } : {}),
     });
     if (outcome.rateLimited) {
       return {
@@ -293,7 +295,7 @@ async function forwardCommittedPeerMentions(
   const peerResult = await routeCommittedPeerMentions(peerService, callerBotAppId, {
     ...msg,
     conversationId: deliveryConversationId,
-  }).catch((error) => {
+  }, messageId).catch((error) => {
     log.error('[outbound-peer] forwarding failed after Teams send', {
       requestId: msg.requestId, messageId, botAppId: callerBotAppId, conversationId: msg.conversationId,
       err: error instanceof Error ? error.stack : String(error),

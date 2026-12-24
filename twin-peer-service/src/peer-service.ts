@@ -44,7 +44,19 @@ const MESSAGE_METADATA = {
   conversationId: 'twin.peer.conversationId',
   legacyHop: 'twin.peer.hop',
   replyTo: 'twin.peer.replyTo',
+  teamsMessageId: 'twin.peer.teamsMessageId',
 } as const;
+
+function messageJsonForHash(message: Message): string {
+  if (!message.metadata || !(MESSAGE_METADATA.teamsMessageId in message.metadata)) {
+    return JSON.stringify(MessageCodec.toJSON(message));
+  }
+  const { [MESSAGE_METADATA.teamsMessageId]: _ignored, ...rest } = message.metadata;
+  return JSON.stringify(MessageCodec.toJSON({
+    ...message,
+    metadata: Object.keys(rest).length > 0 ? rest : undefined,
+  }));
+}
 
 export interface PeerServiceOptions {
   messageTtlMs: number;
@@ -927,6 +939,17 @@ export class PeerService {
     if (replyTo !== undefined) {
       this.identifier(replyTo, MESSAGE_METADATA.replyTo);
     }
+    const teamsMessageId = message.metadata?.[MESSAGE_METADATA.teamsMessageId];
+    if (teamsMessageId !== undefined) {
+      if (
+        typeof teamsMessageId !== 'string'
+        || !teamsMessageId
+        || teamsMessageId.length > 512
+        || /[\s\u0000-\u001f\u007f]/.test(teamsMessageId)
+      ) {
+        throw new HttpError(400, `${MESSAGE_METADATA.teamsMessageId} is invalid`);
+      }
+    }
     const metadata = request.metadata ?? {};
     if (!Object.keys(metadata).every((key) => Object.values(ROUTING_METADATA).includes(
       key as typeof ROUTING_METADATA[keyof typeof ROUTING_METADATA],
@@ -1042,7 +1065,7 @@ export class PeerService {
       contextId,
       acknowledgementId: acknowledgementId(message.messageId),
       payloadJson,
-      payloadHash: payloadHash(payloadJson, routingJson),
+      payloadHash: payloadHash(messageJsonForHash(message), routingJson),
       status: 'pending',
       attemptCount: 0,
       acceptedAtMs: nowMs,

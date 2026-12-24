@@ -27,6 +27,7 @@ import { collaborationCard, collaborationCardBody, COLLABORATION_CARD_REF, nativ
   type SessionMessageHostOperation } from './collaboration-display.js';
 import { marked } from 'marked';
 import { HostMetricsSampler } from '../daemon/host-metrics.js';
+import { maybeAckInboundPeerMessage, defaultReactionLimiter, type ReactionSender } from './reaction-ack.js';
 import { z } from 'zod';
 import { messageCheckCard, messageCheckViewSchema, type MessageCheckNoticeLifecycle } from './message-check-card.js';
 import { ReviewFault, publicReviewFailureText, redactReviewError, reviewFailureReason, reviewPublicFailure } from './review-errors.js';
@@ -434,6 +435,8 @@ export interface OrchestratorOptions {
    *  to decide whether/what to auto-react — mirrors monologueFilterMode. */
   reactionAckMode?: ReactionAckMode;
   reactionAckEmoji?: string;
+  /** Optional outbound reaction sender used for inbound Peer message receipt reactions. */
+  reactionSender?: ReactionSender;
   /** Optional Copilot SDK sandbox override from local-overrides.json. */
   sandboxOverride?: SandboxOverride;
   /** Optional test seam overriding the turn-blocking compaction stall notice delay (default 30s). */
@@ -1617,10 +1620,15 @@ export class Orchestrator {
     conversationId?: string;
     tenantId?: string;
     actorAadId?: string;
+    source?: 'teams' | 'bot';
+    actorBotId?: string;
+    actorBotOwnerOid?: string;
   }): boolean {
+    const provenanceSource = subject.source ?? 'teams';
     if (subject.conversationId && this.isGuardrailSetupBlockingInbound(subject.conversationId, {
-      provenanceSource: 'teams',
+      provenanceSource,
       actorAadId: subject.actorAadId,
+      actorBotId: subject.actorBotId,
       tenantId: subject.tenantId,
     })) {
       return true;
@@ -1628,11 +1636,13 @@ export class Orchestrator {
     const resolved = this.getWorkingHoursConfig();
     if (!resolved.config.enabled) return false;
     return shouldHoldForWorkingHours(resolved, {
-      source: 'teams',
+      source: provenanceSource,
       ownerAadId: this.opts.ownerAadId,
       botTenantId: this.opts.tenantId,
       tenantId: subject.tenantId,
       actorAadId: subject.actorAadId,
+      actorBotId: subject.actorBotId,
+      actorBotOwnerOid: subject.actorBotOwnerOid,
     }, this.nowWorkingHoursMs());
   }
 
@@ -4962,65 +4972,91 @@ export class Orchestrator {
         `28:${message.senderBotId}`,
       );
       const senderName = sender?.displayName ?? fallbackSenderName;
+      const riskBlocked = !options?.workingHoursDrained && this.opts.users
+        ? evaluateUserRiskAccess({
+            config: this.getRiskProtectionConfig(),
+            users: this.opts.users,
+            ownerAadId: this.opts.ownerAadId,
+            actor: {
+              name: senderName,
+              botId: message.senderBotId,
+              botOwnerOid: message.senderOwnerOid,
+            },
+            source: 'bot',
+            addressed: true,
+          }).blocked
+        : false;
       // Evaluation order (#552): Blocklist (#498/#553) -> working-hours gate ->
       // existing permission checks. Only hold after blocklist allows it and
       // persist durably BEFORE returning so the relay ack follows persistence.
-      if (!options?.workingHoursDrained && this.opts.workingHoursQueue) {
-        const riskBlocked = this.opts.users
-          ? evaluateUserRiskAccess({
-              config: this.getRiskProtectionConfig(),
-              users: this.opts.users,
-              ownerAadId: this.opts.ownerAadId,
-              actor: {
-                name: senderName,
-                botId: message.senderBotId,
-                botOwnerOid: message.senderOwnerOid,
-              },
-              source: 'bot',
-              addressed: true,
-            }).blocked
-          : false;
-        if (!riskBlocked) {
-          const whConfig = this.getWorkingHoursConfig();
-          const nowMs = this.nowWorkingHoursMs();
-          if (shouldHoldForWorkingHours(whConfig, {
+      if (!options?.workingHoursDrained && this.opts.workingHoursQueue && !riskBlocked) {
+        const whConfig = this.getWorkingHoursConfig();
+        const nowMs = this.nowWorkingHoursMs();
+        if (shouldHoldForWorkingHours(whConfig, {
+          source: 'bot',
+          ownerAadId: this.opts.ownerAadId,
+          botTenantId: this.opts.tenantId,
+          tenantId: channelContext?.tenantId ?? conversation?.tenantId ?? this.opts.tenantId,
+          actorBotId: message.senderBotId,
+          actorBotOwnerOid: message.senderOwnerOid,
+        }, nowMs)) {
+          const senderKey = workingHoursSenderKey({
             source: 'bot',
-            ownerAadId: this.opts.ownerAadId,
-            botTenantId: this.opts.tenantId,
-            tenantId: channelContext?.tenantId ?? conversation?.tenantId ?? this.opts.tenantId,
             actorBotId: message.senderBotId,
-            actorBotOwnerOid: message.senderOwnerOid,
-          }, nowMs)) {
-            const senderKey = workingHoursSenderKey({
-              source: 'bot',
-              actorBotId: message.senderBotId,
-              conversationId: message.conversationId,
-            });
-            const idempotencyKey = buildWorkingHoursIdempotencyKey({
-              targetBotId: message.targetBotId || this.opts.botAppId || 'local',
-              sourceType: 'peer_message',
-              conversationId: message.conversationId,
-              senderKey,
-              messageId: message.messageId,
-            });
-            const enq = this.opts.workingHoursQueue.enqueue({
-              idempotencyKey,
-              direction: 'inbound',
-              sourceType: 'peer_message',
-              conversationId: message.conversationId,
-              senderKey,
-              actorName: senderName,
-              payload: { message },
-              nowMs,
-            });
-            olog.info('working_hours.inbound_peer_message_held', {
-              ...logContext,
-              status: enq.status,
-              droppedCount: enq.droppedIds.length,
-            });
-            return;
-          }
+            conversationId: message.conversationId,
+          });
+          const idempotencyKey = buildWorkingHoursIdempotencyKey({
+            targetBotId: message.targetBotId || this.opts.botAppId || 'local',
+            sourceType: 'peer_message',
+            conversationId: message.conversationId,
+            senderKey,
+            messageId: message.messageId,
+          });
+          const enq = this.opts.workingHoursQueue.enqueue({
+            idempotencyKey,
+            direction: 'inbound',
+            sourceType: 'peer_message',
+            conversationId: message.conversationId,
+            senderKey,
+            actorName: senderName,
+            payload: { message },
+            nowMs,
+          });
+          olog.info('working_hours.inbound_peer_message_held', {
+            ...logContext,
+            status: enq.status,
+            droppedCount: enq.droppedIds.length,
+          });
+          return;
         }
+      }
+      if (
+        !options?.workingHoursDrained
+        && !riskBlocked
+        && message.teamsMessageId
+        && !this.shouldSuppressInboundReaction({
+          conversationId: message.conversationId,
+          tenantId: channelContext?.tenantId ?? conversation?.tenantId ?? this.opts.tenantId,
+          source: 'bot',
+          actorBotId: message.senderBotId,
+          actorBotOwnerOid: message.senderOwnerOid,
+        })
+        && this.opts.reactionSender
+      ) {
+        void maybeAckInboundPeerMessage({
+          target: {
+            conversationId: message.conversationId,
+            teamsMessageId: message.teamsMessageId,
+            serviceUrl: channelContext?.serviceUrl ?? conversation?.serviceUrl ?? '',
+            tenantId: channelContext?.tenantId ?? conversation?.tenantId ?? undefined,
+            conversationName: conversation?.displayName ?? undefined,
+            isChannel: (channelContext?.kind ?? conversation?.kind) === 'channel' || isChannelThread(message.conversationId),
+          },
+          config: this.getReactionAckConfig(),
+          limiter: defaultReactionLimiter,
+          send: this.opts.reactionSender,
+          log: (msg, meta) => olog.info(msg, meta ?? {}),
+        });
       }
       const effectiveActivityId = options?.drainActivityId ?? message.messageId;
       if (this.opts.peerInvitations && this.opts.botAppId && message.replyTo) {

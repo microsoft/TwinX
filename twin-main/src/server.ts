@@ -2324,6 +2324,7 @@ async function connectIfReady(state: RuntimeState, opts: ServerOptions, app: Exp
       blog.info('relay state -> connected', { prev, now: true });
       void bundle.workingHoursScanner.triggerScan('reconnect');
       bundle.scheduleScanner.onRelayConnected();
+      bundle.orchestrator.publishRelayActivity(true);
       void bundle.orchestrator.reconcileMainAgentCards();
       void state.copilotAuthController?.flushPendingAlert();
       void (async () => {
@@ -2464,6 +2465,7 @@ async function connectIfReady(state: RuntimeState, opts: ServerOptions, app: Exp
   bundle.raiDailyDigest.start();
   bundle.orchestrator.startIdleWorkerEviction();
   bundle.orchestrator.startRelayMetricsPublishing(30_000, opts.paths.dataDir);
+  bundle.orchestrator.publishRelayActivity(true);
 
     await adapter.start();
     if (abortIfSuperseded()) return;

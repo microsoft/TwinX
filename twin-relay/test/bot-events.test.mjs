@@ -315,3 +315,58 @@ test('BotEventBus applies idle null immediately after burst and flushes trailing
     bus.closeAll();
   }
 });
+
+test('BotEventBus retains explicit idle activity payload across initial SSE snapshots, reconnects, and rate-limited bursts while omitting legacy bots', async () => {
+  const bus = new BotEventBus({ keepaliveMs: 60_000, rateWindowMs: 80 });
+  try {
+    // New bot publishes explicit idle payload on connect; legacy bot never publishes activity.
+    assert.equal(bus.setBotTopic('bot-idle', 'owner-1', 'activity', { activeTurns: 0, activeThreads: [] }), true);
+
+    const buildSnapshot = () => ({
+      ts: Date.now(),
+      bots: [
+        {
+          botAppId: 'bot-idle',
+          displayName: 'Idle Bot',
+          portalUrl: 'https://relay.example/portal/agent/bot-idle/',
+          presence: emptyPresence(true),
+          topics: bus.getBotTopics('bot-idle'),
+        },
+        {
+          botAppId: 'bot-legacy',
+          displayName: 'Legacy Bot',
+          portalUrl: 'https://relay.example/portal/agent/bot-legacy/',
+          presence: emptyPresence(true),
+          topics: bus.getBotTopics('bot-legacy'),
+        },
+      ],
+    });
+
+    // Initial SSE connection snapshot includes idle activity for bot-idle, omits activity for bot-legacy.
+    const sub1 = createMockSseResponse();
+    bus.subscribe('owner-1', sub1, buildSnapshot());
+    const snap1 = JSON.parse(sub1.chunks[0].replace(/^event: snapshot\ndata: /, '').trim());
+    assert.deepEqual(snap1.bots[0].topics.activity.data, { activeTurns: 0, activeThreads: [] });
+    assert.equal(snap1.bots[1].topics.activity, undefined);
+
+    // Exhaust the rate window in a burst, then return to explicit idle payload: trailing flush must deliver idle.
+    for (let i = 1; i <= BOT_STATE_RATE_MAX_UPDATES; i++) {
+      bus.setBotTopic('bot-idle', 'owner-1', 'activity', { activeTurns: 1, seq: i });
+    }
+    assert.equal(bus.setBotTopic('bot-idle', 'owner-1', 'activity', { activeTurns: 2, seq: 99 }), false);
+    assert.equal(bus.setBotTopic('bot-idle', 'owner-1', 'activity', { activeTurns: 0, activeThreads: [] }), false);
+
+    await new Promise((r) => setTimeout(r, 120));
+    assert.deepEqual(bus.getBotTopics('bot-idle').activity.data, { activeTurns: 0, activeThreads: [] });
+
+    // SSE reconnect receives a fresh snapshot that still retains the explicit idle activity payload.
+    sub1.emitClose();
+    const sub2 = createMockSseResponse();
+    bus.subscribe('owner-1', sub2, buildSnapshot());
+    const snap2 = JSON.parse(sub2.chunks[0].replace(/^event: snapshot\ndata: /, '').trim());
+    assert.deepEqual(snap2.bots[0].topics.activity.data, { activeTurns: 0, activeThreads: [] });
+    assert.equal(snap2.bots[1].topics.activity, undefined);
+  } finally {
+    bus.closeAll();
+  }
+});

@@ -1013,6 +1013,49 @@ test('nativePermissionDecision card submits forward only authenticated owner act
   }
 });
 
+test('nativeElicitationDecision card submits forward only authenticated owner actions up to 8 KB and reject/consume non-owner or invalid clicks', async (t) => {
+  const observations = [];
+  t.mock.method(log, 'info', (message, fields) => {
+    if (message === '[native-elicitation-card] action evaluated') observations.push(fields);
+  });
+  const payload = {
+    action: 'nativeElicitationDecision',
+    botAppId: BOT,
+    conversationId: '19:chan@thread.tacv2;messageid=10',
+    sessionId: 'sess-1',
+    requestId: 'elicit-1',
+    digest: '0123456789abcdef0123456789abcdef',
+    elicitationAction: 'accept',
+    presetField: 'decision',
+    presetValue: 'allow',
+  };
+  for (const condition of ['channel-owner', 'group-owner', 'personal-owner', 'non-owner', 'missing-reply', 'oversized']) {
+    const convOverrides = condition === 'group-owner'
+      ? { conversation: { id: '19:group-chat@thread.v2', conversationType: 'groupChat', tenantId: TENANT } }
+      : condition === 'personal-owner'
+        ? { conversation: { id: 'a:personal-chat', conversationType: 'personal', tenantId: TENANT },
+            channelData: { tenant: { id: TENANT } } }
+        : {};
+    const f = fixture({
+      replyToId: condition === 'missing-reply' ? undefined : 'elicit-card-msg-1',
+      value: condition === 'oversized' ? { ...payload, f_0: 'x'.repeat(8_500) } : payload,
+      ...convOverrides,
+      ...(condition === 'non-owner' ? { from: { id: '29:other', aadObjectId: OTHER } } : {}),
+    });
+    const receipts = [];
+    f.socket.emit = (event, data) => receipts.push([event, data]);
+    await inboundCommand(f, { reload: async () => {}, getByBotAppId: () => f.deps.bot })();
+    const allowed = condition === 'channel-owner' || condition === 'group-owner' || condition === 'personal-owner';
+    assert.equal(receipts.length, allowed ? 1 : 0);
+    if (allowed) {
+      assert.equal(receipts[0][0], 'ownerTargetedCardAction');
+      assert.equal(receipts[0][1].activity.replyToId, 'elicit-card-msg-1');
+    }
+    assert.deepEqual([...f.posts, ...f.personal, ...f.requests, ...f.invokes], []);
+    assert.equal(observations.at(-1).outcome, allowed ? 'forwarded' : 'rejected');
+  }
+});
+
 test('personal 1:1 chat_message_thread slash command replies post to replyChains instead of main chat', async () => {
   const count = () => messageStats.snapshot().bots.find(row => row.botAppId === BOT)?.cumulative.teams.sent ?? 0;
   const before = count();

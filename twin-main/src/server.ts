@@ -115,6 +115,7 @@ import { ReplyResultsRepo } from './repo/reply-results.js';
 import { ChannelMetadataService } from './channel-metadata.js';
 import { isMainAgentStopCardAction } from './agent/native-subagent-card.js';
 import { isNativePermissionCardAction } from './agent/native-permissions.js';
+import { isNativeElicitationCardAction } from './agent/native-elicitations.js';
 import { isGuardrailSetupCardAction } from './agent/guardrail-setup-card.js';
 import { isOwnerPersonalSetupCardAction } from './agent/owner-personal-setup-card.js';
 import { PendingEventsRepo } from './repo/pending-events.js';
@@ -2910,12 +2911,16 @@ async function buildOrchestratorBundle(state: RuntimeState, opts: ServerOptions)
     onNativePermissionsChanged: (conversationId, items) => {
       sseBroker.publish({ channel: 'pending-permissions', conversationId, data: { conversationId, items } });
     },
+    onNativeElicitationsChanged: (conversationId, items) => {
+      sseBroker.publish({ channel: 'pending-elicitations', conversationId, data: { conversationId, items } });
+    },
   });
   orchestrator.setTwinPeerNetworkEligible(twinPeerNetworkEligible);
 
   const testChatRegistry = new TestChatRegistry({
     localHistory,
     nativePermissions: orchestrator.nativePermissions,
+    nativeElicitations: orchestrator.nativeElicitations,
     getLocalHistoryEnabled: () => orchestrator.getLocalHistoryEnabled(),
     botAppId: cfg.botAppId,
     botDisplayName: cfg.displayName,
@@ -3466,6 +3471,28 @@ export async function handleActivity(
       ? undefined
       : (convTenantId || channelTenantId || undefined);
     await bundle.orchestrator.handleNativePermissionCardAction({
+      conversationId,
+      conversationType: activity.conversation?.conversationType,
+      tenantId,
+      ...(personalIdentity ? { personalIdentity } : {}),
+      actorAadId: activity.from?.aadObjectId,
+      actorMri: activity.from?.id,
+      botAppId: botId?.replace(/^28:/, ''),
+      replyToId: typeof activity.replyToId === 'string' ? activity.replyToId : undefined,
+      value: activity.value,
+    });
+    return;
+  }
+
+  if (isNativeElicitationCardAction(activity.value)) {
+    const personalIdentity = personalChatIdentity(activity);
+    const convTenantId = typeof activity.conversation?.tenantId === 'string' ? activity.conversation.tenantId.trim() : '';
+    const rawDataTenant = (activity.channelData as { tenant?: { id?: unknown } } | undefined)?.tenant?.id;
+    const channelTenantId = typeof rawDataTenant === 'string' ? rawDataTenant.trim() : '';
+    const tenantId = convTenantId && channelTenantId && convTenantId.toLowerCase() !== channelTenantId.toLowerCase()
+      ? undefined
+      : (convTenantId || channelTenantId || undefined);
+    await bundle.orchestrator.handleNativeElicitationCardAction({
       conversationId,
       conversationType: activity.conversation?.conversationType,
       tenantId,

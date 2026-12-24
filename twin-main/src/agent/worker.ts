@@ -35,6 +35,8 @@ import {
   type SessionManagementCreateRequest,
   type SessionEvent,
   type SkillProvider,
+  type ElicitationContext,
+  type ElicitationHandlerResult,
   type Tool,
 } from '@microsoft/copilot-sdk';
 import {
@@ -43,6 +45,11 @@ import {
   isSandboxBypassRequest,
   type NativePermissionManager,
 } from './native-permissions.js';
+import {
+  extractElicitationContextRequest,
+  isUrlModeElicitation,
+  type NativeElicitationManager,
+} from './native-elicitations.js';
 import {
   getCopilotClientPid,
   getCopilotModelCatalog,
@@ -622,6 +629,7 @@ export interface WorkerOptions {
   /** Invoked when Copilot CLI surfaces an unauthenticated or credential-authority failure. */
   onCopilotAuthFailure?: (info: CopilotAuthFailureInfo) => void;
   nativePermissions?: NativePermissionManager;
+  nativeElicitations?: NativeElicitationManager;
   ownerAadId?: string;
   canExecuteTools?: (caller: TurnMeta, tool?: string) => boolean;
   allCallersUnrestricted?: () => boolean;
@@ -860,6 +868,12 @@ export class ConversationWorker {
    *  Not a dispatcher opener or general terminal identity. */
   private activeNativeScheduleCaller?: TurnMeta;
   private sessionEpoch = 0;
+  private elicitationEpoch = 0;
+
+  private advanceSessionEpoch(): void {
+    this.sessionEpoch++;
+    this.elicitationEpoch = this.opts.nativeElicitations?.allocateEpoch() ?? this.sessionEpoch;
+  }
   private sourceClient?: CopilotSessionClient;
   private sourceSystemEvent?: {
     session: CopilotSession; event: Extract<SessionEvent, { type: 'system.message' }>;
@@ -2079,6 +2093,12 @@ export class ConversationWorker {
       this.session?.sessionId,
       'Worker shut down before a decision was made.',
     );
+    void this.opts.nativeElicitations?.clearSession(
+      this.opts.conversationId,
+      this.session?.sessionId,
+      'Worker shut down before a response was submitted.',
+      this.elicitationEpoch,
+    );
     this.nativeSchedules?.reset();
     this.toolGate?.retireDerivedCalls();
     this.resetWorkiqTimeoutRetryState(true);
@@ -2923,6 +2943,12 @@ export class ConversationWorker {
     }
 
     this.flog.warn('abortCurrentTurn requested');
+    void this.opts.nativeElicitations?.clearSession(
+      this.opts.conversationId,
+      session.sessionId,
+      'Turn stopped by user.',
+      this.elicitationEpoch,
+    );
     try {
       await this.withControlRpcTimeout(session.abort(), 'session.abort');
     } catch (err) {
@@ -4289,7 +4315,13 @@ export class ConversationWorker {
       this.session?.sessionId,
       'Session replaced before a decision was made.',
     );
-    this.sessionEpoch++;
+    void this.opts.nativeElicitations?.clearSession(
+      this.opts.conversationId,
+      this.session?.sessionId,
+      'Session replaced before a response was submitted.',
+      this.elicitationEpoch,
+    );
+    this.advanceSessionEpoch();
     this.resetWorkiqTimeoutRetryState(true);
     this.activeNativeScheduleCaller = undefined;
     this.toolOriginSession = undefined;
@@ -4355,7 +4387,13 @@ export class ConversationWorker {
           this.session?.sessionId,
           'Session initialization timed out before a decision was made.',
         );
-        this.sessionEpoch++;
+        void this.opts.nativeElicitations?.clearSession(
+          this.opts.conversationId,
+          this.session?.sessionId,
+          'Session initialization timed out before a response was submitted.',
+          this.elicitationEpoch,
+        );
+        this.advanceSessionEpoch();
         this.resetWorkiqTimeoutRetryState(true);
         this.turnRecovery = {};
         this.session = null;
@@ -5122,6 +5160,12 @@ export class ConversationWorker {
       // Enables explicit Fusion selection on an already-open ordinary session.
       experiments: { flags: { DYNAMIC_AUTO_TIERS: true } },
     };
+    if (this.opts.nativeElicitations) {
+      cfg.interaction = {
+        ...cfg.interaction,
+        onElicitationRequest: (context) => this.handleNativeElicitationRequest(context),
+      };
+    }
     if (this.opts.mcpServers && Object.keys(this.opts.mcpServers).length > 0) {
       const activeEntries = Object.entries(this.opts.mcpServers).filter(([id]) =>
         !this.fallbackDisabledBuiltinMcp.has(id) && !this.opts.disabledMcpServers?.includes(id));
@@ -5672,6 +5716,7 @@ export class ConversationWorker {
   private attachEventBridge(session: CopilotSession, observeToolGate = true): void {
     if (this.done || this.session !== session) return;
     const epoch = this.sessionEpoch;
+    const elicitationEpoch = this.elicitationEpoch;
     this.lastSdkEventType = null;
     this.lastSdkEventAtMs = null;
     this.observedSessionDeliverySignals = false;
@@ -5692,6 +5737,28 @@ export class ConversationWorker {
         isSessionActive: () => !this.done && this.session === session && this.sessionEpoch === epoch,
       }).catch(err => {
         this.flog.warn('native permission registration failed', {
+          sessionId: session.sessionId,
+          requestId: data.requestId,
+          err: err instanceof Error ? err.message : String(err),
+        });
+      });
+    };
+    const registerNativeElicitation = (
+      data: Parameters<NativeElicitationManager['registerPending']>[0]['event'],
+    ) => {
+      if (!this.opts.nativeElicitations || this.done || this.session !== session || this.sessionEpoch !== epoch) return;
+      if (isUrlModeElicitation(data.mode)) return;
+      void this.opts.nativeElicitations.registerPending({
+        conversationId: this.opts.conversationId,
+        isTestChat: this.opts.isTestChat === true,
+        sessionId: session.sessionId,
+        sessionEpoch: elicitationEpoch,
+        event: data,
+        executionIdentity: this.formatPermissionExecutionIdentity(),
+        submitDecision: (params) => session.rpc.ui.handlePendingElicitation(params),
+        isSessionActive: () => !this.done && this.session === session && this.sessionEpoch === epoch,
+      }).catch(err => {
+        this.flog.warn('native elicitation registration failed', {
           sessionId: session.sessionId,
           requestId: data.requestId,
           err: err instanceof Error ? err.message : String(err),
@@ -5719,6 +5786,21 @@ export class ConversationWorker {
             event.data,
           ).catch(err => {
             this.flog.warn('native permission completion handling failed', {
+              sessionId: session.sessionId,
+              requestId: event.data.requestId,
+              err: err instanceof Error ? err.message : String(err),
+            });
+          });
+        } else if (event.type === 'elicitation.requested' && this.opts.nativeElicitations) {
+          registerNativeElicitation(event.data);
+        } else if (event.type === 'elicitation.completed' && this.opts.nativeElicitations) {
+          void this.opts.nativeElicitations.completeFromSdk(
+            this.opts.conversationId,
+            session.sessionId,
+            event.data,
+            elicitationEpoch,
+          ).catch(err => {
+            this.flog.warn('native elicitation completion handling failed', {
               sessionId: session.sessionId,
               requestId: event.data.requestId,
               err: err instanceof Error ? err.message : String(err),
@@ -5880,9 +5962,82 @@ export class ConversationWorker {
           }
         }).catch(() => { /* best-effort hydration; live permission.requested remains primary */ });
       }
+      if (this.opts.nativeElicitations && typeof session.rpc?.ui?.snapshot === 'function') {
+        void session.rpc.ui.snapshot().then(snap => {
+          if (this.done || this.session !== session || this.sessionEpoch !== epoch) return;
+          const items = Array.isArray(snap?.pendingElicitationRequests) ? snap.pendingElicitationRequests : [];
+          for (const item of items) {
+            if (!item || typeof item !== 'object' || !item.requestId || !item.request) continue;
+            const req = item.request as {
+              message: string;
+              mode?: 'form' | 'url';
+              requestedSchema?: Parameters<NativeElicitationManager['registerPending']>[0]['event']['requestedSchema'];
+              url?: string;
+            };
+            registerNativeElicitation({
+              requestId: item.requestId,
+              message: req.message,
+              mode: req.mode,
+              requestedSchema: req.requestedSchema,
+              url: req.url,
+              elicitationSource: item.elicitationSource,
+              elicitationSourceDisplayName: item.elicitationSourceDisplayName,
+            });
+          }
+        }).catch(() => { /* best-effort hydration; live elicitation.requested remains primary */ });
+      }
     } catch (err) {
       this.flog.error('attachEventBridge failed', { err: (err as Error).message });
     }
+  }
+
+  private handleNativeElicitationRequest(context: ElicitationContext): Promise<ElicitationHandlerResult> {
+    if (!this.opts.nativeElicitations || this.done) {
+      return Promise.resolve({ action: 'cancel' });
+    }
+    if (isUrlModeElicitation(context.mode)) {
+      this.flog.warn('declining unsupported url-mode elicitation in headless session', {
+        sessionId: context.sessionId,
+        requestId: context.requestId,
+        source: context.elicitationSource ?? 'unknown',
+      });
+      return Promise.resolve({ action: 'decline' });
+    }
+    const event = extractElicitationContextRequest(context);
+    const session = this.session;
+    const epoch = this.sessionEpoch;
+    const elicitationEpoch = this.elicitationEpoch;
+    if (!event || !session || session.sessionId !== context.sessionId) {
+      this.flog.warn('elicitation handler could not bind to active session; cancelling fail-closed', {
+        sessionId: context.sessionId,
+        activeSessionId: session?.sessionId ?? null,
+        hasRequestId: !!context.requestId,
+      });
+      return Promise.resolve({ action: 'cancel' });
+    }
+    const registerPromise = this.opts.nativeElicitations.registerPending({
+      conversationId: this.opts.conversationId,
+      isTestChat: this.opts.isTestChat === true,
+      sessionId: session.sessionId,
+      sessionEpoch: elicitationEpoch,
+      event,
+      executionIdentity: this.formatPermissionExecutionIdentity(),
+      submitDecision: (params) => session.rpc.ui.handlePendingElicitation(params),
+      isSessionActive: () => !this.done && this.session === session && this.sessionEpoch === epoch,
+    });
+    const settled = this.opts.nativeElicitations.waitForSettlement(
+      this.opts.conversationId,
+      session.sessionId,
+      event.requestId,
+    );
+    void registerPromise.catch(err => {
+      this.flog.warn('native elicitation registration failed', {
+        sessionId: session.sessionId,
+        requestId: event.requestId,
+        err: err instanceof Error ? err.message : String(err),
+      });
+    });
+    return settled;
   }
 
   private async interruptDisconnectedSession(session: CopilotSession): Promise<void> {
@@ -5894,6 +6049,12 @@ export class ConversationWorker {
       this.opts.conversationId,
       session.sessionId,
       'Copilot disconnected before a decision was made.',
+    );
+    void this.opts.nativeElicitations?.clearSession(
+      this.opts.conversationId,
+      session.sessionId,
+      'Copilot disconnected before a response was submitted.',
+      this.elicitationEpoch,
     );
     this.unsubscribe?.();
     this.unsubscribe = null;

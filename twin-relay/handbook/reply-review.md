@@ -2,7 +2,7 @@ A separate model checks eligible outgoing replies only, before Twin sends them.
 
 ## Default and configuration
 
-On by default with one retry. In Console > Settings > Messages & replies > AI reply review, choose Off and save to disable, or follow the panel's processing and cost approval to customize. The Reviewer model list offers **Follow business session (default)** plus verified Reviewer models and your bot's current main model that are available on your Copilot account. If an upgrade or a main-model change leaves a saved Reviewer model unsupported, cross-model replies are held (`REVIEW_MODEL_NOT_SUPPORTED`) with no Reviewer inference; switch to **Follow business session (default)** or another supported model and save (or turn review **Off**) to recover.
+On by default with one retry. In Console > Settings > Messages & replies > AI reply review, save Off to disable, or follow the processing and cost approval to customize. Reviewer models offer **Follow business session (default)**, verified models, and your current main model available on Copilot. If a saved model becomes unsupported, cross-model replies hold (`REVIEW_MODEL_NOT_SUPPORTED`) with no inference until you save **Follow business session (default)**, a supported model, or **Off**.
 
 ## What it reviews
 
@@ -10,25 +10,23 @@ Exemptions include replies to the verified owner in a 1:1 chat and older session
 
 Review cannot guarantee correctness. Read important replies yourself.
 
-The Reviewer does not load your extensions. It denies extension startup requests without treating them as model tool use. A tool attempt by the reviewing model still blocks the draft.
+The Reviewer does not load extensions; it denies extension startup requests without counting them as tool use, while model tool attempts still block the draft.
 
 ## See a saved review
 
-In your Console, open the relevant conversation and select the message's recorded RAI badge. You'll see the saved details, including the reviewed draft and the reason. If no review was recorded, there's nothing to inspect.
-
-Opening the details doesn't rerun the review. A blocked or incomplete review is different from a delivery failure, where the reply didn't reach Teams for another reason.
+Open the conversation in Console and select the message's RAI badge to inspect the saved draft and reason. Opening details does not rerun review. A blocked or incomplete review is distinct from a Teams delivery failure.
 
 ## Daily activity summary & post-hoc risk audit (Experimental)
 
-In **Console > Settings > Messages & replies > AI reply review**, you can opt in to **Post-hoc daily activity summary & risk audit** (**Experimental**, off by default).
+In **Console > Settings > Messages & replies > AI reply review**, opt in to **Post-hoc daily activity summary & risk audit** (**Experimental**, off by default).
 
-- **Works even when pre-send AI reply review is Off**: reviews Twin's recorded public replies across shared group chats and channels from the past 24 hours, summarizes what Twin handled in each space, and flags potential inappropriate, sensitive, or unauthorized responses that warrant owner attention.
-- **Separate approval**: choose the send time (default `09:00` on the computer running TwinX) and optional audit model. Approve processing and additional Copilot costs, then save. Changing the model requires fresh approval. Turn the audit off and save to stop it.
-- **What Copilot receives**: conversation names and IDs, participant names, timestamps, sent replies and preceding Teams messages, which may start up to two hours before the window. TwinX samples up to 20 conversations and 12 messages per conversation within a 48 KiB limit. It uses a separate session with tools and memory disabled. Personal chats and withheld drafts are excluded.
-- **Silent on quiet days**: if Twin sent 0 replies and had 0 pre-send review failures across shared group chats and channels in the past 24 hours, no model call is made and no message is sent.
-- **Owner-only delivery**: scheduled reports require a connected client and an enabled, verified Owner 1:1. Only this chat receives the digest. Console links work on the computer running TwinX. **View activity & risk history** shows the latest 30 locally saved reports and a separate history of blocked or incomplete pre-send checks. **Run summary now (24h)** uses your saved approval and saves a report locally without sending it to Teams or changing the schedule.
-- **Delivery and retries**: TwinX saves the full scheduled report before sending. The Teams digest fits within 24 KiB and prioritizes high risks. If delivery was definitely rejected, TwinX retries the saved report after ten minutes, up to three attempts total, without another model call. If delivery is uncertain, including a timeout or an interrupted send, it won’t resend that day. Check the saved report in Console.
-- **Best-effort scope**: post-hoc review inspects recorded visible messages without full tool-call traces, so it complements rather than replaces pre-send review for high-stakes conversations.
+- **Works even when pre-send review is Off**: reviews recorded public replies in shared group chats and channels from the past 24 hours, summarizes activity, and flags potential inappropriate, sensitive, or unauthorized responses.
+- **Separate approval**: pick a local send time (default `09:00`) and optional audit model, approve processing and additional Copilot costs, and save. Changing the model requires fresh approval. Save Off to stop it.
+- **What Copilot receives**: conversation names/IDs, participant names, timestamps, sent replies and preceding Teams messages (up to two hours before the window), sampled up to 20 conversations and 12 messages each within 48 KiB in an isolated session without tools or memory. Personal chats and withheld drafts are excluded.
+- **Silent on quiet days**: with 0 sent replies and 0 pre-send review failures in shared chats/channels over 24 hours, no model call or message is sent.
+- **Owner-only delivery**: scheduled digests require a connected client and enabled, verified Owner 1:1. **View activity & risk history** keeps the latest 30 local reports and pre-send failure history; **Run summary now (24h)** saves locally without posting to Teams.
+- **Delivery and retries**: TwinX saves the report first, fits the Teams digest in 24 KiB prioritizing high risks, retries definite delivery failures after 10 minutes (up to 3 attempts, no extra model call), and skips resending on uncertain delivery.
+- **Best-effort scope**: inspects visible messages without tool-call traces, complementing pre-send review.
 
 ## A browser file prevents review
 

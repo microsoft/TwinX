@@ -3940,6 +3940,34 @@ button.ghost:hover { background: var(--bg-elev2, var(--bg-elev)); }
 .settings-page.settings-organized .settings-task-where { color: var(--text-muted); }
 .settings-page.settings-organized .settings-task-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .settings-page.settings-organized .settings-task-arrow { grid-area: 1 / 3 / span 3; color: var(--text-muted); }
+.settings-page.settings-organized .settings-more {
+  margin: 0; border: 1px solid var(--border); border-radius: var(--radius-3); background: var(--bg-elev);
+}
+.settings-page.settings-organized .settings-more[open] { border-color: var(--border-strong); }
+.settings-page.settings-organized .settings-more:focus-within { border-color: var(--accent); }
+.settings-page.settings-organized .settings-more-summary {
+  position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2);
+  padding: var(--sp-3) 40px var(--sp-3) var(--sp-4); list-style: none; cursor: pointer;
+  border-radius: var(--radius-3); color: var(--text);
+}
+.settings-page.settings-organized .settings-more-summary::-webkit-details-marker { display: none; }
+.settings-page.settings-organized .settings-more-summary:hover { background: var(--bg-elev2); }
+.settings-page.settings-organized .settings-more-summary::after {
+  content: ''; position: absolute; inset-inline-end: 18px; top: 50%; margin-top: -5px;
+  width: 7px; height: 7px; rotate: 45deg;
+  border-inline-end: 1.5px solid var(--text-muted); border-block-end: 1.5px solid var(--text-muted);
+}
+.settings-page.settings-organized .settings-more[open] > .settings-more-summary::after { margin-top: -2px; rotate: 225deg; }
+.settings-page.settings-organized .settings-more-title { font-weight: 600; }
+.settings-page.settings-organized .settings-more-count {
+  min-width: 22px; padding: 0 6px; border-radius: var(--radius-3);
+  background: var(--bg-elev2); color: var(--text-muted); font-size: var(--fs-sm); text-align: center;
+}
+.settings-page.settings-organized .settings-more-hint { color: var(--text-muted); font-size: var(--fs-sm); }
+.settings-page.settings-organized .settings-more > .settings-directory {
+  border-width: 1px 0 0; border-radius: 0 0 var(--radius-3) var(--radius-3);
+}
+.settings-page.settings-organized .settings-more:not([open]) > .settings-directory { display: none; }
 .settings-page.settings-organized .settings-directory {
   display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: var(--sp-4) var(--sp-5);
   padding: var(--sp-4); background: var(--bg-elev);

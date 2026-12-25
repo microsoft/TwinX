@@ -20,19 +20,16 @@ export async function createPeerRuntime(
   options: { allowInsecureRelayUrls?: boolean } = {},
 ) {
   await store.initialize();
+  let nudgeTaskWorker: (() => void) | undefined;
   const service = new PeerService(store, {
     messageTtlMs: config.messageTtlMs, maxMessageChars: config.maxMessageChars,
     allowedRelayOrigins: config.allowedRelayOrigins, relayOriginsByOid: config.relayOriginsByOid,
     legacyRelayOids: config.legacyRelayOids, allowInsecureRelayUrls: options.allowInsecureRelayUrls,
+    onTaskAccepted: () => nudgeTaskWorker?.(),
   }, delivery);
   const authenticator = new EntraBearerAuthenticator({
     tenantId: config.tenantId, audience: config.audience, allowedOids: config.allowedRelayOids,
     ...(config.jwksUri ? { jwksUri: config.jwksUri } : {}),
-  });
-  const app = createApp({
-    authenticator,
-    service,
-    agentCard: createAgentCard(config.publicUrl, config.tenantId),
   });
   const workerOptions = {
     maxAttempts: config.maxAttempts, baseRetryMs: config.baseRetryMs, maxRetryMs: config.maxRetryMs,
@@ -40,6 +37,13 @@ export async function createPeerRuntime(
   };
   const worker = new RetryWorker(store, delivery, workerOptions);
   const taskWorker = new TaskWorker(store, delivery, { ...workerOptions, pollMs: Math.max(config.workerIntervalMs, 2_000) });
+  nudgeTaskWorker = () => taskWorker.nudge();
+  const app = createApp({
+    authenticator,
+    service,
+    agentCard: createAgentCard(config.publicUrl, config.tenantId),
+    getWorkersHealth: () => ({ retry: worker.getHealth(), task: taskWorker.getHealth() }),
+  });
   let membershipRefresh: NodeJS.Timeout | undefined;
   let membershipWork: Promise<void> | undefined;
   const pause = () => {

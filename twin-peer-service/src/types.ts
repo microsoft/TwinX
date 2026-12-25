@@ -147,6 +147,22 @@ export interface PeerTaskSummary {
   statusTimestamp?: string;
 }
 
+export interface WorkerHealth {
+  started: boolean;
+  ready: boolean;
+  running: boolean;
+  healthy: boolean;
+  stalled: boolean;
+  startedAtMs?: number;
+  lastProgressAtMs?: number;
+  stalledMs?: number;
+}
+
+export interface PeerWorkersHealth {
+  retry: WorkerHealth;
+  task: WorkerHealth;
+}
+
 export interface PeerStore {
   initialize(): Promise<void>;
   registerBot(

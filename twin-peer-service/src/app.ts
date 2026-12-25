@@ -18,6 +18,7 @@ import { HttpError, errorMessage } from './errors.js';
 import { PeerA2ARequestHandler } from './a2a-handler.js';
 import { PeerService } from './peer-service.js';
 import { errorFields, peerLog, serviceBuild } from './log.js';
+import type { PeerWorkersHealth } from './types.js';
 
 function objectBody(request: Request): Record<string, unknown> {
   if (
@@ -34,6 +35,7 @@ export function createApp(options: {
   authenticator: EntraBearerAuthenticator;
   service: PeerService;
   agentCard: AgentCard;
+  getWorkersHealth?: () => PeerWorkersHealth;
 }): Express {
   const app = express();
   app.disable('x-powered-by');
@@ -52,9 +54,12 @@ export function createApp(options: {
   });
 
   app.get('/healthz', (_request, response) => {
-    response.status(200).json({
-      status: 'ok',
+    const workers = options.getWorkersHealth?.();
+    const healthy = !workers || (workers.retry.healthy && workers.task.healthy);
+    response.status(healthy ? 200 : 503).json({
+      status: healthy ? 'ok' : 'degraded',
       authValidator: 'jose',
+      ...(workers ? { workers } : {}),
       ...serviceBuild,
     });
   });

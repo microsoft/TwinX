@@ -37,7 +37,9 @@ export class A2ARelayDeliveryClient implements RelayDeliveryClient, RelayDirecto
   }
 
   private async bearerHeaders(): Promise<Record<string, string>> {
-    const token = await this.credential.getToken(this.scope);
+    const token = await this.credential.getToken(this.scope, {
+      abortSignal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
     if (!token) throw new Error('managed identity did not return a relay token');
     return { Authorization: `Bearer ${token.token}` };
   }

@@ -65,6 +65,7 @@ export interface PeerServiceOptions {
   relayOriginsByOid?: Record<string, string[]>;
   legacyRelayOids?: string[];
   allowInsecureRelayUrls?: boolean;
+  onTaskAccepted?: () => void;
   now?: () => number;
 }
 
@@ -190,6 +191,17 @@ export class PeerService {
       throw new HttpError(400, 'acceptPeerMessages must be a boolean');
     }
     const existing = await this.store.getBot(botId);
+    if (
+      existing
+      && existing.relayOid === relayOid
+      && existing.homeRelayUrl === homeRelayUrl
+      && existing.displayName === displayName
+      && existing.ownerOid === ownerOid
+      && existing.iconUrl === iconUrl
+      && ((existing.receptionVersion ?? 0) >= 1 || input.acceptPeerMessages === undefined)
+    ) {
+      return existing;
+    }
     const expectedPreviousRelayOid = existing
       && existing.relayOid !== relayOid
       && existing.homeRelayUrl === homeRelayUrl
@@ -864,6 +876,7 @@ export class PeerService {
         leaseUntilMs: 0,
       };
       const accepted = await this.store.acceptTask(record);
+      if (!accepted.duplicate) this.options.onTaskAccepted?.();
       peerLog.info('peer-task', 'task.persisted', {
         taskId,
         messageId: message.messageId,

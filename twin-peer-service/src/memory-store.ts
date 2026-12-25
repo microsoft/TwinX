@@ -248,7 +248,15 @@ export class InMemoryPeerStore implements PeerStore {
     },
   ): Promise<void> {
     const record = this.messages.get(key);
-    if (!record || record.attemptCount !== attemptNumber) return;
+    if (
+      !record
+      || record.attemptCount !== attemptNumber
+      || record.status === 'delivered'
+      || record.status === 'failed'
+      || record.status === 'expired'
+    ) {
+      return;
+    }
     Object.assign(record, {
       status: update.status,
       nextAttemptAtMs: update.nextAttemptAtMs,

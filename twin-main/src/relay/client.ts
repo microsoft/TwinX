@@ -94,6 +94,8 @@ export interface OwnerTargetedCardOpts {
   /** Selects Relay-owned public reminder wording when notifyOwner is true. */
   reminderKind?: 'proposal' | 'guardrail-setup';
   chatThread?: { chatId: string; rootMessageId: string };
+  /** Client-side capability prerequisites enforced after reconnect/capability settle (never sent on the wire). */
+  requiredCapabilities?: readonly string[];
 }
 
 export type UpdateOpts = Omit<UpdateActivityPayload, 'type' | 'requestId'>;
@@ -257,6 +259,10 @@ export class RelayClient extends EventEmitter {
     return this.relayCapabilities.has(cap);
   }
 
+  async waitForRelayCapabilities(requiredCaps: readonly string[], conversationId = ''): Promise<boolean> {
+    return this.waitForConnected('capabilities', conversationId, requiredCaps);
+  }
+
   async sendOwnerTargetedCard(opts: OwnerTargetedCardOpts): Promise<SendResult> {
     return this.ownerTargetedCard('sendOwnerTargetedCard', opts);
   }
@@ -271,7 +277,12 @@ export class RelayClient extends EventEmitter {
     chatThread?: OwnerTargetedCardOpts['chatThread'];
   }): Promise<SendResult> {
     const fail = (code: string) => ({ error: { code, message: 'Private card deletion was not confirmed.' } });
-    if (!this.socket || !this.connected) return fail('NOT_CONNECTED');
+    const ready = await this.waitForConnected(
+      'deleteOwnerTargetedCard',
+      opts.conversationId,
+      ['owner-targeted-card-delete-v1'],
+    );
+    if (!ready || !this.socket || !this.connected) return fail('NOT_CONNECTED');
     if (!this.relayCapabilities.has('owner-targeted-card-delete-v1')) {
       return fail('RELAY_UPGRADE_REQUIRED');
     }
@@ -291,11 +302,17 @@ export class RelayClient extends EventEmitter {
   private async ownerTargetedCard(event: 'sendOwnerTargetedCard' | 'updateOwnerTargetedCard',
     opts: OwnerTargetedCardOpts & { messageId?: string }): Promise<SendResult> {
     const fail = (code: string) => ({ error: { code, message: 'Private card delivery was not confirmed.' } });
-    if (!this.socket || !this.connected) return fail('NOT_CONNECTED');
-    if ((opts.notifyOwner === false || opts.chatThread) && !this.relayCapabilities.has('owner-targeted-cards-v1')) {
-      return fail('RELAY_UPGRADE_REQUIRED');
+    const requiredCaps: string[] = [];
+    if (opts.notifyOwner === false || opts.chatThread) requiredCaps.push('owner-targeted-cards-v1');
+    if (opts.reminderKind === 'guardrail-setup') requiredCaps.push('guardrail-setup-cards-v1');
+    if (opts.requiredCapabilities) {
+      for (const cap of opts.requiredCapabilities) {
+        if (!requiredCaps.includes(cap)) requiredCaps.push(cap);
+      }
     }
-    if (opts.reminderKind === 'guardrail-setup' && !this.relayCapabilities.has('guardrail-setup-cards-v1')) {
+    const ready = await this.waitForConnected(event, opts.conversationId, requiredCaps);
+    if (!ready || !this.socket || !this.connected) return fail('NOT_CONNECTED');
+    if (requiredCaps.some(cap => !this.relayCapabilities.has(cap))) {
       return fail('RELAY_UPGRADE_REQUIRED');
     }
     try {
@@ -1058,23 +1075,26 @@ export class RelayClient extends EventEmitter {
   }
 
   private async waitForConnected(
-    op: 'send' | 'update' | 'delete',
+    op: 'send' | 'update' | 'delete' | 'sendOwnerTargetedCard' | 'updateOwnerTargetedCard' | 'deleteOwnerTargetedCard' | 'capabilities',
     conv: string,
-    requiredCap?: string,
+    requiredCaps?: readonly string[],
   ): Promise<boolean> {
-    if (this.socket && this.connected) return true;
-    if (!this.hasConnectedOnce || !this.isReconnecting()) return false;
+    const caps = requiredCaps?.length ? requiredCaps : undefined;
+    const capsSettled = () => !caps || !this.awaitingCapabilities || caps.every(c => this.relayCapabilities.has(c));
+    if (this.socket && this.connected && capsSettled()) return true;
+    if (!(this.socket && this.connected) && (!this.hasConnectedOnce || !this.isReconnecting())) return false;
     const startedAt = this.currentTime();
     const deadline = startedAt + RECONNECT_SEND_WAIT_MS;
-    log.info(`[relay] ${op} waiting for reconnect`, {
+    const wasConnected = !!(this.socket && this.connected);
+    log.info(wasConnected ? `[relay] ${op} waiting for capabilities` : `[relay] ${op} waiting for reconnect`, {
       conv: shortConv(conv),
-      waitMs: RECONNECT_SEND_WAIT_MS,
+      waitMs: wasConnected ? CAPABILITIES_SETTLE_WAIT_MS : RECONNECT_SEND_WAIT_MS,
     });
     let capDeadline: number | null = null;
     while (true) {
       if (this.socket && this.connected) {
-        if (!requiredCap || this.relayCapabilities.has(requiredCap) || !this.awaitingCapabilities) {
-          log.info(`[relay] ${op} resumed after reconnect`, {
+        if (capsSettled()) {
+          log.info(wasConnected ? `[relay] ${op} resumed after capabilities` : `[relay] ${op} resumed after reconnect`, {
             conv: shortConv(conv),
             waitedMs: Math.max(0, this.currentTime() - startedAt),
           });
@@ -1101,10 +1121,10 @@ export class RelayClient extends EventEmitter {
   async send(opts: SendOpts): Promise<SendResult> {
     const act = opts.activity as { type?: string; text?: string } | undefined;
     const isTyping = act?.type === 'typing';
-    const requiredCap = opts.chatThread !== undefined ? 'chat-threads-v1' : undefined;
+    const requiredCaps = opts.chatThread !== undefined ? ['chat-threads-v1'] : undefined;
     const ready = isTyping
       ? !!(this.socket && this.connected)
-      : await this.waitForConnected('send', opts.conversationId, requiredCap);
+      : await this.waitForConnected('send', opts.conversationId, requiredCaps);
     if (!ready || !this.socket || !this.connected) {
       log.warn('[relay] send rejected — not connected', {
         conv: shortConv(opts.conversationId),
@@ -1161,8 +1181,8 @@ export class RelayClient extends EventEmitter {
 
   /** Update a previously-posted activity (Teams edit). */
   async update(opts: UpdateOpts): Promise<SendResult> {
-    const requiredCap = opts.chatThread !== undefined ? 'chat-threads-v1' : undefined;
-    const ready = await this.waitForConnected('update', opts.conversationId, requiredCap);
+    const requiredCaps = opts.chatThread !== undefined ? ['chat-threads-v1'] : undefined;
+    const ready = await this.waitForConnected('update', opts.conversationId, requiredCaps);
     if (!ready || !this.socket || !this.connected) {
       log.warn('[relay] update rejected — not connected', {
         conv: shortConv(opts.conversationId),
@@ -1220,8 +1240,8 @@ export class RelayClient extends EventEmitter {
    * at 30s, mirroring send()/update().
    */
   async deleteActivity(opts: DeleteOpts): Promise<SendResult> {
-    const requiredCap = opts.chatThread !== undefined ? 'chat-threads-v1' : undefined;
-    const ready = await this.waitForConnected('delete', opts.conversationId, requiredCap);
+    const requiredCaps = opts.chatThread !== undefined ? ['chat-threads-v1'] : undefined;
+    const ready = await this.waitForConnected('delete', opts.conversationId, requiredCaps);
     if (!ready || !this.socket || !this.connected) {
       log.warn('[relay] delete rejected — not connected', {
         conv: shortConv(opts.conversationId),

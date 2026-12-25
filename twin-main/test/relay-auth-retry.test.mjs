@@ -397,3 +397,211 @@ test('chatThread send waits briefly for relayCapabilities after reconnect and en
   const oldRes = await oldRelayPromise;
   assert.equal(oldRes.error?.code, 'RELAY_UPGRADE_REQUIRED');
 });
+
+test('post-connect capability settle waits for relayCapabilities on chatThread send/update/deleteActivity', async t => {
+  const opts = {
+    conversationId: '19:chat@thread.v2',
+    serviceUrl: 'https://smba.trafficmanager.net/amer/',
+    chatThread: { chatId: '19:chat@thread.v2', rootMessageId: 'root-1' },
+    activity: { type: 'message', text: 'thread reply' },
+  };
+
+  await t.test('initial connect waits for relayCapabilities then sends/updates/deletes', async t => {
+    const { client, socket } = await fixture(t);
+    const emitted = [];
+    t.mock.method(socket, 'emit', (event, payload) => {
+      emitted.push(event);
+      if (['sendActivity', 'updateActivity', 'deleteActivity'].includes(event)) {
+        const cb = client.pendingSends.get(payload.requestId);
+        client.pendingSends.delete(payload.requestId);
+        cb({ messageId: `msg-${event}` });
+      }
+      return socket;
+    });
+
+    // Connected, but relayCapabilities has not arrived yet (~30ms window).
+    socket.emitReserved('connect');
+    const sendPromise = client.send(opts);
+    const updatePromise = client.update({ ...opts, messageId: 'm1' });
+    const deletePromise = client.deleteActivity({ ...opts, messageId: 'm1' });
+    await flush();
+    assert.equal(emitted.length, 0);
+
+    t.mock.timers.tick(30);
+    socket.emitEvent(['relayCapabilities', ['chat-threads-v1']]);
+    const [sendRes, updateRes, deleteRes] = await Promise.all([sendPromise, updatePromise, deletePromise]);
+    assert.equal(sendRes.messageId, 'msg-sendActivity');
+    assert.equal(updateRes.messageId, 'msg-updateActivity');
+    assert.equal(deleteRes.messageId, 'msg-deleteActivity');
+    assert.deepEqual(emitted, ['sendActivity', 'updateActivity', 'deleteActivity']);
+  });
+
+  await t.test('disconnect during post-connect capability wait resumes across reconnect; absent cap and shutdown abort cleanly', async t => {
+    const { client, socket } = await fixture(t);
+    t.mock.method(socket, 'emit', (event, payload) => {
+      if (event === 'sendActivity') {
+        const cb = client.pendingSends.get(payload.requestId);
+        client.pendingSends.delete(payload.requestId);
+        cb({ messageId: 'recovered-thread-msg' });
+      }
+      return socket;
+    });
+
+    // Connect -> start waiting for caps -> transient disconnect -> reconnect -> caps arrive.
+    socket.emitReserved('connect');
+    const pending = client.send(opts);
+    await flush();
+    t.mock.timers.tick(20);
+    socket.emitReserved('disconnect', 'transport close');
+    t.mock.timers.tick(200);
+    socket.emitReserved('connect');
+    await flush();
+    t.mock.timers.tick(25);
+    socket.emitEvent(['relayCapabilities', ['chat-threads-v1']]);
+    assert.equal((await pending).messageId, 'recovered-thread-msg');
+
+    // Modern Relay advertising capabilities without chat-threads-v1 fails immediately once frame arrives.
+    socket.emitReserved('disconnect', 'transport close');
+    socket.emitReserved('connect');
+    const missingCapPromise = client.send(opts);
+    await flush();
+    t.mock.timers.tick(20);
+    socket.emitEvent(['relayCapabilities', ['owner-targeted-cards-v1']]);
+    assert.equal((await missingCapPromise).error?.code, 'RELAY_UPGRADE_REQUIRED');
+
+    // Shutdown during post-connect capability wait aborts immediately with NOT_CONNECTED.
+    socket.emitReserved('disconnect', 'transport close');
+    socket.emitReserved('connect');
+    const shutdownPromise = client.send(opts);
+    await flush();
+    client.shutdown();
+    assert.equal((await shutdownPromise).error?.code, 'NOT_CONNECTED');
+  });
+});
+
+test('ownerTargetedCard and deleteOwnerTargetedCard wait for transient reconnect and capability settle', async t => {
+  const card = { type: 'AdaptiveCard', body: [] };
+  const baseCardOpts = {
+    conversationId: '19:demo@thread.tacv2;messageid=100',
+    card,
+    notifyOwner: false,
+  };
+
+  await t.test('before first connect fails fast with NOT_CONNECTED', async t => {
+    const { client } = await fixture(t);
+    assert.equal((await client.sendOwnerTargetedCard(baseCardOpts)).error?.code, 'NOT_CONNECTED');
+    assert.equal((await client.updateOwnerTargetedCard({ ...baseCardOpts, messageId: 'c1' })).error?.code, 'NOT_CONNECTED');
+    assert.equal((await client.deleteOwnerTargetedCard({ conversationId: baseCardOpts.conversationId, messageId: 'c1' })).error?.code, 'NOT_CONNECTED');
+  });
+
+  await t.test('waits across transient reconnect and post-connect capability settle without leaking requiredCapabilities', async t => {
+    const { client, socket } = await fixture(t);
+    const ackCalls = [];
+    t.mock.method(socket, 'emitWithAck', async (event, payload) => {
+      ackCalls.push({ event, payload });
+      return { messageId: payload.messageId ?? `ack-${ackCalls.length}` };
+    });
+
+    // Post-connect capability window (before relayCapabilities arrives).
+    socket.emitReserved('connect');
+    const sendPerm = client.sendOwnerTargetedCard({
+      ...baseCardOpts,
+      requiredCapabilities: ['owner-targeted-cards-v1', 'native-permission-cards-v1'],
+    });
+    const sendGuardrail = client.sendOwnerTargetedCard({
+      conversationId: baseCardOpts.conversationId,
+      card,
+      notifyOwner: true,
+      reminderKind: 'guardrail-setup',
+    });
+    const delInitial = client.deleteOwnerTargetedCard({
+      conversationId: baseCardOpts.conversationId,
+      messageId: 'old-card-1',
+    });
+    await flush();
+    assert.equal(ackCalls.length, 0);
+    t.mock.timers.tick(30);
+    socket.emitEvent(['relayCapabilities', [
+      'owner-targeted-cards-v1',
+      'owner-targeted-card-delete-v1',
+      'guardrail-setup-cards-v1',
+      'native-permission-cards-v1',
+      'native-elicitation-cards-v1',
+    ]]);
+    const [permRes, guardrailRes, delRes] = await Promise.all([sendPerm, sendGuardrail, delInitial]);
+    assert.equal(permRes.messageId, 'ack-1');
+    assert.equal(guardrailRes.messageId, 'ack-2');
+    assert.equal(delRes.messageId, 'old-card-1');
+    assert.equal(Object.hasOwn(ackCalls[0].payload, 'requiredCapabilities'), false);
+
+    // Transient reconnect window: send, update, and delete wait and succeed after reconnect + capabilities.
+    socket.emitReserved('disconnect', 'transport close');
+    const reSend = client.sendOwnerTargetedCard({
+      ...baseCardOpts,
+      requiredCapabilities: ['owner-targeted-cards-v1', 'native-elicitation-cards-v1'],
+    });
+    const reUpdate = client.updateOwnerTargetedCard({
+      ...baseCardOpts,
+      messageId: 'card-2',
+    });
+    const reDelete = client.deleteOwnerTargetedCard({
+      conversationId: baseCardOpts.conversationId,
+      messageId: 'card-2',
+    });
+    t.mock.timers.tick(300);
+    socket.emitReserved('connect');
+    await flush();
+    t.mock.timers.tick(25);
+    socket.emitEvent(['relayCapabilities', [
+      'owner-targeted-cards-v1',
+      'owner-targeted-card-delete-v1',
+      'native-elicitation-cards-v1',
+    ]]);
+    const [reSendRes, reUpdateRes, reDeleteRes] = await Promise.all([reSend, reUpdate, reDelete]);
+    assert.equal(reSendRes.messageId, 'ack-4');
+    assert.equal(reUpdateRes.messageId, 'card-2');
+    assert.equal(reDeleteRes.messageId, 'card-2');
+  });
+
+  await t.test('missing required capability or old Relay returns RELAY_UPGRADE_REQUIRED and shutdown returns NOT_CONNECTED', async t => {
+    const { client, socket } = await fixture(t);
+    const ackCalls = [];
+    t.mock.method(socket, 'emitWithAck', async (event, payload) => {
+      ackCalls.push({ event, payload });
+      return { messageId: 'unexpected' };
+    });
+
+    // Relay advertises capabilities, but lacks native-elicitation-cards-v1 and owner-targeted-card-delete-v1.
+    socket.emitReserved('connect');
+    const elicitPromise = client.sendOwnerTargetedCard({
+      ...baseCardOpts,
+      requiredCapabilities: ['owner-targeted-cards-v1', 'native-elicitation-cards-v1'],
+    });
+    const delPromise = client.deleteOwnerTargetedCard({
+      conversationId: baseCardOpts.conversationId,
+      messageId: 'c1',
+    });
+    await flush();
+    t.mock.timers.tick(20);
+    socket.emitEvent(['relayCapabilities', ['owner-targeted-cards-v1']]);
+    assert.equal((await elicitPromise).error?.code, 'RELAY_UPGRADE_REQUIRED');
+    assert.equal((await delPromise).error?.code, 'RELAY_UPGRADE_REQUIRED');
+    assert.equal(ackCalls.length, 0);
+
+    // Pre-capability legacy Relay (no relayCapabilities frame within 1s).
+    socket.emitReserved('disconnect', 'transport close');
+    socket.emitReserved('connect');
+    const legacyPromise = client.sendOwnerTargetedCard(baseCardOpts);
+    await flush();
+    t.mock.timers.tick(1000);
+    assert.equal((await legacyPromise).error?.code, 'RELAY_UPGRADE_REQUIRED');
+    assert.equal(ackCalls.length, 0);
+
+    // Shutdown while waiting during reconnect aborts immediately with NOT_CONNECTED.
+    socket.emitReserved('disconnect', 'transport close');
+    const abortedPromise = client.sendOwnerTargetedCard(baseCardOpts);
+    await flush();
+    client.shutdown();
+    assert.equal((await abortedPromise).error?.code, 'NOT_CONNECTED');
+  });
+});

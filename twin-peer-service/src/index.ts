@@ -9,13 +9,14 @@ import type { TokenCredential } from '@azure/core-auth';
 import { loadConfig } from './config.js';
 import { A2ARelayDeliveryClient } from './delivery.js';
 import { errorFields, peerLog } from './log.js';
-import { AzureTablePeerStore } from './table-store.js';
+import { AzureTablePeerStore, boundedTokenCredential } from './table-store.js';
 import { createPeerRuntime } from './runtime.js';
 
 function credential(managedIdentityClientId?: string): TokenCredential {
-  return managedIdentityClientId
+  const inner = managedIdentityClientId
     ? new ManagedIdentityCredential(managedIdentityClientId)
     : new DefaultAzureCredential();
+  return boundedTokenCredential(inner, 15_000);
 }
 
 export async function main(): Promise<void> {

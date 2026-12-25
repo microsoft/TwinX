@@ -247,3 +247,44 @@ test('task worker durably delivers, polls progress, and preserves terminal Artif
   assert.equal(calls.filter((call) => call.kind === 'get').length, 2);
   assert.equal(senderReads, 1, 'owner is read at dispatch, not on Task progress polls');
 });
+
+test('task worker backs off idle scans and wakes immediately on nudge', { timeout: 5_000 }, async (t) => {
+  const store = new InMemoryPeerStore();
+  let scanCount = 0;
+  const origListDueTasks = store.listDueTasks.bind(store);
+  store.listDueTasks = async (nowMs, limit) => {
+    scanCount += 1;
+    return origListDueTasks(nowMs, limit);
+  };
+  const worker = new TaskWorker(
+    store,
+    {
+      async send() {},
+      async startTask() { throw new Error('unused'); },
+      async getTask() { throw new Error('unused'); },
+      async cancelTask() { throw new Error('unused'); },
+    },
+    {
+      maxAttempts: 1,
+      baseRetryMs: 10,
+      maxRetryMs: 100,
+      pollMs: 20,
+      batchSize: 10,
+      leaseMs: 1_000,
+      intervalMs: 20,
+      idleIntervalMs: 500,
+    },
+  );
+  worker.start();
+  t.after(() => worker.stop());
+
+  // Wait ~180ms: with backoff (0 -> 20 -> 40 -> 80 -> 160), should be ~4-5 scans instead of 9+.
+  await new Promise((resolve) => setTimeout(resolve, 180));
+  const scansBeforeNudge = scanCount;
+  assert.ok(scansBeforeNudge >= 2 && scansBeforeNudge <= 6, `expected backed-off scans, got ${scansBeforeNudge}`);
+
+  // While parked on a long idle delay, nudge() triggers an immediate scan.
+  worker.nudge();
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  assert.ok(scanCount > scansBeforeNudge, 'nudge() should trigger an immediate scan');
+});

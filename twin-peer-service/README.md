@@ -13,7 +13,7 @@ the deployed code rather than retaining a prior deployment's revision.
 
 Public endpoints:
 
-- `GET /healthz`
+- `GET /healthz` — reports background worker liveness (`workers.retry` and `workers.task`), returning HTTP `200` (`status: "ok"`) when healthy and HTTP `503` (`status: "degraded"`) if either worker is stalled
 - `GET /.well-known/agent-card.json`
 
 All other endpoints require a Microsoft Entra app-only bearer token (`idtyp === 'app'`, no `scp`, matching tenant `tid`, audience `PEER_AAD_AUDIENCE`, and allowlisted relay `oid` verified via `jose` remote JWKS):

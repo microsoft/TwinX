@@ -7,6 +7,7 @@ import {
   TableTransaction,
   type TableEntity,
   type TableEntityResult,
+  type TableServiceClientOptions,
 } from '@azure/data-tables';
 import type { TokenCredential } from '@azure/core-auth';
 import { Task as TaskCodec, TaskState, Role } from '@a2a-js/sdk';
@@ -216,6 +217,111 @@ function botEntityRecord(record: BotRecord): BotEntity {
   };
 }
 
+const DEFAULT_TABLE_ATTEMPT_TIMEOUT_MS = 10_000;
+const DEFAULT_TABLE_OPERATION_TIMEOUT_MS = 15_000;
+const TABLE_RETRY_OPTIONS = {
+  maxRetries: 1,
+  retryDelayInMs: 500,
+  maxRetryDelayInMs: 1_500,
+};
+
+function combineAbortSignal(previous: unknown, deadlineMs: number): AbortSignal {
+  const timeoutSignal = AbortSignal.timeout(deadlineMs);
+  return previous instanceof AbortSignal
+    ? AbortSignal.any([previous, timeoutSignal])
+    : timeoutSignal;
+}
+
+/**
+ * Bound every Azure Table operation (including 429 Retry-After waits) and HTTP
+ * attempt, and disable gzip decompression.
+ * @typespec/ts-http-runtime defaults request.timeout to 0 (infinite), honors
+ * 429 Retry-After outside perRetry timeouts, and pipes compressed responses
+ * through zlib without propagating abort/upstream errors, leaving
+ * streamToText() pending indefinitely on a stalled gzip body.
+ */
+export function createTableClientOptions(
+  options: {
+    timeoutMs?: number;
+    operationTimeoutMs?: number;
+    allowInsecureConnection?: boolean;
+  } = {},
+): TableServiceClientOptions {
+  const attemptTimeoutMs = options.timeoutMs ?? DEFAULT_TABLE_ATTEMPT_TIMEOUT_MS;
+  const operationTimeoutMs = options.operationTimeoutMs
+    ?? (options.timeoutMs !== undefined
+      ? Math.max(attemptTimeoutMs, Math.round(attemptTimeoutMs * 1.5))
+      : DEFAULT_TABLE_OPERATION_TIMEOUT_MS);
+  return {
+    ...(options.allowInsecureConnection ? { allowInsecureConnection: true } : {}),
+    retryOptions: TABLE_RETRY_OPTIONS,
+    additionalPolicies: [
+      {
+        position: 'perCall',
+        policy: {
+          name: 'peerTableBoundedOperationPolicy',
+          async sendRequest(request, next) {
+            const previousSignal = request.abortSignal;
+            request.abortSignal = combineAbortSignal(previousSignal, operationTimeoutMs);
+            try {
+              return await next(request);
+            } finally {
+              request.abortSignal = previousSignal;
+            }
+          },
+        },
+      },
+      {
+        position: 'perRetry',
+        policy: {
+          name: 'peerTableBoundedAttemptPolicy',
+          async sendRequest(request, next) {
+            if (request.method !== 'HEAD') {
+              request.headers.set('Accept-Encoding', 'identity');
+            }
+            const previousSignal = request.abortSignal;
+            request.abortSignal = combineAbortSignal(previousSignal, attemptTimeoutMs);
+            try {
+              return await next(request);
+            } finally {
+              request.abortSignal = previousSignal;
+            }
+          },
+        },
+      },
+    ],
+  };
+}
+
+export function boundedTokenCredential(
+  inner: TokenCredential,
+  timeoutMs = DEFAULT_TABLE_ATTEMPT_TIMEOUT_MS,
+): TokenCredential {
+  return {
+    getToken(scopes, options) {
+      const attemptSignal = AbortSignal.timeout(timeoutMs);
+      const callerSignal = options?.abortSignal;
+      const abortSignal = callerSignal instanceof AbortSignal
+        ? AbortSignal.any([callerSignal, attemptSignal])
+        : attemptSignal;
+      const pending = inner.getToken(scopes, { ...options, abortSignal });
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          pending.catch(() => undefined);
+          const error = new Error(`Token acquisition timed out after ${timeoutMs}ms`);
+          error.name = 'AbortError';
+          reject(error);
+        }, timeoutMs);
+        timer.unref();
+        pending.then(
+          (value) => { clearTimeout(timer); resolve(value); },
+          (error) => { clearTimeout(timer); reject(error); },
+        );
+      });
+    },
+  };
+}
+
 export class AzureTablePeerStore implements PeerStore {
   private readonly content = new TransientContent<{ payloadJson: string; taskJson?: string }>();
   private readonly dueReadLogAfter: Record<string, number> = {};
@@ -234,16 +340,31 @@ export class AzureTablePeerStore implements PeerStore {
     peerLog.info('peer-storage', `${kind}.due-read`, fields);
   }
 
-  constructor(endpoint: string, tablePrefix: string, credential: TokenCredential) {
-    this.due = new MessageDue(new TableClient(endpoint, `${tablePrefix}MessageDue`, credential));
-    this.bots = new TableClient(endpoint, `${tablePrefix}Bots`, credential);
+  constructor(
+    endpoint: string,
+    tablePrefix: string,
+    credential: TokenCredential,
+    options?: {
+      timeoutMs?: number;
+      operationTimeoutMs?: number;
+      allowInsecureConnection?: boolean;
+    },
+  ) {
+    const boundedCredential = boundedTokenCredential(
+      credential,
+      options?.timeoutMs ?? DEFAULT_TABLE_ATTEMPT_TIMEOUT_MS,
+    );
+    const clientOptions = createTableClientOptions(options);
+    this.due = new MessageDue(new TableClient(endpoint, `${tablePrefix}MessageDue`, boundedCredential, clientOptions));
+    this.bots = new TableClient(endpoint, `${tablePrefix}Bots`, boundedCredential, clientOptions);
     this.participations = new TableClient(
       endpoint,
       `${tablePrefix}Participation`,
-      credential,
+      boundedCredential,
+      clientOptions,
     );
-    this.messages = new TableClient(endpoint, `${tablePrefix}Messages`, credential);
-    this.tasks = new TableClient(endpoint, `${tablePrefix}Tasks`, credential);
+    this.messages = new TableClient(endpoint, `${tablePrefix}Messages`, boundedCredential, clientOptions);
+    this.tasks = new TableClient(endpoint, `${tablePrefix}Tasks`, boundedCredential, clientOptions);
   }
 
   async initialize(): Promise<void> {
@@ -692,7 +813,14 @@ export class AzureTablePeerStore implements PeerStore {
   ): Promise<void> {
     const currentEntity = await this.messages.getEntity<MessageEntity>(key, 'message');
     const current = durableMessage(currentEntity);
-    if (current.attemptCount !== attemptNumber) return;
+    if (
+      current.attemptCount !== attemptNumber
+      || current.status === 'delivered'
+      || current.status === 'failed'
+      || current.status === 'expired'
+    ) {
+      return;
+    }
     const attemptRowKey = `attempt-${String(attemptNumber).padStart(6, '0')}`;
     const attemptEntity = await this.messages.getEntity<AttemptEntity>(key, attemptRowKey);
     const next: DurableMessage = {

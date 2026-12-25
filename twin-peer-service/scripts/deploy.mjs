@@ -540,19 +540,26 @@ export async function runPeerDeploy(argv, deps = {}) {
     ]);
   });
 
-  az(['webapp', 'restart', '-g', opts.resourceGroup, '-n', opts.webAppName, '-o', 'none']);
-
+  // App settings update (new WEBSITE_RUN_FROM_PACKAGE + PEER_DEPLOYMENT_ID) already triggers a single clean recycle.
   const healthUrl = `${opts.peerOrigin}/healthz`;
   for (let i = 0; i < healthMaxAttempts; i++) {
     try {
       const res = await fetchImpl(healthUrl, { signal: AbortSignal.timeout(10_000) });
       if (res.ok) {
         const health = await res.json();
-        if (health.status === 'ok' && health.deploymentId === deploymentId) {
+        const workersReady =
+          !health.workers ||
+          (Boolean(health.workers.retry?.ready) && Boolean(health.workers.task?.ready));
+        if (health.status === 'ok' && health.deploymentId === deploymentId && workersReady) {
           rmSync(stageDir, { recursive: true, force: true });
           rmSync(zipPath, { force: true });
           log(JSON.stringify(health, null, 2));
           return health;
+        }
+        if (health.deploymentId === deploymentId && !workersReady) {
+          log(
+            `Waiting for peer workers: retry=${Boolean(health.workers?.retry?.ready)} task=${Boolean(health.workers?.task?.ready)}`,
+          );
         }
       }
     } catch (err) {

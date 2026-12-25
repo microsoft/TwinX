@@ -265,7 +265,7 @@ test('peer provision.mjs and deploy.mjs configure OAuth storage and standard Ent
       }
       if (head === 'storage container create' || head === 'storage blob upload') return '';
       if (head === 'role assignment list') return [{ principalId: PEER_PRINCIPAL_ID }];
-      if (head === 'webapp config set' || (args[0] === 'webapp' && args[1] === 'restart')) return '';
+      if (head === 'webapp config set') return '';
       if (head === 'webapp config appsettings' && args[3] === 'set') {
         const file = args[args.indexOf('--settings') + 1].slice(1);
         deploySettings.push(...JSON.parse(readFileSync(file, 'utf8')));
@@ -274,6 +274,7 @@ test('peer provision.mjs and deploy.mjs configure OAuth storage and standard Ent
       throw new Error(`Unexpected az call: ${args.join(' ')}`);
     };
 
+    let healthChecks = 0;
     const health = await runPeerDeploy(
       [...COMMON_ARGS, '--peer-principal-id', PEER_PRINCIPAL_ID, '--skip-build'],
       {
@@ -284,16 +285,28 @@ test('peer provision.mjs and deploy.mjs configure OAuth storage and standard Ent
         runGit: () => '1234567890abcdef1234567890abcdef12345678',
         sleep: async () => {},
         log: () => {},
-        healthMaxAttempts: 1,
+        healthMaxAttempts: 2,
         healthPollDelayMs: 0,
-        fetch: async () => ({
-          ok: true,
-          json: async () => ({ status: 'ok', authValidator: 'jose', deploymentId: expectedDepId }),
-        }),
+        fetch: async () => {
+          healthChecks += 1;
+          return {
+            ok: true,
+            json: async () => ({
+              status: 'ok',
+              authValidator: 'jose',
+              deploymentId: expectedDepId,
+              workers: {
+                retry: { ready: healthChecks >= 2, healthy: true },
+                task: { ready: healthChecks >= 2, healthy: true },
+              },
+            }),
+          };
+        },
       },
     );
 
     assert.equal(health.status, 'ok');
+    assert.equal(healthChecks, 2);
     const depMap = Object.fromEntries(deploySettings.map((s) => [s.name, s.value]));
     assert.equal(depMap.WEBSITE_RUN_FROM_PACKAGE_BLOB_MI_RESOURCE_ID, 'SystemAssigned');
     assert.equal(depMap.PEER_SEND_OWNER_OID, 'true');

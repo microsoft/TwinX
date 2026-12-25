@@ -443,16 +443,19 @@ export interface OwnerPersonalSetupHost {
   };
   readonly relay?: {
     hasRelayCapability?: (capability: string) => boolean;
+    waitForRelayCapabilities?: (requiredCaps: readonly string[], conversationId?: string) => Promise<boolean>;
     sendOwnerTargetedCard?: (req: {
       conversationId: string;
       card: Record<string, unknown>;
       notifyOwner?: boolean;
+      requiredCapabilities?: readonly string[];
     }) => Promise<{ messageId?: string; error?: { code?: string; message?: string } }>;
     updateOwnerTargetedCard?: (req: {
       conversationId: string;
       messageId: string;
       card: Record<string, unknown>;
       notifyOwner?: boolean;
+      requiredCapabilities?: readonly string[];
     }) => Promise<{ messageId?: string; error?: { code?: string; message?: string } }>;
   };
   isConfigDiscoveryEnabled: () => boolean;
@@ -580,10 +583,13 @@ export class OwnerPersonalSetupCoordinator {
       }
 
       const relay = this.host.relay;
+      const requiredCapabilities = [OWNER_TARGETED_CARDS_RELAY_CAP, OWNER_PERSONAL_SETUP_RELAY_CAP];
+      if (typeof relay?.waitForRelayCapabilities === 'function') {
+        await relay.waitForRelayCapabilities(requiredCapabilities, deliveryId);
+      }
       const hasTargetedCap = !!relay?.sendOwnerTargetedCard
         && (typeof relay.hasRelayCapability !== 'function'
-          || (relay.hasRelayCapability(OWNER_TARGETED_CARDS_RELAY_CAP)
-            && relay.hasRelayCapability(OWNER_PERSONAL_SETUP_RELAY_CAP)));
+          || requiredCapabilities.every(cap => relay.hasRelayCapability!(cap)));
       if (!hasTargetedCap) {
         log.info('targeted cards unavailable; deferring owner 1:1 setup card', { scopeId, deliveryId, trigger });
         return { status: 'deferred', reason: 'relay-unavailable' };
@@ -605,6 +611,7 @@ export class OwnerPersonalSetupCoordinator {
           conversationId: deliveryId,
           card,
           notifyOwner: false,
+          requiredCapabilities,
         });
         if (res.messageId && !res.error) {
           cardState.cards.push({

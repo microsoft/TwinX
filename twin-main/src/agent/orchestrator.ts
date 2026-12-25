@@ -1911,6 +1911,10 @@ export class Orchestrator {
       }
 
       const relay = this.opts.relay;
+      const ownerPersonalDeliveryId = ownerPersonal.chatParentId ?? ownerPersonal.id;
+      if (typeof relay?.waitForRelayCapabilities === 'function') {
+        await relay.waitForRelayCapabilities([OWNER_TARGETED_CARDS_RELAY_CAP], ownerPersonalDeliveryId);
+      }
       const hasTargetedCap = !!relay?.sendOwnerTargetedCard
         && (typeof relay.hasRelayCapability !== 'function'
           || relay.hasRelayCapability(OWNER_TARGETED_CARDS_RELAY_CAP));
@@ -1921,7 +1925,6 @@ export class Orchestrator {
         return { status: 'deferred', reason: 'relay-unavailable' };
       }
 
-      const ownerPersonalDeliveryId = ownerPersonal.chatParentId ?? ownerPersonal.id;
       const conversationKind: 'groupChat' | 'channel' = latestConv.kind === 'channel' ? 'channel' : 'groupChat';
       const conversationLabel = this.resolveGuardrailConversationLabel(latestConv);
       const card = buildGuardrailSetupCard({
@@ -1942,6 +1945,7 @@ export class Orchestrator {
           conversationId: ownerPersonalDeliveryId,
           card,
           notifyOwner: true,
+          requiredCapabilities: [OWNER_TARGETED_CARDS_RELAY_CAP],
         });
         if (res.messageId && !res.error) {
           cardState.cards.push({
@@ -2042,6 +2046,12 @@ export class Orchestrator {
 
       if (!existingCard) {
         const relay = this.opts.relay;
+        if (typeof relay?.waitForRelayCapabilities === 'function') {
+          await relay.waitForRelayCapabilities(
+            [OWNER_TARGETED_CARDS_RELAY_CAP, GUARDRAIL_SETUP_RELAY_CAP],
+            deliveryConversationId,
+          );
+        }
         const hasTargetedCap = !!relay?.sendOwnerTargetedCard
           && (typeof relay.hasRelayCapability !== 'function'
             || relay.hasRelayCapability(OWNER_TARGETED_CARDS_RELAY_CAP));
@@ -2069,6 +2079,9 @@ export class Orchestrator {
               card,
               notifyOwner: hasGuardrailReminderCap ? canPingNow : false,
               ...(hasGuardrailReminderCap ? { reminderKind: 'guardrail-setup' as const } : {}),
+              requiredCapabilities: hasGuardrailReminderCap
+                ? [OWNER_TARGETED_CARDS_RELAY_CAP, GUARDRAIL_SETUP_RELAY_CAP]
+                : [OWNER_TARGETED_CARDS_RELAY_CAP],
             });
             // The first successful thread post gives Relay the exact reference needed for private delivery.
             const missingThread = res.error?.code === 'NO_THREAD_REF' && !chatThread
@@ -2878,18 +2891,25 @@ export class Orchestrator {
           sendCard: async ({ conversationId, card }) => {
             const relay = this.opts.relay;
             if (!relay?.sendOwnerTargetedCard) return { unavailableReason: 'RELAY_UNAVAILABLE' };
-            if (typeof relay.hasRelayCapability === 'function'
-              && (!relay.hasRelayCapability('owner-targeted-cards-v1') || !relay.hasRelayCapability(NATIVE_PERMISSION_RELAY_CAP))) {
-              return { unavailableReason: 'RELAY_UPGRADE_REQUIRED' };
-            }
             const resolved = this.resolveNativePermissionTeamsTarget(conversationId);
             if ('unavailableReason' in resolved) return resolved;
             const { targetConversationId, chatThread } = resolved;
+            const requiredCapabilities = ['owner-targeted-cards-v1', NATIVE_PERMISSION_RELAY_CAP];
+            if (typeof relay.waitForRelayCapabilities === 'function') {
+              if (!await relay.waitForRelayCapabilities(requiredCapabilities, targetConversationId)) {
+                return { unavailableReason: 'NOT_CONNECTED' };
+              }
+            }
+            if (typeof relay.hasRelayCapability === 'function'
+              && requiredCapabilities.some(cap => !relay.hasRelayCapability(cap))) {
+              return { unavailableReason: 'RELAY_UPGRADE_REQUIRED' };
+            }
             const res = await relay.sendOwnerTargetedCard({
               conversationId: targetConversationId,
               ...(chatThread ? { chatThread } : {}),
               card,
               notifyOwner: false,
+              requiredCapabilities,
             });
             if (res.error || !res.messageId) {
               return { unavailableReason: res.error?.code ?? 'DELIVERY_UNCERTAIN' };
@@ -2911,6 +2931,7 @@ export class Orchestrator {
               ...(delivery.chatThread ? { chatThread: delivery.chatThread } : {}),
               card,
               notifyOwner: false,
+              requiredCapabilities: ['owner-targeted-cards-v1', NATIVE_PERMISSION_RELAY_CAP],
             });
           },
         },
@@ -2936,18 +2957,25 @@ export class Orchestrator {
           sendCard: async ({ conversationId, card }) => {
             const relay = this.opts.relay;
             if (!relay?.sendOwnerTargetedCard) return { unavailableReason: 'RELAY_UNAVAILABLE' };
-            if (typeof relay.hasRelayCapability === 'function'
-              && (!relay.hasRelayCapability('owner-targeted-cards-v1') || !relay.hasRelayCapability(NATIVE_ELICITATION_RELAY_CAP))) {
-              return { unavailableReason: 'RELAY_UPGRADE_REQUIRED' };
-            }
             const resolved = this.resolveNativePermissionTeamsTarget(conversationId);
             if ('unavailableReason' in resolved) return resolved;
             const { targetConversationId, chatThread } = resolved;
+            const requiredCapabilities = ['owner-targeted-cards-v1', NATIVE_ELICITATION_RELAY_CAP];
+            if (typeof relay.waitForRelayCapabilities === 'function') {
+              if (!await relay.waitForRelayCapabilities(requiredCapabilities, targetConversationId)) {
+                return { unavailableReason: 'NOT_CONNECTED' };
+              }
+            }
+            if (typeof relay.hasRelayCapability === 'function'
+              && requiredCapabilities.some(cap => !relay.hasRelayCapability(cap))) {
+              return { unavailableReason: 'RELAY_UPGRADE_REQUIRED' };
+            }
             const res = await relay.sendOwnerTargetedCard({
               conversationId: targetConversationId,
               ...(chatThread ? { chatThread } : {}),
               card,
               notifyOwner: false,
+              requiredCapabilities,
             });
             if (res.error || !res.messageId) {
               return { unavailableReason: res.error?.code ?? 'DELIVERY_UNCERTAIN' };
@@ -2969,6 +2997,7 @@ export class Orchestrator {
               ...(delivery.chatThread ? { chatThread: delivery.chatThread } : {}),
               card,
               notifyOwner: false,
+              requiredCapabilities: ['owner-targeted-cards-v1', NATIVE_ELICITATION_RELAY_CAP],
             });
           },
         },

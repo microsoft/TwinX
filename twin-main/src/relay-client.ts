@@ -392,6 +392,10 @@ export class RelayClient implements MessageOutput, ReactionOutput, PeerTransport
     return this.inner.hasRelayCapability(cap);
   }
 
+  waitForRelayCapabilities(requiredCaps: readonly string[], conversationId?: string): Promise<boolean> {
+    return this.inner.waitForRelayCapabilities(requiredCaps, conversationId);
+  }
+
   sendOwnerTargetedCard(req: OwnerTargetedCardOpts) {
     return this.inner.sendOwnerTargetedCard(req);
   }

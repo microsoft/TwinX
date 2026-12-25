@@ -7,6 +7,7 @@ import express from 'express';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setImmediate as flush } from 'node:timers/promises';
 import {
   NATIVE_ELICITATION_ACTION,
   NATIVE_ELICITATION_RELAY_CAP,
@@ -17,7 +18,10 @@ import {
   parseNativeElicitationCardAction,
   validateElicitationContent,
 } from '../dist/agent/native-elicitations.js';
+import { NATIVE_PERMISSION_RELAY_CAP } from '../dist/agent/native-permissions.js';
 import { Orchestrator } from '../dist/agent/orchestrator.js';
+import { RelayClient as InnerRelayClient } from '../dist/relay/client.js';
+import { RelayClient as MainRelayClient } from '../dist/relay-client.js';
 import { ConversationWorker } from '../dist/agent/worker.js';
 import { openDb, migrate } from '../dist/db.js';
 import { ConversationsRepo } from '../dist/repo/conversations.js';
@@ -909,6 +913,120 @@ test('Shared NativeElicitationManager scopes epochs across Worker A -> Worker B 
 
   // Worker B's own completion event is still honored cleanly
   listenerB?.({ type: 'elicitation.completed', data: { requestId: 'req-shared-1', action: 'accept' } });
+});
+
+test('Orchestrator nativePermissions and nativeElicitations wait for Relay reconnect and capability settle', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: Date.now() });
+  const dir = mkdtempSync(join(tmpdir(), 'twin-native-card-cap-wait-'));
+  const db = openDb(join(dir, 'twin.db'));
+  migrate(db);
+  const conversations = new ConversationsRepo(db);
+  const schedules = new SchedulesRepo(db);
+  const inner = new InnerRelayClient({
+    relayUrl: 'http://127.0.0.1:1',
+    botAppId: BOT,
+    pkce: { ensureToken: async () => ({ accessToken: 'tok' }) },
+    onSocketReady: (s) => s.disconnect(),
+  });
+  inner.machineName = Promise.resolve('fixture-machine');
+  const relay = new MainRelayClient({ inner, log: () => {} });
+
+  t.after(() => {
+    inner.shutdown();
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  await inner.connect();
+  const socket = inner.socket;
+  const ackCalls = [];
+  t.mock.method(socket, 'emitWithAck', async (event, payload) => {
+    ackCalls.push({ event, payload });
+    return { messageId: `teams-card-${ackCalls.length}` };
+  });
+
+  const nonOwnerPersonal = 'a:non-owner-1to1';
+  conversations.upsertOnActivity({ id: CONV, kind: 'channel', serviceUrl: 'https://smba.example/', tenantId: TENANT });
+  conversations.upsertOnActivity({ id: nonOwnerPersonal, kind: 'personal', serviceUrl: 'https://smba.example/', tenantId: TENANT });
+
+  const coordinator = new Orchestrator({
+    botAppId: BOT,
+    tenantId: TENANT,
+    ownerAadId: OWNER,
+    conversations,
+    sessions: new SessionsRepo(db),
+    events: new EventsRepo(db),
+    pendingEvents: new PendingEventsRepo(db),
+    botMessages: new BotMessagesRepo(db),
+    members: new ConversationMembersRepo(db),
+    users: new GlobalUsersRepo(db),
+    schedules,
+    mainOverrides: new MainAgentOverridesRepo(db),
+    relay,
+  });
+
+  // 1. Post-connect capability settle window (~30ms): both permission & elicitation cards wait and deliver.
+  socket.emitReserved('connect');
+  const permPending = coordinator.nativePermissions.registerPending({
+    conversationId: CONV, isTestChat: false, sessionId: 's-cap', sessionEpoch: 1,
+    event: { requestId: 'p-1', permissionRequest: { kind: 'shell', fullCommandText: 'git status', managedApprovalRequired: true } },
+    executionIdentity: 'Owner', submitDecision: async () => ({ success: true }), isSessionActive: () => true,
+  });
+  const elicitPending = coordinator.nativeElicitations.registerPending({
+    conversationId: CONV, isTestChat: false, sessionId: 's-cap', sessionEpoch: 1,
+    event: { requestId: 'e-1', elicitationSource: 'computer-use', message: 'Allow Excel?', requestedSchema: COMPUTER_USE_SCHEMA },
+    executionIdentity: 'Owner', submitDecision: async () => ({ success: true }), isSessionActive: () => true,
+  });
+  await flush();
+  assert.equal(ackCalls.length, 0);
+  t.mock.timers.tick(30);
+  socket.emitEvent(['relayCapabilities', ['owner-targeted-cards-v1', NATIVE_PERMISSION_RELAY_CAP, NATIVE_ELICITATION_RELAY_CAP]]);
+  const [permView, elicitView] = await Promise.all([permPending, elicitPending]);
+  assert.equal(permView.teamsCardStatus, 'sent');
+  assert.equal(elicitView.teamsCardStatus, 'sent');
+  assert.equal(ackCalls.length, 2);
+  await coordinator.nativePermissions.clearSession(CONV, 's-cap');
+  await coordinator.nativeElicitations.clearSession(CONV, 's-cap');
+
+  // 2. Transient reconnect: non-owner personal chat still fails closed immediately without waiting,
+  //    while an eligible channel card waits for reconnect + capabilities and succeeds.
+  socket.emitReserved('disconnect', 'transport close');
+  const nonOwnerView = await coordinator.nativePermissions.registerPending({
+    conversationId: nonOwnerPersonal, isTestChat: false, sessionId: 's-nonowner', sessionEpoch: 1,
+    event: { requestId: 'p-nonowner', permissionRequest: { kind: 'shell', fullCommandText: 'whoami', managedApprovalRequired: true } },
+    executionIdentity: 'Non-owner', submitDecision: async () => ({ success: true }), isSessionActive: () => true,
+  });
+  assert.equal(nonOwnerView.teamsCardStatus, 'unavailable');
+
+  const reconnectElicit = coordinator.nativeElicitations.registerPending({
+    conversationId: CONV, isTestChat: false, sessionId: 's-reconn', sessionEpoch: 1,
+    event: { requestId: 'e-reconn', elicitationSource: 'computer-use', message: 'Allow Word?', requestedSchema: COMPUTER_USE_SCHEMA },
+    executionIdentity: 'Owner', submitDecision: async () => ({ success: true }), isSessionActive: () => true,
+  });
+  t.mock.timers.tick(300);
+  socket.emitReserved('connect');
+  await flush();
+  t.mock.timers.tick(25);
+  socket.emitEvent(['relayCapabilities', ['owner-targeted-cards-v1', NATIVE_PERMISSION_RELAY_CAP, NATIVE_ELICITATION_RELAY_CAP]]);
+  const reconnectView = await reconnectElicit;
+  assert.equal(reconnectView.teamsCardStatus, 'sent');
+  await coordinator.nativeElicitations.clearSession(CONV, 's-reconn');
+
+  // 3. Genuine missing capability after capabilities settle still degrades cleanly without sending a card.
+  socket.emitReserved('disconnect', 'transport close');
+  socket.emitReserved('connect');
+  const beforeMissing = ackCalls.length;
+  const missingCap = coordinator.nativeElicitations.registerPending({
+    conversationId: CONV, isTestChat: false, sessionId: 's-old', sessionEpoch: 1,
+    event: { requestId: 'e-old', elicitationSource: 'computer-use', message: 'Allow?', requestedSchema: COMPUTER_USE_SCHEMA },
+    executionIdentity: 'Owner', submitDecision: async () => ({ success: true }), isSessionActive: () => true,
+  });
+  await flush();
+  t.mock.timers.tick(20);
+  socket.emitEvent(['relayCapabilities', ['owner-targeted-cards-v1']]);
+  assert.equal((await missingCap).teamsCardStatus, 'unavailable');
+  assert.equal(ackCalls.length, beforeMissing);
+  await coordinator.nativeElicitations.clearSession(CONV, 's-old');
 });
 
 

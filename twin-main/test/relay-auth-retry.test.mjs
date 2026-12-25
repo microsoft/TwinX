@@ -9,6 +9,7 @@ import { WebSocketServer } from 'ws';
 import { RelayClient } from '../dist/relay/client.js';
 import { InteractiveSignInRequired } from '../dist/auth/az-cli-source.js';
 import { agentCapabilities } from '../dist/capabilities.js';
+import { log } from '../dist/log.js';
 
 async function fixture(t) {
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: Date.now() });
@@ -604,4 +605,47 @@ test('ownerTargetedCard and deleteOwnerTargetedCard wait for transient reconnect
     client.shutdown();
     assert.equal((await abortedPromise).error?.code, 'NOT_CONNECTED');
   });
+});
+
+test('late or unmatched sendResult logs messageId and errCode without leaking message text or PII', async t => {
+  const { client, socket } = await fixture(t);
+  const warnings = [];
+  t.mock.method(log, 'warn', (message, fields) => warnings.push({ message, fields }));
+  let emittedRequestId;
+  t.mock.method(socket, 'emit', (event, payload) => {
+    if (event === 'sendActivity') emittedRequestId = payload.requestId;
+    return socket;
+  });
+
+  socket.emitReserved('connect');
+  const timedOutSend = client.send({
+    conversationId: '19:demo@thread.tacv2;messageid=100',
+    serviceUrl: 'https://smba.trafficmanager.net/amer/',
+    activity: { type: 'message', text: 'hello' },
+  });
+  await flush();
+  assert.ok(emittedRequestId);
+
+  t.mock.timers.tick(30_000);
+  assert.equal((await timedOutSend).error?.code, 'TIMEOUT');
+
+  // Late success frame after timeout removed pendingSends entry.
+  socket.emitEvent(['sendResult', {
+    requestId: emittedRequestId,
+    messageId: '1798128509702',
+    text: 'SECRET_BODY_SHOULD_NOT_LOG',
+  }]);
+  // Unmatched error frame carrying a sensitive error message.
+  socket.emitEvent(['sendResult', {
+    requestId: 'unknown-req-err',
+    error: { code: 'SEND_FAILED', message: 'PRIVATE_ERROR_DETAIL_PII' },
+  }]);
+
+  const unmatched = warnings.filter(w => w.message === '[relay] sendResult for unknown requestId');
+  assert.equal(unmatched.length, 2);
+  assert.deepEqual(unmatched[0].fields, { requestId: emittedRequestId, messageId: '1798128509702' });
+  assert.deepEqual(unmatched[1].fields, { requestId: 'unknown-req-err', errCode: 'SEND_FAILED' });
+  const serialized = JSON.stringify(unmatched);
+  assert.ok(!serialized.includes('SECRET_BODY_SHOULD_NOT_LOG'));
+  assert.ok(!serialized.includes('PRIVATE_ERROR_DETAIL_PII'));
 });

@@ -347,13 +347,14 @@ async function handleChatThreadOutbound(
   const startedAt = Date.now();
   try {
     const result = await deliverChatThread(layer, botAppId, msg, operation);
-    emitResult(socket, { type: 'sendResult', requestId: msg.requestId, ...result });
+    const socketConnected = emitResult(socket, { type: 'sendResult', requestId: msg.requestId, ...result });
     const peerResult = operation === 'send' && !result.error && result.messageId
       ? await forwardCommittedPeerMentions(socket, peerService, callerBotAppId, msg as SendActivityPayload, result.messageId)
       : undefined;
     const parts = splitConversation(msg.conversationId);
     const dur = Date.now() - startedAt;
     log.info('[outbound] chat thread result', { req: msg.requestId, bot: botAppId, operation, dur,
+      socketConnected,
       chatId: msg.chatThread?.chatId, rootMessageId: msg.chatThread?.rootMessageId,
       upstreamStatus: result.upstreamStatus, errorCode: result.error?.code,
       connectorCode: result.error?.connectorCode,
@@ -420,7 +421,7 @@ export async function handleOutbound(
   const refSource = cachedRef ? 'cached' : 'minimal';
   const ref = resolveRef(msg, bot.botAppId);
   if (!ref) {
-    emitResult(socket, {
+    const socketConnected = emitResult(socket, {
       type: 'sendResult',
       requestId,
       error: {
@@ -429,7 +430,7 @@ export async function handleOutbound(
       },
     });
     const noRefParts = splitConversation(msg.conversationId);
-    log.warn('[outbound] no ref', { req: requestId, bot: bot.botAppId, conv: noRefParts.conv });
+    log.warn('[outbound] no ref', { req: requestId, bot: bot.botAppId, conv: noRefParts.conv, socketConnected });
     trackUsage('relay_usage', { dir: 'out', kind: 'no_ref', bot: bot.botAppId, conv: noRefParts.conv, channel: noRefParts.channel, thread: noRefParts.thread });
     return;
   }
@@ -468,13 +469,13 @@ export async function handleOutbound(
       if (isEphemeral) {
         // Typing delivered fine; no id is expected. Report success so the
         // laptop's best-effort sendTyping doesn't see a spurious error.
-        emitResult(socket, { type: 'sendResult', requestId });
+        const socketConnected = emitResult(socket, { type: 'sendResult', requestId });
         const typingParts = splitConversation(msg.conversationId);
-        log.info('[outbound] typing ok', { req: requestId, dur: Date.now() - t0, bot: bot.botAppId, conv: typingParts.conv });
+        log.info('[outbound] typing ok', { req: requestId, dur: Date.now() - t0, bot: bot.botAppId, conv: typingParts.conv, socketConnected });
         return;
       }
 
-      emitResult(socket, {
+      const socketConnected = emitResult(socket, {
         type: 'sendResult',
         requestId,
         error: {
@@ -484,13 +485,13 @@ export async function handleOutbound(
       });
       const silentParts = splitConversation(msg.conversationId);
       const silentDur = Date.now() - t0;
-      log.warn('[outbound] silent_fail', { req: requestId, dur: silentDur, refSource, bot: bot.botAppId, conv: silentParts.conv });
+      log.warn('[outbound] silent_fail', { req: requestId, dur: silentDur, refSource, bot: bot.botAppId, conv: silentParts.conv, socketConnected });
       trackUsage('relay_usage', { dir: 'out', kind: 'silent_fail', bot: bot.botAppId, conv: silentParts.conv, channel: silentParts.channel, thread: silentParts.thread }, { durMs: silentDur });
       return;
     }
     rememberSentThreadRef(bot.botAppId, layer.authConfig?.tenantId ?? '', ref,
       msg.conversationId, messageId, teamsBound.activity);
-    emitResult(socket, { type: 'sendResult', requestId, messageId });
+    const socketConnected = emitResult(socket, { type: 'sendResult', requestId, messageId });
     // ponytail: no durable Relay outbox yet; failed forwarding is logged and reported to the sender, not replayed.
     // Teams success must never become SEND_FAILED merely because Peer is unavailable.
     const peerResult = await forwardCommittedPeerMentions(socket, peerService, callerBotAppId, msg, messageId);
@@ -502,6 +503,7 @@ export async function handleOutbound(
       dur: okDur,
       bot: bot.botAppId,
       conv: okParts.conv,
+      socketConnected,
       peerTargetCount: peerResult.acceptedPeerTargetIds?.length ?? 0,
       peerFailedTargetCount: peerResult.failedPeerTargets?.length ?? 0,
       backendState: peerBackendState(peerResult),
@@ -514,7 +516,7 @@ export async function handleOutbound(
     trackUsage('relay_usage', { dir: 'out', kind: 'send', bot: bot.botAppId, conv: okParts.conv, channel: okParts.channel, thread: okParts.thread, msg: truncMsgId(messageId) }, { durMs: okDur });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    emitResult(socket, {
+    const socketConnected = emitResult(socket, {
       type: 'sendResult',
       requestId,
       error: { code: 'SEND_FAILED', message },
@@ -527,6 +529,7 @@ export async function handleOutbound(
       refSource,
       bot: bot.botAppId,
       conv: failParts.conv,
+      socketConnected,
       err: message,
       backendState: 'not-submitted',
       displayState: 'failed',
@@ -616,7 +619,7 @@ export async function handleUpdate(
       });
       return;
     }
-    emitResult(socket, { type: 'sendResult', requestId, messageId: editedId });
+    const socketConnected = emitResult(socket, { type: 'sendResult', requestId, messageId: editedId });
     const updParts = splitConversation(msg.conversationId);
     const updDur = Date.now() - t0;
     log.info('[outbound] update_ok', {
@@ -625,19 +628,20 @@ export async function handleUpdate(
       dur: updDur,
       bot: bot.botAppId,
       conv: updParts.conv,
+      socketConnected,
       ...(updParts.thread ? { channelId: updParts.channel, thread: updParts.thread } : {}),
     });
     trackUsage('relay_usage', { dir: 'out', kind: 'update', bot: bot.botAppId, conv: updParts.conv, channel: updParts.channel, thread: updParts.thread, msg: truncMsgId(editedId) }, { durMs: updDur });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    emitResult(socket, {
+    const socketConnected = emitResult(socket, {
       type: 'sendResult',
       requestId,
       error: { code: 'SEND_FAILED', message },
     });
     const updFailParts = splitConversation(msg.conversationId);
     const updFailDur = Date.now() - t0;
-    log.warn('[outbound] update SEND_FAILED', { req: requestId, dur: updFailDur, bot: bot.botAppId, conv: updFailParts.conv, err: message });
+    log.warn('[outbound] update SEND_FAILED', { req: requestId, dur: updFailDur, bot: bot.botAppId, conv: updFailParts.conv, socketConnected, err: message });
     trackUsage('relay_usage', { dir: 'out', kind: 'update_failed', bot: bot.botAppId, conv: updFailParts.conv, channel: updFailParts.channel, thread: updFailParts.thread }, { durMs: updFailDur });
   } finally {
     state.outboundInFlight = Math.max(0, state.outboundInFlight - 1);
@@ -736,7 +740,7 @@ export async function handleDelete(
         }
       }
     });
-    emitResult(socket, { type: 'sendResult', requestId, messageId: msg.messageId });
+    const socketConnected = emitResult(socket, { type: 'sendResult', requestId, messageId: msg.messageId });
     const delParts = splitConversation(msg.conversationId);
     const delDur = Date.now() - t0;
     log.info('[outbound] delete_ok', {
@@ -744,20 +748,21 @@ export async function handleDelete(
       msg: truncMsgId(msg.messageId),
       bot: bot.botAppId,
       conv: delParts.conv,
+      socketConnected,
       ...(delParts.thread ? { channelId: delParts.channel, thread: delParts.thread } : {}),
       dur: delDur,
     });
     trackUsage('relay_usage', { dir: 'out', kind: 'delete', bot: bot.botAppId, conv: delParts.conv, channel: delParts.channel, thread: delParts.thread, msg: truncMsgId(msg.messageId) }, { durMs: delDur });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    emitResult(socket, {
+    const socketConnected = emitResult(socket, {
       type: 'sendResult',
       requestId,
       error: { code: 'SEND_FAILED', message },
     });
     const delFailParts = splitConversation(msg.conversationId);
     const delFailDur = Date.now() - t0;
-    log.warn('[outbound] delete SEND_FAILED', { req: requestId, dur: delFailDur, bot: bot.botAppId, conv: delFailParts.conv, err: message });
+    log.warn('[outbound] delete SEND_FAILED', { req: requestId, dur: delFailDur, bot: bot.botAppId, conv: delFailParts.conv, socketConnected, err: message });
     trackUsage('relay_usage', { dir: 'out', kind: 'delete_failed', bot: bot.botAppId, conv: delFailParts.conv, channel: delFailParts.channel, thread: delFailParts.thread }, { durMs: delFailDur });
   } finally {
     state.outboundInFlight = Math.max(0, state.outboundInFlight - 1);
@@ -851,7 +856,7 @@ export async function handleReaction(
         await connector.axiosInstance.put(url);
       }
     });
-    emitResult(socket, { type: 'sendResult', requestId, messageId: msg.activityId });
+    const socketConnected = emitResult(socket, { type: 'sendResult', requestId, messageId: msg.activityId });
     const parts = splitConversation(msg.conversationId);
     const dur = Date.now() - t0;
     log.info('[outbound] reaction_ok', {
@@ -862,19 +867,20 @@ export async function handleReaction(
       dur,
       bot: bot.botAppId,
       conv: parts.conv,
+      socketConnected,
       ...(parts.thread ? { channelId: parts.channel, thread: parts.thread } : {}),
     });
     trackUsage('relay_usage', { dir: 'out', kind: op === 'remove' ? 'reaction_remove' : 'reaction_add', bot: bot.botAppId, conv: parts.conv, channel: parts.channel, thread: parts.thread, msg: truncMsgId(msg.activityId) }, { durMs: dur });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    emitResult(socket, {
+    const socketConnected = emitResult(socket, {
       type: 'sendResult',
       requestId,
       error: { code: 'SEND_FAILED', message },
     });
     const parts = splitConversation(msg.conversationId);
     const dur = Date.now() - t0;
-    log.warn('[outbound] reaction SEND_FAILED', { req: requestId, op, dur, bot: bot.botAppId, conv: parts.conv, err: message });
+    log.warn('[outbound] reaction SEND_FAILED', { req: requestId, op, dur, bot: bot.botAppId, conv: parts.conv, socketConnected, err: message });
     trackUsage('relay_usage', { dir: 'out', kind: 'reaction_failed', bot: bot.botAppId, conv: parts.conv, channel: parts.channel, thread: parts.thread }, { durMs: dur });
   } finally {
     state.outboundInFlight = Math.max(0, state.outboundInFlight - 1);
@@ -997,8 +1003,10 @@ function resolveRefForReaction(msg: ReactActivityPayload, botAppId: string): Con
   } as unknown as ConversationReference;
 }
 
-function emitResult(socket: Socket, payload: SendResultPayload): void {
+function emitResult(socket: Socket, payload: SendResultPayload): boolean {
+  const socketConnected = Boolean(socket.connected);
   socket.emit('sendResult', payload);
+  return socketConnected;
 }
 
 function emitPeerDeliveryAccepted(socket: Socket, payload: PeerDeliveryAcceptedPayload): void {

@@ -800,7 +800,13 @@ export class RelayClient extends EventEmitter {
         cb({ messageId: r.messageId, error: r.error,
           ...(r.upstreamStatus === undefined ? {} : { upstreamStatus: r.upstreamStatus }) });
       } else {
-        log.warn('[relay] sendResult for unknown requestId', { requestId: r.requestId });
+        const messageId = typeof r?.messageId === 'string' && r.messageId ? r.messageId : undefined;
+        const errCode = typeof r?.error?.code === 'string' && r.error.code ? r.error.code : undefined;
+        log.warn('[relay] sendResult for unknown requestId', {
+          requestId: r?.requestId,
+          ...(messageId ? { messageId } : {}),
+          ...(errCode ? { errCode } : {}),
+        });
       }
     });
 

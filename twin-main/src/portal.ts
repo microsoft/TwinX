@@ -9,8 +9,6 @@
 //   - The full portal (templates, framework, etc.) lives on the SHARED relay
 //     side now (twin-relay/src/portal/*). This is just a minimal local UI.
 
-import type { BotProgressionSnapshot } from './repo/bot-progression.js';
-
 export interface TeamsAppUpdateStatus {
   latestVersion: string | null;
   acknowledgedVersion: string | null;
@@ -47,8 +45,6 @@ export interface PortalState {
   staticMissing?: boolean;
   /** Teams app package (.zip) update tracking state. */
   teamsApp?: TeamsAppUpdateStatus;
-  /** Aggregate bot level/rank/XP progression snapshot. */
-  progression?: BotProgressionSnapshot | null;
 }
 
 export function renderPortal(s: PortalState): string {

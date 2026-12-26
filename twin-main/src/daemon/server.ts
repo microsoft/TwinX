@@ -54,7 +54,6 @@ import {
   daemonPipePath,
   idleDevtunnelStatus,
   type DaemonBotActiveThread,
-  type DaemonBotProgression,
   type DaemonBotRecord,
   type DaemonCapabilities,
   type DaemonHealthResponse,
@@ -327,47 +326,12 @@ function normalizeActiveThreads(raw: unknown, port: number): DaemonBotActiveThre
   return out;
 }
 
-function normalizeProgression(raw: unknown): DaemonBotProgression | null {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const p = raw as Record<string, unknown>;
-  const nonNegInt = (v: unknown): number | null =>
-    typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : null;
-  const totalXp = nonNegInt(p.totalXp);
-  const level = nonNegInt(p.level);
-  const xpInLevel = nonNegInt(p.xpInLevel);
-  const xpForNextLevel = nonNegInt(p.xpForNextLevel);
-  const todayXp = nonNegInt(p.todayXp);
-  const dailyCap = nonNegInt(p.dailyCap);
-  const updatedAt = nonNegInt(p.updatedAt);
-  if (
-    totalXp === null || level === null || xpInLevel === null
-    || xpForNextLevel === null || xpForNextLevel < 1
-    || todayXp === null || dailyCap === null || dailyCap < 1 || updatedAt === null
-    || typeof p.icons !== 'string' || p.icons.length > 64
-    || typeof p.rank !== 'string' || !p.rank.trim() || p.rank.length > 32
-  ) {
-    return null;
-  }
-  return {
-    totalXp,
-    level,
-    icons: p.icons,
-    rank: p.rank.trim(),
-    xpInLevel,
-    xpForNextLevel,
-    todayXp,
-    dailyCap,
-    updatedAt,
-  };
-}
-
 async function probeBotHealth(port: number, expectedBotAppId?: string | null): Promise<{
   botAppId: string | null;
   ready: boolean;
   busy: boolean;
   activeThreadCount: number;
   activeThreads: DaemonBotActiveThread[];
-  progression: DaemonBotProgression | null;
   updateIdle: boolean;
   updateIdleReason: string | null;
   idleMs: number | null;
@@ -387,7 +351,6 @@ async function probeBotHealth(port: number, expectedBotAppId?: string | null): P
       busy?: boolean;
       activeThreadCount?: unknown;
       activeThreads?: unknown;
-      progression?: unknown;
       updateIdle?: unknown;
       updateIdleReason?: unknown;
       idleMs?: number | null;
@@ -414,7 +377,6 @@ async function probeBotHealth(port: number, expectedBotAppId?: string | null): P
       busy: Boolean(body.busy) || activeThreadCount > 0,
       activeThreadCount,
       activeThreads,
-      progression: normalizeProgression(body.progression),
       updateIdle: body.updateIdle === true,
       updateIdleReason: typeof body.updateIdleReason === 'string' ? body.updateIdleReason : null,
       idleMs: typeof body.idleMs === 'number' ? body.idleMs : null,
@@ -583,7 +545,6 @@ export async function startDaemonServer(opts: StartDaemonOptions): Promise<Daemo
       let busy = false;
       let activeThreadCount = 0;
       let activeThreads: DaemonBotActiveThread[] = [];
-      let progression: DaemonBotProgression | null = null;
       let updateIdle = false;
       let updateIdleReason: string | null = null;
       let idleMs: number | null = null;
@@ -599,7 +560,6 @@ export async function startDaemonServer(opts: StartDaemonOptions): Promise<Daemo
           busy = health.busy;
           activeThreadCount = health.activeThreadCount;
           activeThreads = health.activeThreads;
-          progression = health.progression;
           updateIdle = health.updateIdle;
           updateIdleReason = health.updateIdleReason;
           idleMs = health.idleMs;
@@ -657,7 +617,6 @@ export async function startDaemonServer(opts: StartDaemonOptions): Promise<Daemo
         busy,
         activeThreadCount: running ? activeThreadCount : 0,
         activeThreads: running ? activeThreads : [],
-        progression: running ? progression : null,
         updateIdle,
         updateIdleReason,
         idleMs,

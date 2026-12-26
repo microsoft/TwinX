@@ -112,7 +112,6 @@ import { LocalHistoryRepo } from './repo/local-history.js';
 import { MessageChecks } from './agent/message-checks.js';
 import { RaiDailyDigestScheduler } from './agent/rai-history.js';
 import { ReplyResultsRepo } from './repo/reply-results.js';
-import { BotProgressionRepo } from './repo/bot-progression.js';
 import { ChannelMetadataService } from './channel-metadata.js';
 import { isMainAgentStopCardAction } from './agent/native-subagent-card.js';
 import { isNativePermissionCardAction } from './agent/native-permissions.js';
@@ -230,7 +229,6 @@ interface OrchestratorBundle {
   sessions: SessionsRepo;
   events: EventsRepo;
   replyResults: ReplyResultsRepo;
-  progression: BotProgressionRepo;
   pendingEvents: PendingEventsRepo;
   botMessages: BotMessagesRepo;
   members: ConversationMembersRepo;
@@ -903,7 +901,6 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
     // item list. Never throws: a healthz probe must always answer.
     let busy = false;
     let idleMs: number | null = null;
-    let progression = null;
     let activeThreads: Array<{
       conversationId: string;
       title: string;
@@ -941,7 +938,6 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
         busy = activeThreads.length > 0 || b.orchestrator.workloadSnapshot().length > 0;
         const maxEvt = b.conversations.maxLastEventAt();
         idleMs = maxEvt != null ? Math.max(0, Date.now() - maxEvt) : null;
-        progression = b.progression.snapshot();
       }
     } catch {
       /* healthz must never throw — fall back to busy=false, idleMs=null */
@@ -981,7 +977,6 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
       updateIdle: isUpdateIdle,
       updateIdleReason: isUpdateIdleReason,
       idleMs,
-      progression,
     });
   });
 
@@ -2472,26 +2467,6 @@ async function connectIfReady(state: RuntimeState, opts: ServerOptions, app: Exp
   bundle.orchestrator.startIdleWorkerEviction();
   bundle.orchestrator.startRelayMetricsPublishing(30_000, opts.paths.dataDir);
   bundle.orchestrator.publishRelayActivity(true);
-  bundle.orchestrator.publishRelayProgression();
-  setImmediate(() => {
-    if (state.closing || state.bundle !== bundle) return;
-    try {
-      const bf = bundle.progression.backfillFromEvents(state.cfg?.botAppId);
-      if (bf.ran) {
-        blog.info('bot progression historical backfill completed', {
-          processedTurns: bf.processedTurns,
-          awardedXp: bf.awardedXp,
-          level: bf.snapshot.level,
-          rank: bf.snapshot.rank,
-        });
-        bundle.orchestrator.publishRelayProgression();
-      }
-    } catch (err) {
-      blog.warn('bot progression historical backfill failed', {
-        err: err instanceof Error ? err.message : String(err),
-      });
-    }
-  });
 
     await adapter.start();
     if (abortIfSuperseded()) return;
@@ -2729,7 +2704,6 @@ async function buildOrchestratorBundle(state: RuntimeState, opts: ServerOptions)
   const events = new EventsRepo(db);
   const localHistory = new LocalHistoryRepo(db, opts.paths.dataDir);
   const replyResults = new ReplyResultsRepo(db);
-  const progression = new BotProgressionRepo(db);
   const pendingEvents = new PendingEventsRepo(db);
   const schedules = new SchedulesRepo(db);
   const botMessages = new BotMessagesRepo(db);
@@ -2904,7 +2878,6 @@ async function buildOrchestratorBundle(state: RuntimeState, opts: ServerOptions)
     sessions,
     events,
     replyResults,
-    progression,
     pendingEvents,
     botMessages,
     providerDeliveries: new ProviderDeliveriesRepo(db),
@@ -3071,7 +3044,6 @@ async function buildOrchestratorBundle(state: RuntimeState, opts: ServerOptions)
     sessions,
     events,
     replyResults,
-    progression,
     pendingEvents,
     botMessages,
     members,
@@ -3144,7 +3116,6 @@ async function mountTwinUi(app: Express, opts: ServerOptions, state: RuntimeStat
     sessions: bundle.sessions,
     events: bundle.events,
     replyResults: bundle.replyResults,
-    progression: bundle.progression,
     schedules: bundle.schedules,
     scheduleScanner: bundle.scheduleScanner,
     workingHoursQueue: bundle.workingHoursQueue,
@@ -4206,13 +4177,6 @@ function snapshot(state: RuntimeState, port: number): PortalState {
       state.dismissedTeamsAppVersion,
       state.teamsAppUpdateReason,
     ),
-    progression: (() => {
-      try {
-        return state.bundle?.progression.snapshot() ?? null;
-      } catch {
-        return null;
-      }
-    })(),
   };
 }
 

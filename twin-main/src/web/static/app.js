@@ -1246,9 +1246,6 @@ async function refreshStatus() {
         teamsApp: status.teamsApp,
       });
     }
-    if (status.progression && typeof updateProgressionCard === 'function') {
-      updateProgressionCard(status.progression);
-    }
     updateLatencyPill(latencyEl);
     if (state.routeWaitingForApi && typeof navigate === 'function') {
       state.routeWaitingForApi = false;
@@ -1262,9 +1259,6 @@ async function refreshStatus() {
   try {
     const s = await get('/api/status');
     if (typeof updateTeamsAppUi === 'function') updateTeamsAppUi(s);
-    if (s.progression && typeof updateProgressionCard === 'function') {
-      updateProgressionCard(s.progression);
-    }
     countRows.forEach((row) => { row.hidden = true; });
     repliesRow.hidden = false;
     document.getElementById('status-replies').textContent = s.replyCount ?? 0;
@@ -1819,82 +1813,10 @@ function closeSse(channel) {
   }
 }
 
-// ---- Bot progression card (Console home) ----------------------------
-
-let lastBotProgression = null;
-
-function rankCssSlug(rank) {
-  return String(rank || 'bronze').toLowerCase().replace(/[^a-z]/g, '') || 'bronze';
-}
-
-function buildProgressionCard(progression) {
-  const card = h('section', {
-    id: 'console-progression-card',
-    class: 'progression-card',
-    'aria-label': 'Bot level and rank',
-  });
-  if (!progression || typeof progression.level !== 'number') {
-    card.hidden = true;
-    return card;
-  }
-  const level = Math.max(0, Math.floor(progression.level));
-  const totalXp = Math.max(0, Math.floor(progression.totalXp ?? 0));
-  const xpInLevel = Math.max(0, Math.floor(progression.xpInLevel ?? 0));
-  const xpForNext = Math.max(1, Math.floor(progression.xpForNextLevel ?? 10));
-  const todayXp = Math.max(0, Math.floor(progression.todayXp ?? 0));
-  const dailyCap = Math.max(1, Math.floor(progression.dailyCap ?? 25));
-  const icons = typeof progression.icons === 'string' ? progression.icons : '';
-  const rank = typeof progression.rank === 'string' && progression.rank ? progression.rank : 'Bronze';
-  const pct = Math.max(0, Math.min(100, Math.round((xpInLevel / xpForNext) * 100)));
-
-  const fill = h('div', { class: 'progression-bar-fill' });
-  fill.style.width = `${pct}%`;
-
-  card.append(
-    h('div', { class: 'progression-identity' },
-      h('span', { class: 'progression-level' }, `Lv.${level}`),
-      ...(icons ? [h('span', { class: 'progression-icons', 'aria-label': `${icons}` }, icons)] : []),
-      h('span', { class: `progression-rank-pill rank-${rankCssSlug(rank)}` }, rank),
-    ),
-    h('div', { class: 'progression-meter' },
-      h('div', {
-        class: 'progression-bar',
-        role: 'progressbar',
-        'aria-label': `Progress to level ${level + 1}`,
-        'aria-valuemin': '0',
-        'aria-valuemax': String(xpForNext),
-        'aria-valuenow': String(xpInLevel),
-      }, fill),
-      h('div', { class: 'progression-meta' },
-        h('span', {}, `${xpInLevel} / ${xpForNext} XP to Lv.${level + 1}`),
-        h('span', { class: 'progression-meta-sep', 'aria-hidden': 'true' }, '·'),
-        h('span', {}, `${totalXp.toLocaleString()} XP total`),
-        h('span', { class: 'progression-meta-sep', 'aria-hidden': 'true' }, '·'),
-        h('span', { title: 'Daily cap resets at 00:00 UTC' }, `Today ${todayXp} / ${dailyCap} XP`),
-      ),
-    ),
-  );
-  return card;
-}
-
-function updateProgressionCard(progression) {
-  if (!progression || typeof progression.level !== 'number') return;
-  lastBotProgression = progression;
-  const existing = document.getElementById('console-progression-card');
-  if (!existing) return;
-  existing.replaceWith(buildProgressionCard(progression));
-}
-
 // ---- Conversations list --------------------------------------------
 
 async function renderConversationsList() {
-  const [rows, freshStatus] = await Promise.all([
-    get('/api/twin/conversations'),
-    lastBotProgression
-      ? Promise.resolve(null)
-      : get('/api/twin/status').catch(() => get('/api/status').catch(() => null)),
-  ]);
-  if (freshStatus?.progression) lastBotProgression = freshStatus.progression;
+  const rows = await get('/api/twin/conversations');
   const topRows = rows.filter((row) => !row.isThread && !row.chatParentId && !row.personalScopeId);
   main.innerHTML = '';
   const kindIcon = (kind) => {
@@ -2069,7 +1991,6 @@ async function renderConversationsList() {
     sortableHeader('lastEventAt', 'Last event', { class: 'col-time' }),
   );
   const page = h('div', { class: 'page console-page conversations-page' },
-    buildProgressionCard(lastBotProgression),
     h('div', { class: 'conversation-list-heading' },
       h('h1', {}, 'Conversations'),
       h('div', { class: 'conversation-filters', role: 'group', 'aria-label': 'Filter conversations by kind' },

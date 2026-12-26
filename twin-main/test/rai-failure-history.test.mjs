@@ -241,7 +241,7 @@ test('migration v115 adds partial messageCheck index, bot_messages(sent_at) inde
   t.after(() => db.close());
   migrate(db, 114);
   const res = migrate(db);
-  assert.deepEqual(res.applied, [115, 116, 117, 118, 119, 120]);
+  assert.deepEqual(res.applied, [115, 116, 117, 118, 119]);
   assert.equal(res.toVersion, SCHEMA_VERSION);
 
   assert.ok(db.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name='idx_events_message_check_ts'").get());

@@ -27,6 +27,13 @@ import { collaborationCard, collaborationCardBody, COLLABORATION_CARD_REF, nativ
   type SessionMessageHostOperation } from './collaboration-display.js';
 import { marked } from 'marked';
 import { HostMetricsSampler } from '../daemon/host-metrics.js';
+import {
+  classifyInboundEventForXp,
+  DAILY_PEER_XP_CAP,
+  XP_PER_PEER_TURN,
+  type BotProgressionRepo,
+  type XpTurnCandidate,
+} from '../repo/bot-progression.js';
 import { maybeAckInboundPeerMessage, defaultReactionLimiter, type ReactionSender } from './reaction-ack.js';
 import { z } from 'zod';
 import { messageCheckCard, messageCheckViewSchema, type MessageCheckNoticeLifecycle } from './message-check-card.js';
@@ -451,6 +458,7 @@ export interface OrchestratorOptions {
   sessions: SessionsRepo;
   events: EventsRepo;
   replyResults?: ReplyResultsRepo;
+  progression?: BotProgressionRepo;
   pendingEvents: PendingEventsRepo;
   botMessages: BotMessagesRepo;
   providerDeliveries?: ProviderDeliveriesRepo;
@@ -608,6 +616,7 @@ interface ReplyResultCapture {
   withheld: Set<string | undefined>;
   pendingReviews: Set<Promise<void>>;
   mentionFailure?: { eventId: string; code: 'MENTION_UNRESOLVED' | 'PEER_INVITATION_UNRESOLVED' };
+  deliveredReply?: boolean;
 }
 
 interface ReplyResultScope {
@@ -1120,6 +1129,101 @@ export class Orchestrator {
     relay.setBotState('activity', buildRelayActivityPayload(rawThreads));
   }
 
+  /** Publish compact aggregate bot progression over the generic `botState` topic (`progression`). */
+  publishRelayProgression(): void {
+    const relay = this.opts.relay;
+    const progression = this.opts.progression;
+    if (this.closed || !relay || typeof relay.setBotState !== 'function' || !progression) return;
+    try {
+      relay.setBotState('progression', { ...progression.snapshot() });
+    } catch (err) {
+      olog.warn('bot progression relay publish failed', {
+        err: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  private settleTurnProgression(conv: ConversationRow, eventIds: readonly string[]): void {
+    const progression = this.opts.progression;
+    if (!progression || eventIds.length === 0) return;
+    // Steering bursts coalesce multiple inbound events into one turn: settle at most once.
+    for (const id of eventIds) {
+      const row = this.opts.events.get(id);
+      if (!row || row.conversationId !== conv.id || row.deliveryStatus !== 'answered') continue;
+      const candidate = classifyInboundEventForXp(row, conv.kind, this.opts.botAppId);
+      if (!candidate) continue;
+      try {
+        const result = progression.recordTurn(candidate);
+        if (result.awardedXp > 0) {
+          this.publishRelayProgression();
+        }
+      } catch (err) {
+        olog.warn('bot progression settlement failed', {
+          conversationId: conv.id,
+          eventId: id,
+          err: err instanceof Error ? err.message : String(err),
+        });
+      }
+      return;
+    }
+  }
+
+  /**
+   * Settle Peer task progression strictly when the Peer service accepts a
+   * `completed` terminal update (immediate, deferred retry, or working-hours release).
+   */
+  private settlePeerTaskProgression(input: {
+    taskId: string;
+    turnKey: string;
+    conversationId: string;
+    senderBotId?: string;
+    ts?: number;
+  }): void {
+    const progression = this.opts.progression;
+    if (!progression) return;
+    const eventKey = (input.turnKey || input.taskId || '').trim();
+    if (!eventKey) return;
+    const row = this.opts.events.get(eventKey) ?? (input.taskId ? this.opts.events.get(input.taskId) : undefined);
+    const conv = this.opts.conversations.get(row?.conversationId ?? input.conversationId);
+    let candidate: XpTurnCandidate | null = null;
+    if (row) {
+      candidate = classifyInboundEventForXp(row, conv?.kind ?? 'groupChat', this.opts.botAppId);
+    } else {
+      const sender = (input.senderBotId ?? '').trim().toLowerCase();
+      const selfBot = this.opts.botAppId?.trim().toLowerCase();
+      const convId = input.conversationId;
+      if (
+        sender
+        && (!selfBot || sender !== selfBot)
+        && !isPersonalTaskConversationId(convId)
+        && !isTestChatConversationId(convId)
+        && !isPersonalChatScopeId(convId)
+      ) {
+        candidate = {
+          eventId: eventKey,
+          ts: typeof input.ts === 'number' && Number.isFinite(input.ts) ? input.ts : Date.now(),
+          space: 'peer',
+          actorKey: `peer:${sender}`,
+          baseXp: XP_PER_PEER_TURN,
+          actorCap: DAILY_PEER_XP_CAP,
+        };
+      }
+    }
+    if (!candidate) return;
+    try {
+      const result = progression.recordTurn(candidate);
+      if (result.awardedXp > 0) {
+        this.publishRelayProgression();
+      }
+    } catch (err) {
+      olog.warn('peer task progression settlement failed', {
+        taskId: input.taskId,
+        eventId: candidate.eventId,
+        err: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
   updateIdleBlockers(): UpdateIdleBlocker[] {
     const out: UpdateIdleBlocker[] = [];
     const workloadById = new Map(this.workloadSnapshot().map(row => [row.conversationId, row]));
@@ -1342,7 +1446,14 @@ export class Orchestrator {
   >();
   private readonly pendingPeerTaskUpdates = new Map<
     string,
-    { state: 'completed' | 'failed'; text?: string }
+    {
+      state: 'completed' | 'failed';
+      text?: string;
+      turnKey: string;
+      conversationId: string;
+      senderBotId: string;
+      ts: number;
+    }
   >();
   private workers = new Map<string, WorkerEntry>();
   private closed = false;
@@ -3850,6 +3961,10 @@ export class Orchestrator {
               ref,
             });
           } catch { /* ignore */ }
+          if (typeof payload.originEventId === 'string' && payload.originEventId.trim()) {
+            const logicalConv = this.opts.conversations.get(logicalConvId) ?? deliveryConv;
+            this.settleTurnProgression(logicalConv, [payload.originEventId.trim()]);
+          }
         }
         return 'done';
       }
@@ -3900,6 +4015,15 @@ export class Orchestrator {
         });
         if (!update.ok) {
           throw new Error(`Working-hours peer task result failed (${update.error?.code ?? 'UNKNOWN'}): ${update.error?.message ?? 'update failed'}`);
+        }
+        if (state === 'completed') {
+          this.settlePeerTaskProgression({
+            taskId,
+            turnKey: typeof payload.turnKey === 'string' && payload.turnKey.trim() ? payload.turnKey.trim() : taskId,
+            conversationId: row.conversationId,
+            senderBotId: typeof payload.senderBotId === 'string' ? payload.senderBotId : undefined,
+            ts: row.createdAt,
+          });
         }
         return 'done';
       }
@@ -4957,11 +5081,20 @@ export class Orchestrator {
             ...(pending.text ? { text: pending.text } : {}),
           });
           if (update.ok) {
-            const turnKey = this.peerTaskTurnKeyByTaskId.get(taskId) ?? taskId;
+            const turnKey = this.peerTaskTurnKeyByTaskId.get(taskId) ?? pending.turnKey ?? taskId;
             this.pendingPeerTaskUpdates.delete(taskId);
             this.peerTaskTurns.delete(turnKey);
             this.peerTaskTurnKeyByTaskId.delete(taskId);
             this.activePeerTaskIds.delete(taskId);
+            if (pending.state === 'completed') {
+              this.settlePeerTaskProgression({
+                taskId,
+                turnKey,
+                conversationId: pending.conversationId,
+                senderBotId: pending.senderBotId,
+                ts: pending.ts,
+              });
+            }
             return true;
           }
           if (attempt < 3) {
@@ -6103,7 +6236,19 @@ export class Orchestrator {
       kind: 'message',
       text: event.text,
       deliveryStatus: 'received',
-      raw: { event, provenance, ...(this.peerTurns.has(turnEventId) ? { peer: this.peerTurns.get(turnEventId) } : {}) },
+      raw: {
+        event,
+        provenance,
+        ...(this.peerTurns.has(turnEventId) ? { peer: this.peerTurns.get(turnEventId) } : {}),
+        ...(this.peerTaskTurns.has(turnEventId)
+          ? {
+            peerTask: {
+              taskId: this.peerTaskTurns.get(turnEventId)!.taskId,
+              senderBotId: this.peerTaskTurns.get(turnEventId)!.senderBotId,
+            },
+          }
+          : {}),
+      },
     });
     try {
       this.opts.onEventAppended?.(event.conversationId, eventRow);
@@ -9770,6 +9915,7 @@ export class Orchestrator {
     }).then((built) => { providerTools.push(...built); });
     let resultCapture: ReplyResultCapture | undefined;
     let mentionDeliveryFailed = false;
+    let turnDeliveredReply = false;
     let mainCard: { id: string; origin?: string } | undefined;
     const peerTaskResultTexts = new Map<string, string>();
 
@@ -10219,6 +10365,7 @@ export class Orchestrator {
       onTurnStart: (meta) => {
         if (!isCurrent()) return;
         mentionDeliveryFailed = false;
+        turnDeliveredReply = false;
         this.lastUpdateActivityAt = Date.now();
         resultCapture = {
           origin: meta?.originEventId,
@@ -10326,6 +10473,8 @@ export class Orchestrator {
               actorName: _meta?.actorName ?? null,
               payload: {
                 taskId: peerTask.taskId,
+                turnKey: peerTaskTurnKey,
+                senderBotId: peerTask.senderBotId,
                 state,
                 ...(resultText ? { text: resultText } : {}),
               },
@@ -10343,9 +10492,14 @@ export class Orchestrator {
             });
             return;
           }
+          const originTs = this.opts.events.get(peerTaskTurnKey)?.ts ?? Date.now();
           this.pendingPeerTaskUpdates.set(peerTask.taskId, {
             state,
             ...(resultText ? { text: resultText } : {}),
+            turnKey: peerTaskTurnKey,
+            conversationId: peerTask.conversationId,
+            senderBotId: peerTask.senderBotId,
+            ts: originTs,
           });
           const accepted = await this.flushPeerTaskTerminalUpdate(peerTask.taskId);
           peerTaskResultTexts.delete(peerTask.taskId);
@@ -10385,6 +10539,7 @@ export class Orchestrator {
         }
         } finally {
           mentionDeliveryFailed = !aborted && !!resultCapture?.mentionFailure;
+          turnDeliveredReply = !aborted && !mentionDeliveryFailed && Boolean(resultCapture?.deliveredReply);
           this.turnStallNotices?.endTurn(conv.id);
           if (mainCard) {
             this._nativeCardTracker?.finishMainTurn(conv.id, mainCard.id,
@@ -10411,6 +10566,8 @@ export class Orchestrator {
         this.publishRelayActivity();
         const mentionFailed = mentionDeliveryFailed;
         mentionDeliveryFailed = false;
+        const deliveredReply = turnDeliveredReply;
+        turnDeliveredReply = false;
         this.lastUpdateActivityAt = Date.now();
         let resolvedEventIds = consumedEventIds;
         if (Array.isArray(resolvedEventIds)) {
@@ -10425,6 +10582,9 @@ export class Orchestrator {
         const answered = mentionFailed
           ? this.opts.events.markFailed(resolvedEventIds ?? [])
           : this.opts.events.markAnswered(resolvedEventIds ?? []);
+        if (!mentionFailed && deliveredReply && resolvedEventIds?.length) {
+          this.settleTurnProgression(conv, resolvedEventIds);
+        }
         olog.info('[msg-flow] status transition', {
           conversationId: conv.id,
           generation,
@@ -11545,6 +11705,7 @@ export class Orchestrator {
       id: `evt_${randomUUID()}`, conversationId: conv.id,
       source: 'bot', actorKind: 'bot', actorName: 'Twin', kind: 'botPosted', text,
       raw: { activity, ref: ref ?? null, op: 'send', occurrenceId: meta?.occurrenceId ?? null,
+        ...(meta?.originEventId ? { originEventId: meta.originEventId } : {}),
         ...(ref === COLLABORATION_CARD_REF ? { collaborationCaller: {
           source: meta?.source ?? 'system', actorAadId: meta?.actorAadId, actorBotId: meta?.actorBotId,
         } } : {}) },
@@ -11747,6 +11908,7 @@ export class Orchestrator {
           text,
           ref: ref ?? null,
           eventId: eventRow.id,
+          ...(meta?.originEventId ? { originEventId: meta.originEventId } : {}),
           reviewSource: reviewSource || undefined,
           outputModelId: meta?.outputModelId,
           creditIdentityId: meta?.creditIdentityId,
@@ -11848,7 +12010,15 @@ export class Orchestrator {
       // interim sweep for this conv/turn (keyed by the original conv.id, which
       // is how the interim trail is tracked). Uses the per-turn latch so a
       // mid-turn live flip can't disarm it. No-op / not read in on/off.
-      if (businessMessage) this._nativeCardTracker?.onMainVisibleReply(conv.id);
+      if (businessMessage) {
+        const activeWorker = this.workers.get(conv.id)?.worker;
+        const activeCapture = this.replyResultScope.getStore()?.capture
+          ?? (activeWorker ? this.replyResultCaptures.get(activeWorker) : undefined);
+        if (activeCapture && (!meta?.originEventId || !activeCapture.origin || activeCapture.origin === meta.originEventId)) {
+          activeCapture.deliveredReply = true;
+        }
+        this._nativeCardTracker?.onMainVisibleReply(conv.id);
+      }
       if (businessMessage && this.turnMode(conv.id) === 'auto-delete') this.autoDeleteVisibleReply.add(conv.id);
       // A send into a channel ROOT (bare `…@thread.tacv2`) creates a BRAND-NEW
       // Teams post rooted at res.messageId — i.e. a new thread. Promote it to a

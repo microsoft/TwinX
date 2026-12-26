@@ -46,4 +46,8 @@ Most settings are in the Twin Console on the computer that runs your Twin's Clie
 
 Twin may suggest a fitting feature. A suggestion doesn't turn anything on, install anything or create a schedule. If you decline, Twin won't push it.
 
+## Bot levels and ranks
+
+Console home (`#/conversations`) displays a purely cosmetic local XP level, base-4 icons (`⭐`/`🌙`/`☀️`/`👑`), and rank (`Bronze`–`Challenger`) earned from completed Teams (`+1 XP`) and Peer (`+2 XP`) turns under daily UTC caps (`10`/person, `6`/Peer, `25`/bot).
+
 New to Twin? Start with [Get started](./get-started.md).

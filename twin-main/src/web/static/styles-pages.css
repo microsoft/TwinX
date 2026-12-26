@@ -79,6 +79,95 @@ table td.mono { font-family: var(--mono); font-size: var(--fs-xs); word-break: b
   gap: var(--sp-3);
   margin-bottom: var(--sp-3);
 }
+.progression-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--sp-3) var(--sp-4);
+  margin-bottom: var(--sp-4);
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-2);
+  background: var(--bg-elev);
+}
+.progression-identity {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+.progression-level {
+  font-size: var(--fs-lg);
+  font-weight: 700;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.progression-icons {
+  font-size: var(--fs-base);
+  line-height: 1.2;
+  letter-spacing: 0.02em;
+}
+.progression-rank-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  background: var(--bg-elev2);
+  color: var(--text-secondary);
+}
+.progression-rank-pill.rank-bronze { border-color: #b8733380; color: #d89b62; }
+.progression-rank-pill.rank-silver { border-color: #9ea7b880; color: #c4ccd9; }
+.progression-rank-pill.rank-gold { border-color: #e0ad2b80; color: #f2c94c; }
+.progression-rank-pill.rank-platinum { border-color: #3ec6c180; color: #67ddd8; }
+.progression-rank-pill.rank-diamond { border-color: #5ea3ff80; color: #8ec0ff; }
+.progression-rank-pill.rank-master { border-color: #b37cff80; color: #cfa8ff; }
+.progression-rank-pill.rank-grandmaster { border-color: #f26c6c80; color: #ff9494; }
+.progression-rank-pill.rank-challenger { border-color: #f6b73c99; color: #ffd970; background: var(--accent-bg); }
+:root[data-theme="light"] .progression-rank-pill.rank-bronze { color: #8a4f1b; }
+:root[data-theme="light"] .progression-rank-pill.rank-silver { color: #525d6e; }
+:root[data-theme="light"] .progression-rank-pill.rank-gold { color: #8a6200; }
+:root[data-theme="light"] .progression-rank-pill.rank-platinum { color: #0e706c; }
+:root[data-theme="light"] .progression-rank-pill.rank-diamond { color: #1959b8; }
+:root[data-theme="light"] .progression-rank-pill.rank-master { color: #6a2fb8; }
+:root[data-theme="light"] .progression-rank-pill.rank-grandmaster { color: #b42323; }
+:root[data-theme="light"] .progression-rank-pill.rank-challenger { color: #8a5600; }
+.progression-meter {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1 1 260px;
+  max-width: 440px;
+  min-width: 200px;
+}
+.progression-bar {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--bg-elev2);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+.progression-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width var(--ease);
+}
+.progression-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.progression-meta-sep { opacity: 0.6; }
 .conversation-list-heading h1 { margin: 0; }
 .conversation-filters { display: flex; flex-wrap: wrap; gap: 4px; }
 .conversation-filter {

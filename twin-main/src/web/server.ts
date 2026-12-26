@@ -68,6 +68,7 @@
 
 import type { Express, RequestHandler } from 'express';
 import type { TeamsAppUpdateStatus } from '../portal.js';
+import type { BotProgressionRepo } from '../repo/bot-progression.js';
 import { resolveLocalPath, resolveSafeChild } from '../safe-path.js';
 import { currentConversationContext, mockConversationContext } from '../conversation-context.js';
 import express from 'express';
@@ -248,6 +249,7 @@ export interface LocalServerOptions {
   sessions: SessionsRepo;
   events: EventsRepo;
   replyResults: ReplyResultsRepo;
+  progression?: BotProgressionRepo;
   schedules: SchedulesRepo;
   scheduleScanner: ScheduleScanner;
   workingHoursQueue?: WorkingHoursQueueRepo;
@@ -1874,6 +1876,13 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
       mainAgentCount: listMainAgents().length,
       scheduleCount: opts.schedules.list().length,
       ...(opts.describeTeamsApp ? { teamsApp: opts.describeTeamsApp() } : {}),
+      progression: (() => {
+        try {
+          return opts.progression?.snapshot() ?? null;
+        } catch {
+          return null;
+        }
+      })(),
     });
   });
 

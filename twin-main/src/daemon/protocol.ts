@@ -127,6 +127,18 @@ export interface DaemonBotActiveThread {
   startedAt: number | null;
 }
 
+export interface DaemonBotProgression {
+  totalXp: number;
+  level: number;
+  icons: string;
+  rank: string;
+  xpInLevel: number;
+  xpForNextLevel: number;
+  todayXp: number;
+  dailyCap: number;
+  updatedAt: number;
+}
+
 export interface DaemonBotRecord {
   botAppId: string;
   displayName: string;
@@ -145,6 +157,8 @@ export interface DaemonBotRecord {
   activeThreadCount?: number;
   /** Active threads currently running or queued on this bot. */
   activeThreads?: DaemonBotActiveThread[];
+  /** Aggregate bot progression snapshot reported by this bot's /api/healthz. */
+  progression?: DaemonBotProgression | null;
   /** Positive update-idle proof from bot /api/healthz (includes queues, schedules, 30s quiet window). Fails closed (false). */
   updateIdle?: boolean;
   updateIdleReason?: string | null;

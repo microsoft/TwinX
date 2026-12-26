@@ -8,6 +8,8 @@ Ask Twin to open a thread under a chat main message, or start a new post in the 
 
 It runs in its own Copilot session and doesn't copy the current conversation, so include the full brief and sources. Use [Twin-to-Twin collaboration](./peer-collaboration.md) for peer bots in this channel.
 
+If a group chat's main session is busy with a long-running task (such as monitoring), other members can use Teams **Reply in thread** on any message and `@mention` Twin to start an independent thread immediately in parallel, without waiting for the main session to become idle.
+
 ## Fork a topic
 
 Send `/fork` with a title or task to branch an idle session into a new topic, keeping the original unchanged:

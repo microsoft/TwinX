@@ -1849,7 +1849,7 @@ export class ConversationWorker {
       classification: 'normal',
       steeringProfile: 'open',
     },
-  ): void {
+  ): 'opened' | 'queued' | 'immediate' | 'canceled' {
     if (this.done) {
       if (this.hasPendingSessionInitialization()) {
         throw new Error('Copilot session initialization is still pending cleanup from a previous shutdown. Wait for cleanup or run `/restart-copilot confirm`.');
@@ -1919,9 +1919,9 @@ export class ConversationWorker {
         canceledCount: eventIds.length,
         ordinaryQueueDepth: this.dispatcher.queueDepth(),
       });
-      return;
+      return 'canceled';
     }
-    this.dispatcher.admit({
+    return this.dispatcher.admit({
       text,
       meta,
       attachments,

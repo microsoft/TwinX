@@ -148,7 +148,12 @@ import { conversationSessionConfigDirectory } from './agent/peer-v2.js';
 import { migrateBotIsolatedSessions } from './agent/session-store-migration.js';
 import { loadEffectiveMainAgent } from './agent-files/index.js';
 import { ensureSqlite } from './native-sqlite.js';
-import { maybeAckInboundMessage, defaultReactionLimiter } from './agent/reaction-ack.js';
+import {
+  maybeAckInboundMessage,
+  inboundReactionTargetFromActivity,
+  defaultReactionLimiter,
+  type ReactionSender,
+} from './agent/reaction-ack.js';
 import { listInuseLocks, reclaimDeadSdkLocks, summarizeLocks, toLogShape } from './agent/sdk-session-locks.js';
 import { SseBroker } from './web/sse-broker.js';
 import { SDK_EVENT_LOG_LIMITS, SdkEventLog } from './web/sdk-event-log.js';
@@ -3579,30 +3584,34 @@ export async function handleActivity(
     : message;
   if (blockedCredential) blog.warn('Inbound message blocked', { category: blockedCredential });
 
-  // Pure-code reaction "ack": immediately add an emoji reaction to THIS inbound
-  // message as a lightweight receipt — BEFORE and fully independent of the LLM
-  // turn (no model involved). Suppressed outside working hours for non-exempt
-  // senders (#552) so the bot stays completely silent until the window opens.
+  // Pure-code reaction "ack": add an emoji reaction to THIS inbound message —
+  // immediately as a normal receipt when the worker admits/steers right away,
+  // or as `holdon` (⌛) while queued behind a busy turn (swapped to the normal
+  // receipt on dequeue). Suppressed outside working hours / pending guardrail
+  // setup so the bot stays completely silent until eligible.
   const reactionTenantId = activity.conversation?.tenantId
     ?? (activity.channelData as { tenant?: { id?: string } } | undefined)?.tenant?.id
     ?? bundle.conversations.get(conversationId)?.tenantId
     ?? undefined;
-  if (!blockedCredential && !bundle.orchestrator.shouldSuppressInboundReaction?.({
+  const reactionSend: ReactionSender = (instr) =>
+    reactionCtx.relay
+      ? reactionCtx.relay.reactActivity(instr)
+      : Promise.resolve({ error: { code: 'NOT_CONNECTED', message: 'no relay' } });
+  const reactionTarget = !blockedCredential && !bundle.orchestrator.shouldSuppressInboundReaction?.({
     conversationId,
     tenantId: reactionTenantId,
     actorAadId: activity.from?.aadObjectId,
-  })) {
-    void maybeAckInboundMessage({
-      activity,
-      config: bundle.orchestrator.getReactionAckConfig(),
-      limiter: defaultReactionLimiter,
-      send: (instr) =>
-        reactionCtx.relay
-          ? reactionCtx.relay.reactActivity(instr)
-          : Promise.resolve({ error: { code: 'NOT_CONNECTED', message: 'no relay' } }),
-      log: (msg, meta) => blog.info(msg, meta ?? {}),
-    });
-  }
+  })
+    ? inboundReactionTargetFromActivity(activity)
+    : null;
+  let reactionClaimed = false;
+  const inboundReaction = reactionTarget
+    ? {
+        target: reactionTarget,
+        send: reactionSend,
+        claim: () => { reactionClaimed = true; },
+      }
+    : undefined;
 
   const personalIdentity = personalChatIdentity(activity);
   const personalThreadAddress = personalThreadAddressFromActivity(activity);
@@ -3749,7 +3758,17 @@ export async function handleActivity(
       const n = (activity.conversation as { name?: unknown } | undefined)?.name;
       return typeof n === 'string' ? n : undefined;
     })(),
+    ...(inboundReaction ? { inboundReaction } : {}),
   });
+  if (reactionTarget && !reactionClaimed) {
+    void maybeAckInboundMessage({
+      activity,
+      config: bundle.orchestrator.getReactionAckConfig(),
+      limiter: defaultReactionLimiter,
+      send: reactionSend,
+      log: (msg, meta) => blog.info(msg, meta ?? {}),
+    });
+  }
 }
 
 function handleConversationUpdate(

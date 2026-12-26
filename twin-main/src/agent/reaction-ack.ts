@@ -70,6 +70,11 @@ export const REACTION_CATALOG: ReactionCatalogEntry[] = [
  *  unknown. Itself a live-verified catalog member. */
 export const DEFAULT_REACTION_TYPE = 'like';
 
+/** Official Microsoft Teams Reactions Reference semantic ID for ⌛ ("hold on"),
+ *  used while an inbound message is queued behind an active/busy turn. Kept
+ *  outside REACTION_CATALOG so `random` never picks it as a normal receipt. */
+export const QUEUED_REACTION_TYPE = 'holdon';
+
 /** The value that selects a random reaction on each ack. */
 export const RANDOM_EMOJI = 'random';
 
@@ -125,6 +130,16 @@ export class TokenBucket {
       return true;
     }
     return false;
+  }
+
+  /** Milliseconds until at least 1 token is available (0 when available now,
+   *  Infinity if the bucket can never accumulate 1 token). */
+  msUntilNextToken(now: number = Date.now()): number {
+    const elapsedSec = Math.max(0, (now - this.lastRefill) / 1000);
+    const current = Math.min(this.capacity, this.tokens + elapsedSec * this.refillPerSec);
+    if (current >= 1) return 0;
+    if (this.capacity < 1 || this.refillPerSec <= 0) return Number.POSITIVE_INFINITY;
+    return Math.max(1, Math.ceil(((1 - current) / this.refillPerSec) * 1000));
   }
 }
 
@@ -206,7 +221,18 @@ export interface ReactionInstruction {
   conversationName?: string;
   activityId: string;
   reactionType: string;
-  op: 'add';
+  op: 'add' | 'remove';
+}
+
+/** Normalized target for an inbound message eligible for receipt reactions. */
+export interface InboundReactionTarget {
+  conversationId: string;
+  activityId: string;
+  serviceUrl: string;
+  tenantId?: string;
+  conversationName?: string;
+  isChannel: boolean;
+  source?: 'teams' | 'peer';
 }
 
 /** Sends the reaction instruction to the relay. Returns the op result (or void).
@@ -225,6 +251,129 @@ export interface MaybeAckDeps {
   log?: (msg: string, meta?: Record<string, unknown>) => void;
 }
 
+export function inboundReactionTargetFromActivity(
+  activity: InboundActivityLike | undefined,
+): InboundReactionTarget | null {
+  if (!isGenuineNewUserMessage(activity)) return null;
+  const conversationId = activity!.conversation?.id;
+  const serviceUrl = typeof activity!.serviceUrl === 'string' ? activity!.serviceUrl : '';
+  const activityId = activity!.id;
+  if (!conversationId || !serviceUrl || !activityId) return null;
+  const conversationName =
+    typeof activity!.conversation?.name === 'string' ? activity!.conversation.name : undefined;
+  return {
+    conversationId,
+    activityId,
+    serviceUrl,
+    tenantId: activity!.conversation?.tenantId,
+    conversationName,
+    isChannel: isChannelConversation(activity!),
+    source: 'teams',
+  };
+}
+
+export function inboundReactionTargetFromPeer(
+  target: InboundPeerReactionTarget,
+): InboundReactionTarget | null {
+  const conversationId = target.conversationId;
+  const activityId = target.teamsMessageId;
+  if (
+    !conversationId
+    || typeof activityId !== 'string'
+    || !activityId
+    || activityId.length > 512
+    || /[\s\u0000-\u001f\u007f]/.test(activityId)
+    || activityId.startsWith('f:')
+  ) {
+    return null;
+  }
+  return {
+    conversationId,
+    activityId,
+    serviceUrl: typeof target.serviceUrl === 'string' ? target.serviceUrl : '',
+    tenantId: target.tenantId,
+    conversationName: target.conversationName,
+    isChannel: target.isChannel,
+    source: 'peer',
+  };
+}
+
+async function sendReactionNow(deps: {
+  target: InboundReactionTarget;
+  op: 'add' | 'remove';
+  reactionType: string;
+  mode?: ReactionAckMode;
+  send: ReactionSender;
+  log?: (msg: string, meta?: Record<string, unknown>) => void;
+}): Promise<boolean> {
+  const { target, op, reactionType, mode, send, log } = deps;
+  const sourceMeta = target.source === 'peer' ? { source: 'peer' } : {};
+  try {
+    const res = await send({
+      conversationId: target.conversationId,
+      serviceUrl: target.serviceUrl,
+      tenantId: target.tenantId,
+      conversationName: target.conversationName,
+      activityId: target.activityId,
+      reactionType,
+      op,
+    });
+    if (res && typeof res === 'object' && 'error' in res && res.error) {
+      log?.('[ack] failed (ignored)', {
+        code: res.error.code,
+        conv: target.conversationId.slice(0, 14),
+        op,
+        type: reactionType,
+        ...sourceMeta,
+      });
+      return false;
+    }
+    log?.('[ack] reacted', {
+      conv: target.conversationId.slice(0, 14),
+      msg: target.activityId.length > 16 ? target.activityId.slice(0, 14) + '..' : target.activityId,
+      type: reactionType,
+      op,
+      isChannel: target.isChannel,
+      ...(mode ? { mode } : {}),
+      ...sourceMeta,
+    });
+    return true;
+  } catch (err) {
+    // Fail silently — an ack must never break inbound handling or the turn.
+    log?.('[ack] threw (ignored)', { err: (err as Error).message, op, type: reactionType, ...sourceMeta });
+    return false;
+  }
+}
+
+async function sendReactionOp(deps: {
+  target: InboundReactionTarget;
+  op: 'add' | 'remove';
+  reactionType: string;
+  mode?: ReactionAckMode;
+  send: ReactionSender;
+  limiter: TokenBucket;
+  now: () => number;
+  log?: (msg: string, meta?: Record<string, unknown>) => void;
+}): Promise<boolean> {
+  const { target, op, reactionType, limiter, now, log } = deps;
+  const sourceMeta = target.source === 'peer' ? { source: 'peer' } : {};
+  try {
+    if (!limiter.tryTake(now())) {
+      log?.('[ack] skipped (rate limit)', {
+        conv: target.conversationId.slice(0, 14),
+        op,
+        type: reactionType,
+        ...sourceMeta,
+      });
+      return false;
+    }
+    return await sendReactionNow(deps);
+  } catch (err) {
+    log?.('[ack] threw (ignored)', { err: (err as Error).message, op, type: reactionType, ...sourceMeta });
+    return false;
+  }
+}
+
 /**
  * Add an emoji reaction to a brand-new inbound Teams user message, if the
  * config + message qualify. Pure code — NEVER throws (fire-and-forget from the
@@ -238,42 +387,17 @@ export async function maybeAckInboundMessage(deps: MaybeAckDeps): Promise<void> 
   const log = deps.log;
   try {
     if (config.mode === 'off') return;
-    if (!isGenuineNewUserMessage(activity)) return;
-    const isChannel = isChannelConversation(activity!);
-    if (!modeAllows(config.mode, isChannel)) return;
-
-    const conversationId = activity!.conversation?.id;
-    const serviceUrl = typeof activity!.serviceUrl === 'string' ? activity!.serviceUrl : '';
-    const activityId = activity!.id;
-    if (!conversationId || !serviceUrl || !activityId) return;
-
-    if (!limiter.tryTake(now())) {
-      log?.('[ack] skipped (rate limit)', { conv: conversationId.slice(0, 14) });
-      return;
-    }
-
-    const reactionType = pickReactionType(config.emoji, rnd);
-    const conversationName =
-      typeof activity!.conversation?.name === 'string' ? activity!.conversation.name : undefined;
-    const res = await send({
-      conversationId,
-      serviceUrl,
-      tenantId: activity!.conversation?.tenantId,
-      conversationName,
-      activityId,
-      reactionType,
+    const target = inboundReactionTargetFromActivity(activity);
+    if (!target || !modeAllows(config.mode, target.isChannel)) return;
+    await sendReactionOp({
+      target,
       op: 'add',
-    });
-    if (res && typeof res === 'object' && 'error' in res && res.error) {
-      log?.('[ack] failed (ignored)', { code: res.error.code, conv: conversationId.slice(0, 14) });
-      return;
-    }
-    log?.('[ack] reacted', {
-      conv: conversationId.slice(0, 14),
-      msg: activityId.length > 16 ? activityId.slice(0, 14) + '..' : activityId,
-      type: reactionType,
-      isChannel,
+      reactionType: pickReactionType(config.emoji, rnd),
       mode: config.mode,
+      send,
+      limiter,
+      now,
+      log,
     });
   } catch (err) {
     // Fail silently — an ack must never break inbound handling or the turn.
@@ -312,49 +436,340 @@ export async function maybeAckInboundPeerMessage(deps: MaybeAckPeerDeps): Promis
   const log = deps.log;
   try {
     if (config.mode === 'off') return;
-    const conversationId = target.conversationId;
-    const activityId = target.teamsMessageId;
-    if (
-      !conversationId
-      || typeof activityId !== 'string'
-      || !activityId
-      || activityId.length > 512
-      || /[\s\u0000-\u001f\u007f]/.test(activityId)
-      || activityId.startsWith('f:')
-    ) {
-      return;
-    }
-    if (!modeAllows(config.mode, target.isChannel)) return;
-
-    if (!limiter.tryTake(now())) {
-      log?.('[ack] skipped (rate limit)', { conv: conversationId.slice(0, 14), source: 'peer' });
-      return;
-    }
-
-    const reactionType = pickReactionType(config.emoji, rnd);
-    const res = await send({
-      conversationId,
-      serviceUrl: typeof target.serviceUrl === 'string' ? target.serviceUrl : '',
-      tenantId: target.tenantId,
-      conversationName: target.conversationName,
-      activityId,
-      reactionType,
+    const normalized = inboundReactionTargetFromPeer(target);
+    if (!normalized || !modeAllows(config.mode, normalized.isChannel)) return;
+    await sendReactionOp({
+      target: normalized,
       op: 'add',
-    });
-    if (res && typeof res === 'object' && 'error' in res && res.error) {
-      log?.('[ack] failed (ignored)', { code: res.error.code, conv: conversationId.slice(0, 14), source: 'peer' });
-      return;
-    }
-    log?.('[ack] reacted', {
-      conv: conversationId.slice(0, 14),
-      msg: activityId.length > 16 ? activityId.slice(0, 14) + '..' : activityId,
-      type: reactionType,
-      isChannel: target.isChannel,
+      reactionType: pickReactionType(config.emoji, rnd),
       mode: config.mode,
-      source: 'peer',
+      send,
+      limiter,
+      now,
+      log,
     });
   } catch (err) {
     // Fail silently — an ack must never break inbound Peer handling or the turn.
     log?.('[ack] threw (ignored)', { err: (err as Error).message, source: 'peer' });
+  }
+}
+
+export interface QueuedReactionEntryInput {
+  eventId: string;
+  workerConversationId: string;
+  target: InboundReactionTarget;
+  send: ReactionSender;
+  getConfig: () => ReactionAckConfig;
+  shouldSuppress?: () => boolean;
+}
+
+interface PendingQueuedReaction {
+  workerConversationId: string;
+  target: InboundReactionTarget;
+  send: ReactionSender;
+  getConfig: () => ReactionAckConfig;
+  shouldSuppress?: () => boolean;
+  addPromise: Promise<boolean>;
+  canceled: boolean;
+}
+
+const MAX_RATE_LIMIT_WAITS = 6;
+
+interface ScheduledTimerEntry {
+  handle: ReturnType<typeof setTimeout>;
+  cancel: () => void;
+}
+
+/**
+ * Pure-code reaction state machine for queued inbound messages:
+ * - Immediate/steered messages get the normal receipt reaction directly.
+ * - Messages queued behind a busy turn get `holdon` (⌛) on enqueue; when
+ *   actually dequeued (`onAdmitted`), `holdon` is removed (waiting within the
+ *   rate-limit budget without blocking dispatch so ⌛ is never stranded) and
+ *   replaced with the normal receipt reaction.
+ * - Canceled/cleared/detached messages clean up any applied `holdon` (including
+ *   late-completing adds) without adding a normal receipt; `clear()` on
+ *   shutdown cancels all timers and drops all state promptly.
+ */
+export class QueuedReactionTracker {
+  private readonly pending = new Map<string, PendingQueuedReaction>();
+  private readonly active = new Map<string, PendingQueuedReaction>();
+  private readonly activeTimers = new Set<ScheduledTimerEntry>();
+  private budgetTail: Promise<void> = Promise.resolve();
+  private disposed = false;
+  private readonly limiter: TokenBucket;
+  private readonly now: () => number;
+  private readonly rnd: () => number;
+  private readonly scheduleTimer: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
+  private readonly clearTimer: (handle: ReturnType<typeof setTimeout>) => void;
+  private readonly log?: (msg: string, meta?: Record<string, unknown>) => void;
+
+  constructor(opts: {
+    limiter?: TokenBucket;
+    now?: () => number;
+    rnd?: () => number;
+    setTimer?: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
+    clearTimer?: (handle: ReturnType<typeof setTimeout>) => void;
+    log?: (msg: string, meta?: Record<string, unknown>) => void;
+  } = {}) {
+    this.limiter = opts.limiter ?? defaultReactionLimiter;
+    this.now = opts.now ?? Date.now;
+    this.rnd = opts.rnd ?? Math.random;
+    this.scheduleTimer = opts.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
+    this.clearTimer = opts.clearTimer ?? ((handle) => clearTimeout(handle));
+    this.log = opts.log;
+  }
+
+  size(): number {
+    return this.pending.size;
+  }
+
+  activeCount(): number {
+    return this.active.size;
+  }
+
+  private waitForTokenDelay(ms: number): Promise<boolean> {
+    if (this.disposed) return Promise.resolve(false);
+    return new Promise<boolean>((resolve) => {
+      let settled = false;
+      const done = (ok: boolean) => {
+        if (settled) return;
+        settled = true;
+        this.activeTimers.delete(timerEntry);
+        resolve(ok);
+      };
+      const timerEntry: ScheduledTimerEntry = {
+        handle: undefined as unknown as ReturnType<typeof setTimeout>,
+        cancel: () => done(false),
+      };
+      timerEntry.handle = this.scheduleTimer(() => done(!this.disposed), Math.max(1, ms));
+      (timerEntry.handle as { unref?: () => void } | undefined)?.unref?.();
+      this.activeTimers.add(timerEntry);
+    });
+  }
+
+  /** Acquire one token from the shared bucket fairly in FIFO order so bulk
+   *  cancellations or multi-item drains never stampede and exhaust retries
+   *  contending on the same refill. Only token acquisition is serialized —
+   *  network sends proceed concurrently once a token is granted. */
+  private acquireTokenWithinBudget(shouldAbort: () => boolean): Promise<boolean> {
+    const acquired = this.budgetTail.then(async () => {
+      for (let attempt = 0; attempt <= MAX_RATE_LIMIT_WAITS; attempt += 1) {
+        if (shouldAbort()) return false;
+        const currentNow = this.now();
+        if (this.limiter.tryTake(currentNow)) return true;
+        if (attempt === MAX_RATE_LIMIT_WAITS) break;
+        const waitMs = this.limiter.msUntilNextToken(currentNow);
+        if (!Number.isFinite(waitMs)) break;
+        const ok = await this.waitForTokenDelay(waitMs);
+        if (!ok) return false;
+      }
+      return false;
+    });
+    this.budgetTail = acquired.then(() => undefined, () => undefined);
+    return acquired;
+  }
+
+  /** Send a queued-lifecycle reaction op (`remove(holdon)` or follow-up normal
+   *  `add`) while honoring the token bucket: if momentarily empty, yield via a
+   *  bounded non-blocking FIFO timer until the next token refills rather than
+   *  leaving a stale ⌛ indicator behind. */
+  private async sendWithinBudget(deps: {
+    target: InboundReactionTarget;
+    op: 'add' | 'remove';
+    reactionType: string;
+    mode?: ReactionAckMode;
+    send: ReactionSender;
+    shouldAbort: () => boolean;
+  }): Promise<boolean> {
+    const sourceMeta = deps.target.source === 'peer' ? { source: 'peer' } : {};
+    const granted = await this.acquireTokenWithinBudget(deps.shouldAbort);
+    if (granted) {
+      if (deps.shouldAbort()) return false;
+      return sendReactionNow({
+        target: deps.target,
+        op: deps.op,
+        reactionType: deps.reactionType,
+        mode: deps.mode,
+        send: deps.send,
+        log: this.log,
+      });
+    }
+    if (!deps.shouldAbort()) {
+      this.log?.('[ack] skipped (rate limit)', {
+        conv: deps.target.conversationId.slice(0, 14),
+        op: deps.op,
+        type: deps.reactionType,
+        ...sourceMeta,
+      });
+    }
+    return false;
+  }
+
+  private cleanupHoldon(eventId: string, entry: PendingQueuedReaction): Promise<void> {
+    this.active.set(eventId, entry);
+    return (async () => {
+      try {
+        const holdonAdded = await entry.addPromise;
+        if (!holdonAdded || this.disposed || entry.shouldSuppress?.()) return;
+        await this.sendWithinBudget({
+          target: entry.target,
+          op: 'remove',
+          reactionType: QUEUED_REACTION_TYPE,
+          send: entry.send,
+          shouldAbort: () => this.disposed || !!entry.shouldSuppress?.(),
+        });
+      } catch (err) {
+        this.log?.('[ack] threw (ignored)', { err: (err as Error).message });
+      } finally {
+        if (this.active.get(eventId) === entry) this.active.delete(eventId);
+      }
+    })();
+  }
+
+  async ackImmediate(input: Omit<QueuedReactionEntryInput, 'eventId' | 'workerConversationId'>): Promise<void> {
+    if (this.disposed) return;
+    try {
+      if (input.shouldSuppress?.()) return;
+      const config = input.getConfig();
+      if (config.mode === 'off' || !modeAllows(config.mode, input.target.isChannel)) return;
+      await sendReactionOp({
+        target: input.target,
+        op: 'add',
+        reactionType: pickReactionType(config.emoji, this.rnd),
+        mode: config.mode,
+        send: input.send,
+        limiter: this.limiter,
+        now: this.now,
+        log: this.log,
+      });
+    } catch (err) {
+      this.log?.('[ack] threw (ignored)', { err: (err as Error).message });
+    }
+  }
+
+  markQueued(input: QueuedReactionEntryInput): Promise<boolean> {
+    if (this.disposed) return Promise.resolve(false);
+    try {
+      if (input.shouldSuppress?.()) return Promise.resolve(false);
+      const config = input.getConfig();
+      if (config.mode === 'off' || !modeAllows(config.mode, input.target.isChannel)) {
+        return Promise.resolve(false);
+      }
+      const existing = this.pending.get(input.eventId);
+      if (existing) {
+        existing.canceled = true;
+        this.pending.delete(input.eventId);
+      }
+      const addPromise = sendReactionOp({
+        target: input.target,
+        op: 'add',
+        reactionType: QUEUED_REACTION_TYPE,
+        mode: config.mode,
+        send: input.send,
+        limiter: this.limiter,
+        now: this.now,
+        log: this.log,
+      });
+      this.pending.set(input.eventId, {
+        workerConversationId: input.workerConversationId,
+        target: input.target,
+        send: input.send,
+        getConfig: input.getConfig,
+        shouldSuppress: input.shouldSuppress,
+        addPromise,
+        canceled: false,
+      });
+      return addPromise;
+    } catch (err) {
+      this.log?.('[ack] threw (ignored)', { err: (err as Error).message });
+      return Promise.resolve(false);
+    }
+  }
+
+  onAdmitted(eventId: string): Promise<void> {
+    const entry = this.pending.get(eventId);
+    if (!entry) return Promise.resolve();
+    this.pending.delete(eventId);
+    this.active.set(eventId, entry);
+    return (async () => {
+      try {
+        const holdonAdded = await entry.addPromise;
+        if (this.disposed || entry.shouldSuppress?.()) return;
+        if (holdonAdded) {
+          await this.sendWithinBudget({
+            target: entry.target,
+            op: 'remove',
+            reactionType: QUEUED_REACTION_TYPE,
+            send: entry.send,
+            shouldAbort: () => this.disposed || !!entry.shouldSuppress?.(),
+          });
+        }
+        if (this.disposed || entry.canceled || entry.shouldSuppress?.()) return;
+        const config = entry.getConfig();
+        if (config.mode === 'off' || !modeAllows(config.mode, entry.target.isChannel)) return;
+        await this.sendWithinBudget({
+          target: entry.target,
+          op: 'add',
+          reactionType: pickReactionType(config.emoji, this.rnd),
+          mode: config.mode,
+          send: entry.send,
+          shouldAbort: () => {
+            if (this.disposed || entry.canceled || entry.shouldSuppress?.()) return true;
+            const latest = entry.getConfig();
+            return latest.mode === 'off' || !modeAllows(latest.mode, entry.target.isChannel);
+          },
+        });
+      } catch (err) {
+        this.log?.('[ack] threw (ignored)', { err: (err as Error).message });
+      } finally {
+        if (this.active.get(eventId) === entry) this.active.delete(eventId);
+      }
+    })();
+  }
+
+  cancel(eventIds: Iterable<string>): Promise<void> {
+    const cleanups: Promise<void>[] = [];
+    for (const id of eventIds) {
+      const activeEntry = this.active.get(id);
+      if (activeEntry) activeEntry.canceled = true;
+      const entry = this.pending.get(id);
+      if (!entry) continue;
+      entry.canceled = true;
+      this.pending.delete(id);
+      cleanups.push(this.cleanupHoldon(id, entry));
+    }
+    return cleanups.length ? Promise.all(cleanups).then(() => undefined) : Promise.resolve();
+  }
+
+  cancelConversation(workerConversationId: string): Promise<void> {
+    const cleanups: Promise<void>[] = [];
+    for (const entry of this.active.values()) {
+      if (entry.workerConversationId === workerConversationId) entry.canceled = true;
+    }
+    for (const [id, entry] of this.pending) {
+      if (entry.workerConversationId !== workerConversationId) continue;
+      entry.canceled = true;
+      this.pending.delete(id);
+      cleanups.push(this.cleanupHoldon(id, entry));
+    }
+    return cleanups.length ? Promise.all(cleanups).then(() => undefined) : Promise.resolve();
+  }
+
+  clear(): void {
+    this.disposed = true;
+    for (const entry of this.pending.values()) {
+      entry.canceled = true;
+    }
+    for (const entry of this.active.values()) {
+      entry.canceled = true;
+    }
+    this.pending.clear();
+    this.active.clear();
+    for (const timer of [...this.activeTimers]) {
+      this.clearTimer(timer.handle);
+      timer.cancel();
+    }
+    this.activeTimers.clear();
   }
 }

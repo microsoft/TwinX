@@ -27,7 +27,15 @@ import { collaborationCard, collaborationCardBody, COLLABORATION_CARD_REF, nativ
   type SessionMessageHostOperation } from './collaboration-display.js';
 import { marked } from 'marked';
 import { HostMetricsSampler } from '../daemon/host-metrics.js';
-import { maybeAckInboundPeerMessage, defaultReactionLimiter, type ReactionSender } from './reaction-ack.js';
+import {
+  maybeAckInboundPeerMessage,
+  inboundReactionTargetFromPeer,
+  defaultReactionLimiter,
+  QueuedReactionTracker,
+  type InboundReactionTarget,
+  type ReactionSender,
+  type TokenBucket,
+} from './reaction-ack.js';
 import { z } from 'zod';
 import { messageCheckCard, messageCheckViewSchema, type MessageCheckNoticeLifecycle } from './message-check-card.js';
 import { ReviewFault, publicReviewFailureText, redactReviewError, reviewFailureReason, reviewPublicFailure } from './review-errors.js';
@@ -377,6 +385,12 @@ export interface InboundEvent {
   workingHoursDrained?: boolean;
   /** Deterministic first-line arrival notice for replies to a queued turn. */
   workingHoursArrivalNotice?: string;
+  /** Transient inbound receipt-reaction context; stripped before persistence. */
+  inboundReaction?: {
+    target: InboundReactionTarget;
+    send?: ReactionSender;
+    claim?: () => void;
+  };
 }
 
 export interface OrchestratorOptions {
@@ -443,6 +457,8 @@ export interface OrchestratorOptions {
   reactionAckEmoji?: string;
   /** Optional outbound reaction sender used for inbound Peer message receipt reactions. */
   reactionSender?: ReactionSender;
+  /** Optional test seam for injecting a deterministic reaction rate-limiter. */
+  reactionLimiter?: TokenBucket;
   /** Optional Copilot SDK sandbox override from local-overrides.json. */
   sandboxOverride?: SandboxOverride;
   /** Optional test seam overriding the turn-blocking compaction stall notice delay (default 30s). */
@@ -917,6 +933,7 @@ export class Orchestrator {
   private recentSessionInitTimeouts: SessionInitTimeoutInfo[] = [];
   private lastSessionInitTimeoutWarningKey: string | null = null;
   private readonly lastBuiltinMcpFallbackNotice = new Map<string, string>();
+  private readonly queuedReactions: QueuedReactionTracker;
   private activeWarmup: Promise<{ abortedOnTimeout: boolean }> | null = null;
 
   tryPauseForUpdate(): boolean {
@@ -4148,6 +4165,10 @@ export class Orchestrator {
       conversations: opts.conversations,
       occurrences: opts.schedules,
     };
+    this.queuedReactions = new QueuedReactionTracker({
+      limiter: opts.reactionLimiter ?? defaultReactionLimiter,
+      log: (msg, meta) => olog.info(msg, meta ?? {}),
+    });
     this.peerV2 = new TwinPeerV2({
       enabled: opts.twinPeerV2Enabled === true,
       peerNetworkEnabled: () => this.getTwinPeerNetworkEnabled(),
@@ -5294,8 +5315,13 @@ export class Orchestrator {
           return;
         }
       }
-      if (
-        !options?.workingHoursDrained
+      const peerReactionContext = {
+        serviceUrl: channelContext?.serviceUrl ?? conversation?.serviceUrl ?? '',
+        tenantId: channelContext?.tenantId ?? conversation?.tenantId ?? undefined,
+        conversationName: conversation?.displayName ?? undefined,
+        isChannel: (channelContext?.kind ?? conversation?.kind) === 'channel' || isChannelThread(message.conversationId),
+      };
+      const peerReactionTarget = !options?.workingHoursDrained
         && !riskBlocked
         && message.teamsMessageId
         && !this.shouldSuppressInboundReaction({
@@ -5306,22 +5332,19 @@ export class Orchestrator {
           actorBotOwnerOid: message.senderOwnerOid,
         })
         && this.opts.reactionSender
-      ) {
-        void maybeAckInboundPeerMessage({
-          target: {
+        ? inboundReactionTargetFromPeer({
             conversationId: message.conversationId,
             teamsMessageId: message.teamsMessageId,
-            serviceUrl: channelContext?.serviceUrl ?? conversation?.serviceUrl ?? '',
-            tenantId: channelContext?.tenantId ?? conversation?.tenantId ?? undefined,
-            conversationName: conversation?.displayName ?? undefined,
-            isChannel: (channelContext?.kind ?? conversation?.kind) === 'channel' || isChannelThread(message.conversationId),
-          },
-          config: this.getReactionAckConfig(),
-          limiter: defaultReactionLimiter,
-          send: this.opts.reactionSender,
-          log: (msg, meta) => olog.info(msg, meta ?? {}),
-        });
-      }
+            ...peerReactionContext,
+          })
+        : null;
+      let peerReactionClaimed = false;
+      const inboundReaction = peerReactionTarget
+        ? {
+            target: peerReactionTarget,
+            claim: () => { peerReactionClaimed = true; },
+          }
+        : undefined;
       const effectiveActivityId = options?.drainActivityId ?? message.messageId;
       if (this.opts.peerInvitations && this.opts.botAppId && message.replyTo) {
         try {
@@ -5396,7 +5419,21 @@ export class Orchestrator {
           conversationName: conversation?.displayName ?? 'Twin Peer Network',
           workingHoursDrained: options?.workingHoursDrained,
           workingHoursArrivalNotice: options?.workingHoursArrivalNotice,
+          ...(inboundReaction ? { inboundReaction } : {}),
         });
+        if (peerReactionTarget && !peerReactionClaimed && this.opts.reactionSender) {
+          void maybeAckInboundPeerMessage({
+            target: {
+              conversationId: message.conversationId,
+              teamsMessageId: message.teamsMessageId,
+              ...peerReactionContext,
+            },
+            config: this.getReactionAckConfig(),
+            limiter: this.opts.reactionLimiter ?? defaultReactionLimiter,
+            send: this.opts.reactionSender,
+            log: (msg, meta) => olog.info(msg, meta ?? {}),
+          });
+        }
         if (!admitted) this.peerTurns.delete(effectiveActivityId);
         olog.info(admitted ? 'peer message entered model path' : 'peer message not admitted', {
           event: admitted ? 'peer.model-admission.succeeded' : 'peer.model-admission.filtered',
@@ -5663,6 +5700,8 @@ export class Orchestrator {
     if (isPersonalChatScopeId(event.conversationId)) {
       throw new Error('Chat settings cannot receive turns; select a personal session.');
     }
+    const { inboundReaction, ...cleanEvent } = event;
+    event = cleanEvent;
 
     olog.info('handle', {
       conversationId: event.conversationId,
@@ -5862,6 +5901,7 @@ export class Orchestrator {
           status: enq.status,
           droppedCount: enq.droppedIds.length,
         });
+        inboundReaction?.claim?.();
         return false;
       }
     }
@@ -5897,6 +5937,7 @@ export class Orchestrator {
 
     const guardrailGate = await this.evaluateGuardrailSetupGate(event, conv, isObserveOnly);
     if (guardrailGate.blocked) {
+      inboundReaction?.claim?.();
       return false;
     }
 
@@ -5922,6 +5963,7 @@ export class Orchestrator {
     }
 
     if (event.blockedCredential) {
+      inboundReaction?.claim?.();
       if (!isObserveOnly) {
         const result = await this.sendViaRelay(conv, { type: 'message', text: credentialWarning(event.blockedCredential) });
         if (result.error) olog.warn('Credential warning delivery failed', { category: event.blockedCredential });
@@ -6213,7 +6255,7 @@ export class Orchestrator {
           }
         }
       }
-      worker.pushUserTurn(wrappedText, {
+      const admissionOutcome = worker.pushUserTurn(wrappedText, {
         source: event.provenanceSource,
         ...(event.executionSource ? { executionSource: event.executionSource } : {}),
         ...(coalesceKey ? { coalesceKey } : {}),
@@ -6234,7 +6276,40 @@ export class Orchestrator {
         workingHoursArrivalNotice: event.workingHoursArrivalNotice,
         ...(sponsorship ?? {}),
       }, turnAttachments, admission);
+      if (inboundReaction) {
+        inboundReaction.claim?.();
+        const reactionSend = inboundReaction.send ?? this.opts.reactionSender;
+        if (reactionSend) {
+          const suppressCheck = () => this.shouldSuppressInboundReaction({
+            conversationId: conv.id,
+            tenantId: event.tenantId ?? conv.tenantId ?? undefined,
+            actorAadId: event.actorAadId,
+            source: event.provenanceSource === 'bot' ? 'bot' : 'teams',
+            actorBotId: event.actorBotId,
+            actorBotOwnerOid: event.actorBotOwnerOid,
+          });
+          if (admissionOutcome === 'queued') {
+            void this.queuedReactions?.markQueued({
+              eventId: turnEventId,
+              workerConversationId: conv.id,
+              target: inboundReaction.target,
+              send: reactionSend,
+              getConfig: () => this.getReactionAckConfig(),
+              shouldSuppress: suppressCheck,
+            });
+          } else if (admissionOutcome !== 'canceled') {
+            void this.queuedReactions?.ackImmediate({
+              target: inboundReaction.target,
+              send: reactionSend,
+              getConfig: () => this.getReactionAckConfig(),
+              shouldSuppress: suppressCheck,
+            });
+          }
+        }
+      }
     } catch (error) {
+      inboundReaction?.claim?.();
+      this.queuedReactions?.cancel([eventRow.id]);
       this.opts.pendingEvents.deleteByIds([eventRow.id]);
       this.opts.events.markFailed([eventRow.id]);
       this.publishUpdatedEvent(eventRow.id);
@@ -6594,6 +6669,7 @@ export class Orchestrator {
     for (const conversationId of this.typingPulsers.keys()) this.stopTypingPulse(conversationId);
     this._nativeCardTracker?.dispose();
     this.turnStallNotices?.dispose();
+    this.queuedReactions?.clear();
     const cleanup: Promise<void>[] = [];
     for (const [conversationId, entry] of this.workers) {
       this.lifecycle.invalidate(conversationId);
@@ -8166,6 +8242,7 @@ export class Orchestrator {
       this.workers.delete(conversationId);
     }
     this.deferredPersonalSetupReloadWorkers?.delete(conversationId);
+    this.queuedReactions?.cancelConversation(conversationId);
     this.lifecycle.invalidate(conversationId);
     this.clearWorkerRuntime(conversationId);
   }
@@ -8482,6 +8559,9 @@ export class Orchestrator {
       ...(workerKey === conversationId ? [] : this.opts.events.cancelPending(workerKey)),
     ];
     const affectedIds = [...new Set([...runtimeQueuedIds, ...indexedIds, ...localIds])];
+    this.queuedReactions?.cancel(affectedIds);
+    this.queuedReactions?.cancelConversation(workerKey);
+    if (workerKey !== conversationId) this.queuedReactions?.cancelConversation(conversationId);
     this.opts.events.markCanceled(affectedIds);
     this.opts.pendingEvents.deleteByIds(affectedIds);
     this.lastUpdateActivityAt = Date.now();
@@ -9019,6 +9099,7 @@ export class Orchestrator {
         })
       : this.opts.events.markCanceled([supersededEventId]) > 0;
     if (!superseded) return;
+    this.queuedReactions?.cancel([supersededEventId]);
     this.opts.pendingEvents.deleteByIds([supersededEventId]);
     const event = this.opts.events.get(supersededEventId);
     this.publishUpdatedEvent(supersededEventId);
@@ -9033,6 +9114,7 @@ export class Orchestrator {
   private markCanceledEventIds(eventIds: string[]): void {
     const unique = Array.from(new Set(eventIds));
     if (unique.length === 0) return;
+    this.queuedReactions?.cancel(unique);
     this.opts.events.markCanceled(unique);
     this.opts.pendingEvents.deleteByIds(unique);
     for (const eventId of unique) {
@@ -10398,8 +10480,13 @@ export class Orchestrator {
         }
       },
       ...messageStatus,
+      onDelivered: (eventId) => {
+        messageStatus.onDelivered(eventId);
+        if (isCurrent()) void this.queuedReactions?.onAdmitted(eventId);
+      },
       onMessageFailed: (eventId, error) => {
         messageStatus.onMessageFailed(eventId, error);
+        if (isCurrent()) this.queuedReactions?.cancel([eventId]);
         if (isCurrent()) this.turnStallNotices?.endTurn(conv.id);
         if (isCurrent() && mainCard?.origin === eventId) {
           this._nativeCardTracker?.finishMainTurn(conv.id, mainCard.id, 'failed');

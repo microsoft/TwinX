@@ -2462,6 +2462,32 @@ MIGRATIONS.push({
   },
 });
 
+MIGRATIONS.push({
+  version: 120,
+  description: 'bot_progression and bot_xp_events tables for bot level, rank and daily XP caps',
+  up: (db) => {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS bot_progression (
+        id                     INTEGER PRIMARY KEY CHECK (id = 1),
+        base_xp                INTEGER NOT NULL DEFAULT 0 CHECK (base_xp >= 0),
+        last_celebrated_level  INTEGER NOT NULL DEFAULT 0 CHECK (last_celebrated_level >= 0),
+        backfill_version       INTEGER NOT NULL DEFAULT 0 CHECK (backfill_version >= 0),
+        updated_at             INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS bot_xp_events (
+        event_id   TEXT PRIMARY KEY,
+        day_utc    TEXT NOT NULL,
+        space      TEXT NOT NULL CHECK (space IN ('personal', 'groupChat', 'channel', 'peer')),
+        actor_key  TEXT NOT NULL,
+        xp         INTEGER NOT NULL CHECK (xp > 0),
+        ts         INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_bot_xp_events_day ON bot_xp_events(day_utc);
+      CREATE INDEX IF NOT EXISTS idx_bot_xp_events_day_actor ON bot_xp_events(day_utc, actor_key);
+    `);
+  },
+});
+
 const migrationIdentities = new Map<number, { description: string; hash: string }>();
 const modulePath = fileURLToPath(import.meta.url);
 // Source-mode development and shipped JavaScript use identical TS-source hashes.

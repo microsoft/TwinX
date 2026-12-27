@@ -333,7 +333,7 @@ test('TurnStallNoticeTracker keeps transient retries and quick compactions silen
       type: 'model.call_failure',
       data: { source: 'top_level', retryAttempt: 1, statusCode: 413, errorMessage: secret },
     });
-    assert.equal(notices.length, 2);
+    await waitFor(() => notices.length === 2);
     assert.equal(notices[1].reason, 'model_retry');
     assert.match(notices[1].text, /attempt 2 · HTTP 413/);
     assert.match(notices[1].text, /\/stop/);
@@ -371,7 +371,8 @@ test('Orchestrator bypasses monologue-filter hold for one coalesced stall notice
       data: { source: 'top_level', retryAttempt: 1, statusCode: 413, errorMessage: secret },
     });
     await waitFor(() => f.sent.length === 1);
-    assert.match(f.sent[0].activity.text, /retrying the model call \(attempt 2 · HTTP 413\)/i);
+    assert.match(f.sent[0].activity.text, /hit repeated model call failures \(attempt 2 · HTTP 413\)/i);
+    assert.doesNotMatch(f.sent[0].activity.text, /retrying/i);
     assert.match(f.sent[0].activity.text, /\/stop/);
     assert.match(f.sent[0].activity.text, /\/restart/);
     assert.doesNotMatch(f.sent[0].activity.text, new RegExp(secret));
@@ -441,7 +442,9 @@ test('stall helper classification and formatting helpers enforce safe bounds', (
   assert.equal(formatCompactionPhaseStatus({ trigger: 'threshold' }), 'Compacting conversation context…');
   assert.equal(formatModelRetryPhaseStatus(2, 413), 'Retrying model call (attempt 2 · HTTP 413)…');
   assert.equal(formatModelRetryPhaseStatus(2, 9999), 'Retrying model call (attempt 2)…');
-  assert.match(formatTurnStallNotice({ reason: 'model_retry', attempt: 3, statusCode: 503 }), /attempt 3 · HTTP 503/);
+  assert.match(formatTurnStallNotice({ reason: 'model_retry', attempt: 3, statusCode: 503 }), /retrying the model call \(attempt 3 · HTTP 503\)/);
+  assert.match(formatTurnStallNotice({ reason: 'model_retry', attempt: 2, statusCode: 503, confirmedRetry: false }), /hit repeated model call failures \(attempt 2 · HTTP 503\)/);
+  assert.doesNotMatch(formatTurnStallNotice({ reason: 'model_retry', attempt: 2, statusCode: 503, confirmedRetry: false }), /retrying/i);
   assert.doesNotMatch(formatTurnStallNotice({ reason: 'model_retry', attempt: 3, statusCode: 9999 }), /HTTP/);
 });
 
@@ -518,7 +521,8 @@ for (const monologueFilterMode of ['auto-delete', 'off']) {
         data: { source: 'top_level', retryAttempt: 1, statusCode: 413, errorMessage: secret },
       });
       await waitFor(() => f.sent.length === 1);
-      assert.match(f.sent[0].activity.text, /retrying the model call \(attempt 2 · HTTP 413\)/i);
+      assert.match(f.sent[0].activity.text, /hit repeated model call failures \(attempt 2 · HTTP 413\)/i);
+      assert.doesNotMatch(f.sent[0].activity.text, /retrying/i);
       assert.doesNotMatch(f.sent[0].activity.text, /Copilot model call failed/i);
       assert.doesNotMatch(f.sent[0].activity.text, new RegExp(secret));
 
@@ -573,7 +577,8 @@ test('Orchestrator never flushes verbose (>1000-char) model.call_failure errors 
       data: { source: 'top_level', retryAttempt: 1, statusCode: 502, errorMessage: verboseError },
     });
     await waitFor(() => f.sent.length === 1);
-    assert.match(f.sent[0].activity.text, /retrying the model call \(attempt 2 · HTTP 502\)/i);
+    assert.match(f.sent[0].activity.text, /hit repeated model call failures \(attempt 2 · HTTP 502\)/i);
+    assert.doesNotMatch(f.sent[0].activity.text, /retrying/i);
     assert.doesNotMatch(f.sent[0].activity.text, new RegExp(secret));
 
     f.emit({ type: 'assistant.message', data: { content: '<reply>Recovered</reply>' } });
@@ -614,6 +619,216 @@ test('Orchestrator never flushes verbose (>1000-char) model.call_failure errors 
     assert.equal(f.sent[2].activity.text, 'Normal answer');
     await new Promise(resolve => setTimeout(resolve, 50));
     assert.equal(f.sent.length, 3, 'post-reply background model.call_failure must not emit a second message');
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test('TurnStallNoticeTracker handles CLI 1.0.125 2-attempt slow-stream cutoff and suppresses false retry notices on terminal failures', async () => {
+  const notices = [];
+  const tracker = new TurnStallNoticeTracker({
+    onNotice: notice => { notices.push(notice); },
+    compactionDelayMs: 25,
+    retryNoticeDelayMs: 50,
+  });
+  try {
+    // 1. CLI 1.0.125 slow-stream sequence: 600s failure -> assistant.turn_retry -> immediate 1 coalesced notice;
+    //    terminal 2nd failure -> assistant.turn_end -> session.error emits NO second notice.
+    tracker.startTurn(CONV);
+    tracker.onEvent(CONV, {
+      type: 'model.call_failure',
+      data: { source: 'top_level', retryAttempt: 0, durationMs: 600_016, errorMessage: 'Native model HTTP stream timed out' },
+    });
+    assert.equal(notices.length, 0, 'slow 1st failure stays quiet until retry is confirmed');
+    tracker.onEvent(CONV, {
+      type: 'assistant.turn_retry',
+      data: { turnId: '30', reason: 'streaming_error' },
+    });
+    assert.equal(notices.length, 1, 'slow 1st failure surfaces coalesced notice immediately on assistant.turn_retry');
+    assert.equal(notices[0].reason, 'model_retry');
+    assert.equal(notices[0].attempt, 2);
+    assert.match(notices[0].text, /retrying the model call \(attempt 2\)/i);
+
+    tracker.onEvent(CONV, {
+      type: 'model.call_failure',
+      data: { source: 'top_level', retryAttempt: 1, durationMs: 600_004, errorMessage: 'Native model HTTP stream timed out' },
+    });
+    tracker.onEvent(CONV, { type: 'assistant.turn_end', data: { turnId: '30' } });
+    tracker.onEvent(CONV, { type: 'session.error', data: { turnId: '30', message: 'stopped after 2 attempts' } });
+    await new Promise(resolve => setTimeout(resolve, 80));
+    assert.equal(notices.length, 1, 'terminal 2nd failure must not emit a duplicate notice');
+
+    // 2. Fast 1st failure + assistant.turn_retry stays quiet; terminal 2nd failure followed by assistant.turn_end
+    //    and session.error must NOT post a false "Copilot is retrying" notice.
+    tracker.startTurn(CONV);
+    tracker.onEvent(CONV, {
+      type: 'model.call_failure',
+      data: { source: 'top_level', retryAttempt: 0, durationMs: 5_000, statusCode: 503 },
+    });
+    tracker.onEvent(CONV, { type: 'assistant.turn_retry', data: { turnId: '31', reason: 'streaming_error' } });
+    assert.equal(notices.length, 1, 'fast single transient retry stays quiet');
+    tracker.onEvent(CONV, {
+      type: 'model.call_failure',
+      data: { source: 'top_level', retryAttempt: 1, durationMs: 5_000, statusCode: 503 },
+    });
+    tracker.onEvent(CONV, { type: 'assistant.turn_end', data: { turnId: '31' } });
+    tracker.onEvent(CONV, { type: 'session.error', data: { turnId: '31', message: 'terminal failure' } });
+    await new Promise(resolve => setTimeout(resolve, 80));
+    assert.equal(notices.length, 1, 'terminal 2nd failure cancelled by assistant.turn_end/session.error emits no false retry notice');
+
+    // 3. Terminal 2nd failure going straight to session.shutdown (without assistant.turn_end) emits no false retry notice.
+    tracker.startTurn(CONV);
+    tracker.onEvent(CONV, {
+      type: 'model.call_failure',
+      data: { source: 'top_level', retryAttempt: 0, durationMs: 1_000, statusCode: 502 },
+    });
+    tracker.onEvent(CONV, {
+      type: 'model.call_failure',
+      data: { source: 'top_level', retryAttempt: 1, durationMs: 1_000, statusCode: 502 },
+    });
+    tracker.onEvent(CONV, { type: 'session.shutdown', data: {} });
+    await new Promise(resolve => setTimeout(resolve, 80));
+    assert.equal(notices.length, 1, 'terminal 2nd failure cancelled by session.shutdown emits no false retry notice');
+
+    // 4. Slow 1st failure that terminates WITHOUT assistant.turn_retry stays completely silent.
+    tracker.startTurn(CONV);
+    tracker.onEvent(CONV, {
+      type: 'model.call_failure',
+      data: { source: 'top_level', retryAttempt: 0, durationMs: 600_000 },
+    });
+    tracker.onEvent(CONV, { type: 'assistant.turn_end', data: { turnId: '32' } });
+    tracker.onEvent(CONV, { type: 'session.error', data: { turnId: '32', message: 'terminal single failure' } });
+    await new Promise(resolve => setTimeout(resolve, 80));
+    assert.equal(notices.length, 1, 'terminal slow 1st failure without retry emits no false retry notice');
+
+    // 5. Boundary: durationMs just below 60s (59_999) + assistant.turn_retry stays silent;
+    //    sub-agent assistant.turn_retry after a slow main failure does NOT trigger a main notice.
+    tracker.startTurn(CONV);
+    tracker.onEvent(CONV, {
+      type: 'model.call_failure',
+      data: { source: 'top_level', retryAttempt: 0, durationMs: 59_999 },
+    });
+    tracker.onEvent(CONV, { type: 'assistant.turn_retry', data: { turnId: '33', reason: 'streaming_error' } });
+    assert.equal(notices.length, 1, 'durationMs < 60_000 single retry stays silent');
+    tracker.endTurn(CONV);
+
+    tracker.startTurn(CONV);
+    tracker.onEvent(CONV, {
+      type: 'model.call_failure',
+      data: { source: 'top_level', retryAttempt: 0, durationMs: 600_000 },
+    });
+    tracker.onEvent(CONV, { type: 'assistant.turn_retry', agentId: 'sub-1', data: { turnId: '34', reason: 'streaming_error' } });
+    tracker.onEvent(CONV, { type: 'assistant.turn_retry', data: { turnId: '34', parentToolCallId: 'call-sub-1', reason: 'streaming_error' } });
+    assert.equal(notices.length, 1, 'sub-agent assistant.turn_retry must not trigger main retry notice');
+    tracker.endTurn(CONV);
+
+    // 6. Two fast failures (retryAttempt 0, 1) each followed by immediate main assistant.turn_retry
+    //    flushes the confirmed retry notice labeled with the NEXT attempt (attempt 3).
+    tracker.startTurn(CONV);
+    tracker.onEvent(CONV, {
+      type: 'model.call_failure',
+      data: { source: 'top_level', retryAttempt: 0, durationMs: 2_000, statusCode: 503 },
+    });
+    tracker.onEvent(CONV, { type: 'assistant.turn_retry', data: { turnId: '35', reason: 'streaming_error' } });
+    assert.equal(notices.length, 1, 'first fast retry stays quiet');
+    tracker.onEvent(CONV, {
+      type: 'model.call_failure',
+      data: { source: 'top_level', retryAttempt: 1, durationMs: 2_000, statusCode: 503 },
+    });
+    tracker.onEvent(CONV, { type: 'assistant.turn_retry', data: { turnId: '35', reason: 'streaming_error' } });
+    assert.equal(notices.length, 2, 'second confirmed retry flushes immediately');
+    assert.equal(notices[1].attempt, 3);
+    assert.match(notices[1].text, /retrying the model call \(attempt 3 · HTTP 503\)/i);
+    tracker.endTurn(CONV);
+  } finally {
+    tracker.dispose();
+  }
+
+  // 7. Delayed termination (> default 250ms retryNoticeDelayMs) on unconfirmed fallback timer
+  //    never falsely claims "Copilot is retrying" when turn_end/session.error arrives at +320ms.
+  const delayedNotices = [];
+  const defaultDelayTracker = new TurnStallNoticeTracker({
+    onNotice: notice => { delayedNotices.push(notice); },
+    compactionDelayMs: 25,
+  });
+  try {
+    defaultDelayTracker.startTurn(CONV);
+    defaultDelayTracker.onEvent(CONV, {
+      type: 'model.call_failure',
+      data: { source: 'top_level', retryAttempt: 0, durationMs: 2_000, statusCode: 503 },
+    });
+    defaultDelayTracker.onEvent(CONV, { type: 'assistant.turn_retry', data: { turnId: '36', reason: 'streaming_error' } });
+    assert.equal(delayedNotices.length, 0);
+    defaultDelayTracker.onEvent(CONV, {
+      type: 'model.call_failure',
+      data: { source: 'top_level', retryAttempt: 1, durationMs: 2_000, statusCode: 503 },
+    });
+    await new Promise(resolve => setTimeout(resolve, 320));
+    defaultDelayTracker.onEvent(CONV, { type: 'assistant.turn_end', data: { turnId: '36' } });
+    defaultDelayTracker.onEvent(CONV, { type: 'session.error', data: { turnId: '36', message: 'delayed terminal failure' } });
+    assert.equal(delayedNotices.length, 1);
+    assert.match(delayedNotices[0].text, /hit repeated model call failures \(attempt 2 · HTTP 503\)/i);
+    assert.doesNotMatch(delayedNotices[0].text, /retrying/i);
+  } finally {
+    defaultDelayTracker.dispose();
+  }
+});
+
+test('Orchestrator surfaces timely retry stall notice on CLI 1.0.125 slow-stream retry, avoids false notice on terminal cutoff, and appends /restart hint', async () => {
+  const f = orchestratorFixture({ monologueFilterMode: 'on', compactionDelayMs: 25 });
+  const cutoffError =
+    'Execution failed: Failed to get response from the AI model; stopped after 2 attempts (1201 seconds elapsed) because two attempts both failed after about 600 seconds. Last error: Native model HTTP stream timed out';
+  try {
+    // Scenario 1: Exact CLI 1.0.125 2-attempt slow-stream cutoff sequence.
+    await f.sendInbound('Long-running request');
+    await waitFor(() => f.sends.length === 1);
+
+    f.emit({ type: 'assistant.turn_start', data: { turnId: '30' } });
+    f.emit({
+      type: 'model.call_failure',
+      data: { source: 'top_level', retryAttempt: 0, durationMs: 600_016, errorMessage: 'Native model HTTP stream timed out' },
+    });
+    await new Promise(resolve => setTimeout(resolve, 40));
+    assert.equal(f.sent.length, 0, 'no notice before retry is confirmed');
+
+    f.emit({ type: 'assistant.turn_retry', data: { turnId: '30', model: 'claude-sonnet-4', reason: 'streaming_error' } });
+    await waitFor(() => f.sent.length === 1);
+    assert.match(f.sent[0].activity.text, /retrying the model call \(attempt 2\)/i);
+    assert.match(f.sent[0].activity.text, /\/stop/);
+    assert.match(f.sent[0].activity.text, /\/restart/);
+
+    // Attempt 2 terminal failure -> turn_end -> session.error: no second stall notice, and /restart hint is appended.
+    f.emit({
+      type: 'model.call_failure',
+      data: { source: 'top_level', retryAttempt: 1, durationMs: 600_004, errorMessage: 'Native model HTTP stream timed out' },
+    });
+    f.emit({ type: 'assistant.turn_end', data: { turnId: '30' } });
+    f.emit({ type: 'session.error', data: { turnId: '30', message: cutoffError, errorType: 'query' } });
+    await waitFor(() => f.sent.length === 2);
+    assert.match(f.sent[1].activity.text, /Sorry — Copilot hit an error:.*stopped after 2 attempts/i);
+    assert.match(f.sent[1].activity.text, /Recovery hint:.*\/restart.*\/compact.*\/model/);
+
+    // Scenario 2: Fast 2-attempt terminal cutoff emits NO false "Copilot is retrying" notice before session.error.
+    await f.sendInbound('Fast terminal cutoff request');
+    await waitFor(() => f.sends.length === 2);
+
+    f.emit({ type: 'assistant.turn_start', data: { turnId: '31' } });
+    f.emit({
+      type: 'model.call_failure',
+      data: { source: 'top_level', retryAttempt: 0, durationMs: 5_000, errorMessage: 'Native model HTTP stream timed out' },
+    });
+    f.emit({ type: 'assistant.turn_retry', data: { turnId: '31', model: 'claude-sonnet-4', reason: 'streaming_error' } });
+    f.emit({
+      type: 'model.call_failure',
+      data: { source: 'top_level', retryAttempt: 1, durationMs: 5_000, errorMessage: 'Native model HTTP stream timed out' },
+    });
+    f.emit({ type: 'assistant.turn_end', data: { turnId: '31' } });
+    f.emit({ type: 'session.error', data: { turnId: '31', message: cutoffError, errorType: 'query' } });
+    await waitFor(() => f.sent.length === 3);
+    assert.match(f.sent[2].activity.text, /Sorry — Copilot hit an error:.*stopped after 2 attempts/i);
+    assert.match(f.sent[2].activity.text, /Recovery hint:.*\/restart.*\/compact.*\/model/);
+    await new Promise(resolve => setTimeout(resolve, 300));
+    assert.equal(f.sent.length, 3, 'no delayed false retry notice may arrive after terminal session.error');
   } finally {
     await f.cleanup();
   }

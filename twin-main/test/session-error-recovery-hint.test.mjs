@@ -901,3 +901,116 @@ test('Non-owner and shared conversations isolate Copilot auth failures to a neut
   assert.equal(webUiAuthEvents[0].kind, 'unauthenticated');
   assert.equal(webUiAuthEvents[0].ownerOnlyAudience, false);
 });
+
+const CLI_125_TWO_ATTEMPT_CUTOFF_ERROR =
+  'Execution failed: Failed to get response from the AI model; stopped after 2 attempts (1201 seconds elapsed) because two attempts both failed after about 600 seconds. Last error: Native model HTTP stream timed out';
+
+test('sessionErrorRecoveryHint handles CLI 1.0.125 2-attempt slow-stream cutoff with 1 streaming_error retry', () => {
+  // 1. CLI 1.0.125 2-attempt slow-stream cutoff with streamingErrorRetries: 1 gets /restart + /compact + /model hint.
+  const hint = sessionErrorRecoveryHint(CLI_125_TWO_ATTEMPT_CUTOFF_ERROR, null, undefined, undefined, {
+    streamingErrorRetries: 1,
+  });
+  assert.match(hint, /\/restart.*\/compact.*\/model/);
+  assert.doesNotMatch(hint, /413|request_too_large|too large/i);
+
+  // 2. Higher multi-attempt cutoffs (e.g. 3 or 10 attempts) and 5xx status codes also match.
+  const threeAttempts = CLI_125_TWO_ATTEMPT_CUTOFF_ERROR.replace('2 attempts', '3 attempts');
+  assert.match(
+    sessionErrorRecoveryHint(threeAttempts, null, undefined, 504, { streamingErrorRetries: 1 }),
+    /\/restart.*\/compact.*\/model/,
+  );
+  const tenAttempts = CLI_125_TWO_ATTEMPT_CUTOFF_ERROR.replace('2 attempts', '10 attempts');
+  assert.match(
+    sessionErrorRecoveryHint(tenAttempts, null, undefined, undefined, { streamingErrorRetries: 1 }),
+    /\/restart.*\/compact.*\/model/,
+  );
+
+  // 3. Negative & boundary cases stay silent:
+  //    - 0 retries (no same-turn main-agent streaming_error retry observed)
+  assert.equal(sessionErrorRecoveryHint(CLI_125_TWO_ATTEMPT_CUTOFF_ERROR, null, undefined, undefined, { streamingErrorRetries: 0 }), '');
+  assert.equal(sessionErrorRecoveryHint(CLI_125_TWO_ATTEMPT_CUTOFF_ERROR, null), '');
+  //    - single attempt ("stopped after 1 attempt")
+  assert.equal(
+    sessionErrorRecoveryHint(
+      CLI_125_TWO_ATTEMPT_CUTOFF_ERROR.replace('2 attempts', '1 attempt'),
+      null,
+      undefined,
+      undefined,
+      { streamingErrorRetries: 1 },
+    ),
+    '',
+  );
+  //    - generic single retry without multi-attempt cutoff text
+  assert.equal(sessionErrorRecoveryHint(STREAM_TIMEOUT_ERROR, null, undefined, undefined, { streamingErrorRetries: 1 }), '');
+  assert.equal(sessionErrorRecoveryHint('Native model HTTP stream timed out', null, undefined, undefined, { streamingErrorRetries: 1 }), '');
+  //    - multi-attempt cutoff with a non-timeout Last error
+  assert.equal(
+    sessionErrorRecoveryHint(
+      'Execution failed: Failed to get response from the AI model; stopped after 2 attempts (120 seconds elapsed). Last error: service unavailable',
+      null,
+      undefined,
+      undefined,
+      { streamingErrorRetries: 1 },
+    ),
+    '',
+  );
+  //    - 4xx non-413 status code (e.g. 429)
+  assert.equal(
+    sessionErrorRecoveryHint(CLI_125_TWO_ATTEMPT_CUTOFF_ERROR, null, undefined, 429, { streamingErrorRetries: 1 }),
+    '',
+  );
+
+  // 4. Precedence preserved: auth > 413 > request_too_large > streamingErrorRetries.
+  assert.match(
+    sessionErrorRecoveryHint(CLI_125_TWO_ATTEMPT_CUTOFF_ERROR, null, 'no_account', undefined, { streamingErrorRetries: 1 }),
+    /\/login/,
+  );
+  assert.match(
+    sessionErrorRecoveryHint(CLI_125_TWO_ATTEMPT_CUTOFF_ERROR, null, undefined, 413, { streamingErrorRetries: 1 }),
+    /HTTP 413/,
+  );
+  assert.match(
+    sessionErrorRecoveryHint(CLI_125_TWO_ATTEMPT_CUTOFF_ERROR, null, undefined, undefined, {
+      streamingErrorRetries: 1,
+      sawRequestTooLargeRetry: true,
+    }),
+    /request_too_large/,
+  );
+});
+
+test('ConversationWorker appends /restart recovery hint for CLI 1.0.125 2-attempt slow-stream cutoff sequence', async t => {
+  const f = createWorker(t);
+  await f.worker.warmUp();
+
+  // 1. Exact CLI 1.0.125 2-attempt slow-stream cutoff sequence: 1 main-turn streaming_error retry -> session.error
+  await f.emit({ type: 'assistant.turn_start', data: { turnId: '30' } });
+  await f.emit({
+    type: 'model.call_failure',
+    data: { source: 'top_level', retryAttempt: 0, durationMs: 600_016, errorMessage: 'Native model HTTP stream timed out' },
+  });
+  await f.emit({ type: 'assistant.turn_retry', data: { turnId: '30', model: 'claude-sonnet-4', reason: 'streaming_error' } });
+  await f.emit({
+    type: 'model.call_failure',
+    data: { source: 'top_level', retryAttempt: 1, durationMs: 600_004, errorMessage: 'Native model HTTP stream timed out' },
+  });
+  await f.emit({ type: 'assistant.turn_end', data: { turnId: '30' } });
+  await f.emit({
+    type: 'session.error',
+    data: { turnId: '30', message: CLI_125_TWO_ATTEMPT_CUTOFF_ERROR, errorType: 'query' },
+  });
+
+  assert.equal(f.replies.length, 1);
+  assert.ok(f.replies[0].startsWith(`Sorry — Copilot hit an error: ${CLI_125_TWO_ATTEMPT_CUTOFF_ERROR}\n\nRecovery hint:`));
+  assert.match(f.replies[0], /\/restart.*\/compact.*\/model/);
+  assert.doesNotMatch(f.replies[0], /413|request_too_large/);
+
+  // 2. Sub-agent streaming_error retry must not trigger main-turn cutoff hint.
+  await f.emit({ type: 'assistant.turn_start', data: { turnId: '31' } });
+  await f.emit({ type: 'assistant.turn_retry', agentId: 'sub-1', data: { turnId: '31', reason: 'streaming_error' } });
+  await f.emit({ type: 'assistant.turn_retry', data: { turnId: '31', parentToolCallId: 'call-sub-1', reason: 'streaming_error' } });
+  await f.emit({
+    type: 'session.error',
+    data: { turnId: '31', message: CLI_125_TWO_ATTEMPT_CUTOFF_ERROR, errorType: 'query' },
+  });
+  assert.equal(f.replies.at(-1), `Sorry — Copilot hit an error: ${CLI_125_TWO_ATTEMPT_CUTOFF_ERROR}`);
+});

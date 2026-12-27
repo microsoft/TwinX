@@ -293,6 +293,8 @@ const UNAUTHENTICATED_SESSION_RE = /No GitHub OAuth token or Copilot HMAC key pr
 const ENTRA_AUTHORITY_ERROR_RE = /\bGitHub credential authority error:\s*Sign in to Microsoft Entra again\b/i;
 const TOKEN_AUTH_FAILED_RE = /\bunauthorized:\s*token authentication failed\b/i;
 const MODEL_CAPABILITIES_DISCOVERY_FAILED_RE = /\bUnable to discover model capabilities for\b/i;
+const STREAM_TIMEOUT_RE = /\bNative model HTTP stream timed out\.?\s*$/i;
+const MULTI_ATTEMPT_STREAM_CUTOFF_RE = /\bstopped after (?:[2-9]|[1-9]\d+) attempts\b[\s\S]*\bLast error:\s*Native model HTTP stream timed out\.?\s*$/i;
 const RESTART_COPILOT_AUTH_HINT =
   '\n\nRecovery hint: The bot owner should wait until the bot is idle, then select **Restart Copilot** in the Twin Console. This interrupts active work across chats. If the error persists, send `/login` in the Owner 1:1 chat or run `node dist/index.js login --web-flow` from the `twin-main` directory.';
 
@@ -377,9 +379,10 @@ export function sessionErrorRecoveryHint(
   if (sessionContext?.sawRequestTooLargeRetry && (statusCode == null || statusCode >= 500)) {
     return '\n\nRecovery hint: This turn hit a `request_too_large` retry before failing. The bot owner can try `/restart` to reload this conversation from disk, `/compact` to shrink its context, or send smaller attachments.';
   }
-  if ((sessionContext?.streamingErrorRetries ?? 0) >= 2
-    && (statusCode == null || statusCode >= 500)
-    && /\bNative model HTTP stream timed out\.?\s*$/i.test(rawMessage)) {
+  const streamingRetries = sessionContext?.streamingErrorRetries ?? 0;
+  if ((statusCode == null || statusCode >= 500)
+    && ((streamingRetries >= 2 && STREAM_TIMEOUT_RE.test(rawMessage))
+      || (streamingRetries >= 1 && MULTI_ATTEMPT_STREAM_CUTOFF_RE.test(rawMessage)))) {
     return '\n\nRecovery hint: The model stream timed out after repeated retries. The bot owner can try `/restart` to reload this conversation from disk, `/compact` to shrink its context, or `/model` to switch models.';
   }
   if (sessionContext?.contextTier === 'long_context') {

@@ -10,6 +10,12 @@ export const TURN_BLOCKING_COMPACTION_NOTICE_DELAY_MS = 30_000;
 /** Consecutive main-loop model failures required before surfacing a retry stall notice. */
 export const MODEL_RETRY_STALL_NOTICE_THRESHOLD = 2;
 
+/** Minimum main-loop model failure duration before a confirmed retry surfaces a stall notice immediately. */
+export const SLOW_MODEL_FAILURE_RETRY_NOTICE_MS = 60_000;
+
+/** Grace window before emitting a fallback retry stall notice after repeated model failures, so terminal failures can cancel it. */
+export const MODEL_RETRY_NOTICE_DELAY_MS = 250;
+
 const NON_MAIN_FAILURE_INTERACTIONS = new Set([
   'conversation-subagent',
   'conversation-compaction',
@@ -36,6 +42,8 @@ export interface TurnStallNoticeTrackerDeps {
   onNotice: (notice: TurnStallNoticeEvent) => void | Promise<void>;
   compactionDelayMs?: number;
   retryThreshold?: number;
+  retryNoticeDelayMs?: number;
+  slowFailureThresholdMs?: number;
 }
 
 interface ActiveTurnStallState {
@@ -44,7 +52,10 @@ interface ActiveTurnStallState {
   noticeSent: boolean;
   compacting: boolean;
   compactionTimer?: NodeJS.Timeout;
+  retryNoticeTimer?: NodeJS.Timeout;
+  pendingRetryNotice?: { attempt: number; statusCode?: number };
   consecutiveFailures: number;
+  lastFailure?: { attempt: number; statusCode?: number; durationMs?: number };
 }
 
 export function parseSafeHttpStatusCode(value: unknown): number | undefined {
@@ -55,6 +66,12 @@ export function parseSafeHttpStatusCode(value: unknown): number | undefined {
 
 export function parseNonNegativeRetryAttempt(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0
+    ? value
+    : undefined;
+}
+
+export function parseNonNegativeDurationMs(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0
     ? value
     : undefined;
 }
@@ -120,6 +137,7 @@ export function formatTurnStallNotice(input: {
   reason: 'compaction' | 'model_retry';
   attempt?: number;
   statusCode?: number;
+  confirmedRetry?: boolean;
 }): string {
   if (input.reason === 'compaction') {
     return '⏳ Still working — Copilot is compacting conversation context before continuing this turn. If it stays stuck, send `/stop` to cancel this turn or `/restart` to reload the session from disk.';
@@ -133,6 +151,9 @@ export function formatTurnStallNotice(input: {
     safeStatus !== undefined ? `HTTP ${safeStatus}` : undefined,
   ].filter(Boolean).join(' · ');
   const suffix = details ? ` (${details})` : '';
+  if (input.confirmedRetry === false) {
+    return `⏳ Still working — Copilot hit repeated model call failures${suffix}. If it stays stuck, send \`/stop\` to cancel this turn or \`/restart\` to reload the session from disk.`;
+  }
   return `⏳ Still working — Copilot is retrying the model call${suffix}. If it stays stuck, send \`/stop\` to cancel this turn or \`/restart\` to reload the session from disk.`;
 }
 
@@ -167,12 +188,16 @@ export class TurnStallNoticeTracker {
   private readonly turns = new Map<string, ActiveTurnStallState>();
   private readonly compactionDelayMs: number;
   private readonly retryThreshold: number;
+  private readonly retryNoticeDelayMs: number;
+  private readonly slowFailureThresholdMs: number;
   private nextToken = 1;
   private disposed = false;
 
   constructor(private readonly deps: TurnStallNoticeTrackerDeps) {
     this.compactionDelayMs = Math.max(0, deps.compactionDelayMs ?? TURN_BLOCKING_COMPACTION_NOTICE_DELAY_MS);
     this.retryThreshold = Math.max(2, deps.retryThreshold ?? MODEL_RETRY_STALL_NOTICE_THRESHOLD);
+    this.retryNoticeDelayMs = Math.max(0, deps.retryNoticeDelayMs ?? MODEL_RETRY_NOTICE_DELAY_MS);
+    this.slowFailureThresholdMs = Math.max(0, deps.slowFailureThresholdMs ?? SLOW_MODEL_FAILURE_RETRY_NOTICE_MS);
   }
 
   startTurn(conversationId: string, meta?: TurnMeta): void {
@@ -198,6 +223,12 @@ export class TurnStallNoticeTracker {
       return;
     }
 
+    if (event.type === 'assistant.turn_end') {
+      this.clearPendingRetryNotice(state);
+      state.lastFailure = undefined;
+      return;
+    }
+
     if (event.type === 'session.compaction_start') {
       state.compacting = true;
       if (!state.noticeSent && !state.compactionTimer && isTurnBlockingCompactionEvent(event)) {
@@ -210,6 +241,7 @@ export class TurnStallNoticeTracker {
           if (this.disposed || !current || current.token !== token) return;
           current.compactionTimer = undefined;
           if (!current.compacting || current.noticeSent) return;
+          this.clearPendingRetryNotice(current);
           current.noticeSent = true;
           this.emitNotice({
             conversationId,
@@ -237,34 +269,54 @@ export class TurnStallNoticeTracker {
     if (event.type === 'model.call_failure') {
       if (!isMainModelFailureEvent(event)) return;
       state.consecutiveFailures += 1;
-      const data = event.data as { retryAttempt?: unknown; statusCode?: unknown } | undefined;
+      const data = event.data as { retryAttempt?: unknown; statusCode?: unknown; durationMs?: unknown } | undefined;
       const retryAttempt = parseNonNegativeRetryAttempt(data?.retryAttempt);
       const statusCode = parseSafeHttpStatusCode(data?.statusCode);
+      const durationMs = parseNonNegativeDurationMs(data?.durationMs);
       const attempt = retryAttempt !== undefined
         ? Math.max(state.consecutiveFailures, retryAttempt + 1)
         : state.consecutiveFailures;
+      state.lastFailure = { attempt, statusCode, durationMs };
       const persistentRetry = state.consecutiveFailures >= this.retryThreshold
         || (retryAttempt !== undefined && retryAttempt >= this.retryThreshold - 1);
       if (!state.noticeSent && persistentRetry) {
-        state.noticeSent = true;
-        if (state.compactionTimer) {
-          clearTimeout(state.compactionTimer);
-          state.compactionTimer = undefined;
-        }
-        this.emitNotice({
-          conversationId,
-          reason: 'model_retry',
-          text: formatTurnStallNotice({ reason: 'model_retry', attempt, statusCode }),
-          meta: state.meta,
-          attempt,
-          statusCode,
-        });
+        this.clearPendingRetryNotice(state);
+        state.pendingRetryNotice = { attempt, statusCode };
+        const token = state.token;
+        const timer = setTimeout(() => {
+          const current = this.turns.get(conversationId);
+          if (this.disposed || !current || current.token !== token) return;
+          current.retryNoticeTimer = undefined;
+          const pending = current.pendingRetryNotice;
+          current.pendingRetryNotice = undefined;
+          if (!pending || current.noticeSent) return;
+          this.emitModelRetryNotice(conversationId, current, pending.attempt, pending.statusCode, false);
+        }, this.retryNoticeDelayMs);
+        timer.unref?.();
+        state.retryNoticeTimer = timer;
+      }
+      return;
+    }
+
+    if ((event.type as string) === 'assistant.turn_retry') {
+      if (state.noticeSent) return;
+      if (state.pendingRetryNotice) {
+        const { attempt, statusCode } = state.pendingRetryNotice;
+        this.clearPendingRetryNotice(state);
+        this.emitModelRetryNotice(conversationId, state, Math.max(2, attempt + 1), statusCode, true);
+        return;
+      }
+      const lastFailure = state.lastFailure;
+      if (lastFailure && lastFailure.durationMs !== undefined && lastFailure.durationMs >= this.slowFailureThresholdMs) {
+        this.emitModelRetryNotice(conversationId, state, Math.max(2, lastFailure.attempt + 1), lastFailure.statusCode, true);
       }
       return;
     }
 
     if (!state.compacting && isMainRecoveryProgressEvent(event)) {
       state.consecutiveFailures = 0;
+      state.lastFailure = undefined;
+      this.clearPendingRetryNotice(state);
     }
   }
 
@@ -272,6 +324,7 @@ export class TurnStallNoticeTracker {
     const state = this.turns.get(conversationId);
     if (!state) return;
     if (state.compactionTimer) clearTimeout(state.compactionTimer);
+    if (state.retryNoticeTimer) clearTimeout(state.retryNoticeTimer);
     this.turns.delete(conversationId);
   }
 
@@ -283,8 +336,39 @@ export class TurnStallNoticeTracker {
     this.disposed = true;
     for (const state of this.turns.values()) {
       if (state.compactionTimer) clearTimeout(state.compactionTimer);
+      if (state.retryNoticeTimer) clearTimeout(state.retryNoticeTimer);
     }
     this.turns.clear();
+  }
+
+  private clearPendingRetryNotice(state: ActiveTurnStallState): void {
+    if (state.retryNoticeTimer) {
+      clearTimeout(state.retryNoticeTimer);
+      state.retryNoticeTimer = undefined;
+    }
+    state.pendingRetryNotice = undefined;
+  }
+
+  private emitModelRetryNotice(
+    conversationId: string,
+    state: ActiveTurnStallState,
+    attempt: number,
+    statusCode?: number,
+    confirmedRetry = true,
+  ): void {
+    state.noticeSent = true;
+    if (state.compactionTimer) {
+      clearTimeout(state.compactionTimer);
+      state.compactionTimer = undefined;
+    }
+    this.emitNotice({
+      conversationId,
+      reason: 'model_retry',
+      text: formatTurnStallNotice({ reason: 'model_retry', attempt, statusCode, confirmedRetry }),
+      meta: state.meta,
+      attempt,
+      statusCode,
+    });
   }
 
   private emitNotice(notice: TurnStallNoticeEvent): void {

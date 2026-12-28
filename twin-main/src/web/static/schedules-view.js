@@ -349,7 +349,7 @@ export function createSchedulesView({
       .filter((item) => item.ts)
       .sort((a, b) => a.ts - b.ts)[0] || null;
 
-    main.innerHTML = '';
+    main.replaceChildren();
     const page = h('div', { class: 'page console-page schedules-page' });
     const contentSlot = h('div', { class: 'sched-content-slot' });
 
@@ -868,7 +868,7 @@ export function createSchedulesView({
       listAgentsForSchedule(),
     ]);
     if (!row) {
-      main.innerHTML = '';
+      main.replaceChildren();
       main.appendChild(h('div', { class: 'page console-page schedule-form' }, h('div', { class: 'empty-state' }, 'Schedule not found')));
       return;
     }
@@ -898,7 +898,7 @@ export function createSchedulesView({
         postMode: 'default',
       };
 
-      main.innerHTML = '';
+      main.replaceChildren();
       const hasScript = !!(v.script && v.script.trim());
 
       // ---- channel new-post vs reply-in-thread target ----

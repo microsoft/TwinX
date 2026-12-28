@@ -146,7 +146,7 @@ export function mountConversationShell(
   container: HTMLElement,
   props: ConversationIslandProps,
 ): ConversationShellHandle {
-  container.innerHTML = '';
+  container.replaceChildren();
   const el = document.createElement('twin-conversation-shell') as TwinConversationShellElement;
   el.style.height = '100%';
   el.style.minHeight = '0';

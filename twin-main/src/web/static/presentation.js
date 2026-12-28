@@ -2,6 +2,54 @@
 // Licensed under the MIT License.
 
 export { h, fmtTs, findScrollParent, formatRelative, truncate, renderMarkdown, renderMarkdownNodes, sortConversationRows, conversationTitle, escapeHtml };
+export { setSanitizedHtml, parseSvgNode };
+
+function getConsoleUiPolicy() {
+  if (typeof window === 'undefined') return null;
+  if (window.__twinConsoleUiPolicy !== undefined) return window.__twinConsoleUiPolicy;
+  try {
+    window.__twinConsoleUiPolicy = window.trustedTypes && typeof window.trustedTypes.createPolicy === 'function'
+      ? window.trustedTypes.createPolicy('twin-console-ui', {
+        createHTML: (value) => String(value),
+        createScriptURL: (value) => {
+          const resolved = new URL(String(value), window.location.origin);
+          if (resolved.origin !== window.location.origin) {
+            throw new TypeError(`Blocked cross-origin Console script URL: ${resolved.origin}`);
+          }
+          return resolved.href;
+        },
+      })
+      : null;
+  } catch {
+    window.__twinConsoleUiPolicy = null;
+  }
+  return window.__twinConsoleUiPolicy;
+}
+
+function setSanitizedHtml(el, html) {
+  if (!html) {
+    el.replaceChildren();
+    return;
+  }
+  const policy = getConsoleUiPolicy();
+  el.innerHTML = policy ? policy.createHTML(html) : html;
+}
+
+function parseSvgNode(svgMarkup, fallbackClass = '') {
+  if (typeof DOMParser !== 'function') {
+    const span = document.createElement('span');
+    if (fallbackClass) span.className = fallbackClass;
+    return span;
+  }
+  const normalized = svgMarkup.includes('xmlns=')
+    ? svgMarkup
+    : svgMarkup.replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" ');
+  const policy = getConsoleUiPolicy();
+  const payload = policy ? policy.createHTML(normalized) : normalized;
+  const doc = new DOMParser().parseFromString(payload, 'image/svg+xml');
+  const root = doc.documentElement;
+  return typeof document.importNode === 'function' ? document.importNode(root, true) : root;
+}
 
 const SAFE_HTML_TAGS = new Set([
   'a', 'article', 'aside', 'b', 'br', 'button', 'code', 'dd', 'details', 'dialog',

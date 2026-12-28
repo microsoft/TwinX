@@ -103,21 +103,74 @@ Licensed under the MIT License. -->
         window.location.pathname.replace(/\/+$/, '') + window.__twinStaticBase + '/' + path,
         window.location.origin,
       ).href;
+    if (window.__twinConsoleUiPolicy === undefined) {
+      try {
+        window.__twinConsoleUiPolicy = window.trustedTypes && typeof window.trustedTypes.createPolicy === 'function'
+          ? window.trustedTypes.createPolicy('twin-console-ui', {
+            createHTML: (value) => String(value),
+            createScriptURL: (value) => {
+              const resolved = new URL(String(value), window.location.origin);
+              if (resolved.origin !== window.location.origin) {
+                throw new TypeError(`Blocked cross-origin Console script URL: ${resolved.origin}`);
+              }
+              return resolved.href;
+            },
+          })
+          : null;
+      } catch {
+        window.__twinConsoleUiPolicy = null;
+      }
+    }
   </script>
   <!-- Load Monaco only for the prompt editor, never for ordinary settings. -->
   <script>
     window.loadMonaco = (() => {
       let promise = null;
+      let monacoPolicy;
+      const getMonacoPolicy = () => {
+        if (monacoPolicy !== undefined) return monacoPolicy;
+        try {
+          monacoPolicy = window.trustedTypes && typeof window.trustedTypes.createPolicy === 'function'
+            ? window.trustedTypes.createPolicy('twin-monaco', {
+              createHTML: (value) => String(value),
+              createScriptURL: (value) => {
+                const resolved = new URL(String(value), window.location.origin);
+                if (resolved.origin !== window.location.origin) {
+                  throw new TypeError(`Blocked cross-origin Monaco script URL: ${resolved.origin}`);
+                }
+                return resolved.href;
+              },
+            })
+            : null;
+        } catch {
+          monacoPolicy = null;
+        }
+        return monacoPolicy;
+      };
+      const cspNonce = document.currentScript?.nonce || '';
       return () => {
         if (promise) return promise;
         promise = new Promise((res, reject) => {
+          const policy = getMonacoPolicy();
+          if (policy) {
+            window.MonacoEnvironment = {
+              ...(window.MonacoEnvironment || {}),
+              createTrustedTypesPolicy: () => policy,
+            };
+          }
           const configure = () => {
-            require.config({ paths: { vs: window.__twinStaticUrl('monaco/vs') } });
+            require.config({
+              paths: { vs: window.__twinStaticUrl('monaco/vs') },
+              ...(cspNonce ? { cspNonce } : {}),
+              ...(policy ? { trustedTypesPolicy: policy } : {}),
+            });
             require(['vs/editor/editor.main'], () => res(window.monaco), reject);
           };
           if (window.require?.config) { configure(); return; }
           const script = document.createElement('script');
-          script.src = window.__twinStaticUrl('monaco/vs/loader.js');
+          if (cspNonce) script.nonce = cspNonce;
+          const loaderUrl = window.__twinStaticUrl('monaco/vs/loader.js');
+          script.src = policy ? policy.createScriptURL(loaderUrl) : loaderUrl;
           script.onload = configure;
           script.onerror = () => {
             script.remove();

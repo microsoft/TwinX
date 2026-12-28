@@ -5,7 +5,7 @@
 import { inferRelayEnvFromUrl, portalUrlFromStatus, portalBotUrlFromStatus, updatePortalLink, wireExternalLink } from './external-links.js';
 import { mountSettingsNavigation, previewDefaultBadge, configurationNote, updateConfigurationNote, setSettingState, setSettingOverview, conversationSettingState, settingsHash, SETTING_LABELS, SETTINGS_ENTRIES } from './settings-navigation.js';
 import { createSettingsPresetsSection } from './settings-presets.js';
-import { h, fmtTs, findScrollParent, formatRelative, truncate, renderMarkdown, renderMarkdownNodes, sortConversationRows, conversationTitle } from './presentation.js';
+import { h, fmtTs, findScrollParent, formatRelative, truncate, renderMarkdown, renderMarkdownNodes, sortConversationRows, conversationTitle, setSanitizedHtml, parseSvgNode } from './presentation.js';
 import { rawEvent, raiMetadata, isRaiAuxiliaryEvent, raiFooterChip, deliveryFooterChip, openRaiAudit } from './rai-metadata.js';
 import { openModal, confirmDialog, promptDialog } from './dialogs.js';
 import { installNetworkDiagnostics, openNetworkDiagnostics } from './network-diagnostics.js';
@@ -115,7 +115,7 @@ function createHomeTabButton(route, label) {
   button.className = 'nav-home-btn';
   button.dataset.homeRoute = route;
   button.dataset.homeLabel = label;
-  button.innerHTML = HOME_ICON_SVG;
+  button.replaceChildren(parseSvgNode(HOME_ICON_SVG));
   button.addEventListener('click', (event) => {
     event.preventDefault();
     event.stopPropagation();
@@ -167,7 +167,7 @@ topNav.querySelectorAll('.nav-group > summary').forEach((summary) => {
   badge.className = 'nav-group-home-badge';
   badge.setAttribute('aria-hidden', 'true');
   badge.hidden = true;
-  badge.innerHTML = HOME_ICON_SVG;
+  badge.replaceChildren(parseSvgNode(HOME_ICON_SVG));
   summary.appendChild(badge);
 });
 syncHomeTabIndicators();
@@ -865,7 +865,7 @@ async function navigate() {
       || (!state.twinApiReady && err?.status === 404 && r.name !== 'settings');
     if (pendingTwinApi) {
       state.routeWaitingForApi = true;
-      main.innerHTML = '';
+      main.replaceChildren();
       const isNotConfigured = err?.code === 'NOT_CONFIGURED'
         || (!err?.code && lastBotStatus?.cfgLoaded === false);
       const isFailed = err?.code === 'CONNECT_FAILED'
@@ -896,7 +896,7 @@ async function navigate() {
       if (!isNotConfigured) void refreshStatus();
     } else {
       showToast(`load failed: ${err.message}`, { error: true });
-      main.innerHTML = '';
+      main.replaceChildren();
       main.appendChild(h('div', { class: 'page' }, h('div', { class: 'empty-state' }, `Error: ${err.message}`)));
     }
   } finally {
@@ -1415,7 +1415,7 @@ const TZ_ICONS = {
 
 function tzIconEl(name, cls) {
   const span = h('span', { class: cls });
-  span.innerHTML = TZ_ICONS[name] || '';
+  if (TZ_ICONS[name]) span.replaceChildren(parseSvgNode(TZ_ICONS[name]));
   return span;
 }
 
@@ -1483,13 +1483,9 @@ function openTeamsAppUploadGuide(statusLike) {
   const teamsApp = s.teamsApp ?? null;
   const zipUrl = portalBotUrlFromStatus(s, 'teams-zip');
   const versionText = teamsApp?.latestVersion ? `v${teamsApp.latestVersion}` : 'the latest package';
-  const noteEl = (kind, iconName, contentNodes) => {
-    const iconWrap = h('span');
-    iconWrap.innerHTML = TZ_ICONS[iconName];
-    return h('div', { class: `tz-note tz-note--${kind}` }, iconWrap.firstChild, h('span', {}, ...contentNodes));
-  };
-  const tipIconWrap = h('span');
-  tipIconWrap.innerHTML = TZ_ICONS.tip;
+  const noteEl = (kind, iconName, contentNodes) =>
+    h('div', { class: `tz-note tz-note--${kind}` }, parseSvgNode(TZ_ICONS[iconName]), h('span', {}, ...contentNodes));
+  const tipIcon = parseSvgNode(TZ_ICONS.tip);
   const body = h('div', {},
     h('ol', { class: 'tz-steps' },
       h('li', { class: 'tz-step' }, h('div', { class: 'tz-step__main' },
@@ -1509,7 +1505,7 @@ function openTeamsAppUploadGuide(statusLike) {
         h('div', { class: 'tz-step__desc' }, 'Then select ', h('span', { class: 'tz-ui' }, 'I’ve uploaded'), ' here to hide this reminder.'))),
     ),
     h('div', { class: 'tz-tip' },
-      tipIconWrap.firstChild,
+      tipIcon,
       h('div', {},
         h('p', {}, 'Still seeing the old bot name? Microsoft Teams caches bot names on message headers and existing 1:1 chats for 24+ hours after uploading. Check Teams Web, clear the Teams desktop cache, or remove and re-add the app.'),
         h('p', {}, 'Still seeing old slash commands or tabs? Reopen the chat or restart Teams — it caches the previous app.'),
@@ -1525,7 +1521,7 @@ function openTeamsAppUploadGuide(statusLike) {
       class: 'tz-btn tz-btn--outline tz-btn--lg',
       'aria-label': 'Download zip from Portal (opens in a new tab)',
     }, 'Download zip');
-    dlLink.insertAdjacentHTML('beforeend', TZ_ICONS.open);
+    dlLink.appendChild(parseSvgNode(TZ_ICONS.open));
     wireExternalLink(dlLink);
     foot.appendChild(dlLink);
   }
@@ -1614,7 +1610,7 @@ function updateTeamsAppUi(statusLike) {
     'data-action': 'download-teams-zip',
     'aria-label': `${copy.primary} from Portal (opens in a new tab)`,
   }, copy.primary);
-  dlLink.insertAdjacentHTML('beforeend', TZ_ICONS.open);
+  dlLink.appendChild(parseSvgNode(TZ_ICONS.open));
   wireExternalLink(dlLink);
 
   const dismissBtn = h('button', {
@@ -1625,7 +1621,7 @@ function updateTeamsAppUi(statusLike) {
     title: 'Hide until the next version',
     onclick: () => saveTeamsAppPreference('dismiss', teamsApp.latestVersion, dismissBtn),
   });
-  dismissBtn.innerHTML = TZ_ICONS.dismiss;
+  dismissBtn.replaceChildren(parseSvgNode(TZ_ICONS.dismiss));
 
   banner.replaceChildren(
     h('section', { class: 'tz-banner', role: 'status', 'aria-label': 'Teams app package update' },
@@ -1838,7 +1834,7 @@ function closeSse(channel) {
 async function renderConversationsList() {
   const rows = await get('/api/twin/conversations');
   const topRows = rows.filter((row) => !row.isThread && !row.chatParentId && !row.personalScopeId);
-  main.innerHTML = '';
+  main.replaceChildren();
   const kindIcon = (kind) => {
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     svg.setAttribute('class', 'conversation-kind-icon');
@@ -1896,7 +1892,7 @@ async function renderConversationsList() {
       header.th.setAttribute('aria-sort', active ? (sortDirection === 'asc' ? 'ascending' : 'descending') : 'none');
       header.indicator.textContent = active ? (sortDirection === 'asc' ? '↑' : '↓') : '↕';
     }
-    tableBody.innerHTML = '';
+    tableBody.replaceChildren();
     visible.forEach((r, visibleIndex) => {
       const ownerBadge = h('span', { class: 'owner-badge', title: 'Added by the owner' }, 'owner');
       const addedByCell = r.addedByName
@@ -2103,7 +2099,7 @@ function taskBoardStatusSelect(task, onUpdated) {
 async function renderPersonalTasks() {
   const data = await get('/api/twin/personal-tasks');
   if (!syncTasksVisibility(data.personalForkEnabled)) return;
-  main.innerHTML = '';
+  main.replaceChildren();
   let filter = 'open';
   const list = h('div', { class: 'task-list' });
   const filters = ['open', 'completed', 'archived', 'all'].map((value) => {
@@ -2189,7 +2185,7 @@ async function renderTaskThread(eventId) {
     && !latest.result
     && !latest.resultError
     && (latest.deliveryStatus === 'received' || latest.deliveryStatus === 'delivered');
-  main.innerHTML = '';
+  main.replaceChildren();
 
   const sourceLabel = h('span', { class: 'muted' }, task.source.name);
   const requestLink = task.source.teamsUrl
@@ -2346,7 +2342,7 @@ async function renderTaskThread(eventId) {
 // ---- Global users + risk protection ---------------------------------
 
 async function renderUsers() {
-  main.innerHTML = '';
+  main.replaceChildren();
   const page = h('div', { class: 'page console-page users-page' },
     h('div', { class: 'users-page-heading' },
       h('div', {},
@@ -2807,7 +2803,7 @@ async function loadGlobalUsers(host, usersRequest) {
     const view = host.usersView ??= { query: '', page: 0 };
     view.expandedOwners ??= new Map();
     const groupKey = group => group.user?.userId ?? 'unresolved-owners';
-    host.innerHTML = '';
+    host.replaceChildren();
     host.appendChild(h('div', { class: 'users-list-heading' },
       h('div', {},
         h('h2', { id: 'global-users-heading' }, 'Users and bots'),
@@ -3310,7 +3306,7 @@ async function loadExternalCreditUsage(host, quotaRequest, usersRequest) {
 }
 
 function renderUsersError(host, title, err, retry) {
-  host.innerHTML = '';
+  host.replaceChildren();
   const retryBtn = h('button', { class: 'secondary', type: 'button' }, 'Retry');
   retryBtn.addEventListener('click', retry);
   host.appendChild(h('div', { class: 'users-error', role: 'alert' },
@@ -3941,7 +3937,7 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
   function renderTimeline(reason) {
     const anchor = captureAnchor();
     const units = buildOrderedUnits();
-    eventsLog.innerHTML = '';
+    eventsLog.replaceChildren();
     eventsLog.classList.remove('empty');
     if (commandsAvailable && (commandHistoryError || commandBefore)) {
       eventsLog.appendChild(h('div', { class: 'command-history-controls' },
@@ -4043,13 +4039,13 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
 
   function setEmptyState(node, message) {
     node.classList.add('empty');
-    node.innerHTML = '';
+    node.replaceChildren();
     node.appendChild(h('div', {}, message));
   }
   function clearEmptyState(node) {
     if (node.classList.contains('empty')) {
       node.classList.remove('empty');
-      node.innerHTML = '';
+      node.replaceChildren();
     }
   }
 
@@ -4558,7 +4554,7 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
       refreshBtn,
       h('a', { class: 'ghost-link', href: downloadHref, title: 'Download raw per-call JSONL' }, '↓ jsonl'),
     );
-    hostNode.innerHTML = '';
+    hostNode.replaceChildren();
     hostNode.appendChild(metaLine);
     hostNode.appendChild(toolbar);
     hostNode.appendChild(timeline);
@@ -4606,7 +4602,7 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
     }
 
     function renderMeta(row) {
-      metaLine.innerHTML = '';
+      metaLine.replaceChildren();
       metaLine.appendChild(h('span', {},
         h('span', { class: 'mono' }, row.subAgentId),
         ' · machine ', h('span', { class: 'mono' }, row.machineId),
@@ -4618,7 +4614,7 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
       try {
         const r = await get(`/api/twin/subagent-calls/${encodeURIComponent(call.id)}/events`);
         renderMeta(r.call);
-        timeline.innerHTML = '';
+        timeline.replaceChildren();
         if (!r.frames.length) {
           timeline.appendChild(h('div', { class: 'small muted', style: `padding: var(--sp-2)` },
             'No frames yet. (The dispatch frame appears immediately after launch; ack follows when the remote accepts.)'));
@@ -4627,7 +4623,7 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
           setTimeout(() => { timeline.scrollTop = timeline.scrollHeight; }, 20);
         }
       } catch (err) {
-        timeline.innerHTML = '';
+        timeline.replaceChildren();
         timeline.appendChild(h('div', { class: 'small fail' }, `load failed: ${err.message}`));
       }
     }
@@ -5096,7 +5092,7 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
         : null,
     );
 
-    sdkSummary.innerHTML = '';
+    sdkSummary.replaceChildren();
     sdkSummary.append(
       ...[
         h('div', { class: 'sdk-pills' }, sessionPill, modelPill, routingPill, agentPill, versionPill, turnPill, reasoningPill),
@@ -5116,7 +5112,7 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
   // can see when the CLI dies, when `gh auth login` takes effect, etc.
   function renderSdkCli() {
     const c = sdkCliStatus;
-    sdkCliCard.innerHTML = '';
+    sdkCliCard.replaceChildren();
     if (!c) {
       sdkCliCard.append(h('div', { class: 'sdk-cli-row small muted' }, 'CLI status: loading…'));
       return;
@@ -5314,7 +5310,7 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
           ),
     );
 
-    sdkSections.innerHTML = '';
+    sdkSections.replaceChildren();
     sdkSections.append(...[mcpDetails, skillsDetails, agentsDetails, toolsDetails].filter(Boolean));
   }
 
@@ -6015,7 +6011,7 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
     userId.length > 18 ? `${userId.slice(0, 8)}…${userId.slice(-4)}` : userId;
 
   function rebuildActorSelect(preferredUserId) {
-    actorSelect.innerHTML = '';
+    actorSelect.replaceChildren();
     actors.forEach((actor) => {
       const name = actor.displayName || 'Unknown user';
       const flags = [
@@ -6056,7 +6052,7 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
     } catch (err) {
       actors = [];
       selectedActor = null;
-      actorSelect.innerHTML = '';
+      actorSelect.replaceChildren();
       actorSelect.appendChild(h('option', {}, 'Unavailable — owner default'));
       actorSelect.disabled = true;
       actorDirectoryStatus.textContent = `load failed: ${err.message}`;
@@ -6486,7 +6482,7 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
   }
 
   function renderAllowlistCheckboxes() {
-    allowlistBody.innerHTML = '';
+    allowlistBody.replaceChildren();
     if (allowlistAllSubs.length === 0) {
       if (allowlistTerminusEnabled === false) {
         allowlistBody.appendChild(h('div', { class: 'small muted', style: 'line-height:1.5' },
@@ -7558,7 +7554,7 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
   void botMainDefaultsPromise.then(() => refreshConnectorsNotice());
 
   function renderMcpCheckboxes() {
-    mcpBody.innerHTML = '';
+    mcpBody.replaceChildren();
     if (mcpAllServers.length === 0) {
       mcpBody.appendChild(h('div', { class: 'small muted' }, 'No built-in MCP servers shipped.'));
       return;
@@ -7623,7 +7619,7 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
       renderMcpCheckboxes();
       refreshMcpButtons();
     } catch (err) {
-      mcpBody.innerHTML = '';
+      mcpBody.replaceChildren();
       const msg = err && err.message ? err.message : String(err);
       const friendly = /failed to fetch|network|networkerror/i.test(msg)
         ? 'Could not reach twin-main. Is the service running on 7321?'
@@ -7742,7 +7738,7 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
   let sdkHistoryItems = [];
   const sdkHistoryStatus = h('div', { class: 'small muted', role: 'status' });
   function renderSdkHistory() {
-    sdkLog.innerHTML = '';
+    sdkLog.replaceChildren();
     for (const it of sdkHistoryItems.slice().reverse()) {
       renderSdkFrame(it && it.event ? it.event : it);
     }
@@ -8066,7 +8062,7 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
       // Sort newest first; group "running" to the top, then completed/aborted/error.
       const running = calls.filter((c) => c.status === 'running').sort((a, b) => b.startedAt - a.startedAt);
       const past = calls.filter((c) => c.status !== 'running').sort((a, b) => b.startedAt - a.startedAt);
-      subagentsList.innerHTML = '';
+      subagentsList.replaceChildren();
       if (calls.length === 0) {
         subagentsList.appendChild(h('div', { class: 'subagents-empty' },
           'No sub-agent dispatches yet.',
@@ -8609,7 +8605,7 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
   if (conversationShellHandle && conversationShellHost?.isConnected) {
     conversationShellHandle.update(islandProps);
   } else {
-    main.innerHTML = '';
+    main.replaceChildren();
     conversationShellHost = h('div', {
       class: 'conv-island-host',
       style: 'height:100%;min-height:0;display:contents;',
@@ -8690,7 +8686,7 @@ You are ... (describe what this sub-agent does).
 
 async function renderAgentSubNew() {
   disposeAgentsShell();
-  main.innerHTML = '';
+  main.replaceChildren();
   main.appendChild(h('div', { class: 'page form console-page agent-form-page' },
     h('h1', {}, 'New sub-agent'),
     h('div', { class: 'small muted', style: 'margin-bottom:12px' },
@@ -8735,7 +8731,7 @@ async function renderAgentSubNew() {
 // and toggles/deletes existing bindings. It never authors profile files.
 async function renderAgentBindings() {
   disposeAgentsShell();
-  main.innerHTML = '';
+  main.replaceChildren();
   const page = h('div', { class: 'page console-page bindings-page' });
   main.appendChild(page);
   page.appendChild(h('h1', {}, 'Bound sub-agents'));
@@ -8821,20 +8817,20 @@ async function renderAgentBindings() {
         const machineId = machineSel.value;
         const cwd = folderInput.value.trim();
         if (!cwd) { showToast('enter a folder', { error: true }); return; }
-        scanResults.innerHTML = '';
+        scanResults.replaceChildren();
         scanResults.appendChild(h('div', { class: 'small muted' }, 'scanning…'));
         try {
           const r = await get(`/api/twin/terminus/agents?machineId=${encodeURIComponent(machineId)}&cwd=${encodeURIComponent(cwd)}`);
           renderScan(machineId, cwd, r.agents || []);
         } catch (err) {
-          scanResults.innerHTML = '';
+          scanResults.replaceChildren();
           scanResults.appendChild(h('div', { class: 'small', style: 'color:var(--danger)' }, err.message));
         }
       } }, 'Scan')));
     body.appendChild(scanResults);
 
     function renderScan(machineId, cwd, agents) {
-      scanResults.innerHTML = '';
+      scanResults.replaceChildren();
       scanResults.appendChild(h('div', { class: 'small muted' }, `${agents.length} profile(s) in ${cwd}/.github/agents`));
       for (const a of agents) {
         scanResults.appendChild(h('div', { class: 'scan-row', style: 'margin:6px 0' },
@@ -8860,7 +8856,7 @@ async function renderAgents({ section, slug }) {
   const hash = location.hash;
   // Build the shell once and cache. Sidebar reflects current section/slug.
   if (!agentsShell) {
-    main.innerHTML = '';
+    main.replaceChildren();
     const [monaco, { renderSourceMarkdown }] = await Promise.all([
       window.loadMonaco(),
       import('./source-markdown.js'),
@@ -9810,7 +9806,7 @@ function buildAgentsShell(monaco, renderSourceMarkdown) {
     }
     try {
       const raw = editor.getValue();
-      sourcePreview.innerHTML = renderSourceMarkdown(raw);
+      setSanitizedHtml(sourcePreview, renderSourceMarkdown(raw));
       if (!raw.trim()) sourcePreview.appendChild(h('div', { class: 'zone-empty small muted' }, '(empty file)'));
       if (previewMode.value !== 'full') rightSummary.textContent = `${raw.length} chars · ${isDirty() ? 'unsaved draft' : 'saved source'}`;
     } catch (err) {
@@ -9834,16 +9830,16 @@ function buildAgentsShell(monaco, renderSourceMarkdown) {
   }
 
   function setMiddleMessage(msg, kind = 'muted') {
-    middleBody.innerHTML = '';
+    middleBody.replaceChildren();
     middleBody.appendChild(h('div', { class: `zone-empty small ${kind}` }, msg));
   }
   function setRightMessage(msg, kind = 'muted') {
-    rightBody.innerHTML = '';
+    rightBody.replaceChildren();
     rightBody.appendChild(h('div', { class: `zone-empty small ${kind}` }, msg));
   }
 
   function renderComposition() {
-    rightBody.innerHTML = '';
+    rightBody.replaceChildren();
     sectionRefs.clear();
     contractOptions.replaceChildren();
     updatePreviewMode();
@@ -10195,7 +10191,7 @@ async function refreshAgentsSidebar({ section, slug }) {
   const bindings = await get('/api/twin/agents/bindings').catch(() => []);
   if (agentsShell !== shell || hash !== location.hash) return;
   const sidebar = shell.sidebar;
-  sidebar.innerHTML = '';
+  sidebar.replaceChildren();
 
   function groupEl(title, items, hint) {
     return h('div', { class: 'sidebar-group' },
@@ -10432,7 +10428,7 @@ async function renderTestChatDetail(id) {
   try {
     const tc = await get(`/api/twin/test-chats/${encodeURIComponent(id)}`);
     if (!tc?.base?.id) {
-      main.innerHTML = '';
+      main.replaceChildren();
       main.appendChild(h('div', { class: 'page console-page' },
         h('div', { class: 'empty-state' },
           'This test chat\'s base conversation has been deleted. ',
@@ -10481,7 +10477,7 @@ async function renderMachines(mode) {
     if (p.length > 3 && p.endsWith('/')) p = p.replace(/\/+$/, '');
     return p;
   };
-  main.innerHTML = '';
+  main.replaceChildren();
   const page = h('div', { class: 'page console-page machines-page' });
 
   // Page header toolbar: title + live machine count on the left, Refresh on the
@@ -10873,7 +10869,7 @@ async function renderMachines(mode) {
 
   function paintDetail() {
     if (!detailBox) return;
-    detailBox.innerHTML = '';
+    detailBox.replaceChildren();
     const s = state.sel;
     if (!s) { detailBox.appendChild(h('div', { class: 'empty-state small' }, 'Select a machine, folder, or sub-agent on the left.')); return; }
     const m = machines.find((x) => x.machineId === s.mid);
@@ -10897,7 +10893,7 @@ async function renderMachines(mode) {
     const q = (state.filter || '').trim().toLowerCase();
     const match = (s) => !q || String(s || '').toLowerCase().includes(q);
     const cur = selKey();
-    treeBody.innerHTML = '';
+    treeBody.replaceChildren();
 
     const mkRow = (cls, indent, opts) => {
       const kids = [h('span', { class: 'mtree-tw' }, opts.twist || '')];
@@ -10997,7 +10993,7 @@ async function renderMachines(mode) {
   async function load() {
     refreshBtn.disabled = true;
     if (!LOCAL) loadStatus();
-    body.innerHTML = '';
+    body.replaceChildren();
     body.appendChild(h('div', { class: 'small muted' }, 'loading…'));
     let failed = null;
     if (LOCAL) {
@@ -11011,7 +11007,7 @@ async function renderMachines(mode) {
     defaultModel = await get('/api/twin/agents/main').then((mains) => mains?.[0]?.model || '').catch(() => '');
     countEl.textContent = failed ? '' : (LOCAL ? 'this host' : `${machines.length} machine(s)`);
     refreshBtn.disabled = false;
-    body.innerHTML = '';
+    body.replaceChildren();
 
     if (failed) {
       guide.open = true;
@@ -11066,7 +11062,7 @@ async function renderMachines(mode) {
     // Two-column layout — painted IMMEDIATELY (before any per-machine data) so
     // machines are visible at once. Each machine's folders/agents then stream in
     // independently; a single slow/hanging machine never blocks the rest.
-    body.innerHTML = '';
+    body.replaceChildren();
     const wrap = h('div', { class: 'machines-tree-wrap' });
     const treeCard = h('div', { class: 'card machines-tree' });
     const filterInput = h('input', { type: 'text', class: 'small', placeholder: 'filter machines / folders / agents…', style: 'flex:1' });
@@ -11488,7 +11484,7 @@ function setSettingsValue(card, value, state = {}) {
 }
 
 function renderCopilotQuota(container, quota) {
-  container.innerHTML = '';
+  container.replaceChildren();
   const labels = {
     healthy: 'On track',
     risk: 'May run out',
@@ -11788,7 +11784,7 @@ async function renderSettings() {
   try {
     status = await get('/api/status');
   } catch (err) {
-    main.innerHTML = '';
+    main.replaceChildren();
     main.appendChild(h('div', { class: 'page console-page settings-page' },
       h('h1', {}, 'Settings'),
       h('div', { class: 'empty-state' }, `Failed to load status: ${err.message}`),
@@ -11796,7 +11792,7 @@ async function renderSettings() {
     return;
   }
 
-  main.innerHTML = '';
+  main.replaceChildren();
   setUnconfiguredChrome(!status.cfgLoaded);
   if (!status.cfgLoaded) {
     renderOnboardingView(status);
@@ -12097,7 +12093,7 @@ async function renderSettings() {
     sdl.appendChild(h('dt', {}, 'Azure login'));
     sdl.appendChild(azureDd);
     const fillReady = (dd, check) => {
-      dd.innerHTML = '';
+      dd.replaceChildren();
       if (!check) { dd.appendChild(h('span', { class: 'status-pill bad' }, 'unknown')); return; }
       dd.appendChild(h('span', { class: `status-pill ${check.ok ? 'ok' : 'bad'}` }, check.ok ? 'ready' : 'action needed'));
       if (check.detail) dd.appendChild(h('span', { class: 'small muted', style: 'margin-left:8px' }, check.detail));
@@ -12127,7 +12123,7 @@ async function renderSettings() {
         fillReady(azureDd, r.azure);
       } catch (err) {
         [copilotDd, githubDd, azureDd].forEach((dd) => {
-          dd.innerHTML = '';
+          dd.replaceChildren();
           dd.appendChild(h('span', { class: 'status-pill bad' }, `check failed: ${err.message}`));
         });
       }
@@ -12146,9 +12142,9 @@ async function renderSettings() {
     sdl.appendChild(h('dt', {}, 'Start at sign-in'));
     sdl.appendChild(autoStartDd);
     get('/api/shortcuts').then((info) => {
-      shortcutDd.innerHTML = '';
-      startupDd.innerHTML = '';
-      autoStartDd.innerHTML = '';
+      shortcutDd.replaceChildren();
+      startupDd.replaceChildren();
+      autoStartDd.replaceChildren();
       if (!info.supported) {
         for (const dd of [shortcutDd, startupDd, autoStartDd]) {
           dd.appendChild(h('span', { class: 'small muted' }, 'Windows only'));
@@ -12224,8 +12220,8 @@ async function renderSettings() {
         !info.autoStart ? 'startup off' : info.startup ? 'startup ✓' : 'startup ✗',
       ].join(' · '));
     }, (err) => {
-      shortcutDd.innerHTML = '';
-      startupDd.innerHTML = '';
+      shortcutDd.replaceChildren();
+      startupDd.replaceChildren();
       shortcutDd.appendChild(h('span', { class: 'status-pill bad' }, `check failed: ${err.message}`));
     });
 
@@ -12664,7 +12660,7 @@ async function renderSettings() {
     page.appendChild(mec);
     const renderMe = (s) => {
       setSettingsValue(mec, s.enabled ? 'On' : 'Off');
-      meBody.innerHTML = '';
+      meBody.replaceChildren();
       meBody.appendChild(h('p', { class: 'muted small', style: 'margin:0 0 8px' },
         'Whether the agent may ', h('b', {}, 'edit'), ' its earlier Teams messages. ',
         h('b', {}, 'Off'), ' (default) — always send a NEW message. ',
@@ -12693,7 +12689,7 @@ async function renderSettings() {
     };
     (async () => {
       try { renderMe(await get('/api/twin/message-editing/status')); }
-      catch (err) { setSettingsValue(mec, 'Unavailable'); meBody.innerHTML = ''; meBody.appendChild(h('p', { class: 'muted' }, `Failed to load: ${err.message}`)); }
+      catch (err) { setSettingsValue(mec, 'Unavailable'); meBody.replaceChildren(); meBody.appendChild(h('p', { class: 'muted' }, `Failed to load: ${err.message}`)); }
     })();
   }
 
@@ -12942,7 +12938,7 @@ async function renderSettings() {
       ? s.mode : (s && s.enabled === false ? 'off' : 'on');
     const renderMono = (s) => {
       setSettingsValue(monoCard, { on: 'Final reply only', off: 'Keep progress messages', 'auto-delete': 'Remove progress after completion' }[monoModeOf(s)]);
-      monoBody.innerHTML = '';
+      monoBody.replaceChildren();
       monoBody.appendChild(h('p', { class: 'muted small', style: 'margin:0 0 8px' },
         'Choose what happens to progress messages Copilot writes while working. ',
         h('b', {}, 'Final reply only'), ' shows only the final reply; progress is saved for audit. ',
@@ -12974,7 +12970,7 @@ async function renderSettings() {
     };
     (async () => {
       try { renderMono(await get('/api/twin/monologue-filter/status')); }
-      catch (err) { setSettingsValue(monoCard, 'Unavailable'); monoBody.innerHTML = ''; monoBody.appendChild(h('p', { class: 'muted' }, `Failed to load: ${err.message}`)); }
+      catch (err) { setSettingsValue(monoCard, 'Unavailable'); monoBody.replaceChildren(); monoBody.appendChild(h('p', { class: 'muted' }, `Failed to load: ${err.message}`)); }
     })();
   }
 
@@ -12992,7 +12988,7 @@ async function renderSettings() {
     const rxModeOf = (s) => (s && (s.mode === 'always' || s.mode === 'off' || s.mode === 'chat' || s.mode === 'channel')) ? s.mode : 'always';
     const renderRx = (s) => {
       setSettingsValue(rxCard, rxModeOf(s));
-      rxBody.innerHTML = '';
+      rxBody.replaceChildren();
       const catalog = Array.isArray(s && s.catalog) ? s.catalog : [];
       const randomValue = (s && s.randomValue) || 'random';
       rxBody.appendChild(h('p', { class: 'muted small', style: 'margin:0 0 8px' },
@@ -13034,7 +13030,7 @@ async function renderSettings() {
     };
     (async () => {
       try { renderRx(await get('/api/twin/reaction-ack/status')); }
-      catch (err) { setSettingsValue(rxCard, 'Unavailable'); rxBody.innerHTML = ''; rxBody.appendChild(h('p', { class: 'muted' }, `Failed to load: ${err.message}`)); }
+      catch (err) { setSettingsValue(rxCard, 'Unavailable'); rxBody.replaceChildren(); rxBody.appendChild(h('p', { class: 'muted' }, `Failed to load: ${err.message}`)); }
     })();
   }
 
@@ -13062,7 +13058,7 @@ async function renderSettings() {
           ? `${runningCount}/${bots.length} running · ${totalActiveThreads} active`
           : `${runningCount}/${bots.length} running`,
       );
-      botsBody.innerHTML = '';
+      botsBody.replaceChildren();
 
       if (bots.length === 0) {
         botsBody.appendChild(h('p', { class: 'muted' }, 'No bots found yet.'));
@@ -13222,7 +13218,7 @@ async function renderSettings() {
       botsBody.appendChild(refreshBotsBtn);
 
       setSettingsValue(healthCard, summary.daemon?.version ? `Daemon v${summary.daemon.version}` : 'Running');
-      healthBody.innerHTML = '';
+      healthBody.replaceChildren();
 
       const dl = h('dl', { class: 'kv' });
       const addRow = (k, v) => { dl.appendChild(h('dt', {}, k)); dl.appendChild(h('dd', {}, v ?? '—')); };
@@ -13245,9 +13241,9 @@ async function renderSettings() {
       } catch (err) {
         setSettingsValue(botsCard, 'Unavailable');
         setSettingsValue(healthCard, 'Unavailable');
-        botsBody.innerHTML = '';
+        botsBody.replaceChildren();
         botsBody.appendChild(h('p', { class: 'muted' }, `Could not load machine bots: ${err.message}`));
-        healthBody.innerHTML = '';
+        healthBody.replaceChildren();
         healthBody.appendChild(h('p', { class: 'muted' }, `Could not load machine health: ${err.message}`));
       }
     };
@@ -13371,7 +13367,7 @@ async function renderSettings() {
       const blockers = Array.isArray(u.idleBlockers) ? u.idleBlockers : [];
       idleBlockersBox.hidden = blockers.length === 0;
       idleBlockersSummary.textContent = `Active items blocking idle (${blockers.length})`;
-      idleBlockersBody.innerHTML = '';
+      idleBlockersBody.replaceChildren();
       for (const item of blockers) {
         const key = `${item.kind}:${item.id}`;
         const titleEl = item.consolePath
@@ -13429,7 +13425,7 @@ async function renderSettings() {
         updateTimes.textContent += ` · Waiting ${Math.floor((Date.now() - automatic.waitingSince) / 60000)} min`;
       }
       updatePaths.textContent = `Lifecycle log: ${automatic.logPath || 'Unavailable'} · Installer output: ${automatic.installerLogPath || 'Unavailable'}`;
-      updateHistoryBody.innerHTML = '';
+      updateHistoryBody.replaceChildren();
       const error = automatic.error || automatic.journalError || events.error
         || (failedActivation ? (activation?.liveError || activation?.error || u.lastAutomaticResult?.error) : '')
         || (u.lastAutomaticResult?.ok === false ? u.lastAutomaticResult.error : '');

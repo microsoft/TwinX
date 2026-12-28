@@ -906,6 +906,7 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
     // item list. Never throws: a healthz probe must always answer.
     let busy = false;
     let idleMs: number | null = null;
+    let pendingPermissionCount = 0;
     let activeThreads: Array<{
       conversationId: string;
       title: string;
@@ -941,6 +942,7 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
           });
         }
         busy = activeThreads.length > 0 || b.orchestrator.workloadSnapshot().length > 0;
+        pendingPermissionCount = b.orchestrator.nativePermissions.pendingCount();
         const maxEvt = b.conversations.maxLastEventAt();
         idleMs = maxEvt != null ? Math.max(0, Date.now() - maxEvt) : null;
       }
@@ -978,6 +980,7 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
       restartError,
       busy,
       activeThreadCount: activeThreads.length,
+      pendingPermissionCount,
       activeThreads,
       updateIdle: isUpdateIdle,
       updateIdleReason: isUpdateIdleReason,

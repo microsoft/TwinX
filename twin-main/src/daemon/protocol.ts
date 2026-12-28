@@ -143,6 +143,7 @@ export interface DaemonBotRecord {
   busy: boolean;
   /** Active thread count reported by this bot's runtime (in-flight turns, busy workers, queued messages). */
   activeThreadCount?: number;
+  pendingPermissionCount?: number;
   /** Active threads currently running or queued on this bot. */
   activeThreads?: DaemonBotActiveThread[];
   /** Positive update-idle proof from bot /api/healthz (includes queues, schedules, 30s quiet window). Fails closed (false). */

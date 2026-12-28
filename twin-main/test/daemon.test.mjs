@@ -633,6 +633,7 @@ test('daemon aggregates per-bot activeThreads and sanitizes URLs from bot /api/h
         relayConnected: true,
         busy: activeThreadsPayload.length > 0,
         activeThreadCount: activeThreadsPayload.length,
+        pendingPermissionCount: activeThreadsPayload.length > 0 ? 1 : 0,
         activeThreads: activeThreadsPayload,
         updateIdle: activeThreadsPayload.length === 0,
         updateIdleReason: activeThreadsPayload.length > 0 ? '1 active turn' : null,
@@ -662,6 +663,7 @@ test('daemon aggregates per-bot activeThreads and sanitizes URLs from bot /api/h
   assert.equal(bot.running, true);
   assert.equal(bot.busy, true);
   assert.equal(bot.activeThreadCount, 2);
+  assert.equal(bot.pendingPermissionCount, 1);
   assert.equal(bot.activeThreads.length, 2);
 
   assert.equal(bot.activeThreads[0].title, 'Team Channel · Active Thread');
@@ -689,5 +691,6 @@ test('daemon aggregates per-bot activeThreads and sanitizes URLs from bot /api/h
   const list2 = await client.listBots(ownerA);
   assert.equal(list2.bots[0].busy, false);
   assert.equal(list2.bots[0].activeThreadCount, 0);
+  assert.equal(list2.bots[0].pendingPermissionCount, 0);
   assert.deepEqual(list2.bots[0].activeThreads, []);
 });

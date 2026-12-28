@@ -869,6 +869,14 @@ export class NativePermissionManager {
     this.emitChanged(conversationId);
   }
 
+  pendingCount(): number {
+    let count = 0;
+    for (const rec of this.records.values()) {
+      if (rec.state === 'pending' && !rec.isTestChat && rec.isSessionActive()) count++;
+    }
+    return count;
+  }
+
   hasPendingForConversation(conversationId: string): boolean {
     for (const rec of this.records.values()) {
       if (rec.conversationId !== conversationId) continue;

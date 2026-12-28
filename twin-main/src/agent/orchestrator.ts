@@ -880,14 +880,16 @@ export interface RelayActivityThreadInput {
 export function buildRelayActivityPayload(
   threads: readonly RelayActivityThreadInput[],
   maxBytes = RELAY_ACTIVITY_MAX_BYTES,
-): { activeTurns: number; activeThreads: RelayActivityThreadInput[] } {
+  pendingPermissionCount = 0,
+): { activeTurns: number; activeThreads: RelayActivityThreadInput[]; pendingPermissionCount?: number } {
   const activeTurns = threads.length;
   const activeThreads: RelayActivityThreadInput[] = [];
-  if (activeTurns === 0) return { activeTurns: 0, activeThreads };
+  const payload = { activeTurns, activeThreads, ...(pendingPermissionCount > 0 ? { pendingPermissionCount } : {}) };
+  if (activeTurns === 0) return payload;
 
   const budget = Math.max(64, Math.floor(maxBytes));
   const fits = (next: RelayActivityThreadInput): boolean => (
-    Buffer.byteLength(JSON.stringify({ activeTurns, activeThreads: [...activeThreads, next] }), 'utf8') <= budget
+    Buffer.byteLength(JSON.stringify({ ...payload, activeThreads: [...activeThreads, next] }), 'utf8') <= budget
   );
 
   for (const t of threads.slice(0, RELAY_ACTIVITY_MAX_THREADS)) {
@@ -922,7 +924,7 @@ export function buildRelayActivityPayload(
       break;
     }
   }
-  return { activeTurns, activeThreads };
+  return payload;
 }
 
 export class Orchestrator {
@@ -1134,7 +1136,7 @@ export class Orchestrator {
     // replays idle state across Socket.IO reconnects. Older bots that never report `activity`
     // omit the topic so SSE consumers can distinguish unknown from idle.
     const rawThreads = this.activeThreadsSnapshot();
-    relay.setBotState('activity', buildRelayActivityPayload(rawThreads));
+    relay.setBotState('activity', buildRelayActivityPayload(rawThreads, RELAY_ACTIVITY_MAX_BYTES, this.nativePermissions.pendingCount()));
   }
 
   updateIdleBlockers(): UpdateIdleBlocker[] {
@@ -2898,6 +2900,7 @@ export class Orchestrator {
         ownerAadId: this.opts.ownerAadId,
         resolveConversationId: (conversationId) => this.resolveNativePermissionConversationId(conversationId),
         onChanged: (conversationId, items) => {
+          this.publishRelayActivity();
           this.opts.onNativePermissionsChanged?.(conversationId, items);
           const teamsThreadId = this.boundChannelThreadId(conversationId);
           if (teamsThreadId && teamsThreadId !== conversationId) {

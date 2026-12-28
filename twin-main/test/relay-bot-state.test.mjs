@@ -6,6 +6,7 @@ import test from 'node:test';
 import { currentConversationContext } from '../dist/conversation-context.js';
 import { HostMetricsSampler } from '../dist/daemon/host-metrics.js';
 import { buildRelayActivityPayload, Orchestrator, RELAY_ACTIVITY_MAX_BYTES } from '../dist/agent/orchestrator.js';
+import { NativePermissionManager } from '../dist/agent/native-permissions.js';
 import { teamsMessageUrl } from '../dist/teams-links.js';
 import { RelayClient as SharedRelayClient } from '../dist/relay/client.js';
 
@@ -98,6 +99,9 @@ test('buildRelayActivityPayload preserves exact activeTurns, fits multibyte Chin
   // 8 multibyte Chinese rows under tight 8 KiB budget: never exceeds 8192 bytes, keeps activeTurns === 8.
   const eight = Array.from({ length: 8 }, (_, i) => mkThread(i));
   const tight = buildRelayActivityPayload(eight, 8 * 1024);
+  const pending = buildRelayActivityPayload(eight, 8 * 1024, 2);
+  assert.equal(pending.pendingPermissionCount, 2);
+  assert.ok(Buffer.byteLength(JSON.stringify(pending), 'utf8') <= 8 * 1024);
   assert.equal(tight.activeTurns, 8);
   assert.ok(Buffer.byteLength(JSON.stringify(tight), 'utf8') <= 8 * 1024);
   assert.ok(tight.activeThreads.length >= 1);
@@ -123,6 +127,7 @@ test('Orchestrator.publishRelayActivity publishes explicit idle payload when onl
   const calls = [];
   let active = [];
   const fakeOrchestrator = {
+    nativePermissions: { pendingCount: () => 0 },
     closed: false,
     relayActivityTimer: null,
     opts: {
@@ -143,6 +148,12 @@ test('Orchestrator.publishRelayActivity publishes explicit idle payload when onl
     topic: 'activity',
     data: { activeTurns: 0, activeThreads: [] },
   });
+
+  // Pending permission count surfaces in activity payload while pending and omits when 0.
+  fakeOrchestrator.nativePermissions.pendingCount = () => 2;
+  Orchestrator.prototype.publishRelayActivity.call(fakeOrchestrator, true);
+  assert.deepEqual(calls.at(-1).data, { activeTurns: 0, activeThreads: [], pendingPermissionCount: 2 });
+  fakeOrchestrator.nativePermissions.pendingCount = () => 0;
 
   // Active turn -> non-empty payload.
   active = [{
@@ -213,4 +224,58 @@ test('SharedRelayClient caches explicit idle activity before connect, deduplicat
   // Calling setBotState again with the same idle payload (e.g. from onConnected) emits 0 extra frames.
   client.setBotState('activity', { activeTurns: 0, activeThreads: [] });
   assert.equal(emitted.length, 1);
+});
+
+test('NativePermissionManager.pendingCount counts only active non-test-chat pending permissions', async () => {
+  const botAppId = '11111111-1111-4111-8111-111111111111';
+  const ownerAadId = '22222222-2222-4222-8222-222222222222';
+  const manager = new NativePermissionManager({ botAppId, ownerAadId });
+  let sessionActive = true;
+  assert.equal(manager.pendingCount(), 0);
+
+  // Active non-test-chat pending permission counts as 1.
+  const view = await manager.registerPending({
+    conversationId: '19:group@thread.v2',
+    isTestChat: false,
+    sessionId: 'sess-1',
+    sessionEpoch: 1,
+    event: { requestId: 'req-1', permissionRequest: { kind: 'shell', fullCommandText: 'echo hi' } },
+    executionIdentity: ownerAadId,
+    submitDecision: async () => ({ success: true }),
+    isSessionActive: () => sessionActive,
+  });
+  assert.equal(manager.pendingCount(), 1);
+
+  // Test chat pending permission is excluded.
+  await manager.registerPending({
+    conversationId: 'test.1',
+    isTestChat: true,
+    sessionId: 'sess-tc',
+    sessionEpoch: 1,
+    event: { requestId: 'req-tc', permissionRequest: { kind: 'shell', fullCommandText: 'echo tc' } },
+    executionIdentity: ownerAadId,
+    submitDecision: async () => ({ success: true }),
+    isSessionActive: () => true,
+  });
+  assert.equal(manager.pendingCount(), 1);
+
+  // Inactive session drops count to 0.
+  sessionActive = false;
+  assert.equal(manager.pendingCount(), 0);
+  sessionActive = true;
+  assert.equal(manager.pendingCount(), 1);
+
+  // Approving drops count back to 0.
+  const res = await manager.submitDecision({
+    botAppId,
+    conversationId: '19:group@thread.v2',
+    sessionId: 'sess-1',
+    requestId: 'req-1',
+    operationDigest: view.operationDigest,
+    decision: 'approve-once',
+    surface: 'console',
+    principal: ownerAadId,
+  });
+  assert.equal(res.ok, true);
+  assert.equal(manager.pendingCount(), 0);
 });

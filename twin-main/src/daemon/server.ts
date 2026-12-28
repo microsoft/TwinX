@@ -331,6 +331,7 @@ async function probeBotHealth(port: number, expectedBotAppId?: string | null): P
   ready: boolean;
   busy: boolean;
   activeThreadCount: number;
+  pendingPermissionCount: number;
   activeThreads: DaemonBotActiveThread[];
   updateIdle: boolean;
   updateIdleReason: string | null;
@@ -350,6 +351,7 @@ async function probeBotHealth(port: number, expectedBotAppId?: string | null): P
       ready?: boolean;
       busy?: boolean;
       activeThreadCount?: unknown;
+      pendingPermissionCount?: unknown;
       activeThreads?: unknown;
       updateIdle?: unknown;
       updateIdleReason?: unknown;
@@ -376,6 +378,8 @@ async function probeBotHealth(port: number, expectedBotAppId?: string | null): P
       ready: Boolean(body.ready),
       busy: Boolean(body.busy) || activeThreadCount > 0,
       activeThreadCount,
+      pendingPermissionCount: typeof body.pendingPermissionCount === 'number' &&
+        Number.isSafeInteger(body.pendingPermissionCount) && body.pendingPermissionCount > 0 ? body.pendingPermissionCount : 0,
       activeThreads,
       updateIdle: body.updateIdle === true,
       updateIdleReason: typeof body.updateIdleReason === 'string' ? body.updateIdleReason : null,
@@ -544,6 +548,7 @@ export async function startDaemonServer(opts: StartDaemonOptions): Promise<Daemo
       let ready = false;
       let busy = false;
       let activeThreadCount = 0;
+      let pendingPermissionCount = 0;
       let activeThreads: DaemonBotActiveThread[] = [];
       let updateIdle = false;
       let updateIdleReason: string | null = null;
@@ -559,6 +564,7 @@ export async function startDaemonServer(opts: StartDaemonOptions): Promise<Daemo
           ready = health.ready;
           busy = health.busy;
           activeThreadCount = health.activeThreadCount;
+          pendingPermissionCount = health.pendingPermissionCount;
           activeThreads = health.activeThreads;
           updateIdle = health.updateIdle;
           updateIdleReason = health.updateIdleReason;
@@ -616,6 +622,7 @@ export async function startDaemonServer(opts: StartDaemonOptions): Promise<Daemo
         ready,
         busy,
         activeThreadCount: running ? activeThreadCount : 0,
+        pendingPermissionCount: running && ready ? pendingPermissionCount : 0,
         activeThreads: running ? activeThreads : [],
         updateIdle,
         updateIdleReason,

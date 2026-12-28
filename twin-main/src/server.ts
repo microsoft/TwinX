@@ -31,6 +31,7 @@ import multer from 'multer';
 import { promises as fs, readFileSync, existsSync, statSync } from 'node:fs';
 import { resolve as resolvePath, join as joinPath, basename, dirname } from 'node:path';
 import { resolveLocalPath, resolveSafeChild } from './safe-path.js';
+import { isTransportConnectError, probeGsaConnectivityHint, type GsaConnectivityHint } from './env/gsa-hint.js';
 import type { Server } from 'node:http';
 import { renderPortal, renderRestarting, type PortalState, type TeamsAppUpdateStatus } from './portal.js';
 import { discoverBots, downloadBundle, BOOTSTRAP_ENV } from './cloud-onboard.js';
@@ -274,6 +275,9 @@ interface RuntimeState {
   relayEverConnected?: boolean;
   uiMounted: boolean;
   lastConnectError: string | null;
+  connectivityHint?: string | null;
+  connectivityHintSeq?: number;
+  lastConnectivityHintLogAt?: number;
   latestTeamsAppVersion?: string | null;
   acknowledgedTeamsAppVersion?: string | null;
   dismissedTeamsAppVersion?: string | null;
@@ -310,6 +314,8 @@ export interface ServerOptions {
   tokenSourceFactory?: (config: AgentConfig) => TokenSource;
   /** Test-only injection for the Relay client adapter. */
   relayClientFactory?: typeof createRelayClient;
+  /** Test-only injection for the host connectivity (GSA) hint probe. */
+  probeConnectivityHint?: () => Promise<GsaConnectivityHint>;
   /** Test-only injection for the per-dataRoot daemon client (bypasses auto-spawn). */
   daemonClient?: DaemonClient | null;
   /** Optional bounded backoff schedule for transient boot auto-connect failures. */
@@ -482,6 +488,7 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
     relayEverConnected: false,
     uiMounted: false,
     lastConnectError: null,
+    connectivityHint: null,
     latestTeamsAppVersion: null,
     acknowledgedTeamsAppVersion: null,
     dismissedTeamsAppVersion: null,
@@ -1507,6 +1514,7 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
     state.relayConnecting = false;
     state.relayStarting = false;
     state.lastConnectError = null;
+    clearConnectivityHint(state);
     if (respondJson) {
       // Kick off connect, then respond with fresh status. The connect is
       // async — the SPA polls /api/status afterwards to observe relayConnected.
@@ -1613,6 +1621,7 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
     state.relayStarting = false;
     state.relayEverConnected = false;
     state.lastConnectError = null;
+    clearConnectivityHint(state);
     state.latestTeamsAppVersion = null;
     state.acknowledgedTeamsAppVersion = null;
     state.dismissedTeamsAppVersion = null;
@@ -1961,6 +1970,8 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
       state.relayConnected = false;
       state.relayConnecting = false;
       state.relayStarting = false;
+      state.connectivityHintSeq = (state.connectivityHintSeq ?? 0) + 1;
+      state.connectivityHint = null;
       try { state.wakeDetector?.stop(); } catch { /* ignore */ }
       state.bundle?.inactiveConversations.stop();
       await state.channelMetadata?.close();
@@ -2160,6 +2171,7 @@ async function connectIfReady(state: RuntimeState, opts: ServerOptions, app: Exp
   const attempt = (state.connectAttempt ?? 0) + 1;
   state.connectAttempt = attempt;
   state.lastConnectError = null;
+  clearConnectivityHint(state);
   state.relayConnecting = true;
   state.relayStarting = !state.relayEverConnected;
   let bundle: OrchestratorBundle;
@@ -2174,6 +2186,7 @@ async function connectIfReady(state: RuntimeState, opts: ServerOptions, app: Exp
       const reason = formatAuthFailure(err);
       state.relayConnected = false;
       state.signedInAs = null;
+      clearConnectivityHint(state);
       if (err instanceof InteractiveSignInRequired) {
         state.lastConnectError = `sign-in required: ${reason}`;
         blog.warn('auto-connect deferred: needs interactive sign-in', { err: reason });
@@ -2327,6 +2340,7 @@ async function connectIfReady(state: RuntimeState, opts: ServerOptions, app: Exp
       state.relayEverConnected = true;
       state.relayStarting = false;
       state.lastConnectError = null;
+      clearConnectivityHint(state);
       blog.info('relay state -> connected', { prev, now: true });
       void bundle.workingHoursScanner.triggerScan('reconnect');
       bundle.scheduleScanner.onRelayConnected();
@@ -2386,13 +2400,27 @@ async function connectIfReady(state: RuntimeState, opts: ServerOptions, app: Exp
       void bundle.orchestrator.reconcileMainAgentCards();
     },
     onDisconnected: (reason) => {
+      if (state.relay !== adapter) return;
       const prev = state.relayConnected;
       state.relayConnected = false;
       blog.warn('relay state -> disconnected', { prev, now: false, reason });
+      if (!state.closing && isTransportConnectError(reason)) {
+        void refreshConnectivityHint(state, adapter, blog, 'disconnected', reason, opts.probeConnectivityHint);
+      } else {
+        clearConnectivityHint(state);
+      }
+    },
+    onTransportError: (reason) => {
+      if (state.relay !== adapter) return;
+      if (!state.closing && isTransportConnectError(reason)) {
+        void refreshConnectivityHint(state, adapter, blog, 'transport_error', reason, opts.probeConnectivityHint);
+      }
     },
     onKick: (reason) => {
+      if (state.relay !== adapter) return;
       blog.error('relay kicked us', { reason });
       state.relayConnected = false;
+      clearConnectivityHint(state);
       state.lastConnectError = `kicked: ${reason}`;
     },
     // Relay pushed a control command (portal "Update" button). The relay only
@@ -2414,9 +2442,11 @@ async function connectIfReady(state: RuntimeState, opts: ServerOptions, app: Exp
       await applyBotProfileSync(state, opts.paths, profile);
     },
     onSignInRequired: (reason) => {
+      if (state.relay !== adapter) return;
       blog.warn('relay signin-required', { reason });
       state.relayConnected = false;
       state.signedInAs = null;
+      clearConnectivityHint(state);
       state.lastConnectError = `sign-in required: ${reason}`;
     },
   });
@@ -2495,6 +2525,7 @@ async function connectIfReady(state: RuntimeState, opts: ServerOptions, app: Exp
     }
     if (state.connectAttempt === attempt) {
       state.relayConnected = false;
+      clearConnectivityHint(state);
       state.lastConnectError = `Runtime initialization failed before Relay connect: ${formatAuthFailure(err)}`;
     }
     throw err;
@@ -3150,11 +3181,12 @@ async function mountTwinUi(app: Express, opts: ServerOptions, state: RuntimeStat
       const live = currentRelayConnected(state);
       const reconnecting = currentRelayReconnecting(state);
       const starting = currentRelayStarting(state);
+      const connectivityHint = live ? null : (state.connectivityHint ?? null);
       return {
         connected: live,
         reconnecting,
         starting,
-        details: { connected: live, reconnecting, starting, lastConnectError: state.lastConnectError },
+        details: { connected: live, reconnecting, starting, lastConnectError: state.lastConnectError, connectivityHint },
       };
     },
   });
@@ -4170,7 +4202,51 @@ export function applyBotProfileSync(
   return next;
 }
 
+const CONNECTIVITY_HINT_LOG_THROTTLE_MS = 60_000;
+
+function clearConnectivityHint(state: RuntimeState): void {
+  state.connectivityHintSeq = (state.connectivityHintSeq ?? 0) + 1;
+  state.connectivityHint = null;
+}
+
+async function refreshConnectivityHint(
+  state: RuntimeState,
+  adapter: TwinRelayClient,
+  blog: ReturnType<typeof getLogger>,
+  trigger: 'disconnected' | 'transport_error',
+  reason: string,
+  probeFn: () => Promise<GsaConnectivityHint> = () => probeGsaConnectivityHint(),
+): Promise<void> {
+  if (state.closing || state.relay !== adapter || currentRelayConnected(state) || state.lastConnectError || !state.cfg) return;
+  const seq = state.connectivityHintSeq ?? 0;
+  const result = await probeFn();
+  if (
+    state.closing
+    || state.relay !== adapter
+    || (state.connectivityHintSeq ?? 0) !== seq
+    || currentRelayConnected(state)
+    || state.lastConnectError
+    || !state.cfg
+  ) {
+    return;
+  }
+  state.connectivityHint = result.hint;
+  if (result.hint) {
+    const now = Date.now();
+    if (!state.lastConnectivityHintLogAt || now - state.lastConnectivityHintLogAt >= CONNECTIVITY_HINT_LOG_THROTTLE_MS) {
+      state.lastConnectivityHintLogAt = now;
+      blog.warn('relay connectivity hint', {
+        trigger,
+        reason,
+        gsaState: result.state,
+        hint: result.hint,
+      });
+    }
+  }
+}
+
 function snapshot(state: RuntimeState, port: number): PortalState {
+  const relayConnected = currentRelayConnected(state);
   return {
     port,
     cfgLoaded: !!state.cfg,
@@ -4182,11 +4258,12 @@ function snapshot(state: RuntimeState, port: number): PortalState {
     relayPublicBaseUrl: state.cfg?.relayPublicBaseUrl ?? null,
     signedIn: !!state.signedInAs,
     signedInAs: state.signedInAs,
-    relayConnected: currentRelayConnected(state),
+    relayConnected,
     relayReconnecting: currentRelayReconnecting(state),
     relayStarting: currentRelayStarting(state),
     uiMounted: state.uiMounted,
     lastConnectError: state.lastConnectError,
+    connectivityHint: relayConnected ? null : (state.connectivityHint ?? null),
     replyCount: 0,
     authPath: state.pkce?.lastPath ?? 'none',
     interactiveAuthAvailable: state.pkce instanceof ChainedTokenSource && state.pkce.interactiveAvailable,

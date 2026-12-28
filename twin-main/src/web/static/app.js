@@ -950,12 +950,14 @@ let localReconnectError = null;
 let lastObservedRelayError = null;
 const RELAY_RECONNECT_TOAST_KEY = 'relay-reconnect';
 
-function relayStatusNoteDescriptor({ connected, reconnecting, starting, relayError }) {
+function relayStatusNoteDescriptor({ connected, reconnecting, starting, relayError, relayHint = null }) {
+  const hintText = !connected && typeof relayHint === 'string' && relayHint.trim() ? relayHint.trim() : null;
   if (relayError) {
     return {
       kind: 'error',
       label: 'Last error',
       noteText: `Last relay error: ${relayError}`,
+      hintText,
       copyText: relayError,
       dismissible: false,
     };
@@ -965,6 +967,7 @@ function relayStatusNoteDescriptor({ connected, reconnecting, starting, relayErr
       kind: 'error',
       label: 'Reconnect error',
       noteText: `Last reconnect error: ${localReconnectError.message}`,
+      hintText,
       copyText: localReconnectError.message,
       dismissible: true,
     };
@@ -974,6 +977,7 @@ function relayStatusNoteDescriptor({ connected, reconnecting, starting, relayErr
       kind: 'warn',
       label: 'Startup status',
       noteText: 'Starting Twin and connecting to relay…',
+      hintText,
       copyText: null,
       dismissible: false,
     };
@@ -985,6 +989,17 @@ function relayStatusNoteDescriptor({ connected, reconnecting, starting, relayErr
       noteText: relayWaitTimedOut
         ? 'Still connecting to relay after 30 seconds — background retries are continuing.'
         : 'Reconnecting to relay in the background…',
+      hintText,
+      copyText: null,
+      dismissible: false,
+    };
+  }
+  if (hintText) {
+    return {
+      kind: 'warn',
+      label: 'Connectivity hint',
+      noteText: hintText,
+      hintText: null,
       copyText: null,
       dismissible: false,
     };
@@ -992,13 +1007,13 @@ function relayStatusNoteDescriptor({ connected, reconnecting, starting, relayErr
   return null;
 }
 
-function renderRelayStatusNote({ connected, reconnecting, starting, relayError, labelEl = null, valueEl = null }) {
-  const desc = relayStatusNoteDescriptor({ connected, reconnecting, starting, relayError });
+function renderRelayStatusNote({ connected, reconnecting, starting, relayError, relayHint = null, labelEl = null, valueEl = null }) {
+  const desc = relayStatusNoteDescriptor({ connected, reconnecting, starting, relayError, relayHint });
   const copyFn = typeof copyToClipboard === 'function' ? copyToClipboard : null;
   const dismissLocalError = () => {
     localReconnectError = null;
     if (typeof dismissToast === 'function') dismissToast(RELAY_RECONNECT_TOAST_KEY);
-    renderRelayStatusNote({ connected, reconnecting, starting, relayError });
+    renderRelayStatusNote({ connected, reconnecting, starting, relayError, relayHint });
   };
   const makeActions = () => {
     const actions = [];
@@ -1031,12 +1046,14 @@ function renderRelayStatusNote({ connected, reconnecting, starting, relayError, 
       relayNote.className = `status-relay-note${desc.kind === 'warn' ? ' warn' : ''}`;
       if (typeof relayNote.replaceChildren === 'function' && typeof h === 'function') {
         const actions = makeActions();
-        relayNote.replaceChildren(
+        const parts = [
           h('span', { class: 'status-relay-note-text' }, desc.noteText),
-          ...(actions.length ? [h('span', { class: 'status-relay-note-actions' }, ...actions)] : []),
-        );
+          desc.hintText ? h('span', { class: 'status-relay-note-hint' }, desc.hintText) : null,
+          actions.length ? h('span', { class: 'status-relay-note-actions' }, ...actions) : null,
+        ].filter(Boolean);
+        relayNote.replaceChildren(...parts);
       } else {
-        relayNote.textContent = desc.noteText;
+        relayNote.textContent = desc.hintText ? `${desc.noteText} ${desc.hintText}` : desc.noteText;
       }
     }
   }
@@ -1061,11 +1078,12 @@ function renderRelayStatusNote({ connected, reconnecting, starting, relayError, 
         settingsValue.replaceChildren(
           h('div', { class: 'relay-note-detail' },
             content,
+            desc.hintText ? h('span', { class: 'status-relay-note-hint' }, desc.hintText) : null,
             actions.length ? h('span', { class: 'status-relay-note-actions' }, ...actions) : null,
           ),
         );
       } else {
-        settingsValue.textContent = desc.copyText || desc.noteText;
+        settingsValue.textContent = desc.hintText ? `${desc.copyText || desc.noteText} ${desc.hintText}` : (desc.copyText || desc.noteText);
       }
     }
   }
@@ -1221,6 +1239,7 @@ async function refreshStatus() {
     const relayReconnecting = !relayConnected
       && (status.relay?.reconnecting === true || status.relay?.details?.reconnecting === true);
     const relayError = status.relay?.details?.lastConnectError || null;
+    const relayHint = !relayConnected ? (status.relay?.details?.connectivityHint || null) : null;
     if (typeof syncRelayRecoveryState === 'function') {
       syncRelayRecoveryState({ connected: relayConnected, reconnecting: relayReconnecting, relayError });
     }
@@ -1232,11 +1251,11 @@ async function refreshStatus() {
     countRows.forEach((row) => { row.hidden = false; });
     repliesRow.hidden = true;
     if (typeof renderRelayStatusNote === 'function') {
-      renderRelayStatusNote({ connected: relayConnected, reconnecting: relayReconnecting, starting: relayStarting, relayError });
+      renderRelayStatusNote({ connected: relayConnected, reconnecting: relayReconnecting, starting: relayStarting, relayError, relayHint });
     } else {
       const relayNote = document.getElementById('status-relay-note');
-      relayNote.textContent = relayError ? `Last relay error: ${relayError}` : '';
-      relayNote.hidden = !relayError;
+      relayNote.textContent = relayError ? `Last relay error: ${relayError}` : (relayHint || '');
+      relayNote.hidden = !(relayError || relayHint);
     }
     if (status.teamsApp && typeof updateTeamsAppUi === 'function') {
       updateTeamsAppUi({
@@ -1267,15 +1286,16 @@ async function refreshStatus() {
     const relayStarting = !relayConnected && s.relayStarting === true;
     const relayReconnecting = !relayConnected && s.relayReconnecting === true;
     const relayError = s.lastConnectError || null;
+    const relayHint = !relayConnected ? (s.connectivityHint || null) : null;
     if (typeof syncRelayRecoveryState === 'function') {
       syncRelayRecoveryState({ connected: relayConnected, reconnecting: relayReconnecting, relayError });
     }
     if (typeof renderRelayStatusNote === 'function') {
-      renderRelayStatusNote({ connected: relayConnected, reconnecting: relayReconnecting, starting: relayStarting, relayError });
+      renderRelayStatusNote({ connected: relayConnected, reconnecting: relayReconnecting, starting: relayStarting, relayError, relayHint });
     } else {
       const relayNote = document.getElementById('status-relay-note');
-      relayNote.textContent = relayError ? `Last relay error: ${relayError}` : '';
-      relayNote.hidden = !relayError;
+      relayNote.textContent = relayError ? `Last relay error: ${relayError}` : (relayHint || '');
+      relayNote.hidden = !(relayError || relayHint);
     }
     if (!s.cfgLoaded) {
       if (typeof setUnconfiguredChrome === 'function') setUnconfiguredChrome(true);
@@ -12217,6 +12237,7 @@ async function renderSettings() {
       reconnecting: relayReconnecting,
       starting: relayStarting,
       relayError: status.lastConnectError || null,
+      relayHint: status.relayConnected ? null : (status.connectivityHint || null),
       labelEl: relayNoteLabel,
       valueEl: relayNoteValue,
     });

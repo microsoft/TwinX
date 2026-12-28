@@ -128,6 +128,7 @@ export interface BotProfileEvent {
 export interface RelayClientEvents {
   connected: () => void;
   disconnected: (reason: string) => void;
+  'transport-error': (reason: string) => void;
   relayCapabilities: (caps: string[]) => void;
   activity: (a: ActivityEvent, acknowledge?: (result: { ok: boolean }) => void) => void;
   ownerTargetedCardAction: (a: ActivityEvent) => void;
@@ -533,6 +534,8 @@ export class RelayClient extends EventEmitter {
           this.opts.pkce.invalidateRejectedToken?.();
           this.emit('signin-required', msg);
         } else this.emit('kicked', msg);
+      } else if (msg !== 'AUTH_UNAVAILABLE' && msg !== 'AUTH_POLICY_CHANGED' && this.socket?.active) {
+        this.emit('transport-error', msg);
       }
     });
 
@@ -548,6 +551,7 @@ export class RelayClient extends EventEmitter {
     });
     mgr.on('reconnect_error', (err: Error) => {
       log.warn('[relay] reconnect_error', { err: err.message });
+      this.emit('transport-error', err.message ?? String(err));
     });
     mgr.on('reconnect_failed', () => {
       log.error('[relay] reconnect_failed — giving up', {});

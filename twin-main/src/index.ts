@@ -24,6 +24,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { configureLogDir, createProcessErrorHandler, getLogger, log } from './log.js';
 import { configureRepoDataDir, readConfig, readAutoStart, resolveConfigPaths, type ConfigPaths } from './config.js';
 import { openUrlInBrowser } from './env/open-browser.js';
+import { probeGsaConnectivityHint } from './env/gsa-hint.js';
 import { openDb, migrate as migrateDb, SCHEMA_VERSION } from './db.js';
 import { ConversationsRepo } from './repo/conversations.js';
 import { findPackageRoot } from './agent/sdk-manager.js';
@@ -685,6 +686,10 @@ program
       console.log(`relay-health:   ${res.status} ${JSON.stringify(body)}`);
     } catch (err) {
       console.log(`relay-health:   FAIL ${(err as Error).message}`);
+      const gsa = await probeGsaConnectivityHint();
+      if (gsa.hint) {
+        console.log(`network-hint:   ${gsa.hint}`);
+      }
     }
   });
 

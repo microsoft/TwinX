@@ -42,6 +42,7 @@ Most settings are in the Twin Console on the computer that runs your Twin's Clie
 | Try a prompt without posting in Teams | [Test chats and sandboxes](./test-chats.md) |
 | See what Twin did during a task | [Execution record](./execution-record.md) |
 | Find out why Twin misbehaved | [Diagnosis](./diagnosis.md) |
+| Check connection, sign-in, and disconnect hints | [Troubleshooting](./troubleshooting.md) |
 | Keep Twin updated and online | [Updates and maintenance](./updates-and-maintenance.md) |
 
 Twin may suggest a fitting feature. A suggestion doesn't turn anything on, install anything or create a schedule. If you decline, Twin won't push it.

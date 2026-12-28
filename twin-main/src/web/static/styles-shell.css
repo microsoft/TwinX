@@ -294,6 +294,7 @@ header a[hidden] { display: none; }
   color: var(--bad-fg); overflow-wrap: anywhere; user-select: text;
 }
 .status-relay-note.warn { color: var(--warn-fg); }
+.status-relay-note-hint { color: var(--warn-fg); font-size: var(--fs-xs); overflow-wrap: anywhere; }
 .status-relay-note-actions { display: inline-flex; flex-wrap: wrap; gap: var(--sp-1); margin-top: 2px; }
 .status-note-btn { padding: 2px 8px; min-height: 24px; font-size: var(--fs-xs); }
 .relay-note-detail { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-1); }

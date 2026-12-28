@@ -35,6 +35,8 @@ export interface PortalState {
   relayStarting?: boolean;
   uiMounted?: boolean;
   lastConnectError: string | null;
+  /** Advisory host connectivity hint surfaced only during transport disconnects (e.g. GSA). */
+  connectivityHint?: string | null;
   replyCount: number;
   /** Which auth path produced the last token: 'az' | 'broker' | 'none'. */
   authPath?: string;
@@ -161,6 +163,7 @@ function renderConfigured(s: PortalState): string {
   <div class="row"><span class="k">Relay connection</span><span class="v">${relayStatus}</span></div>
   <div class="row"><span class="k">Replies sent</span><span class="v">${s.replyCount}</span></div>
   ${s.lastConnectError ? `<div class="row"><span class="k">Last error</span><span class="v bad">${escapeHtml(s.lastConnectError)}</span></div>` : ''}
+  ${!s.relayConnected && s.connectivityHint ? `<div class="row"><span class="k">Connectivity hint</span><span class="v warn">${escapeHtml(s.connectivityHint)}</span></div>` : ''}
   <div class="actions">
     ${!s.relayConnected ? `<form method="post" action="/api/reconnect" style="margin:0"><button type="submit" class="btn-secondary">Reconnect to relay</button></form>` : ''}
     ${s.relayPublicBaseUrl ? `<a class="btn btn-secondary" href="${escapeHtml(s.relayPublicBaseUrl)}/portal" target="_blank">Open shared portal</a>` : ''}

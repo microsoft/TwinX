@@ -538,3 +538,30 @@ test('reconnect waits while pre-auth token refresh is in flight (signedIn: false
   assert.equal(f2.toasts.at(-1).error, true);
   assert.match(f2.toasts.at(-1).message, /Sign in on the Settings page before reconnecting/);
 });
+
+test('advisory connectivity hint (GSA) renders while disconnected and clears on connect', () => {
+  const f = fixture();
+  const hint = 'Global Secure Access (GSA) is installed on this machine — verify GSA is not paused or signed out, then retry.';
+
+  // While reconnecting: hint renders alongside reconnect status in both status card and settings.
+  f.context.renderRelayStatusNote({ connected: false, reconnecting: true, starting: false, relayError: null, relayHint: hint });
+  assert.equal(f.ids['status-relay-note'].hidden, false);
+  assert.match(f.ids['status-relay-note'].textContent, /Reconnecting to relay in the background/);
+  assert.match(f.ids['status-relay-note'].textContent, /Global Secure Access \(GSA\)/);
+  assert.doesNotMatch(f.ids['status-relay-note'].textContent, /\bnull\b/);
+  assert.equal(f.ids['settings-relay-note'].hidden, false);
+  assert.match(f.ids['settings-relay-note'].textContent, /Global Secure Access \(GSA\)/);
+  assert.doesNotMatch(f.ids['settings-relay-note'].textContent, /\bnull\b/);
+
+  // Offline without reconnecting or lastConnectError: hint renders standalone without literal "null".
+  f.context.renderRelayStatusNote({ connected: false, reconnecting: false, starting: false, relayError: null, relayHint: hint });
+  assert.equal(f.ids['status-relay-note'].hidden, false);
+  assert.match(f.ids['status-relay-note'].textContent, /Global Secure Access \(GSA\)/);
+  assert.doesNotMatch(f.ids['status-relay-note'].textContent, /\bnull\b/);
+  assert.equal(f.ids['settings-relay-note-label'].textContent, 'Connectivity hint');
+
+  // Once connected: note is hidden even if a stale hint argument is passed.
+  f.context.renderRelayStatusNote({ connected: true, reconnecting: false, starting: false, relayError: null, relayHint: hint });
+  assert.equal(f.ids['status-relay-note'].hidden, true);
+  assert.equal(f.ids['settings-relay-note'].hidden, true);
+});

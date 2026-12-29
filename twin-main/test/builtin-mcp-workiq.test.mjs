@@ -3,7 +3,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express from 'express';
@@ -51,7 +51,9 @@ test('WorkIQ installs once on demand, retries failed installs and launches the l
   const root = mkdtempSync(join(tmpdir(), 'workiq install-'));
   const dir = join(root, 'mcp-workiq');
   const previous = { ...process.env };
+  const fetchMock = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 200 }));
   t.after(() => {
+    fetchMock.mock.restore();
     for (const key of ['npm_execpath', 'TWIN_NPM_REGISTRY']) {
       if (previous[key] === undefined) delete process.env[key];
       else process.env[key] = previous[key];
@@ -90,6 +92,81 @@ test('WorkIQ installs once on demand, retries failed installs and launches the l
   rmSync(entry);
   await prepareWorkiq();
   assert.equal(readFileSync(join(dir, 'runs'), 'utf8'), 'xxxx');
+});
+
+test('WorkIQ on-demand install reuses persisted ~/.twin/npm-registry.json, fails fast on unreachable registry, and honors offline mode', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'workiq-persisted-'));
+  const twinHome = join(root, '.twin');
+  const deployed = 'https://deployed-mirror.example.test/npm/';
+  mkdirSync(twinHome, { recursive: true });
+  writeFileSync(join(twinHome, 'npm-registry.json'), JSON.stringify({ defaultNpmRegistry: deployed }));
+  const keys = ['npm_execpath', 'TWIN_NPM_REGISTRY', 'TWIN_HOME', 'NPM_CONFIG_USERCONFIG', 'NPM_CONFIG_GLOBALCONFIG', 'npm_config_registry'];
+  const previous = Object.fromEntries(keys.map(k => [k, process.env[k]]));
+  let failPreflight = false;
+  const probedUrls = [];
+  const fetchMock = t.mock.method(globalThis, 'fetch', async (url) => {
+    probedUrls.push(String(url));
+    if (failPreflight) {
+      const cause = Object.assign(new Error('ssl/tls alert handshake failure'), {
+        code: 'ERR_SSL_SSL/TLS_ALERT_HANDSHAKE_FAILURE',
+      });
+      throw new TypeError('fetch failed', { cause });
+    }
+    return new Response(null, { status: 200 });
+  });
+  t.after(() => {
+    fetchMock.mock.restore();
+    for (const [k, v] of Object.entries(previous)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  delete process.env.TWIN_NPM_REGISTRY;
+  delete process.env.npm_config_registry;
+  process.env.TWIN_HOME = twinHome;
+  process.env.NPM_CONFIG_USERCONFIG = join(root, 'missing.npmrc');
+  process.env.NPM_CONFIG_GLOBALCONFIG = join(root, 'missing-global.npmrc');
+  process.env.npm_execpath = join(root, 'npm-cli.js');
+  writeFileSync(process.env.npm_execpath, `
+    const fs = require('node:fs');
+    require('node:assert/strict').deepEqual(process.argv.slice(2),
+      ['ci', '--ignore-scripts', '--no-audit', '--no-fund', '--registry=${deployed}']);
+    fs.mkdirSync('node_modules/@microsoft/workiq/bin', {recursive:true});
+    fs.writeFileSync('node_modules/@microsoft/workiq/bin/workiq.js', '');
+  `);
+
+  const { prepareWorkiq } = resolveMcpServers(['workiq'], null, join(root, 'data-ok'));
+  await prepareWorkiq();
+  assert.deepEqual(probedUrls, [deployed]);
+
+  // Unreachable registry fails fast at preflight without spawning npm-cli.js.
+  failPreflight = true;
+  writeFileSync(process.env.npm_execpath, 'throw new Error("must not spawn npm on preflight failure");');
+  const { prepareWorkiq: prepareBlocked } = resolveMcpServers(['workiq'], null, join(root, 'data-blocked'));
+  await assert.rejects(
+    prepareBlocked(),
+    /WorkIQ npm ci failed: Cannot reach npm registry .*ERR_SSL_SSL\/TLS_ALERT_HANDSHAKE_FAILURE.*TWIN_NPM_REGISTRY/,
+  );
+
+  // Explicit npm_config_offline=true skips preflight (0 probes) and lets npm ci attempt cached install.
+  const prevOffline = process.env.npm_config_offline;
+  process.env.npm_config_offline = 'true';
+  const probesBeforeOffline = probedUrls.length;
+  writeFileSync(process.env.npm_execpath, `
+    const fs = require('node:fs');
+    fs.mkdirSync('node_modules/@microsoft/workiq/bin', {recursive:true});
+    fs.writeFileSync('node_modules/@microsoft/workiq/bin/workiq.js', '');
+  `);
+  try {
+    const { prepareWorkiq: prepareOffline } = resolveMcpServers(['workiq'], null, join(root, 'data-offline'));
+    await prepareOffline();
+    assert.equal(probedUrls.length, probesBeforeOffline, 'WorkIQ offline mode must make 0 preflight probes');
+  } finally {
+    if (prevOffline === undefined) delete process.env.npm_config_offline;
+    else process.env.npm_config_offline = prevOffline;
+  }
 });
 
 test('discoveredExternalMcpServers extracts sanitized metadata and discoverBuiltinPluginDirectories caches it', async (t) => {

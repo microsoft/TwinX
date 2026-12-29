@@ -14,6 +14,7 @@ import {
   copilotCliState, copilotRecoveryCommand, findPackageRoot, getLastInstallError,
   resolveCliVersion, sdkCompatibleCliRange,
 } from '../agent/sdk-manager.js';
+import { NPM_REGISTRY_ENV } from '../npm-registry.js';
 import { getLogger } from '../log.js';
 import {
   formatAuthFailure,
@@ -72,11 +73,15 @@ async function checkCopilot(): Promise<ReadinessCheck> {
     const fail = getLastInstallError();
     if (fail) {
       const recover = copilotRecoveryCommand(fail.pkgRoot);
+      const hint =
+        fail.npmCode?.toUpperCase() === 'E401'
+          ? `Refresh credentials in \`~/.npmrc\` or set \`${NPM_REGISTRY_ENV}\` to an accessible npm registry/proxy, then run \`${recover}\``
+          : fail.kind === 'connectivity'
+            ? `Cannot reach npm registry — set \`${NPM_REGISTRY_ENV}\` to an approved npm registry/proxy or configure \`~/.npmrc\`, then run \`${recover}\``
+            : `Recover: run \`${recover}\``;
       return {
         ok: false,
-        detail:
-          `not installed — last install failed (${fail.npmCode ?? 'error'} on ${fail.spec}). ` +
-          `Recover: run \`${recover}\``,
+        detail: `not installed — last install failed (${fail.npmCode ?? 'error'} on ${fail.spec}). ${hint}`,
         recover,
       };
     }

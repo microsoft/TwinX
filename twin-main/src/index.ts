@@ -502,9 +502,13 @@ program
   .command('install-cli')
   .description('Install the optional @github/copilot CLI into this package (idempotent)')
   .action(async () => {
-    const { ensureCopilotCli, isCopilotCliInstalled, findPackageRoot: pr } = await import(
-      './agent/sdk-manager.js'
-    );
+    const {
+      ensureCopilotCli,
+      formatInstallFailureGuidance,
+      getLastInstallError,
+      isCopilotCliInstalled,
+      findPackageRoot: pr,
+    } = await import('./agent/sdk-manager.js');
     const root = pr();
     if (isCopilotCliInstalled(root)) {
       console.log(`@github/copilot already installed in ${root}`);
@@ -515,7 +519,14 @@ program
     if (ok) {
       console.log('done');
     } else {
-      console.error('install failed — it will be retried on first Copilot session');
+      const fail = getLastInstallError();
+      if (fail) {
+        const detail = fail.stderr || (fail.npmCode ? `npm error (${fail.npmCode})` : 'Copilot CLI installation failed');
+        console.error(`Error: ${detail}`);
+        console.error(`Hint: ${formatInstallFailureGuidance(fail)}`);
+      } else {
+        console.error('install failed — it will be retried on first Copilot session');
+      }
       process.exit(1);
     }
   });

@@ -10,6 +10,7 @@ import { promisify } from 'node:util';
 import { CopilotClient, RuntimeConnection, ToolSet, type CopilotClientOptions, type CopilotSession, type CreateSessionOptions } from '@microsoft/copilot-sdk';
 import { resolveCopilotCliPath } from './agent/sdk-manager.js';
 import { getLogger } from './log.js';
+import { twinCopilotClientInfo } from './version.js';
 import { assertLocalDiskSpace } from './local-disk.js';
 import { registerLocalCliRuntime, retireLocalCliRuntime } from './local-cli-reclaim.js';
 
@@ -255,6 +256,7 @@ export async function createLocalCopilot(workspace: string, home: string, gitHub
         path: cliPath, env, baseDirectory: home, workingDirectory: workspace,
       }),
       observability: { logLevel: 'warning' },
+      clientInfo: twinCopilotClientInfo(),
     };
     const runtime = options.createClient ? options.createClient(config) : new CopilotClient(config);
     client = runtime;

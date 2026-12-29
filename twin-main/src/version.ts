@@ -34,19 +34,62 @@ function findTwinMainRoot(): string | null {
   return null;
 }
 
+export const TWIN_COPILOT_APPLICATION_NAME = 'twin';
+export const FALLBACK_TWIN_VERSION = '0.0.0';
+
+// Runtime ignores version fields unless they look like a version string.
+const VERSION_STRING_RE = /^\d+\.\d+(?:\.\d+)?(?:[-+][0-9A-Za-z.-]+)?$/;
+
+export interface TwinCopilotClientInfo {
+  applicationName: string;
+  applicationVersion: string;
+  integrationName?: string;
+  integrationVersion?: string;
+}
+
+function normalizeApplicationVersion(version: unknown, fallback = FALLBACK_TWIN_VERSION): string {
+  const trimmed = typeof version === 'string' ? version.trim() : '';
+  return VERSION_STRING_RE.test(trimmed) ? trimmed : fallback;
+}
+
 /** twin-main's package version (e.g. "0.3.4"), or "0.0.0" if unreadable. */
 export function twinMainVersion(): string {
   if (cached !== null) return cached;
   try {
     const root = findTwinMainRoot();
     if (root) {
-      const pj = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { version?: string };
-      cached = pj.version ?? '0.0.0';
+      const pj = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { version?: unknown };
+      const raw = typeof pj.version === 'string' ? pj.version.trim() : '';
+      cached = raw || FALLBACK_TWIN_VERSION;
       return cached;
     }
   } catch {
     /* best-effort */
   }
-  cached = '0.0.0';
+  cached = FALLBACK_TWIN_VERSION;
   return cached;
+}
+
+/**
+ * Build non-empty Copilot SDK `clientInfo` so the runtime sends a valid
+ * `clientInfo.version` in MCP `initialize` requests (strict servers such as
+ * hosted Power BI MCP reject empty version strings).
+ */
+export function twinCopilotClientInfo(
+  override?: Partial<TwinCopilotClientInfo>,
+  defaultVersion: string = twinMainVersion(),
+): TwinCopilotClientInfo {
+  const applicationName = typeof override?.applicationName === 'string' && override.applicationName.trim()
+    ? override.applicationName.trim()
+    : TWIN_COPILOT_APPLICATION_NAME;
+  const fallbackVersion = normalizeApplicationVersion(defaultVersion);
+  const applicationVersion = override?.applicationVersion !== undefined
+    ? normalizeApplicationVersion(override.applicationVersion, fallbackVersion)
+    : fallbackVersion;
+  return {
+    ...(override?.integrationName ? { integrationName: override.integrationName } : {}),
+    ...(override?.integrationVersion ? { integrationVersion: override.integrationVersion } : {}),
+    applicationName,
+    applicationVersion,
+  };
 }

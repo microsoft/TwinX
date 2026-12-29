@@ -531,6 +531,7 @@ program
     const { requireCopilotCli, resolveCopilotCliPath } = await import('./agent/sdk-manager.js');
     if (opts.check) {
       const { CopilotClient, RuntimeConnection } = await import('@microsoft/copilot-sdk');
+      const { twinCopilotClientInfo } = await import('./version.js');
       let client: InstanceType<typeof CopilotClient> | undefined;
       try {
         await requireCopilotCli();
@@ -539,6 +540,7 @@ program
           mode: 'coding-agent',
           runtime: RuntimeConnection.forSpawnedStdio({ path: cliPath }),
           observability: { logLevel: 'warning' },
+          clientInfo: twinCopilotClientInfo(),
         });
         await client.start();
         const auth = await client.getAuthStatus();

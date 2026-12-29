@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { CopilotClient, RuntimeConnection, ToolSet, type CopilotSession, type ResumeSessionOptions, type CreateSessionOptions, type SessionEvent } from '@microsoft/copilot-sdk';
 import { z } from 'zod';
 import { getLogger } from '../log.js';
+import { twinCopilotClientInfo } from '../version.js';
 import { requireCopilotCli, resolveCopilotCliPath } from './sdk-manager.js';
 import { getAuthStatus, hasLongContextTier } from './copilot-client.js';
 import { ReviewCredits, type IncrementalCredits } from '../repo/user-telemetry.js';
@@ -350,6 +351,7 @@ async function createReviewClient(model: string): Promise<ReviewClient> {
     }),
     observability: { logLevel: 'warning' },
     github: { useLoggedInUser: true },
+    clientInfo: twinCopilotClientInfo(),
     ...(cache ? { models: { requestHandler: cache } } : {}),
   });
   return ownedReviewClient(client, cache);

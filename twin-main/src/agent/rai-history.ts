@@ -6,6 +6,7 @@ import type { Database } from 'better-sqlite3';
 import { CopilotClient, RuntimeConnection, type CopilotSession, type SessionEvent } from '@microsoft/copilot-sdk';
 import { z } from 'zod';
 import { getLogger } from '../log.js';
+import { twinCopilotClientInfo } from '../version.js';
 import { currentConversationContext } from '../conversation-context.js';
 import {
   isPersonalChatScopeId,
@@ -471,6 +472,7 @@ export async function runIsolatedActivityAudit(
     }),
     github: { useLoggedInUser: true },
     observability: { logLevel: 'warning' },
+    clientInfo: twinCopilotClientInfo(),
   });
   const runSignal = AbortSignal.any([signal, AbortSignal.timeout(ACTIVITY_AUDIT_TIMEOUT_MS + 15_000)]);
   const stop = () => { void client.forceStop().catch(() => log.warn('activity audit runtime abort failed')); };

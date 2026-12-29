@@ -69,6 +69,7 @@
 import type { Express, RequestHandler } from 'express';
 import type { TeamsAppUpdateStatus } from '../portal.js';
 import { resolveLocalPath, resolveSafeChild } from '../safe-path.js';
+import { splitMarkdownParts } from '../agent/markdown-images.js';
 import { currentConversationContext, mockConversationContext } from '../conversation-context.js';
 import express from 'express';
 import { rateLimit } from 'express-rate-limit';
@@ -82,7 +83,7 @@ import { createReadStream, existsSync, mkdirSync, writeFileSync, readdirSync, re
 import { pipeline } from 'node:stream/promises';
 import { diagnosticJsonlStream } from '../diagnostic-redaction.js';
 import { readdir, stat } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
 import type { InterruptedTurnOutcome, Orchestrator, WorkerRestartContext } from '../agent/orchestrator.js';
 import { ConversationLifecycleError } from '../agent/session-lifecycle.js';
@@ -2539,24 +2540,96 @@ export function registerWebRoutes(app: Express, opts: LocalServerOptions): void 
     }
   });
 
-  // DIAGNOSTIC (localhost-only; posts to the conversation's REAL Teams chat,
-  // same as /api/twin/trigger): probe raw delivery shapes to answer
-  // empirically whether Teams accepts text+image in one activity, and to
-  // exercise the markdown-image split. Used by diagnostic delivery-probe
-  // scripts. Body: { conversationId, shape, imagePath?, content? }.
-  app.post('/api/twin/_probe/send', async (req, res) => {
-    const { conversationId, shape, imagePath, imageUrl, content } = req.body ?? {};
-    if (!conversationId || !shape) {
-      res.status(400).json({ error: 'BODY_REQUIRED', message: 'conversationId and shape are required' });
-      return;
-    }
-    try {
-      const result = await opts.orchestrator.probeDelivery({ conversationId, shape, imagePath, imageUrl, content });
-      res.json({ ok: true, shape, result });
-    } catch (err) {
-      res.status(500).json({ error: 'PROBE_FAILED', message: (err as Error).message });
-    }
-  });
+  // Diagnostic delivery probe — disabled by default in production builds.
+  // Requires explicit TWIN_ENABLE_DELIVERY_PROBE=1, owner console access, and
+  // restricts any local imagePath strictly inside os.tmpdir() after symlink resolution.
+  if (process.env.TWIN_ENABLE_DELIVERY_PROBE === '1') {
+    const allowedShapes = new Set(['text', 'image', 'both', 'card', 'complex', 'split']);
+    const resolveProbeImagePath = (rawImagePath: unknown, opts?: { requireAbsolute?: boolean }): string | null => {
+      if (typeof rawImagePath !== 'string') return null;
+      const trimmed = rawImagePath.trim();
+      if (!trimmed || trimmed.includes('\0')) return null;
+      // Reject Windows UNC shares and device paths before touching the filesystem.
+      if (trimmed.startsWith('\\\\') || trimmed.startsWith('//')) return null;
+      if (opts?.requireAbsolute && !isAbsolute(trimmed)) return null;
+      let canonicalTmp: string;
+      try { canonicalTmp = realpathSync(tmpdir()); }
+      catch { canonicalTmp = resolvePath(tmpdir()); }
+      const rawTmp = resolvePath(tmpdir());
+      const candidate = isAbsolute(trimmed)
+        ? resolveLocalPath(trimmed)
+        : resolveSafeChild(canonicalTmp, trimmed);
+      if (!candidate) return null;
+      // Require lexical containment inside tmpdir() (raw or canonical) before calling realpathSync.
+      const inRoot = (root: string, target: string): boolean => {
+        const rel = relative(root, target);
+        return Boolean(rel) && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+      };
+      if (!inRoot(canonicalTmp, candidate) && !inRoot(rawTmp, candidate)) return null;
+      let canonicalTarget: string;
+      try { canonicalTarget = realpathSync(candidate); }
+      catch { return null; }
+      if (!inRoot(canonicalTmp, canonicalTarget)) return null;
+      try {
+        if (!statSync(canonicalTarget).isFile()) return null;
+      } catch {
+        return null;
+      }
+      return canonicalTarget;
+    };
+
+    app.post('/api/twin/_probe/send', async (req, res) => {
+      if (!requireOwnerConsoleRequest(req, res)) return;
+      const { conversationId, shape, imagePath, imageUrl, content } = req.body ?? {};
+      if (typeof conversationId !== 'string' || !conversationId || typeof shape !== 'string' || !allowedShapes.has(shape)) {
+        res.status(400).json({ error: 'BODY_REQUIRED', message: 'valid conversationId and shape are required' });
+        return;
+      }
+      if (content !== undefined && typeof content !== 'string') {
+        res.status(400).json({ error: 'INVALID_PROBE_CONTENT', message: 'content must be a string' });
+        return;
+      }
+      if (imageUrl !== undefined && (typeof imageUrl !== 'string' || !/^https?:\/\//i.test(imageUrl))) {
+        res.status(400).json({ error: 'INVALID_PROBE_IMAGE_URL', message: 'imageUrl must be an http(s) URL' });
+        return;
+      }
+      let safeImagePath: string | undefined;
+      if (imagePath !== undefined) {
+        const resolved = resolveProbeImagePath(imagePath);
+        if (!resolved) {
+          res.status(400).json({
+            error: 'INVALID_PROBE_IMAGE_PATH',
+            message: 'imagePath must resolve to an existing file inside the system temporary directory',
+          });
+          return;
+        }
+        safeImagePath = resolved;
+      }
+      if (content && (shape === 'split' || shape === 'complex')) {
+        for (const part of splitMarkdownParts(content)) {
+          if (part.kind === 'image' && part.image.path !== undefined && !resolveProbeImagePath(part.image.path, { requireAbsolute: true })) {
+            res.status(400).json({
+              error: 'INVALID_PROBE_IMAGE_PATH',
+              message: 'embedded local image paths in content must be absolute paths to existing files inside the system temporary directory',
+            });
+            return;
+          }
+        }
+      }
+      try {
+        const result = await opts.orchestrator.probeDelivery({
+          conversationId,
+          shape: shape as 'text' | 'image' | 'both' | 'card' | 'complex' | 'split',
+          imagePath: safeImagePath,
+          imageUrl,
+          content,
+        });
+        res.json({ ok: true, shape, result });
+      } catch (err) {
+        res.status(500).json({ error: 'PROBE_FAILED', message: (err as Error).message });
+      }
+    });
+  }
 
   // List the bot's own Teams messages for a conversation (most recent first),
   // with messageId + text + timestamps. Backs the conv-detail "Sent Teams

@@ -152,12 +152,11 @@ Licensed under the MIT License. -->
         if (promise) return promise;
         promise = new Promise((res, reject) => {
           const policy = getMonacoPolicy();
-          if (policy) {
-            window.MonacoEnvironment = {
-              ...(window.MonacoEnvironment || {}),
-              createTrustedTypesPolicy: () => policy,
-            };
-          }
+          window.MonacoEnvironment = {
+            ...(window.MonacoEnvironment || {}),
+            getWorkerUrl: () => window.__twinStaticUrl('monaco-worker.js'),
+            ...(policy ? { createTrustedTypesPolicy: () => policy } : {}),
+          };
           const configure = () => {
             require.config({
               paths: { vs: window.__twinStaticUrl('monaco/vs') },

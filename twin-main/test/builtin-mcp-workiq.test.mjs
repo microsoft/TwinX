@@ -475,7 +475,7 @@ test('ConversationWorker buffers early cfg.events.onEvent WorkIQ status events u
   }
 });
 
-test('sessions never auto-enable persistent MCP OAuth storage even for HTTP/SSE Copilot plugins in Owner 1:1', async (t) => {
+test('sessions explicitly pin in-memory MCP OAuth storage and never auto-enable persistent storage', async (t) => {
   t.after(resetDiscoveredCliMcpServers);
   const makeCfg = (extra = {}) => {
     const worker = new ConversationWorker({
@@ -490,16 +490,18 @@ test('sessions never auto-enable persistent MCP OAuth storage even for HTTP/SSE 
     return worker.buildSessionConfig();
   };
 
+  // CopilotClient uses mode: 'coding-agent' where omitted oauthTokenStorage falls through to persistent storage.
+  // All sessions must explicitly pass oauthTokenStorage: 'in-memory'.
   setDiscoveredCliMcpServers({ calendar: { source: 'plugin', transport: 'http', sourcePlugin: 'calendar' } });
-  assert.equal(makeCfg().mcp?.oauthTokenStorage, undefined);
-  assert.equal(makeCfg({ enableConfigDiscovery: undefined }).mcp?.oauthTokenStorage, undefined);
-  assert.equal(makeCfg({ copilotConnectorsEnabled: true }).mcp?.oauthTokenStorage, undefined);
+  assert.equal(makeCfg().mcp?.oauthTokenStorage, 'in-memory');
+  assert.equal(makeCfg({ enableConfigDiscovery: undefined }).mcp?.oauthTokenStorage, 'in-memory');
+  assert.equal(makeCfg({ copilotConnectorsEnabled: true }).mcp?.oauthTokenStorage, 'in-memory');
 
   setDiscoveredCliMcpServers({ notes: { source: 'plugin', transport: 'sse', sourcePlugin: 'notes' } });
-  assert.equal(makeCfg().mcp?.oauthTokenStorage, undefined);
-  assert.equal(makeCfg({ copilotConnectorsEnabled: true }).mcp?.oauthTokenStorage, undefined);
+  assert.equal(makeCfg().mcp?.oauthTokenStorage, 'in-memory');
+  assert.equal(makeCfg({ copilotConnectorsEnabled: true }).mcp?.oauthTokenStorage, 'in-memory');
 
-  // Shared chats, test chats, separate profiles, discovery off, managed children, disabled or overridden servers also keep SDK default in-memory storage.
+  // Shared chats, test chats, separate profiles, discovery off, managed children, disabled or overridden servers all pin in-memory storage.
   for (const extra of [
     { isOwnerPersonal: false },
     { isTestChat: true },
@@ -509,20 +511,20 @@ test('sessions never auto-enable persistent MCP OAuth storage even for HTTP/SSE 
     { disabledMcpServers: ['notes'] },
     { mcpServers: { notes: { type: 'http', url: 'https://override.example.invalid/mcp', tools: ['*'] } } },
   ]) {
-    assert.equal(makeCfg(extra).mcp?.oauthTokenStorage, undefined);
+    assert.equal(makeCfg(extra).mcp?.oauthTokenStorage, 'in-memory', JSON.stringify(extra));
   }
 
-  // Non-plugin user servers or stdio plugins never opt into persistent OAuth storage.
+  // Non-plugin user servers or stdio plugins keep in-memory OAuth storage.
   setDiscoveredCliMcpServers({
     custom: { source: 'user', transport: 'http' },
     localPlugin: { source: 'plugin', transport: 'stdio', sourcePlugin: 'local' },
   });
-  assert.equal(makeCfg().mcp?.oauthTokenStorage, undefined);
+  assert.equal(makeCfg().mcp?.oauthTokenStorage, 'in-memory');
 
-  // Built-in WorkIQ overrides same-name plugin servers and never opts into persistent storage.
+  // Built-in WorkIQ overrides same-name plugin servers and keeps in-memory storage.
   setDiscoveredCliMcpServers({ workiq: { source: 'plugin', transport: 'http', sourcePlugin: 'workiq' } });
-  assert.equal(makeCfg({ mcpServers: { workiq: WORKIQ_STDIO }, builtinMcpIds: ['workiq'] }).mcp?.oauthTokenStorage, undefined);
-  assert.equal(makeCfg({ disabledMcpServers: ['workiq'] }).mcp?.oauthTokenStorage, undefined);
+  assert.equal(makeCfg({ mcpServers: { workiq: WORKIQ_STDIO }, builtinMcpIds: ['workiq'] }).mcp?.oauthTokenStorage, 'in-memory');
+  assert.equal(makeCfg({ disabledMcpServers: ['workiq'] }).mcp?.oauthTokenStorage, 'in-memory');
 });
 
 test('observeBuiltinMcpEvent ignores subagent shutdown and MCP status events carrying agentId', (t) => {

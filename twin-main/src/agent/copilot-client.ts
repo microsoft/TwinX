@@ -27,6 +27,7 @@ import {
   type CreateSessionOptions,
 } from '@microsoft/copilot-sdk';
 import { getLogger } from '../log.js';
+import { twinCopilotClientInfo } from '../version.js';
 import { requireCopilotCli, resolveCopilotCliPath } from './sdk-manager.js';
 import { isPidAlive } from './sdk-session-locks.js';
 import { discoverBuiltinPluginDirectories, resetDiscoveredCliMcpServers } from './copilot-builtin-plugins.js';
@@ -574,6 +575,7 @@ export function getOrCreateCopilotClient(): Promise<CopilotClient> {
       runtime: RuntimeConnection.forSpawnedStdio({ path: cliPath }),
       plugins: { builtinDirectories: await discoverBuiltinPluginDirectories(cliPath) },
       observability: { logLevel: 'warning' },
+      clientInfo: twinCopilotClientInfo(),
     });
     await client.start();
     _liveManagedClients.add(client);
@@ -602,6 +604,7 @@ export async function withCopilotSessionStore<T>(
       path: process.env.COPILOT_CLI_PATH || resolveCopilotCliPath(), baseDirectory: configDirectory,
     }),
     observability: { logLevel: 'warning' },
+    clientInfo: twinCopilotClientInfo(),
   });
   try {
     await client.start();
@@ -638,6 +641,7 @@ export function connectUiServer(host: string, port: number, token: string | null
     const client = new CopilotClient({
       mode: 'coding-agent',
       runtime: RuntimeConnection.forTcp(host, port, token ? { connectionToken: token } : undefined),
+      clientInfo: twinCopilotClientInfo(),
     });
     await client.start();
     clog.info('ui-server attach connected', { host, port });

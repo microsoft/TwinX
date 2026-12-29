@@ -48,7 +48,14 @@ export function createApp({
   app.use((req, res, next) => {
     const suppliedId = req.get('x-request-id');
     const requestId = /^[a-f0-9-]{36}$/i.test(suppliedId ?? '') ? suppliedId : randomUUID();
+    const clientIp = String(req.headers['x-forwarded-for'] ?? '').split(',', 1)[0].trim()
+      || req.ip
+      || req.socket?.remoteAddress
+      || '127.0.0.1';
+    const userAgent = req.get('user-agent')?.trim() || undefined;
+    const uriStem = (req.originalUrl || req.url || '/').split('?', 1)[0];
     res.locals.requestId = requestId;
+    res.locals.reqAudit = { clientIp, ...(userAgent ? { userAgent } : {}), uriStem };
     res.set({
       'x-request-id': requestId,
       'Strict-Transport-Security': 'max-age=31536000',
@@ -57,8 +64,14 @@ export function createApp({
       'Content-Security-Policy': IDP_DEFAULT_CSP,
     });
     const started = Date.now();
-    logger.info('request.received', { requestId, method: req.method, path: req.path });
-    res.on('finish', () => logger.info('request.completed', { requestId, status: res.statusCode, durationMs: Date.now() - started }));
+    logger.info('request.received', { requestId, method: req.method, path: req.path, ...res.locals.reqAudit });
+    res.on('finish', () => logger.info('request.completed', {
+      requestId,
+      status: res.statusCode,
+      durationMs: Date.now() - started,
+      ...res.locals.reqAudit,
+      ...(res.locals.auditIdentity ?? {}),
+    }));
     next();
   });
   const tokenRateLimit = rateLimit({
@@ -112,10 +125,18 @@ export function createApp({
         res.status(403).json({ error: 'FORBIDDEN', requestId });
         return;
       }
+      const uti = typeof claims.uti === 'string' && claims.uti.trim().length > 0 ? claims.uti.trim() : undefined;
+      const appId = (typeof claims.azp === 'string' && claims.azp) || (typeof claims.appid === 'string' && claims.appid) || undefined;
+      res.locals.auditIdentity = {
+        callerOid: claims.oid,
+        ...(appId ? { appId } : {}),
+        ...(uti ? { uti } : {}),
+      };
       logger.info('auth.accepted', {
         requestId,
         validator: 'jose',
-        callerOid: claims.oid,
+        ...res.locals.auditIdentity,
+        ...res.locals.reqAudit,
       });
       next();
     } catch (error) {

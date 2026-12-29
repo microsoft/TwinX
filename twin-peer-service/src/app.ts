@@ -54,12 +54,23 @@ export function createApp(options: {
   app.use(express.json({ limit: '256kb' }));
   app.use((request, response, next) => {
     const startedAtMs = Date.now();
+    const clientIp = String(request.headers['x-forwarded-for'] ?? '').split(',', 1)[0].trim()
+      || request.ip
+      || request.socket?.remoteAddress
+      || '127.0.0.1';
+    const userAgent = request.get('user-agent')?.trim() || undefined;
+    const uriStem = (request.originalUrl || request.url || '/').split('?', 1)[0];
     response.once('finish', () => {
+      const auditIdentity = (response.locals.auditIdentity as Record<string, unknown> | undefined) ?? {};
       peerLog.info('peer-http', 'request.completed', {
         method: request.method,
         route: request.path,
+        uriStem,
         statusCode: response.statusCode,
         latencyMs: Date.now() - startedAtMs,
+        clientIp,
+        ...(userAgent ? { userAgent } : {}),
+        ...auditIdentity,
       });
     });
     next();

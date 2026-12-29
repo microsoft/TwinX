@@ -19,3 +19,7 @@ Twin can edit only its own earlier Teams replies in the same conversation. It ca
 If Twin can't identify the original reply, it may post the correction as a new message instead. When AI reply review applies, the revised text must pass review before Twin updates the message.
 
 An edit isn't guaranteed to succeed. Check the message in Teams afterward. If it didn't change, ask Twin to post a correction instead.
+
+## When Twin edits a reply
+
+Message editing is for on-demand revisions of earlier replies and ongoing multi-turn status posts (such as a recurring status check or async handoff). It is not meant for temporary "checking…" placeholders during routine single-turn lookups; for live turn progress, see [Progress messages](./progress-messages.md).

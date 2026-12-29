@@ -143,3 +143,22 @@ test('strict app-only claims enforce tid, aud, idtyp, azp/appid, and reject dele
     assert.equal((await callStatus()).status, 403, `expected 403 for ${badMode}`);
   }
 });
+
+test('IDP emits standard security headers across health, API, auth error, and 404 responses', async t => {
+  const { post, base } = await fixture(t);
+  const expectedCsp = "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+  const responses = [
+    await fetch(`${base}/api/health`),
+    await post('/v1/status', { providerId: 'group-a' }),
+    await post('/v1/token', { providerId: 'group-a', botAppId, purpose: 'connector' }, 'invalid'),
+    await fetch(`${base}/does-not-exist`),
+  ];
+  assert.deepEqual(responses.map(r => r.status), [200, 200, 401, 404]);
+  for (const res of responses) {
+    assert.equal(res.headers.get('strict-transport-security'), 'max-age=31536000', res.url);
+    assert.equal(res.headers.get('x-content-type-options'), 'nosniff', res.url);
+    assert.equal(res.headers.get('cache-control'), 'no-store', res.url);
+    assert.equal(res.headers.get('content-security-policy'), expectedCsp, res.url);
+    assert.equal(res.headers.get('x-powered-by'), null, res.url);
+  }
+});

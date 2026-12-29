@@ -8,8 +8,15 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { findNpmCli } from '../native-sqlite.js';
-import { npmRegistryArgs } from '../npm-registry.js';
+import {
+  NPM_REGISTRY_ENV,
+  npmRegistryArgs,
+  preflightNpmRegistry,
+  resolveEffectiveNpmRegistryForPackage,
+} from '../npm-registry.js';
+import { extractNpmErrorSummary } from './sdk-manager.js';
 
+const WORKIQ_PACKAGE = '@microsoft/workiq';
 const bundle = fileURLToPath(new URL('../../config/workiq-mcp/', import.meta.url));
 const installs = new Map<string, Promise<void>>();
 
@@ -46,12 +53,24 @@ async function installWorkiq(dir: string): Promise<void> {
   rmSync(marker, { force: true });
   writeFileSync(localManifest, manifest);
   writeFileSync(localLock, lock);
-  const args = [findNpmCli(), 'ci', '--ignore-scripts', '--no-audit', '--no-fund', ...npmRegistryArgs()];
+  const registryArgs = npmRegistryArgs(process.env, { cwd: dir });
+  const target = resolveEffectiveNpmRegistryForPackage(WORKIQ_PACKAGE, process.env, { cwd: dir });
+  const preflight = await preflightNpmRegistry(target.registry, { skip: target.skipPreflight });
+  if (!preflight.ok) {
+    throw new Error(
+      `WorkIQ npm ci failed: ${preflight.message}. Set ${NPM_REGISTRY_ENV} to an approved npm registry/proxy or configure ~/.npmrc.`,
+    );
+  }
+  const args = [findNpmCli(), 'ci', '--ignore-scripts', '--no-audit', '--no-fund', ...registryArgs];
   try {
     // Leave room for the normal session to open within the worker's 60s deadline.
     await promisify(execFile)(process.execPath, args, { cwd: dir, windowsHide: true, timeout: 40_000 });
   } catch (cause) {
-    throw new Error('WorkIQ npm ci failed. Check registry access and package integrity.', { cause });
+    const stderr = typeof (cause as { stderr?: unknown })?.stderr === 'string'
+      ? extractNpmErrorSummary((cause as { stderr: string }).stderr)
+      : '';
+    const detail = stderr ? ` ${stderr}` : '';
+    throw new Error(`WorkIQ npm ci failed.${detail} Check registry access (${NPM_REGISTRY_ENV} or ~/.npmrc) and package integrity.`, { cause });
   }
   if (!existsSync(workiqEntry(dir))) throw new Error('WorkIQ executable missing after npm ci.');
   writeFileSync(marker, hash);

@@ -24,7 +24,14 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
 import { getLogger } from '../log.js';
-import { npmRegistryArgs } from '../npm-registry.js';
+import {
+  isNpmConnectivityError,
+  NPM_REGISTRY_ENV,
+  npmRegistryArgs,
+  preflightNpmRegistry,
+  resolveEffectiveNpmRegistryForPackage,
+} from '../npm-registry.js';
+import { redactDiagnosticText } from '../diagnostic-redaction.js';
 
 const slog = getLogger('sdk-manager');
 
@@ -42,9 +49,11 @@ const CLI_VERSION_FALLBACK = '1.0.125';
 export interface InstallFailure {
   /** The full `@github/copilot@<version>` spec that failed (never truncated). */
   spec: string;
-  /** npm's machine-readable error code, e.g. `ETARGET`, `E404`. Null if unknown. */
+  /** npm's machine-readable error code, e.g. `ETARGET`, `E404`, `E401`, `ERR_SSL_*`. Null if unknown. */
   npmCode: string | null;
-  /** First 300 chars of npm stderr — enough to identify the cause. */
+  /** Failure category used for remediation hints across CLI, readiness, and backoff messages. */
+  kind?: 'auth' | 'connectivity' | 'other';
+  /** Up to 300 chars of redacted npm error summary — enough to identify the cause. */
   stderr: string;
   /** The package root the install targets — where the user runs the recovery. */
   pkgRoot: string;
@@ -71,6 +80,113 @@ export function getLastInstallError(): InstallFailure | null {
 /** Build the copy-pasteable recovery command shown in logs + the Settings UI. */
 export function copilotRecoveryCommand(pkgRoot = findPackageRoot()): string {
   return `node "${join(pkgRoot, 'dist', 'index.js')}" install-cli`;
+}
+
+/** Wrap text in a CommonMark-safe inline code span so Teams Markdown preserves
+ *  Windows paths like `\.twin` verbatim instead of treating `\.` as an escape. */
+function formatInlineCode(text: string): string {
+  const runs = text.match(/`+/g);
+  const fence = '`'.repeat((runs ? Math.max(...runs.map((r) => r.length)) : 0) + 1);
+  const needsPad =
+    text.startsWith('`') ||
+    text.endsWith('`') ||
+    (text.startsWith(' ') && text.endsWith(' ') && text.trim().length > 0);
+  return needsPad ? `${fence} ${text} ${fence}` : `${fence}${text}${fence}`;
+}
+
+function extractNpmErrorCode(text: string): string | null {
+  const explicit = /npm\s+(?:error|ERR!)\s+code\s+([A-Za-z0-9_/-]+)/i.exec(text)?.[1];
+  if (explicit) return explicit;
+  if (/\b401\s+Unauthorized\b/i.test(text)) return 'E401';
+  const sslCode = /\b(ERR_SSL_[A-Z0-9_/-]+)\b/.exec(text)?.[1];
+  if (sslCode) return sslCode;
+  const netCode = /\b(EPROTO|UNABLE_TO_VERIFY_LEAF_SIGNATURE|SELF_SIGNED_CERT_IN_CHAIN|DEPTH_ZERO_SELF_SIGNED_CERT|CERT_[A-Z0-9_]+|ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|EHOSTUNREACH|ENETUNREACH|ETIMEDOUT)\b/.exec(text)?.[1];
+  if (netCode) return netCode;
+  return null;
+}
+
+function isNpmAuthError(npmCode: string | null, text: string): boolean {
+  if (npmCode?.toUpperCase() === 'E401') return true;
+  return /\b(?:npm\s+(?:error|ERR!)\s+code\s+E401|401\s+Unauthorized)\b/i.test(text);
+}
+
+function classifyInstallFailure(npmCode: string | null, text: string): 'auth' | 'connectivity' | 'other' {
+  if (isNpmAuthError(npmCode, text)) return 'auth';
+  if (isNpmConnectivityError(npmCode, text)) return 'connectivity';
+  return 'other';
+}
+
+function redactNpmSecrets(text: string): string {
+  return redactDiagnosticText(text)
+    .replace(/\bnpm_[A-Za-z0-9_-]{8,}\b/g, '[redacted token]')
+    .replace(
+      /((?:["']\s*)?(?:_authToken|_auth|_password)\b\s*(?:["']\s*)?[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;}&]+)/gi,
+      '$1[redacted]',
+    );
+}
+
+/**
+ * Extract a concise, credential-redacted summary from npm stderr/error text,
+ * prioritizing real `npm error` / `npm ERR!` lines so leading `npm warn` lines
+ * do not consume the 300-character budget.
+ */
+export function extractNpmErrorSummary(raw: string, maxLen = 300): string {
+  const lines = raw
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  if (lines.length === 0) return '';
+
+  const errorLines = lines.filter((line) => /^npm\s+(?:error|ERR!)\s+\S/i.test(line));
+  let selected: string[];
+  if (errorLines.length > 0) {
+    const withoutLogPath = errorLines.filter(
+      (line) => !/^npm\s+(?:error|ERR!)\s+A complete log of this run can be found in:/i.test(line),
+    );
+    selected = withoutLogPath.length > 0 ? withoutLogPath : errorLines;
+  } else {
+    const nonWarn = lines.filter((line) => !/^npm\s+warn(?:\s+|$)/i.test(line));
+    selected = nonWarn.length > 0 ? nonWarn : lines;
+  }
+
+  // Redact before slicing and neutralize backticks so truncation cannot leave
+  // an unclosed code span that breaks the trailing Fix command in Markdown.
+  const sanitized = redactNpmSecrets(selected.join('; ')).replaceAll('`', "'");
+  return sanitized.length > maxLen ? sanitized.slice(0, maxLen).trimEnd() : sanitized;
+}
+
+function formatInstallRemediation(
+  npmCode: string | null,
+  pkgRoot: string,
+  kind?: 'auth' | 'connectivity' | 'other',
+): string {
+  const cmd = formatInlineCode(copilotRecoveryCommand(pkgRoot));
+  const effectiveKind = kind ?? classifyInstallFailure(npmCode, '');
+  if (effectiveKind === 'auth') {
+    return (
+      `Your configured npm registry returned 401 Unauthorized — refresh your credentials in \`~/.npmrc\` ` +
+      `or set \`${NPM_REGISTRY_ENV}\` to an accessible npm registry/proxy, then run ${cmd}`
+    );
+  }
+  if (effectiveKind === 'connectivity') {
+    return (
+      `Cannot reach the configured npm registry — if public npm is blocked on your network, set \`${NPM_REGISTRY_ENV}\` ` +
+      `to an approved npm registry/proxy or configure \`~/.npmrc\`, then run ${cmd}`
+    );
+  }
+  return `Fix: ${cmd}`;
+}
+
+/** Plain-text remediation hint for CLI / installer stderr output (no Markdown backticks). */
+export function formatInstallFailureGuidance(fail: InstallFailure): string {
+  const kind = fail.kind ?? classifyInstallFailure(fail.npmCode, fail.stderr);
+  if (kind === 'auth') {
+    return `Refresh your credentials in ~/.npmrc or set ${NPM_REGISTRY_ENV} to an accessible npm registry/proxy, then retry.`;
+  }
+  if (kind === 'connectivity') {
+    return `If public npm is blocked on your network, set ${NPM_REGISTRY_ENV} to an approved npm registry/proxy (or configure ~/.npmrc) and retry.`;
+  }
+  return `Check npm registry access (or set ${NPM_REGISTRY_ENV}) and retry: ${copilotRecoveryCommand(fail.pkgRoot)}`;
 }
 
 /**
@@ -323,7 +439,7 @@ function runNpmInstall(
 ): Promise<void> {
   const timeoutMs = opts.timeoutMs ?? 900_000;
   const specLabel = specs.join(' ');
-  const registryArgs = opts.registryArgs ?? npmRegistryArgs();
+  const registryArgs = opts.registryArgs ?? npmRegistryArgs(process.env, { cwd: pkgRoot });
   return new Promise<void>((resolve, reject) => {
     const args = ['install', '--no-save', '--no-audit', '--no-fund', ...registryArgs];
     if (opts.preferOffline) args.push('--prefer-offline');
@@ -361,9 +477,10 @@ function runNpmInstall(
         resolve();
         return;
       }
-      const npmCode = /npm (?:error|ERR!) code (\w+)/.exec(stderr)?.[1] ?? null;
+      const npmCode = extractNpmErrorCode(stderr);
+      const summary = extractNpmErrorSummary(stderr);
       const e = new Error(
-        `npm install ${specLabel} exited ${code}${npmCode ? ` (${npmCode})` : ''}: ${stderr.slice(0, 300)}`,
+        `npm install ${specLabel} exited ${code}${npmCode ? ` (${npmCode})` : ''}${summary ? `: ${summary}` : ''}`,
       ) as Error & { npmCode?: string; stderr?: string };
       e.npmCode = npmCode ?? undefined;
       e.stderr = stderr;
@@ -446,7 +563,7 @@ export function maxSatisfyingStable(versions: string[], range: string): string |
 function npmViewCompatibleVersion(
   pkgRoot: string,
   range: string,
-  registryArgs: string[] = npmRegistryArgs(),
+  registryArgs: string[] = npmRegistryArgs(process.env, { cwd: pkgRoot }),
 ): Promise<string | null> {
   return new Promise<string | null>((resolve) => {
     const child = spawn('npm', ['view', CLI_PACKAGE, 'versions', '--json', ...registryArgs], {
@@ -489,18 +606,21 @@ function npmViewCompatibleVersion(
  *  throw a clean Error that itself carries the FULL spec + recovery hint. */
 function recordAndThrow(err: unknown, spec: string, pkgRoot: string): never {
   const e = err as Error & { npmCode?: string; stderr?: string };
-  const npmCode = e.npmCode ?? null;
-  const stderr = (e.stderr ?? e.message ?? '').slice(0, 300);
-  lastInstallError = { spec, npmCode, stderr, pkgRoot, at: new Date().toISOString() };
+  const rawDetail = e.stderr?.trim() ? e.stderr : (e.message ?? '');
+  const npmCode = e.npmCode ?? extractNpmErrorCode(rawDetail);
+  const summary = extractNpmErrorSummary(rawDetail);
+  const kind = classifyInstallFailure(npmCode, rawDetail);
+  lastInstallError = { spec, npmCode, kind, stderr: summary, pkgRoot, at: new Date().toISOString() };
   slog.error('optional CLI install failed', {
     spec,
     npmCode: npmCode ?? 'unknown',
     pkgRoot,
     fix: copilotRecoveryCommand(pkgRoot),
   });
+  const detail = summary ? `: ${summary}` : '';
   throw new Error(
-    `npm install ${spec} failed${npmCode ? ` (${npmCode})` : ''}: ${stderr}. ` +
-      `Fix: ${copilotRecoveryCommand(pkgRoot)}`,
+    `npm install ${spec} failed${npmCode ? ` (${npmCode})` : ''}${detail}. ` +
+      formatInstallRemediation(npmCode, pkgRoot, kind),
   );
 }
 
@@ -555,7 +675,7 @@ async function runInstallAndVerify(
 }
 
 export async function installCopilotCli(pkgRoot = findPackageRoot()): Promise<void> {
-  const registryArgs = npmRegistryArgs();
+  const registryArgs = npmRegistryArgs(process.env, { cwd: pkgRoot });
   // Backoff: if we failed recently, re-throw the cached failure WITHOUT spawning
   // npm again (requireCopilotCli is the per-turn last resort — don't hammer it).
   const sinceLast = Date.now() - lastInstallAttemptAt;
@@ -569,7 +689,7 @@ export async function installCopilotCli(pkgRoot = findPackageRoot()): Promise<vo
     throw new Error(
       `npm install ${lastInstallError.spec} failed ~${Math.round(sinceLast / 1000)}s ago ` +
         `(${lastInstallError.npmCode ?? 'error'}); backing off ${retryInS}s before retry. ` +
-        `Fix: ${copilotRecoveryCommand(pkgRoot)}`,
+        formatInstallRemediation(lastInstallError.npmCode, pkgRoot, lastInstallError.kind),
     );
   }
   lastInstallAttemptAt = Date.now();
@@ -577,6 +697,20 @@ export async function installCopilotCli(pkgRoot = findPackageRoot()): Promise<vo
   const pinned = resolveCliVersion(pkgRoot);
   const exactSpecs = [`${CLI_PACKAGE}@${pinned}`, ...platformInstallSpecs(pinned)];
   const exactLabel = exactSpecs.join(' ');
+  const target = resolveEffectiveNpmRegistryForPackage(CLI_PACKAGE, process.env, { cwd: pkgRoot });
+  const preflight = await preflightNpmRegistry(target.registry, { skip: target.skipPreflight });
+  if (!preflight.ok) {
+    const preflightErr = new Error(preflight.message) as Error & { npmCode?: string; stderr?: string };
+    preflightErr.npmCode = preflight.code ?? 'EREGISTRY_UNREACHABLE';
+    preflightErr.stderr = preflight.message;
+    slog.warn('CLI install registry preflight failed — skipping npm install', {
+      spec: exactLabel,
+      registry: preflight.registry,
+      npmCode: preflightErr.npmCode,
+      pkgRoot,
+    });
+    recordAndThrow(preflightErr, exactLabel, pkgRoot);
+  }
   slog.info('installing optional CLI', { spec: exactLabel, pkgRoot });
   try {
     await runInstallAndVerify(exactSpecs, pkgRoot, { preferOffline: true, registryArgs });
@@ -585,8 +719,25 @@ export async function installCopilotCli(pkgRoot = findPackageRoot()): Promise<vo
     return;
   } catch (err) {
     const e = err as Error & { npmCode?: string; stderr?: string };
-    const npmCode = e.npmCode ?? null;
-    const probe = `${npmCode ?? ''} ${e.stderr ?? e.message ?? ''}`;
+    const rawProbe = e.stderr ?? e.message ?? '';
+    const npmCode = e.npmCode ?? extractNpmErrorCode(rawProbe);
+    if (isNpmAuthError(npmCode, rawProbe)) {
+      slog.warn('CLI install failed with npm registry 401 Unauthorized — skipping retry', {
+        spec: exactLabel,
+        npmCode: npmCode ?? 'E401',
+        pkgRoot,
+      });
+      recordAndThrow(err, exactLabel, pkgRoot);
+    }
+    if (isNpmConnectivityError(npmCode, rawProbe)) {
+      slog.warn('CLI install failed with npm registry TLS/connectivity error — skipping retry', {
+        spec: exactLabel,
+        npmCode: npmCode ?? 'EREGISTRY_UNREACHABLE',
+        pkgRoot,
+      });
+      recordAndThrow(err, exactLabel, pkgRoot);
+    }
+    const probe = `${npmCode ?? ''} ${rawProbe}`;
     const isVersionGap =
       npmCode === 'ETARGET' || npmCode === 'E404' || /notarget|no matching version/i.test(probe);
     if (isVersionGap) {

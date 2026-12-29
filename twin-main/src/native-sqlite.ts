@@ -52,7 +52,7 @@ export function ensureSqlite(pkgRoot: string, mode: 'startup' | 'install' = 'sta
   if (mode === 'startup' && !/NODE_MODULE_VERSION\s+\d+/.test(initialError)) {
     throw new Error(`SQLite failed to load; not an ABI mismatch, so no automatic rebuild was attempted. ${initialError}`);
   }
-  const registryArgs = npmRegistryArgs();
+  const registryArgs = npmRegistryArgs(process.env, { cwd: pkgRoot });
 
   // This is shared by every bot using this code bundle, not a per-bot lock.
   const lockPath = join(pkgRoot, '.twin-sqlite-repair.lock');

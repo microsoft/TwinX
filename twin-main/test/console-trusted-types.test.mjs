@@ -4,6 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
+import vm from 'node:vm';
 import { setSanitizedHtml, parseSvgNode } from '../src/web/static/presentation.js';
 
 const staticDir = new URL('../src/web/static/', import.meta.url);
@@ -66,6 +67,7 @@ test('index.html has zero inline DOM event handlers and wires Trusted Types poli
   assert.match(html, /createPolicy\('twin-console-ui'/);
   assert.match(html, /createPolicy\('twin-monaco'/);
   assert.match(html, /trustedTypesPolicy:\s*policy/);
+  assert.match(html, /getWorkerUrl:\s*\(\)\s*=>\s*window\.__twinStaticUrl\('monaco-worker\.js'\)/);
   assert.match(html, /createTrustedTypesPolicy:\s*\(\)\s*=>\s*policy/);
   assert.match(html, /createScriptURL\(loaderUrl\)/);
   assert.match(html, /if \(cspNonce\) script\.nonce = cspNonce/);
@@ -158,4 +160,97 @@ test('parseSvgNode passes TrustedHTML to DOMParser.parseFromString when Trusted 
     if (prevDocument === undefined) delete globalThis.document;
     else globalThis.document = prevDocument;
   }
+});
+
+test('monaco-worker.js configures defaultWorkerFactory Trusted Types policy, strict monaco/vs/ URL boundary, and workerMain bootstrap', () => {
+  const workerSource = readFileSync(new URL('monaco-worker.js', staticDir), 'utf8');
+
+  for (const workerHref of [
+    'http://127.0.0.1:7331/_static/0123456789abcdef/monaco-worker.js',
+    'http://127.0.0.1:7331/monaco-worker.js',
+    'https://relay.example.test/portal/agent/bot-1/_static/0123456789abcdef/monaco-worker.js',
+    'https://relay.example.test/portal/agent/bot-1/monaco-worker.js',
+  ]) {
+    const parsed = new URL(workerHref);
+    const expectedBase = new URL('./monaco/', workerHref).href;
+    const expectedWorkerMain = `${expectedBase}vs/base/worker/workerMain.js`;
+    const createdPolicies = [];
+    const imported = [];
+    const selfObj = {
+      location: { href: workerHref, origin: parsed.origin },
+      trustedTypes: {
+        createPolicy(name, rules) {
+          createdPolicies.push(name);
+          return {
+            name,
+            createScriptURL(value) {
+              return { __trustedScriptUrl: rules.createScriptURL(value) };
+            },
+          };
+        },
+      },
+    };
+    vm.runInNewContext(workerSource, {
+      self: selfObj,
+      URL,
+      TypeError,
+      importScripts(url) { imported.push(url); },
+    });
+
+    assert.deepEqual(createdPolicies, ['defaultWorkerFactory']);
+    assert.equal(selfObj.MonacoEnvironment.baseUrl, expectedBase);
+    const ttPolicy = selfObj.MonacoEnvironment.createTrustedTypesPolicy('amdLoader');
+    assert.equal(ttPolicy.name, 'defaultWorkerFactory');
+    assert.equal(selfObj.workerttPolicy, ttPolicy);
+    assert.equal(selfObj.require.trustedTypesPolicy, ttPolicy);
+    assert.deepEqual(imported, [{ __trustedScriptUrl: expectedWorkerMain }]);
+
+    // Valid same-origin monaco/vs/* URLs (relative, absolute, query-string) are accepted.
+    assert.equal(
+      ttPolicy.createScriptURL('vs/language/json/jsonWorker.js').__trustedScriptUrl,
+      `${expectedBase}vs/language/json/jsonWorker.js`,
+    );
+    assert.equal(
+      ttPolicy.createScriptURL(`${expectedBase}vs/language/json/jsonWorker.js?v=1`).__trustedScriptUrl,
+      `${expectedBase}vs/language/json/jsonWorker.js?v=1`,
+    );
+
+    // Cross-origin, traversal, sibling prefix, non-monaco/vs, and non-HTTP schemes are rejected.
+    for (const blocked of [
+      'https://evil.example/monaco/vs/base/worker/workerMain.js',
+      '../app.js',
+      '../../evil.js',
+      `${expectedBase}vs/../app.js`,
+      `${expectedBase}vs-evil/x.js`,
+      `${parsed.origin}/app.js`,
+      'blob:https://relay.example.test/00000000-0000-4000-8000-000000000000',
+      'data:text/javascript,alert(1)',
+      'javascript:alert(1)',
+    ]) {
+      assert.throws(() => ttPolicy.createScriptURL(blocked), TypeError, `expected reject for ${blocked} (${workerHref})`);
+    }
+  }
+
+  // Fallback when Trusted Types is not present (e.g. non-Chromium browsers).
+  const importedPlain = [];
+  const plainSelf = {
+    location: {
+      href: 'https://relay.example.test/portal/agent/bot-1/_static/0123456789abcdef/monaco-worker.js',
+      origin: 'https://relay.example.test',
+    },
+  };
+  vm.runInNewContext(workerSource, {
+    self: plainSelf,
+    URL,
+    TypeError,
+    importScripts(url) { importedPlain.push(url); },
+  });
+  assert.equal(
+    plainSelf.MonacoEnvironment.baseUrl,
+    'https://relay.example.test/portal/agent/bot-1/_static/0123456789abcdef/monaco/',
+  );
+  assert.equal(plainSelf.MonacoEnvironment.createTrustedTypesPolicy, undefined);
+  assert.deepEqual(importedPlain, [
+    'https://relay.example.test/portal/agent/bot-1/_static/0123456789abcdef/monaco/vs/base/worker/workerMain.js',
+  ]);
 });

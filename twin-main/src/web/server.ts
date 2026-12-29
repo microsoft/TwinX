@@ -530,6 +530,7 @@ export function resolveStaticBuild(candidates: string[]): { staticDir: string; a
         `_static/${manifest.assetHash}/styles-shell.css`,
         `_static/${manifest.assetHash}/styles-pages.css`,
         `_static/${manifest.assetHash}/presentation.js`,
+        `window.__twinStaticUrl('monaco-worker.js')`,
         `window.__twinStaticUrl('monaco/vs/loader.js')`,
         `window.__twinStaticBase = '/_static/${manifest.assetHash}'`,
         `window.__twinStaticUrl('monaco/vs')`,

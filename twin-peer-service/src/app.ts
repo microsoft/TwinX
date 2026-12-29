@@ -31,6 +31,9 @@ function objectBody(request: Request): Record<string, unknown> {
   return request.body as Record<string, unknown>;
 }
 
+export const PEER_DEFAULT_CSP =
+  "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
 export function createApp(options: {
   authenticator: EntraBearerAuthenticator;
   service: PeerService;
@@ -39,6 +42,15 @@ export function createApp(options: {
 }): Express {
   const app = express();
   app.disable('x-powered-by');
+  app.use((_request, response, next) => {
+    response.set({
+      'Strict-Transport-Security': 'max-age=31536000',
+      'X-Content-Type-Options': 'nosniff',
+      'Cache-Control': 'no-store',
+      'Content-Security-Policy': PEER_DEFAULT_CSP,
+    });
+    next();
+  });
   app.use(express.json({ limit: '256kb' }));
   app.use((request, response, next) => {
     const startedAtMs = Date.now();
@@ -225,6 +237,10 @@ export function createApp(options: {
       },
     }),
   );
+
+  app.use((_request, response) => {
+    response.status(404).json({ error: 'not found' });
+  });
 
   const errorHandler: ErrorRequestHandler = (error, request, response, _next) => {
     const status = error instanceof HttpError ? error.status : 500;

@@ -36,6 +36,9 @@ export function errorFields(error) {
   return { error: scrub(error instanceof Error ? error.message : error), stack: error instanceof Error ? scrub(error.stack) : undefined };
 }
 
+export const IDP_DEFAULT_CSP =
+  "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
 export function createApp({
   verifyCaller, getToken, allowedCallerOid, providerId, serviceClientId, tenantId, audience,
   legacyBotAppId, deploymentId, strictAppClaims = false, logger = log,
@@ -46,7 +49,13 @@ export function createApp({
     const suppliedId = req.get('x-request-id');
     const requestId = /^[a-f0-9-]{36}$/i.test(suppliedId ?? '') ? suppliedId : randomUUID();
     res.locals.requestId = requestId;
-    res.set({ 'x-request-id': requestId, 'Cache-Control': 'no-store' });
+    res.set({
+      'x-request-id': requestId,
+      'Strict-Transport-Security': 'max-age=31536000',
+      'X-Content-Type-Options': 'nosniff',
+      'Cache-Control': 'no-store',
+      'Content-Security-Policy': IDP_DEFAULT_CSP,
+    });
     const started = Date.now();
     logger.info('request.received', { requestId, method: req.method, path: req.path });
     res.on('finish', () => logger.info('request.completed', { requestId, status: res.statusCode, durationMs: Date.now() - started }));

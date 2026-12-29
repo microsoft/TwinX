@@ -526,6 +526,33 @@ test('Portal WA-1 preserves public assets, Console tunnel policy, unrelated comp
   assert.equal(unrelated.headers.get('permissions-policy'), RELAY_PERMISSIONS_POLICY);
   assert.equal(unrelated.headers.get('cross-origin-resource-policy'), 'same-origin');
   assert.equal(unrelated.headers.get('content-security-policy'), `${RELAY_DEFAULT_CSP}; sandbox`);
+
+  // Relay API endpoints (/api/*, /peer/*) and JSON / no-store responses must never be compressed.
+  const largePayload = { status: 'ok', detail: 'relay api payload '.repeat(200) };
+  app.get('/api/fixture-health', (_req, res) => res.json(largePayload));
+  const subApi = express.Router();
+  subApi.get('/plain', (_req, res) => res.set('Cache-Control', 'public, max-age=60').type('text/plain').send(text));
+  app.use('/api/sub', subApi);
+  app.get('/peer/fixture-status', (_req, res) => res.type('text/plain').send(text));
+  app.get('/fixture-json', (_req, res) => res.json(largePayload));
+  app.get('/fixture-no-store', (_req, res) => res.set('Cache-Control', 'no-store').type('text/plain').send(text));
+
+  for (const [path, expectNoStore] of [
+    ['/api/fixture-health', true],
+    ['/api/sub/plain', false],
+    ['/peer/fixture-status', true],
+    ['/fixture-json', false],
+    ['/fixture-no-store', true],
+  ]) {
+    const res = await fetch(base + path, { headers });
+    const body = await res.text();
+    assert.equal(res.status, 200, path);
+    assert.ok(Buffer.byteLength(body) > 1024, `${path} should exceed compression threshold`);
+    assert.equal(res.headers.get('content-encoding'), null, `${path} must not be compressed`);
+    if (expectNoStore) {
+      assert.match(res.headers.get('cache-control') ?? '', /\bno-store\b/, path);
+    }
+  }
 });
 
 test('Portal WA-5 rejects unsupported methods and does not expose parser or route exceptions', async t => {

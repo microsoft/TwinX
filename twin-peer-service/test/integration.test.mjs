@@ -927,3 +927,26 @@ test('immediate message carries twin.peer.teamsMessageId, rejects invalid values
   assert.equal(delivered[0].message.metadata?.['twin.peer.teamsMessageId'], '1798039197508');
   void t;
 });
+
+test('Peer service emits standard security headers across health, API, auth error, and 404 responses', async () => {
+  const expectedCsp = "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+  const tokenOne = await harness.token(relayOne);
+  const responses = [
+    await fetch(`${harness.baseUrl}/healthz`),
+    await fetch(`${harness.baseUrl}/v1/peers?botId=${botOne}&scopeId=scope-a`),
+    await fetch(`${harness.baseUrl}/v1/peers?botId=${botOne}&scopeId=scope-a`, {
+      headers: { authorization: `Bearer ${tokenOne}` },
+    }),
+    await fetch(`${harness.baseUrl}/v1/unknown-route`, {
+      headers: { authorization: `Bearer ${tokenOne}` },
+    }),
+  ];
+  assert.deepEqual(responses.map((r) => r.status), [200, 401, 200, 404]);
+  for (const res of responses) {
+    assert.equal(res.headers.get('strict-transport-security'), 'max-age=31536000', res.url);
+    assert.equal(res.headers.get('x-content-type-options'), 'nosniff', res.url);
+    assert.match(res.headers.get('cache-control') ?? '', /\bno-store\b/, res.url);
+    assert.equal(res.headers.get('content-security-policy'), expectedCsp, res.url);
+    assert.equal(res.headers.get('x-powered-by'), null, res.url);
+  }
+});

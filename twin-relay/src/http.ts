@@ -279,12 +279,20 @@ export function configureRelayHttp(app: Express, options?: RelayHttpOptions): vo
   };
   app.use('/portal', portalResponse);
   app.all(['/', '/whats-new'], portalResponse);
+  app.use(['/api', '/peer'], (_req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    next();
+  });
   app.use(compression({
     filter: (req, res) => {
-      if (res.locals.portalResponse && String(res.getHeader('Cache-Control') ?? '')
+      const fullPath = (req.originalUrl || req.url || req.path).split('?', 1)[0] ?? '';
+      if (/^\/(?:api|peer|portal\/api)(?:\/|$)/i.test(fullPath)) return false;
+      if (String(res.getHeader('Cache-Control') ?? '')
         .split(',').some(value => value.trim().toLowerCase() === 'no-store')) return false;
-      return String(res.getHeader('Content-Type') ?? '').toLowerCase().startsWith('text/event-stream')
-        ? false : compression.filter(req, res);
+      const contentType = String(res.getHeader('Content-Type') ?? '').toLowerCase();
+      if (contentType.startsWith('text/event-stream')
+        || /^application\/(?:[a-z0-9.+-]+\+)?json\b/.test(contentType)) return false;
+      return compression.filter(req, res);
     },
   }));
   app.use(express.json({ limit: '4mb' }));

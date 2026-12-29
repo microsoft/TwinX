@@ -103,13 +103,38 @@ export class EntraBearerAuthenticator {
       ) {
         throw new Error('relay principal is not allowed');
       }
+      const clientIp = String(request.headers['x-forwarded-for'] ?? '').split(',', 1)[0].trim()
+        || request.ip
+        || request.socket?.remoteAddress
+        || '127.0.0.1';
+      const userAgent = request.get('user-agent')?.trim() || undefined;
+      const uriStem = (request.originalUrl || request.url || '/').split('?', 1)[0];
+      const uti = typeof payload.uti === 'string' && payload.uti.trim().length > 0 ? payload.uti.trim() : undefined;
+      const appId = (typeof payload.azp === 'string' && payload.azp) || (typeof payload.appid === 'string' && payload.appid) || undefined;
+      response.locals.auditIdentity = {
+        oid: principal.oid,
+        ...(appId ? { appId } : {}),
+        ...(uti ? { uti } : {}),
+      };
       peerLog.info('peer-auth', 'authentication.accepted', {
         decision: 'allow',
         validator: 'jose',
+        oid: principal.oid,
+        ...(appId ? { appId } : {}),
+        ...(uti ? { uti } : {}),
+        clientIp,
+        ...(userAgent ? { userAgent } : {}),
+        uriStem,
       });
       (request as AuthenticatedRequest)[PRINCIPAL] = principal;
       next();
     } catch (error) {
+      const clientIp = String(request.headers['x-forwarded-for'] ?? '').split(',', 1)[0].trim()
+        || request.ip
+        || request.socket?.remoteAddress
+        || '127.0.0.1';
+      const userAgent = request.get('user-agent')?.trim() || undefined;
+      const uriStem = (request.originalUrl || request.url || '/').split('?', 1)[0];
       const token = request
         .header('authorization')
         ?.slice('Bearer '.length)
@@ -136,6 +161,9 @@ export class EntraBearerAuthenticator {
         decision: 'deny',
         validator: 'jose',
         claims,
+        clientIp,
+        ...(userAgent ? { userAgent } : {}),
+        uriStem,
         ...errorFields(error),
       });
       response.setHeader('WWW-Authenticate', 'Bearer error="invalid_token"');

@@ -20,7 +20,7 @@ async function fixture(t, options = {}) {
     logger, allowedCallerOid: 'relay-oid', providerId: 'group-a', serviceClientId, tenantId, deploymentId: 'test-package',
     verifyCaller: async bearer => {
       if (bearer === 'invalid') throw new Error('Invalid JWT');
-      return { oid: bearer === 'other-relay' ? 'other' : 'relay-oid', ...(bearer === 'user' ? { scp: 'delegated' } : {}) };
+      return { oid: bearer === 'other-relay' ? 'other' : 'relay-oid', uti: 'test-uti-123', azp: 'caller-app-id', ...(bearer === 'user' ? { scp: 'delegated' } : {}) };
     },
     getToken: async (id, scope) => {
       calls.push({ id, scope });
@@ -54,6 +54,11 @@ test('multi-bot connector and activity protocol is authenticated, scoped, and sa
   for (const event of ['request.received', 'auth.accepted', 'token.acquire.start', 'token.acquire.success', 'request.completed']) {
     assert.ok(entries.some(entry => entry.event === event && entry.requestId === 'adcd948a-7fe9-455d-8a47-508b057ec82f'), event);
   }
+  const acceptedLog = entries.find(entry => entry.event === 'auth.accepted');
+  assert.equal(acceptedLog.uti, 'test-uti-123');
+  assert.equal(acceptedLog.appId, 'caller-app-id');
+  assert.ok(acceptedLog.clientIp);
+  assert.equal(acceptedLog.uriStem, '/v1/status');
   assert.ok(!JSON.stringify(entries).includes(token()));
   assert.ok(!JSON.stringify(entries).includes('relay-token'));
 });

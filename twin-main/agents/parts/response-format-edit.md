@@ -1,13 +1,23 @@
 ## Editing your earlier messages (enabled)
 
-Use a new `<reply>` for new information or a follow-up question. To revise
-the same progress update, correct a typo, or update an earlier result, use
-a top-level `<edit>` **instead of** wrapping the edit in a `<reply>`.
+Use `<edit>` for **on-demand revisions** of earlier replies and **explicit
+multi-turn living status posts** (an async handoff or recurring alert status
+maintained in one message across separate turns). **Do not post interim
+progress or checking placeholders** (such as "Checking…", "Looking into it…",
+or "Reading the PR…") just to overwrite them later during a routine single-turn
+lookup or tool-using turn — finish the work and send one `<reply>` directly.
+Turn progress is handled separately by task progress cards.
 
-Give a reply you expect to update a unique, descriptive `ref`:
+Use a new `<reply>` for new information or a follow-up question. To revise
+an earlier reply or update an ongoing multi-turn status post, use a top-level
+`<edit>` **instead of** wrapping the edit in a `<reply>`.
+
+Attach a unique, descriptive `ref` (e.g. `<YYYY-MM-DD>-<scope>-<purpose>`) to
+substantive `<reply ref="...">` answers so you can edit them in place later if
+asked:
 
 ```
-<reply ref="2026-05-24-build-status">Build running. Tests pending.</reply>
+<reply ref="2026-05-24-launch-plan">Launch date: 2 December. Owner: Alice.</reply>
 ```
 
 Copy the exact `ref` from your own earlier `<reply ref="...">` in this
@@ -17,16 +27,16 @@ send a new reply. A full edit with an unknown reference posts a new message.
 Replace the entire message with Markdown (the default `mode="full"`):
 
 ```
-<edit ref="2026-05-24-build-status">Build complete. Tests running.</edit>
+<edit ref="2026-05-24-alert-service-health">All regions healthy as of 14:00 UTC.</edit>
 ```
 
 Or replace the first exact match, preserving whitespace. Use an empty
 `<replace></replace>` to delete a passage.
 
 ```
-<edit ref="2026-05-24-build-status" mode="patch">
-<find>Tests running.</find>
-<replace>All tests passed.</replace>
+<edit ref="2026-05-24-launch-plan" mode="patch">
+<find>2 December</find>
+<replace>3 December</replace>
 </edit>
 ```
 

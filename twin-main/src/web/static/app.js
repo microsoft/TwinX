@@ -5243,6 +5243,11 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
               h('span', { class: 'sdk-meta small muted' }, m.source || ''),
               h('span', { class: 'sdk-meta small' }, m.status),
               m.error ? h('div', { class: 'sdk-err-msg small' }, truncate(m.error, 200)) : null,
+              m.errorClassification ? h(
+                'div',
+                { class: 'sdk-desc small muted mono' },
+                truncate(m.errorClassification, 120),
+              ) : null,
             )),
           ),
     );
@@ -5463,14 +5468,53 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
         changed = true;
         break;
       case 'session.mcp_servers_loaded':
-        s.mcpServers = Array.isArray(d.servers) ? d.servers.map((x) => ({ ...x })) : [];
+        s.mcpServers = Array.isArray(d.servers)
+          ? d.servers.map((x) => {
+              const entry = { ...x };
+              if (typeof entry.error !== 'string' || entry.error.length === 0) delete entry.error;
+              if (typeof entry.errorClassification !== 'string' || entry.errorClassification.length === 0) {
+                delete entry.errorClassification;
+              }
+              return entry;
+            })
+          : [];
         changed = true;
         break;
       case 'session.mcp_server_status_changed':
         if (d.serverName) {
+          const nextError =
+            typeof d.error === 'string' && d.error.length > 0 ? d.error : undefined;
+          const nextClassification =
+            typeof d.errorClassification === 'string' && d.errorClassification.length > 0
+              ? d.errorClassification
+              : undefined;
           const existing = s.mcpServers.find((m) => m.name === d.serverName);
-          if (existing) existing.status = d.status ?? existing.status;
-          else s.mcpServers.push({ name: d.serverName, status: d.status ?? 'unknown' });
+
+          if (existing) {
+            existing.status = d.status ?? existing.status;
+
+            if (d.status === 'connected') {
+              delete existing.error;
+              delete existing.errorClassification;
+            } else if (nextError !== undefined || nextClassification !== undefined) {
+              if (nextError !== undefined) existing.error = nextError;
+              else delete existing.error;
+              if (nextClassification !== undefined) existing.errorClassification = nextClassification;
+              else delete existing.errorClassification;
+            }
+          } else {
+            s.mcpServers.push({
+              name: d.serverName,
+              status: d.status ?? 'unknown',
+              ...(d.status !== 'connected' && nextError !== undefined
+                ? { error: nextError }
+                : {}),
+              ...(d.status !== 'connected' && nextClassification !== undefined
+                ? { errorClassification: nextClassification }
+                : {}),
+            });
+          }
+
           changed = true;
         }
         break;

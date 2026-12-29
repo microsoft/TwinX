@@ -3,6 +3,7 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { runInNewContext } from 'node:vm';
 import {
   existsSync,
   mkdirSync,
@@ -19,9 +20,115 @@ import { tmpdir } from 'node:os';
 import { configureRepoDataDir, REPO_DATA_DIR } from '../dist/config.js';
 import { configureLogDir, flushLogs } from '../dist/log.js';
 import { ConversationWorker } from '../dist/agent/worker.js';
-import { SdkEventLog, SDK_EVENT_LOG_LIMITS } from '../dist/web/sdk-event-log.js';
+import { applyEventToSnapshot, emptySnapshot, SdkEventLog, SDK_EVENT_LOG_LIMITS } from '../dist/web/sdk-event-log.js';
 import { SseBroker } from '../dist/web/sse-broker.js';
 
+test('Snapshot MCP status reducer updates diagnostic pairs across transitions', () => {
+  const snapshot = emptySnapshot('conv-mcp');
+  const update = (data) => applyEventToSnapshot(snapshot, {
+    type: 'session.mcp_server_status_changed', data,
+  });
+  update({ serverName: 'new', status: 'failed', error: 'first', errorClassification: 'connection' });
+  const server = snapshot.mcpServers[0];
+  assert.equal(server.error, 'first');
+  assert.equal(server.errorClassification, 'connection');
+  update({ serverName: 'new', status: 'failed' });
+  assert.equal(server.error, 'first');
+  assert.equal(server.errorClassification, 'connection');
+  // Non-string/empty fields are ignored safely without throwing or clearing retained diagnostics.
+  update({ serverName: 'new', status: 'failed', error: null, errorClassification: '' });
+  assert.equal(server.error, 'first');
+  assert.equal(server.errorClassification, 'connection');
+  // New error without classification clears stale classification.
+  update({ serverName: 'new', status: 'failed', error: 'second' });
+  assert.equal(server.error, 'second');
+  assert.equal(server.errorClassification, undefined);
+  // New classification without error clears stale error.
+  update({ serverName: 'new', status: 'failed', errorClassification: 'timeout' });
+  assert.equal(server.error, undefined);
+  assert.equal(server.errorClassification, 'timeout');
+  // Direct snapshot application redacts credentials in both error and errorClassification.
+  update({
+    serverName: 'new',
+    status: 'failed',
+    error: 'Auth failed: Bearer direct-secret-1',
+    errorClassification: 'Bearer direct-secret-2',
+  });
+  assert.ok(server.error.includes('[redacted credential]'));
+  assert.ok(!server.error.includes('direct-secret-1'));
+  assert.ok(server.errorClassification.includes('[redacted credential]'));
+  assert.ok(!server.errorClassification.includes('direct-secret-2'));
+  // Recovery clears both fields even if stray failure fields are present.
+  update({ serverName: 'new', status: 'connected', error: 'stale', errorClassification: 'timeout' });
+  assert.equal(server.status, 'connected');
+  assert.equal(server.error, undefined);
+  assert.equal(server.errorClassification, undefined);
+  // Newly discovered connected server ignores stray failure fields.
+  update({ serverName: 'healthy', status: 'connected', error: 'ignored', errorClassification: 'ignored' });
+  const healthy = snapshot.mcpServers.find((s) => s.name === 'healthy');
+  assert.equal(healthy.status, 'connected');
+  assert.equal(healthy.error, undefined);
+  assert.equal(healthy.errorClassification, undefined);
+
+  // Initial mcp_servers_loaded snapshots also redact credentials in failure diagnostics.
+  applyEventToSnapshot(snapshot, {
+    type: 'session.mcp_servers_loaded',
+    data: {
+      servers: [
+        {
+          name: 'loaded',
+          status: 'failed',
+          error: 'Auth failed: Bearer loaded-secret-1',
+          errorClassification: 'Bearer loaded-secret-2',
+        },
+        { name: 'clean', status: 'connected', error: '', errorClassification: null },
+      ],
+    },
+  });
+  const loaded = snapshot.mcpServers.find((s) => s.name === 'loaded');
+  assert.ok(loaded.error.includes('[redacted credential]'));
+  assert.ok(!loaded.error.includes('loaded-secret-1'));
+  assert.ok(loaded.errorClassification.includes('[redacted credential]'));
+  assert.ok(!loaded.errorClassification.includes('loaded-secret-2'));
+  const clean = snapshot.mcpServers.find((s) => s.name === 'clean');
+  assert.equal(clean.error, undefined);
+  assert.equal(clean.errorClassification, undefined);
+});
+
+test('Live MCP status reducer matches snapshot reducer across transitions', () => {
+  const appJs = readFileSync(new URL('../src/web/static/app.js', import.meta.url), 'utf8');
+  const start = appJs.indexOf('  function reduceSnapshot(msg) {');
+  const end = appJs.indexOf('  function onSdkMessage(msg) {', start);
+  assert.ok(start >= 0 && end > start, 'expected live reducer and following handler');
+  const sdkSnapshot = { mcpServers: [] };
+  const snapshot = emptySnapshot('conv-mcp-parity');
+  const reduceSnapshot = runInNewContext(appJs.slice(start, end) + '\nreduceSnapshot;', { sdkSnapshot });
+  const events = [
+    {
+      type: 'session.mcp_servers_loaded',
+      data: {
+        servers: [
+          { name: 'init', status: 'failed', error: 'boot failed', errorClassification: 401 },
+          { name: 'empty', status: 'connected', error: '', errorClassification: null },
+        ],
+      },
+    },
+    { type: 'session.mcp_server_status_changed', data: { serverName: 'new', status: 'failed', error: 'first', errorClassification: 'connection' } },
+    { type: 'session.mcp_server_status_changed', data: { serverName: 'new', status: 'failed' } },
+    { type: 'session.mcp_server_status_changed', data: { serverName: 'new', status: 'failed', error: null, errorClassification: '' } },
+    { type: 'session.mcp_server_status_changed', data: { serverName: 'new', status: 'failed', error: 'second' } },
+    { type: 'session.mcp_server_status_changed', data: { serverName: 'new', status: 'failed', errorClassification: 'timeout' } },
+    { type: 'session.mcp_server_status_changed', data: { serverName: 'new', status: 'failed', error: 'third', errorClassification: 'authentication' } },
+    { type: 'session.mcp_server_status_changed', data: { serverName: 'new', status: 'connected', error: 'stale', errorClassification: 'authentication' } },
+    { type: 'session.mcp_server_status_changed', data: { serverName: 'healthy', status: 'connected', error: 'ignored', errorClassification: 'ignored' } },
+  ];
+
+  for (const event of events) {
+    assert.equal(reduceSnapshot(event), true);
+    applyEventToSnapshot(snapshot, event);
+    assert.deepEqual(structuredClone(sdkSnapshot.mcpServers), snapshot.mcpServers);
+  }
+});
 function utcDayOffset(daysAgo) {
   return new Date(Date.now() - daysAgo * 86_400_000).toISOString().slice(0, 10);
 }
@@ -136,6 +243,81 @@ test('SdkEventLog skips raw tool.shell_output persistence while retaining lifecy
   assert.equal(snap.recentTools.length, 1);
   assert.equal(snap.recentTools[0].toolCallId, 'call-1');
   assert.equal(snap.recentTools[0].success, true);
+});
+
+test('SdkEventLog retains MCP failure diagnostics, clears them on recovery, and redacts credentials', async t => {
+  withTempDataDir(t);
+  const sdkLog = new SdkEventLog();
+  t.after(() => sdkLog.close());
+
+  const conversationId = 'conv-mcp';
+
+  sdkLog.append(conversationId, {
+    type: 'session.mcp_server_status_changed',
+    data: {
+      serverName: 'github',
+      status: 'failed',
+      error: 'Authentication failed: Bearer abc123-secret',
+      errorClassification: 'authentication',
+    },
+  });
+
+  let snap = sdkLog.getSnapshot(conversationId);
+  let server = snap.mcpServers.find(s => s.name === 'github');
+
+  assert.equal(server.status, 'failed');
+  assert.equal(server.errorClassification, 'authentication');
+  assert.ok(server.error.includes('[redacted credential]'));
+  assert.ok(!server.error.includes('abc123-secret'));
+
+  // A subsequent failure without new diagnostics must retain existing details.
+  sdkLog.append(conversationId, {
+    type: 'session.mcp_server_status_changed',
+    data: {
+      serverName: 'github',
+      status: 'failed',
+    },
+  });
+
+  snap = sdkLog.getSnapshot(conversationId);
+  server = snap.mcpServers.find(s => s.name === 'github');
+
+  assert.equal(server.errorClassification, 'authentication');
+  assert.ok(server.error.includes('[redacted credential]'));
+
+  // Recovery must clear stale diagnostics.
+  sdkLog.append(conversationId, {
+    type: 'session.mcp_server_status_changed',
+    data: {
+      serverName: 'github',
+      status: 'connected',
+    },
+  });
+
+  snap = sdkLog.getSnapshot(conversationId);
+  server = snap.mcpServers.find(s => s.name === 'github');
+
+  assert.equal(server.status, 'connected');
+  assert.equal(server.error, undefined);
+  assert.equal(server.errorClassification, undefined);
+
+  // Newly discovered servers must also retain failure diagnostics.
+  sdkLog.append(conversationId, {
+    type: 'session.mcp_server_status_changed',
+    data: {
+      serverName: 'new-server',
+      status: 'failed',
+      error: 'Connection refused',
+      errorClassification: 'connection',
+    },
+  });
+
+  snap = sdkLog.getSnapshot(conversationId);
+  server = snap.mcpServers.find(s => s.name === 'new-server');
+
+  assert.equal(server.status, 'failed');
+  assert.equal(server.error, 'Connection refused');
+  assert.equal(server.errorClassification, 'connection');
 });
 
 test('SdkEventLog enforces per-record and per-file byte limits with valid JSONL tail-trimming', async t => {
@@ -293,4 +475,32 @@ test('SseBroker skips serialization when no subscriber matches and still redacts
   assert.ok(wire.includes('[redacted credential]'));
   assert.ok(!wire.includes('ghp_' + '1'.repeat(36)));
   unsub();
+
+  // MCP failure diagnostics must be sanitized while preserving classification.
+  let mcpWire = '';
+  const unsubMcp = broker.subscribe(
+    { set() {}, write(s) { mcpWire += s; }, end() {} },
+    'sdk',
+    'chat-mcp',
+  );
+
+  broker.publish({
+    channel: 'sdk',
+    conversationId: 'chat-mcp',
+    data: {
+      type: 'session.mcp_server_status_changed',
+      data: {
+        serverName: 'github',
+        status: 'failed',
+        error: 'Authentication failed: Bearer secret-token-123',
+        errorClassification: 'authentication',
+      },
+    },
+  });
+
+  assert.ok(mcpWire.includes('authentication'));
+  assert.ok(mcpWire.includes('[redacted credential]'));
+  assert.ok(!mcpWire.includes('secret-token-123'));
+
+  unsubMcp();
 });

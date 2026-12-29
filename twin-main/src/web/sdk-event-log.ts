@@ -49,7 +49,10 @@ import { join, resolve, sep } from 'node:path';
 import { createHash } from 'node:crypto';
 import { REPO_DATA_DIR } from '../config.js';
 import { getLogger } from '../log.js';
-import { stringifyDiagnostic } from '../diagnostic-redaction.js';
+import {
+  redactDiagnosticText,
+  stringifyDiagnostic,
+} from '../diagnostic-redaction.js';
 
 const slog = getLogger('sdk-event-log');
 
@@ -93,6 +96,7 @@ export interface McpServerInfo {
   status: string;
   source?: string;
   error?: string;
+  errorClassification?: string;
 }
 
 export interface SkillInfo {
@@ -1251,15 +1255,70 @@ export function applyEventToSnapshot(snap: SdkSnapshot, ev: unknown): void {
     }
     case 'session.mcp_servers_loaded': {
       const d = (e.data ?? {}) as { servers?: McpServerInfo[] };
-      if (Array.isArray(d.servers)) snap.mcpServers = d.servers.map((s) => ({ ...s }));
+      if (Array.isArray(d.servers)) {
+        snap.mcpServers = d.servers.map((s) => {
+          const entry: McpServerInfo = { ...s };
+          if (typeof s.error === 'string' && s.error.length > 0) {
+            entry.error = redactDiagnosticText(s.error);
+          } else {
+            delete entry.error;
+          }
+          if (typeof s.errorClassification === 'string' && s.errorClassification.length > 0) {
+            entry.errorClassification = redactDiagnosticText(s.errorClassification);
+          } else {
+            delete entry.errorClassification;
+          }
+          return entry;
+        });
+      }
       return;
     }
     case 'session.mcp_server_status_changed': {
-      const d = (e.data ?? {}) as { serverName?: string; status?: string };
+      const d = (e.data ?? {}) as {
+        serverName?: string;
+        status?: string;
+        error?: unknown;
+        errorClassification?: unknown;
+      };
+
       if (!d.serverName) return;
+
+      const sanitizedError =
+        typeof d.error === 'string' && d.error.length > 0
+          ? redactDiagnosticText(d.error)
+          : undefined;
+      const sanitizedClassification =
+        typeof d.errorClassification === 'string' && d.errorClassification.length > 0
+          ? redactDiagnosticText(d.errorClassification)
+          : undefined;
+
       const existing = snap.mcpServers.find((s) => s.name === d.serverName);
-      if (existing) existing.status = d.status ?? existing.status;
-      else snap.mcpServers.push({ name: d.serverName, status: d.status ?? 'unknown' });
+
+      if (existing) {
+        existing.status = d.status ?? existing.status;
+
+        if (d.status === 'connected') {
+          delete existing.error;
+          delete existing.errorClassification;
+        } else if (sanitizedError !== undefined || sanitizedClassification !== undefined) {
+          if (sanitizedError !== undefined) existing.error = sanitizedError;
+          else delete existing.error;
+          if (sanitizedClassification !== undefined) existing.errorClassification = sanitizedClassification;
+          else delete existing.errorClassification;
+        }
+      } else {
+        snap.mcpServers.push({
+          name: d.serverName,
+          status: d.status ?? 'unknown',
+          ...(d.status !== 'connected' && sanitizedError !== undefined
+            ? { error: sanitizedError }
+            : {}),
+          ...(d.status !== 'connected' && sanitizedClassification !== undefined
+            ? { errorClassification: sanitizedClassification }
+            : {}),
+        });
+      }
+
       return;
     }
     case 'session.custom_agents_updated': {

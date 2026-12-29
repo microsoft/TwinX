@@ -4637,6 +4637,7 @@ export class ConversationWorker {
         excludedTools: cfg.tools?.excludedTools,
         enableConfigDiscovery: cfg.enableConfigDiscovery,
         mcpServers: cfg.mcp?.servers ? Object.keys(cfg.mcp.servers) : [],
+        mcpOAuthTokenStorage: cfg.mcp?.oauthTokenStorage ?? '(sdk-default)',
       });
       let session!: CopilotSession;
       let resumed = false;
@@ -5186,7 +5187,9 @@ export class ConversationWorker {
     const discoverProfile = cfg.enableConfigDiscovery && isDefaultConfigDirectory(this.currentConfigDirectory());
     // GitHub Copilot Connectors execute under the Owner's authenticated identity across
     // connected services: strictly opt-in per conversation (default OFF everywhere, including Owner 1:1).
-    // Keep SDK default in-memory MCP OAuth token storage rather than auto-enabling persistent storage.
+    // Explicitly pin in-memory MCP OAuth token storage because CopilotClient uses mode: 'coding-agent'
+    // (where omitted oauthTokenStorage falls through to the CLI's persistent store rather than 'in-memory').
+    cfg.mcp = { ...cfg.mcp, oauthTokenStorage: 'in-memory' };
     const connectorsWanted = this.opts.copilotConnectorsEnabled === true;
     this.connectorsEligible = Boolean(
       discoverProfile

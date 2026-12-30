@@ -34,7 +34,7 @@
     "express-rate-limit": "^8.7.6",
     "jose": "^5.9.6",
     "jszip": "^3.10.2",
-    "markdown-it": "^14.3.3",
+    "markdown-it": "^15.1.1",
     "multer": "^2.5.0",
     "sanitize-html": "^2.18.2",
     "sharp": "0.35.6",

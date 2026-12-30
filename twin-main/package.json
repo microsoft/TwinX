@@ -34,7 +34,7 @@
     "@github/copilot": "1.0.125",
     "@microsoft/copilot-sdk": "2.0.12",
     "@modelcontextprotocol/sdk": "^1.32.2",
-    "better-sqlite3": "^12.10.0",
+    "better-sqlite3": "^13.2.0",
     "commander": "^12.1.0",
     "cron-parser": "^5.10.1",
     "express": "^5.0.1",

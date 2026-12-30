@@ -14,7 +14,6 @@
 - On the **portal → your bot**, enable **Online/offline notifications** to receive status changes in your personal chat. The service admin must enable this feature.
 - Windows monthly updates may restart the computer and take Twin offline. Start Twin again after the update.
 - **Settings → Keep this machine awake** helps prevent sleep, but cannot wake an offline computer or prevent an OS restart.
-- **Global Secure Access (GSA) disconnect hint (Windows, automatic):** During network or transport disconnects (not sign-in or policy errors), Twin automatically checks whether the Windows GSA client services are installed and running. On Windows laptops with GSA installed, Console (**Instance status** and **Settings → Connection and sign-in**), disconnect logs, and `node dist/index.js status` (or `twin status`) surface a hint when a core GSA service is stopped (*start or sign in to GSA and retry*) or an advisory reminder when services are running (*verify GSA is not paused or signed out, then retry*). The hint clears automatically once Twin reconnects. Microsoft Dev Box hosts, non-Windows machines, and machines without GSA installed are excluded so no GSA hint appears there. There is no setting to enable.
 
 ## Install or sign in
 

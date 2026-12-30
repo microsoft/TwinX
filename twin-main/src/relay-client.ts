@@ -124,8 +124,6 @@ export interface RelayClientOptions {
   hasPeerTask?: (taskId: string) => boolean;
   /** Socket disconnected. Fires every time the underlying socket drops. */
   onDisconnected?: (reason: string) => void;
-  /** Transport/network connect or reconnect failure while Socket.IO retries. */
-  onTransportError?: (reason: string) => void;
   log?: (line: string) => void;
 }
 
@@ -164,12 +162,6 @@ export class RelayClient implements MessageOutput, ReactionOutput, PeerTransport
       this.log(`[relay] disconnected reason=${reason}`);
       try { this.opts.onDisconnected?.(reason); } catch (err) {
         this.log(`[relay] onDisconnected threw: ${(err as Error).message}`);
-      }
-    });
-
-    this.inner.on('transport-error', (reason: string) => {
-      try { this.opts.onTransportError?.(reason); } catch (err) {
-        this.log(`[relay] onTransportError threw: ${(err as Error).message}`);
       }
     });
 
@@ -500,7 +492,6 @@ export function createRelayClient(opts: {
   ) => Promise<{ stopped: boolean; reason?: string }>;
   hasPeerTask?: (taskId: string) => boolean;
   onDisconnected?: (reason: string) => void;
-  onTransportError?: (reason: string) => void;
   log?: (line: string) => void;
   onSocketReady?: (socket: import('socket.io-client').Socket) => void;
 }): RelayClient {
@@ -528,7 +519,6 @@ export function createRelayClient(opts: {
     onPeerTaskCancel: opts.onPeerTaskCancel,
     hasPeerTask: opts.hasPeerTask,
     onDisconnected: opts.onDisconnected,
-    onTransportError: opts.onTransportError,
     log: opts.log,
   });
 }

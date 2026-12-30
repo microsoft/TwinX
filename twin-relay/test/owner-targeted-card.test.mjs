@@ -231,13 +231,13 @@ test('Owner personal-card delivery rechecks membership and authorization and nev
   assert.deepEqual(await f.run(input, () => allowed), { error: { code: 'FORBIDDEN' } });
   assert.equal(attempts.length, 1, 'No send after authorization changes during member lookup');
 });
-test('private card uses only the authenticated exact thread and configured owner, returns Teams message ID', async () => {
+test('private card uses only the authenticated exact thread and verified owner member, returns Teams message ID without separate public reminder', async () => {
   const { run, posts } = fixture();
   assert.deepEqual(await run(), { messageId: 'targeted-id' });
-  assert.equal(posts.length, 2);
+  assert.equal(posts.length, 1);
   const [[url, body, options]] = posts;
   assert.equal(url, `v3/conversations/${encodeURIComponent(thread)}/activities?isTargetedActivity=true`);
-  assert.deepEqual(body.recipient, { id: `8:orgid:${owner}`, isTargeted: true });
+  assert.deepEqual(body.recipient, { id: `29:${owner}`, isTargeted: true });
   assert.deepEqual(body.conversation, { id: thread });
   assert.equal(body.channelData, undefined);
   const sentCard = body.attachments[0].content;
@@ -250,13 +250,11 @@ test('private card uses only the authenticated exact thread and configured owner
   assert.deepEqual(sentCard.body.slice(1), card.body);
   assert.deepEqual(card.body, [{ type: 'TextBlock', text: 'private draft' }], 'Do not mutate the source card.');
   assert.equal(options.maxRedirects, 0);
-  const [reminderUrl, reminder] = posts[1];
-  assert.equal(reminderUrl, `v3/conversations/${encodeURIComponent(thread)}/activities`);
-  assert.deepEqual(reminder.entities, [mention]);
-  assert.match(reminder.text, /proposal to review/);
-  assert.equal(reminder.attachments, undefined);
-  assert.equal(reminder.recipient, undefined);
-  assert.doesNotMatch(JSON.stringify(reminder), /private draft|targeted-id/);
+
+  // Explicit reminderKind: 'proposal' also sends only the private card with embedded mention.
+  assert.deepEqual(await run({ conversationId: thread, card, notifyOwner: true, reminderKind: 'proposal' }), { messageId: 'targeted-id' });
+  assert.equal(posts.length, 2);
+  assert.ok(posts.every(([u]) => u.includes('isTargetedActivity=true')));
 });
 
 test('private card refresh updates only the acknowledged message and never creates a replacement or changes audience', async () => {
@@ -293,36 +291,45 @@ test('owner mention preserves card metadata and enforces the final private card 
   const large = { ...card, padding: '' };
   large.padding = 'x'.repeat(24_000 - Buffer.byteLength(JSON.stringify(large)));
   assert.deepEqual(await run({ conversationId: thread, card: large }), { error: { code: 'INVALID_REQUEST' } });
-  assert.equal(posts.length, 2, 'An oversized final card must not be sent.');
+  assert.equal(posts.length, 1, 'An oversized final card must not be sent.');
 });
 
-test('reminder failure or revoked authorization retains the private receipt without resending', async () => {
+test('guardrail-setup reminder failure or revoked authorization retains the private receipt without resending', async () => {
   const original = log.error, errors = [];
   log.error = (message, fields) => errors.push({ message, fields });
   try {
     for (const denied of [false, true]) {
       const { run, client, posts } = fixture();
-      let checks = 0;
+      let checks = 0, reminderAttempts = 0;
       const post = client.post;
       client.post = async (...args) => {
-        if (!args[0].includes('isTargetedActivity')) throw new Error('private body secret token');
+        if (!args[0].includes('isTargetedActivity')) {
+          reminderAttempts++;
+          throw new Error('private body secret token');
+        }
         return post(...args);
       };
-      assert.deepEqual(await run(undefined, () => ++checks === 1 || !denied), { messageId: 'targeted-id' });
+      assert.deepEqual(
+        await run({ conversationId: thread, card, notifyOwner: true, reminderKind: 'guardrail-setup' }, () => ++checks === 1 || !denied),
+        { messageId: 'targeted-id' },
+      );
       assert.equal(posts.length, 1);
+      assert.equal(checks, 2);
+      assert.equal(reminderAttempts, denied ? 0 : 1);
     }
     assert.equal(errors.length, 2);
     assert.doesNotMatch(JSON.stringify(errors), /private body|secret token/);
   } finally { log.error = original; }
 });
 
-test('Chinese reminder is fixed text and cannot copy private proposal content', async () => {
+test('Chinese proposal card embeds owner mention without sending a separate public reminder', async () => {
   const { run, posts } = fixture();
-  await run({ conversationId: thread, card: { ...card, lang: 'zh-CN' } });
-  assert.equal(posts[1][1].text, '<at>Kai Xun</at>，有一份提案待审核。');
+  assert.deepEqual(await run({ conversationId: thread, card: { ...card, lang: 'zh-CN' } }), { messageId: 'targeted-id' });
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0][1].attachments[0].content.body[0].text, '<at>Kai Xun</at>');
 });
 
-test('Memory card and reminder share escaped owner names, with a legacy missing-name fallback', async () => {
+test('Memory card uses escaped owner names with a legacy missing-name fallback and no separate public reminder', async () => {
   for (const [name, expectedName, text] of [
     ['李 & <Chen>', '李 & <Chen>', '<at>李 &amp; &lt;Chen&gt;</at>'],
     ['  Jane Doe  ', 'Jane Doe', '<at>Jane Doe</at>'],
@@ -332,23 +339,22 @@ test('Memory card and reminder share escaped owner names, with a legacy missing-
   ]) {
     const { run, posts } = fixture(name);
     assert.deepEqual(await run(), { messageId: 'targeted-id' });
+    assert.equal(posts.length, 1);
     const sent = posts[0][1].attachments[0].content;
     const mention = { type: 'mention', text, mentioned: { id: owner, name: expectedName } };
     assert.equal(sent.body[0].text, text);
     assert.deepEqual(sent.msteams.entities, [mention]);
-    assert.deepEqual(posts[1][1].entities, [mention]);
-    assert.equal(posts[1][1].text, `${text}, you have a proposal to review.`);
   }
 });
 
-test('Memory private receipt returns before a slow reminder so Main can enable the card actions', async () => {
+test('guardrail-setup private receipt returns before a slow reminder so Main can enable the card actions', async () => {
   const { run, client } = fixture();
   let release;
   const pending = new Promise(resolve => { release = resolve; });
   const post = client.post;
   client.post = (...args) => args[0].includes('isTargetedActivity') ? post(...args) : pending;
   try {
-    assert.deepEqual(await run(), { messageId: 'targeted-id' });
+    assert.deepEqual(await run({ conversationId: thread, card, notifyOwner: true, reminderKind: 'guardrail-setup' }), { messageId: 'targeted-id' });
   } finally {
     release({ status: 201, data: { id: 'reminder' } });
   }
@@ -444,5 +450,42 @@ test('guardrail-setup reminderKind uses dedicated privacy-safe public wording an
     { error: { code: 'INVALID_REQUEST' } },
   );
   assert.equal(posts.length, 4);
+});
+
+test('channel guardrail-setup succeeds during member-lookup outage while proposal fails closed without audience fallback', async () => {
+  const { run, connector, posts, puts } = fixture();
+  let lookupCalls = 0;
+  connector.getConversationMember = async () => {
+    lookupCalls++;
+    throw Object.assign(new Error('Request failed with status code 503'), { response: { status: 503 } });
+  };
+
+  // Notified channel guardrail-setup preserves the existing route (private card + 1 public reminder) without calling member lookup.
+  assert.deepEqual(
+    await run({ conversationId: thread, card, notifyOwner: true, reminderKind: 'guardrail-setup' }),
+    { messageId: 'targeted-id' },
+  );
+  assert.equal(lookupCalls, 0);
+  assert.equal(posts.length, 2);
+  assert.deepEqual(posts[0][1].recipient, { id: `8:orgid:${owner}`, isTargeted: true });
+  assert.equal(posts[1][0], `v3/conversations/${encodeURIComponent(thread)}/activities`);
+  assert.match(posts[1][1].text, /safety & guardrails setup card/);
+
+  // Cold channel update with default notifyOwner also preserves base behavior without member lookup.
+  assert.deepEqual(
+    await run({ conversationId: thread, card, messageId: 'targeted-id' }, true, new AbortController().signal, true),
+    { messageId: 'targeted-id' },
+  );
+  assert.equal(lookupCalls, 0);
+  assert.equal(puts.length, 1);
+
+  // Proposal send requires verified member lookup and fails closed without retrying on another audience.
+  posts.length = 0;
+  assert.deepEqual(
+    await run({ conversationId: thread, card, notifyOwner: true, reminderKind: 'proposal' }),
+    { error: { code: 'DELIVERY_UNCERTAIN' } },
+  );
+  assert.equal(lookupCalls, 1);
+  assert.equal(posts.length, 0);
 });
 

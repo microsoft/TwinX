@@ -59,7 +59,10 @@ async function fixture(bot = BOT) {
     async continueConversation(botId, ref, callback) {
       assert.equal(botId, bot);
       await callback({
-        turnState: new Map([['connector', { axiosInstance: { create: () => client } }]]),
+        turnState: new Map([['connector', {
+          getConversationMember: async () => ({ id: `29:${OWNER}`, aadObjectId: OWNER, tenantId: TENANT }),
+          axiosInstance: { create: () => client },
+        }]]),
         async sendActivity(activity) {
           publicPosts.push({ ref, activity });
           beforeReceipt();
@@ -107,11 +110,9 @@ test('confirmed new root supports private owner delivery immediately and after r
   state.conversationRefs = (await new JsonConversationRefsStore(path).load()).refs;
   assert.deepEqual(await f.privateCard(), { messageId: 'private-receipt' });
   assert.ok(f.privatePosts.every(p => p.body.conversation.id === CHILD
-    && p.body.recipient.id === `8:orgid:${OWNER}` && p.body.recipient.isTargeted === true));
+    && p.body.recipient.id === `29:${OWNER}` && p.body.recipient.isTargeted === true));
   assert.equal(f.privatePosts.length, 2);
-  assert.equal(f.reminders.length, 2);
-  assert.ok(f.reminders.every(p => p.body.conversation.id === CHILD
-    && p.body.entities[0].mentioned.id === OWNER && p.body.entities[0].mentioned.name === 'Test Owner'));
+  assert.equal(f.reminders.length, 0);
   assert.deepEqual(await f.privateCard(`${CHANNEL};messageid=999`), { error: { code: 'NO_THREAD_REF' } });
 });
 

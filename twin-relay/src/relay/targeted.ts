@@ -202,7 +202,8 @@ export async function sendOwnerTargetedCard(layer: TeamsLayer, botAppId: string,
         const cachedMember = verifiedOwnerMembers.get(ref);
         const memberVerified = update && cachedMember?.key === memberCacheKey && cachedMember.expiresAt > Date.now();
         memberCacheHit = memberVerified;
-        if ((!channel || !notifyOwner) && !memberVerified) {
+        const requiresMemberLookup = !channel || !notifyOwner || (!update && reminderKind === 'proposal');
+        if (requiresMemberLookup && !memberVerified) {
           stage = 'owner-member-lookup';
           const member = await connector.getConversationMember(ownerOid, conversationId);
           if (!stillAuthorized() || signal.aborted) { verifiedOwnerMembers.delete(ref); result = fail('FORBIDDEN'); return; }
@@ -271,7 +272,7 @@ export async function sendOwnerTargetedCard(layer: TeamsLayer, botAppId: string,
           ...(rootMessageId ? { replyToId: rootMessageId } : {}),
           attachments: [{ contentType: 'application/vnd.microsoft.card.adaptive', content: card }],
         }, signal) };
-        if (notifyOwner) void remindProposalOwner(client, botAppId, target, ownerOid, ownerDisplayName, result.messageId,
+        if (notifyOwner && reminderKind === 'guardrail-setup') void remindProposalOwner(client, botAppId, target, ownerOid, ownerDisplayName, result.messageId,
           stillAuthorized, 'lang' in card && card.lang === 'zh-CN', signal, reminderKind, rootMessageId);
       } catch (error) {
         if (stage === 'owner-member-lookup' || stage === 'connector-update') verifiedOwnerMembers.delete(ref);

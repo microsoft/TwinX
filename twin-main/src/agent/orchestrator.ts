@@ -38,6 +38,7 @@ import {
 } from './reaction-ack.js';
 import { z } from 'zod';
 import { messageCheckCard, messageCheckViewSchema, type MessageCheckNoticeLifecycle } from './message-check-card.js';
+import { personalChatIdentity } from '../personal-chat-scopes.js';
 import { ReviewFault, publicReviewFailureText, redactReviewError, reviewFailureReason, reviewPublicFailure } from './review-errors.js';
 import {
   formatConversationToggleReply,
@@ -133,6 +134,38 @@ import { getLogger } from '../log.js';
 import type { CopilotRestartResult, WorkerShutdownOptions } from './restart-copilot.js';
 
 const olog = getLogger('orchestrator');
+
+interface MessageCheckChatThreadBinding {
+  kind: 'personal' | 'groupChat';
+  chatId?: string;
+  rootMessageId: string;
+}
+
+function extractMessageCheckThreadContext(activity: unknown): {
+  conversationType?: string;
+  chatId?: string;
+  replyChainId?: string;
+} {
+  if (!activity || typeof activity !== 'object') return {};
+  const raw = activity as {
+    conversation?: { conversationType?: unknown };
+    channelData?: { chat?: { id?: unknown }; replyChain?: { id?: unknown } };
+  };
+  const conversationType = typeof raw.conversation?.conversationType === 'string' && raw.conversation.conversationType.trim()
+    ? raw.conversation.conversationType.trim()
+    : undefined;
+  const chatId = typeof raw.channelData?.chat?.id === 'string' && raw.channelData.chat.id.trim()
+    ? raw.channelData.chat.id.trim()
+    : undefined;
+  const replyChainId = typeof raw.channelData?.replyChain?.id === 'string' && raw.channelData.replyChain.id.trim()
+    ? raw.channelData.replyChain.id.trim()
+    : undefined;
+  return {
+    ...(conversationType ? { conversationType } : {}),
+    ...(chatId ? { chatId } : {}),
+    ...(replyChainId ? { replyChainId } : {}),
+  };
+}
 type ReplyPosted = (target: ConversationRow, messageId: string | undefined, eventId: string,
   error?: { code: string; message: string }) => void;
 import type { MessageOutput } from '../message-output.js';
@@ -2792,6 +2825,45 @@ export class Orchestrator {
     return this.adaptiveCardView(activity);
   }
 
+  private resolveOwnerMri(conversationId: string): string | undefined {
+    if (!this.opts.ownerAadId) return undefined;
+    const conv = this.opts.conversations.getEffective(conversationId);
+    const delivery = conv ? this.deliveryConversation(conv) : undefined;
+    const candidateIds = new Set<string>([
+      ...(delivery ? [delivery.id] : []),
+      ...(delivery?.chatParentId ? [delivery.chatParentId] : []),
+      ...(conv?.chatParentId ? [conv.chatParentId] : []),
+      conversationId,
+    ]);
+    for (const candidateId of candidateIds) {
+      const memberMri = this.opts.members.getByAadOid(candidateId, this.opts.ownerAadId)?.mri;
+      if (memberMri && !memberMri.startsWith('28:')) return memberMri;
+    }
+    const globalMri = this.opts.users?.getByStableId(this.opts.ownerAadId)?.latestTeamsMri ?? undefined;
+    return globalMri && !globalMri.startsWith('28:') ? globalMri : undefined;
+  }
+
+  private resolveMessageCheckBinding(
+    deliveryConversationId: string,
+  ): { physicalConversationId: string; threadBinding?: MessageCheckChatThreadBinding } {
+    const deliveryRow = this.opts.conversations.get(deliveryConversationId);
+    if (deliveryRow?.chatParentId) {
+      return {
+        physicalConversationId: deliveryRow.chatParentId,
+        ...(deliveryRow.chatRootMessageId && (deliveryRow.kind === 'personal' || deliveryRow.kind === 'groupChat')
+          ? {
+            threadBinding: {
+              kind: deliveryRow.kind,
+              ...(deliveryRow.teamsChatId ? { chatId: deliveryRow.teamsChatId } : {}),
+              rootMessageId: deliveryRow.chatRootMessageId,
+            },
+          }
+          : {}),
+      };
+    }
+    return { physicalConversationId: deliveryConversationId };
+  }
+
   adaptiveCardView(activity: unknown) {
     const parsed = messageCheckViewSchema.safeParse(activity);
     if (!parsed.success) throw new Error('UNSUPPORTED_ADAPTIVE_CARD_VIEW');
@@ -2803,14 +2875,42 @@ export class Orchestrator {
       || !notice || notice.source !== 'system' || notice.actorKind !== 'system' || notice.kind !== 'message'
       || typeof notice.text !== 'string'
       || raw?.op !== 'message-check-notice' || !conv?.enabled
-      || raw.deliveryConversationId !== request.conversation.id || raw.messageId !== request.replyToId) {
+      || typeof raw.deliveryConversationId !== 'string' || !raw.deliveryConversationId
+      || typeof raw.messageId !== 'string' || !raw.messageId) {
       throw new Error('MESSAGE_CHECK_CARD_BINDING_MISMATCH');
     }
     const owner = request.from.aadObjectId.toLowerCase() === this.opts.ownerAadId.toLowerCase()
       && !request.from.id.startsWith('28:');
+    const personalIdentity = !request.from.id.startsWith('28:')
+      ? personalChatIdentity(activity, this.opts.botAppId)
+      : undefined;
+    const threadContext = extractMessageCheckThreadContext(activity);
+    const { physicalConversationId, threadBinding } = this.resolveMessageCheckBinding(raw.deliveryConversationId);
+    const sameConversation = request.conversation.id === physicalConversationId
+      || (!!personalIdentity && (
+        this.opts.conversations.hasPersonalIdentity(personalIdentity, physicalConversationId)
+        || (raw.deliveryConversationId !== physicalConversationId
+          && this.opts.conversations.hasPersonalIdentity(personalIdentity, raw.deliveryConversationId))
+      ));
+    const threadContextConsistent = !threadBinding || (
+      (!threadContext.conversationType || threadContext.conversationType === threadBinding.kind)
+      && (!threadContext.chatId || !threadBinding.chatId
+        || threadContext.chatId.toLowerCase() === threadBinding.chatId.toLowerCase())
+      && (!threadContext.replyChainId || threadContext.replyChainId === threadBinding.rootMessageId)
+    );
+    const matchesCardMessage = request.replyToId === raw.messageId && threadContextConsistent;
+    // Teams personal/group chat thread invokes may set replyToId to the immutable thread root
+    // instead of the posted card reply ID; accept that only for the owner in the same bound thread.
+    const matchesThreadRoot = owner
+      && !!threadBinding
+      && threadContextConsistent
+      && request.replyToId === threadBinding.rootMessageId;
+    if (!sameConversation || (!matchesCardMessage && !matchesThreadRoot)) {
+      throw new Error('MESSAGE_CHECK_CARD_BINDING_MISMATCH');
+    }
     const base = { noticeId: notice.id, summary: notice.text, botAppId: this.opts.botAppId,
       lifecycle: raw.lifecycle?.state,
-      ownerMri: this.opts.members.getByAadOid(notice.conversationId, this.opts.ownerAadId)?.mri };
+      ownerMri: this.resolveOwnerMri(notice.conversationId) };
     if (!owner) return messageCheckCard(base);
     const candidate = typeof raw.candidateEventId === 'string' ? this.opts.events.get(raw.candidateEventId) : undefined;
     const checkId = candidate ? JSON.parse(candidate.rawJson).rai?.checkId : undefined;
@@ -5546,7 +5646,7 @@ export class Orchestrator {
       this.publishRaiUpdate(this.opts.events.updateCandidateRai(candidate.id, checkId, { noticeId }));
     }
     const card = messageCheckCard({ noticeId, summary: text, botAppId: this.opts.botAppId,
-      ownerMri: this.opts.members.getByAadOid(id, this.opts.ownerAadId)?.mri });
+      ownerMri: this.resolveOwnerMri(id) });
     const raw = { op: 'message-check-notice', verdict: result.verdict, code: result.code,
       ...(result.publicFailure ? { publicFailure: result.publicFailure } : {}),
       ...(publicReason ? { publicReasonCode: result.publicReasonCode } : {}),
@@ -5678,7 +5778,7 @@ export class Orchestrator {
     };
     const card = messageCheckCard({ noticeId: notice.id, summary: notice.text, lifecycle: state,
       botAppId: this.opts.botAppId,
-      ownerMri: this.opts.members.getByAadOid(notice.conversationId, this.opts.ownerAadId)?.mri });
+      ownerMri: this.resolveOwnerMri(notice.conversationId) });
     // The host's discard/supersession is a fact even if the shared update fails.
     // Persist it separately from the update acknowledgment, including for refresh.
     save('pending');

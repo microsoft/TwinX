@@ -519,6 +519,51 @@ export class TestChatRegistry {
     return n;
   }
 
+  setSandboxOverride(sandbox: SandboxOverride | undefined): void {
+    this.opts.sandboxOverride = sandbox;
+  }
+
+  async reloadIdleTestChats(): Promise<number> {
+    let reloaded = 0;
+    for (const [testChatId, entry] of [...this.workers.entries()]) {
+      if (this.lifecycle.isLocked(testChatId) || entry.worker.isBusy()) continue;
+      this.detachWorker(testChatId, entry);
+      try { await entry.worker.shutdownAndWait(false, { allowRpcTimeout: true }); } catch { /* ignore */ }
+      reloaded += 1;
+    }
+    return reloaded;
+  }
+
+  /** Detach all loaded idle test-chat workers while already holding the global maintenance lock. */
+  async detachIdleTestChatsUnderGlobalLock(): Promise<number> {
+    this.lifecycle.assertAllLocked();
+    let reloaded = 0;
+    for (const [testChatId, entry] of [...this.workers.entries()]) {
+      if (entry.worker.isBusy()) continue;
+      this.detachWorker(testChatId, entry);
+      try { await entry.worker.shutdownAndWait(false, { allowRpcTimeout: true }); } catch { /* ignore */ }
+      reloaded += 1;
+    }
+    return reloaded;
+  }
+
+  /** Reserve the test-chat global maintenance boundary while verifying no test chat has a busy turn. */
+  async runWhileIdle<T>(action: () => Promise<T>, onBusy: () => Error): Promise<T> {
+    try {
+      return await this.withRuntimeRestart(async () => {
+        for (const entry of this.workers.values()) {
+          if (entry.worker.isBusy()) throw onBusy();
+        }
+        return action();
+      });
+    } catch (err) {
+      if (err instanceof TestChatLifecycleError && err.code === 'TEST_CHAT_BUSY') {
+        throw onBusy();
+      }
+      throw err;
+    }
+  }
+
   withRuntimeRestart<T>(action: () => Promise<T>, options?: RuntimeRestartLockOptions): Promise<T> {
     return this.lifecycle.runAllExclusive(
       () => this.busyError('Copilot or a test chat is already undergoing maintenance.'),
@@ -709,7 +754,15 @@ export class TestChatRegistry {
     const workspaceDir = baseConv.workspaceDir ?? mainFm.workspaceDir;
 
     // Test chats inherit the base conversation's servers and tool selections.
-    const enabledBuiltinMcp = baseConv.enabledBuiltinMcp ?? [];
+    const resolvedSandbox = resolveSandboxPolicy(this.opts.sandboxOverride, {
+      conversationId: baseConv.id,
+      scopeId: this.opts.conversations.configScopeId(baseConv.id),
+      dataDir: this.opts.dataDir,
+    });
+    const sandboxLocked = resolvedSandbox?.config.enabled === true;
+    const enabledBuiltinMcp = sandboxLocked
+      ? (baseConv.enabledBuiltinMcp ?? []).filter((id) => id !== WORKIQ_MCP_ID)
+      : (baseConv.enabledBuiltinMcp ?? []);
     const mcp = resolveMcpServers(enabledBuiltinMcp, baseConv.enabledBuiltinMcpTools);
     if (mcp.ids.length > 0 || mcp.unknownIds.length > 0) {
       this.log(`[test-chat] mcp.builtin ${testChatId} ${JSON.stringify({
@@ -717,8 +770,9 @@ export class TestChatRegistry {
         ...(mcp.unknownIds.length > 0 ? { unknownIds: mcp.unknownIds } : {}),
       })}`);
     }
+    const effectiveConfigDiscovery = sandboxLocked ? false : (mainFm.enableConfigDiscovery ?? false);
     const effectiveMcp = applyWorkiqMcpPolicy({
-      workiqEnabled: mcp.ids.includes(WORKIQ_MCP_ID),
+      workiqEnabled: !sandboxLocked && mcp.ids.includes(WORKIQ_MCP_ID),
       mcpServers: { ...mcp.servers },
     });
     const mcpServers = effectiveMcp.mcpServers;
@@ -728,11 +782,7 @@ export class TestChatRegistry {
     const workerOptions: WorkerOptions = {
       conversationId: synthConvId,
       ownerAadId: this.opts.ownerAadId,
-      sandbox: resolveSandboxPolicy(this.opts.sandboxOverride, {
-        conversationId: baseConv.id,
-        scopeId: this.opts.conversations.configScopeId(baseConv.id),
-        dataDir: this.opts.dataDir,
-      }),
+      sandbox: resolvedSandbox,
       systemPrompt,
       getSystemPrompt,
       getHardSystemPrompt,
@@ -745,11 +795,12 @@ export class TestChatRegistry {
       getTools: () => [...tools, ...getPeerTools(), ...getHandbookTools()],
       availableTools: mainFm.availableTools,
       excludedTools: mainFm.excludedTools,
-      enableConfigDiscovery: mainFm.enableConfigDiscovery,
+      enableConfigDiscovery: effectiveConfigDiscovery,
       mcpServers,
       builtinMcpIds: mcp.ids,
       prepareWorkiq: mcp.prepareWorkiq,
       disabledMcpServers: effectiveMcp.disabledMcpServers,
+      copilotConnectorsEnabled: sandboxLocked ? false : baseConv.copilotConnectorsEnabled,
       skillDirectories: mergeSkillDirectories(BUILTIN_SKILLS_DIR, mainFm.skillDirectories),
       instructionDirectories: mainFm.instructionDirectories,
       disabledSkills: mainFm.disabledSkills,

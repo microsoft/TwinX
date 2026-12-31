@@ -1823,6 +1823,8 @@ export class Orchestrator {
 
   private buildGuardrailCardContext(conv: ConversationRow) {
     const isChannel = conv.kind === 'channel';
+    const scopeId = this.opts.conversations.configScopeId(conv.id);
+    const sandboxActive = resolveSandboxPolicy(this.opts.sandboxOverride, { conversationId: conv.id, scopeId })?.config.enabled === true;
     const workiqEnabled = (conv.enabledBuiltinMcp ?? []).includes('workiq');
     const channelWorkspaceAvailable = false;
     const channelMemoryAvailable = false;
@@ -1834,6 +1836,9 @@ export class Orchestrator {
     }
 
     const activeGuardrails: string[] = [];
+    if (sandboxActive) {
+      activeGuardrails.push('OS Sandbox (WorkIQ, Connectors, Config Discovery & Browser/Computer Use locked off)');
+    }
     if (this.opts.messageChecks && this.opts.messageChecks.status().mode === 'on') {
       activeGuardrails.push('AI Reply Check (bot-wide)');
     }
@@ -1871,7 +1876,7 @@ export class Orchestrator {
 
     return {
       activeGuardrails,
-      workiqEnabled,
+      workiqEnabled: sandboxActive ? undefined : workiqEnabled,
       channelWorkspace: isChannel ? { available: channelWorkspaceAvailable, enabled: conv.channelWorkspaceEnabled } : undefined,
       channelMemory: isChannel ? { available: channelMemoryAvailable, enabled: conv.channelMemoryEnabled } : undefined,
       userAccessMode,
@@ -3698,7 +3703,13 @@ export class Orchestrator {
         const currentMcp = latestConv.enabledBuiltinMcp ?? [];
         const wasOn = currentMcp.includes('workiq');
         const wantOn = parsed.workiqAccess === 'on';
-        if (wantOn !== wasOn) {
+        const sandboxActive = resolveSandboxPolicy(this.opts.sandboxOverride, {
+          conversationId: actualScopeId,
+          scopeId: actualScopeId,
+        })?.config.enabled === true;
+        if (wantOn && sandboxActive) {
+          applied.push('WorkIQ (M365): not enabled (locked off while OS Sandbox is active)');
+        } else if (wantOn !== wasOn) {
           const nextMcp = wantOn
             ? [...new Set([...currentMcp, 'workiq'])]
             : currentMcp.filter(id => id !== 'workiq');
@@ -4340,6 +4351,7 @@ export class Orchestrator {
       get conversations() { return orchestrator.opts.conversations; },
       get relay() { return orchestrator.opts.relay; },
       isConfigDiscoveryEnabled: () => this.isDefaultMainConfigDiscoveryEnabled(),
+      isSandboxActive: scopeId => resolveSandboxPolicy(this.opts.sandboxOverride, { conversationId: scopeId, scopeId })?.config.enabled === true,
       getDefaultAgentMode: () => this.getDefaultMainAgentMode(),
       resolveConsoleBaseUrl: () => this.opts.runtimeUrls?.localConsoleUrl?.trim() || this.resolveGuardrailConsoleBaseUrl(),
       reloadIdlePersonalWorker: (scopeId, _deliveryId, reloadOpts) => this.reloadIdlePersonalWorker(scopeId, reloadOpts),
@@ -4537,6 +4549,33 @@ export class Orchestrator {
       }
       throw err;
     }
+  }
+
+  setSandboxOverride(sandbox: SandboxOverride | undefined): void {
+    this.opts.sandboxOverride = sandbox;
+  }
+
+  getSandboxOverride(): SandboxOverride | undefined {
+    return this.opts.sandboxOverride;
+  }
+
+  /** Detach all loaded idle workers while already holding the global maintenance lock. */
+  async detachIdleWorkersUnderGlobalLock(): Promise<{ reloaded: number }> {
+    let reloaded = 0;
+    for (const [convId, entry] of [...this.workers.entries()]) {
+      if (isPersonalTaskConversationId(convId)) continue;
+      try {
+        await this.drainAndDetachWorker(convId, entry, { allowRpcTimeout: true });
+      } catch (err) {
+        olog.warn('idle worker detach encountered disconnect error; continuing reload', {
+          conversationId: convId,
+          err: err instanceof Error ? err.message : String(err),
+        });
+        if (this.workers.get(convId) === entry) this.detachWorker(convId, entry);
+      }
+      reloaded += 1;
+    }
+    return { reloaded };
   }
 
   /** Reload all currently idle loaded workers without interrupting busy turns. */
@@ -5593,9 +5632,10 @@ export class Orchestrator {
     config: MessageCheckConfig,
     acknowledgeCost: boolean,
     acknowledgeDailyAuditCost = false,
+    options?: { fromSecurityModeDefault?: boolean },
   ): Promise<void> {
     if (!this.opts.messageChecks) throw new Error('Message checks are unavailable in this runtime.');
-    await this.opts.messageChecks.configure(config, acknowledgeCost, acknowledgeDailyAuditCost);
+    await this.opts.messageChecks.configure(config, acknowledgeCost, acknowledgeDailyAuditCost, options);
   }
 
   private async messageCheckRejected(
@@ -9958,7 +9998,15 @@ export class Orchestrator {
     let mainCard: { id: string; origin?: string } | undefined;
     const peerTaskResultTexts = new Map<string, string>();
 
-    const enabledBuiltinMcp = conv.enabledBuiltinMcp ?? [];
+    const resolvedSandbox = resolveSandboxPolicy(this.opts.sandboxOverride, {
+      conversationId: conv.id,
+      scopeId: this.opts.conversations.configScopeId(conv.id),
+      dataDir: this.opts.toolProvidersDataDir,
+    });
+    const sandboxLocked = resolvedSandbox?.config.enabled === true;
+    const enabledBuiltinMcp = sandboxLocked
+      ? (conv.enabledBuiltinMcp ?? []).filter((id) => id !== WORKIQ_MCP_ID)
+      : (conv.enabledBuiltinMcp ?? []);
     if (!enabledBuiltinMcp.includes(WORKIQ_MCP_ID)) {
       this.lastBuiltinMcpFallbackNotice?.delete(`${conv.id}\0${WORKIQ_MCP_ID}`);
     }
@@ -9971,12 +10019,13 @@ export class Orchestrator {
       });
     }
 
+    const effectiveConfigDiscovery = sandboxLocked ? false : (fm.enableConfigDiscovery ?? false);
     const workspaceDir = conv.workspaceDir ?? fm.workspaceDir;
     const rawConfigDir = options?.managedCreation?.configDir
       ?? conversationSessionConfigDirectory(this.opts.botAppId, conv, this.opts.conversations, fm.configDir);
     const configDir = rawConfigDir && !isDefaultConfigDirectory(rawConfigDir) ? rawConfigDir : fm.configDir;
     const globalMcp = conv.sessionConfigDirectory && configDir && !isSameConfigDirectory(configDir, fm.configDir)
-      && (fm.enableConfigDiscovery ?? false)
+      && effectiveConfigDiscovery
       ? loadGlobalMcpConfig(fm.configDir)
       : undefined;
     if (globalMcp) olog.info('mcp.inherited', {
@@ -9984,7 +10033,7 @@ export class Orchestrator {
     });
     // Keep the built-in allowlist even when the inherited profile defines WorkIQ.
     const effectiveMcp = applyWorkiqMcpPolicy({
-      workiqEnabled: mcp.ids.includes(WORKIQ_MCP_ID),
+      workiqEnabled: !sandboxLocked && mcp.ids.includes(WORKIQ_MCP_ID),
       mcpServers: { ...globalMcp?.servers, ...mcp.servers },
       disabledMcpServers: globalMcp?.disabledServers,
     });
@@ -10130,11 +10179,7 @@ export class Orchestrator {
       } : {}),
       conversationId: conv.id,
       ownerAadId: this.opts.ownerAadId,
-      sandbox: resolveSandboxPolicy(this.opts.sandboxOverride, {
-        conversationId: conv.id,
-        scopeId: this.opts.conversations.configScopeId(conv.id),
-        dataDir: this.opts.toolProvidersDataDir,
-      }),
+      sandbox: resolvedSandbox,
       systemPrompt,
       getSystemPrompt,
       getHardSystemPrompt,
@@ -10269,7 +10314,7 @@ export class Orchestrator {
       excludedTools: fm.excludedTools,
       blockedSessionTools,
       migrateLegacyConfigDir: () => this.migrateConversationStoreOnDemand(conv.id, fm.configDir),
-      enableConfigDiscovery: fm.enableConfigDiscovery,
+      enableConfigDiscovery: effectiveConfigDiscovery,
       mcpServers,
       builtinMcpIds: mcp.ids,
       prepareWorkiq: mcp.prepareWorkiq,
@@ -10285,7 +10330,7 @@ export class Orchestrator {
       isOwnerPersonal: this.isOwnerPersonalChat(conv.id),
       isOwnerOnlyAudience: this.isOwnerPersonalChat(conv.id) || isTestChatConversationId(conv.id),
       onCopilotAuthFailure: (info) => this.opts.onCopilotAuthFailure?.(info),
-      copilotConnectorsEnabled: conv.copilotConnectorsEnabled,
+      copilotConnectorsEnabled: sandboxLocked ? false : conv.copilotConnectorsEnabled,
       skillDirectories: mergeSkillDirectories(BUILTIN_SKILLS_DIR, fm.skillDirectories),
       skillProvider: peerInput && this.opts.botAppId
         ? createPeerSkillProvider({ ...peerInput, selfBotId: this.opts.botAppId })

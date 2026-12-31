@@ -32,12 +32,15 @@ function makeSyntheticDef(raw, slug = 'default') {
   };
 }
 
-test('bundled default.md declares agentMode=interactive without stale approveAll comment', () => {
+test('bundled config/main-defaults.json declares agentMode=interactive and default.md stays pure prompt without stale approveAll comment', () => {
   const def = loadMainAgent('default');
   assert.equal(def.frontmatter.agentMode, 'interactive');
   const fmBlock = def.raw.match(/^---\r?\n([\s\S]*?)\r?\n---/)?.[1] ?? '';
-  assert.match(fmBlock, /^agentMode:\s*interactive\s*$/m);
+  assert.doesNotMatch(fmBlock, /^agentMode:/m);
   assert.doesNotMatch(fmBlock, /\bapproveAll\b/);
+  const defaults = JSON.parse(readFileSync(new URL('../config/main-defaults.json', import.meta.url), 'utf8'));
+  assert.equal(defaults.agentMode, 'interactive');
+  assert.equal(defaults.enableConfigDiscovery, false);
 });
 
 test('MainFmSchema falls back to interactive when frontmatter omits agentMode (default and custom slugs)', () => {

@@ -1106,6 +1106,7 @@ test('Orchestrator + ConversationWorker lifecycle: startup failure -> worker rec
     ownerAadId: ownerOid,
     tenantId,
     botAppId,
+    sandboxOverride: { enabled: false },
     guardrailSetupPromptEnabled: false,
     relay: {
       sendActivity: async (input) => {

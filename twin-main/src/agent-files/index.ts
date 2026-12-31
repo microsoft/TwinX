@@ -28,8 +28,9 @@ import { resolveSafeChild } from '../safe-path.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 // Works for both src/agent-files/index.ts (tsx) and dist/agent-files/index.js:
-// parent-of-parent is the package root, sibling `agents/`.
+// parent-of-parent is the package root, sibling `agents/` and `config/`.
 export const AGENTS_DIR = resolve(here, '..', '..', 'agents');
+export const MAIN_DEFAULTS_PATH = resolve(here, '..', '..', 'config', 'main-defaults.json');
 
 // ---- schemas ----------------------------------------------------------
 //
@@ -496,13 +497,31 @@ export type PromptPartOverride = z.infer<typeof promptPartOverrideSchema>;
 
 // ---- readers ----------------------------------------------------------
 
+export function loadMainRuntimeDefaults(defaultsPath = MAIN_DEFAULTS_PATH): Record<string, unknown> {
+  if (!existsSync(defaultsPath)) return {};
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(defaultsPath, 'utf8'));
+  } catch (err) {
+    throw new Error(
+      `Failed to load main agent defaults from ${defaultsPath}: ${err instanceof Error ? err.message : String(err)}`,
+      { cause: err },
+    );
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error(`Invalid main agent defaults in ${defaultsPath}: expected a JSON object.`);
+  }
+  return parsed as Record<string, unknown>;
+}
+
 export function loadMainAgent(slug = 'default'): MainAgentDef {
   if (!isSafeSlug(slug)) throw new Error(`unsafe main agent slug: ${slug}`);
   const filePath = resolve(mainAgentPath(slug));
   if (!filePath.startsWith(MAIN_AGENTS_PREFIX)) throw new Error(`unsafe main agent slug: ${slug}`);
   const raw = readFileSync(filePath, 'utf8');
   const { yaml: fm, body } = splitFrontmatter(raw);
-  const validated = MainFmSchema.parse(fm);
+  const merged = { ...loadMainRuntimeDefaults(), ...fm };
+  const validated = MainFmSchema.parse(merged);
   validated.workspaceDir = expandHome(validated.workspaceDir);
   return { slug, filePath, raw, frontmatter: validated, body };
 }
@@ -550,7 +569,7 @@ export function applyMainOverrides(
   // Merge onto the RAW file frontmatter (pre-expand) so validation + expandHome
   // behave exactly as they do for a hand-written file, then re-validate.
   const { yaml: rawFm } = splitFrontmatter(def.raw);
-  const merged = { ...rawFm, ...picked };
+  const merged = { ...loadMainRuntimeDefaults(), ...rawFm, ...picked };
   const validated = MainFmSchema.parse(merged);
   validated.workspaceDir = expandHome(validated.workspaceDir);
   return { ...def, frontmatter: validated };
@@ -654,7 +673,7 @@ export function listParts(): PartDef[] {
 export function writeMainAgent(slug: string, raw: string): MainAgentDef {
   if (!isSafeSlug(slug)) throw new Error(`unsafe main agent slug: ${slug}`);
   const { yaml: fm } = splitFrontmatter(raw);
-  MainFmSchema.parse(fm);
+  MainFmSchema.parse({ ...loadMainRuntimeDefaults(), ...fm });
   const filePath = resolve(mainAgentPath(slug));
   if (!filePath.startsWith(MAIN_AGENTS_PREFIX)) throw new Error(`unsafe main agent slug: ${slug}`);
   mkdirSync(dirname(filePath), { recursive: true });

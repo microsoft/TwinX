@@ -123,6 +123,7 @@ function makeFixture(opts = {}) {
     externalToolPolicy,
     riskProtection: { enabled: false, threshold: 30 },
     workingHours: resolveWorkingHoursConfig({ enabled: false }),
+    sandboxOverride: opts.sandboxOverride ?? { enabled: false },
     guardrailSetupPromptEnabled: true,
     guardrailSetupNow: () => Date.parse('2026-12-07T06:00:00.000Z'),
     ...(opts.botDisplayName ? { mentionCompose: { displayName: opts.botDisplayName } } : {}),

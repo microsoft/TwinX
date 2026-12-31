@@ -126,6 +126,7 @@ function makeFixture(opts = {}) {
     users,
     mainOverrides,
     schedules,
+    sandboxOverride: opts.sandboxOverride ?? { enabled: false },
     guardrailSetupPromptEnabled: false,
     ownerPersonalSetupDefaultConnectorsEnabled: opts.defaultConnectorsEnabled ?? false,
     ownerPersonalSetupNow: () => nowMs,
@@ -326,7 +327,7 @@ test('OSS secure-by-default Owner 1:1 sends one strict unchecked opt-in card wit
     assert.match(cardJson, /Risk:.*autonomously without pausing/i, 'must clearly state Autopilot risk');
     assert.match(cardJson, /shared group chats & channels are unaffected.*existing guardrails still apply/i, 'must disclose 1:1 scope and guardrails');
     assert.doesNotMatch(cardJson, /Agent mode is a \*\*bot-wide\*\* setting/i, 'must not claim Agent mode is bot-wide only');
-    assert.match(cardJson, /#\/agents\/main\/default/, 'must include local Console Agents link');
+    assert.match(cardJson, /#\/settings\?section=security/, 'must include local Console Security link');
     assert.doesNotMatch(cardJson, /enableConfigDiscovery/, 'must not expose bot-wide toggle inputs');
     assert.doesNotMatch(cardJson, /Twin Fleet|Channel Memory|Dream Organizer/i, 'must not contain excluded feature references');
 
@@ -370,7 +371,7 @@ test('OSS secure-by-default Owner 1:1 sends one strict unchecked opt-in card wit
     const updatedJson = JSON.stringify(f.targetedUpdates[0].card);
     assert.match(updatedJson, /GitHub Copilot Connectors: enabled/i);
     assert.match(updatedJson, /Local Config Discovery is currently off/i, 'resolved card must include post-Apply Config Discovery warning');
-    assert.match(updatedJson, /#\/agents\/main\/default/);
+    assert.match(updatedJson, /#\/settings\?section=security/);
 
     // Duplicate click after applied is idempotent and does not mutate.
     const dup = await f.orchestrator.handleOwnerPersonalSetupCardAction({

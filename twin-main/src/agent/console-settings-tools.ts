@@ -90,6 +90,12 @@ export function buildConsoleSettingsTools(input: {
           authorize();
         } else if (action === 'set') {
           const setting = ConsoleSettingSchema.parse(values.setting);
+          if (setting === 'security-mode') {
+            throw new ConsoleSettingsError(
+              'READ_ONLY',
+              'Security Mode is read-only from Teams commands. Change it in Local Console → Settings → Security.',
+            );
+          }
           if (!progressSettings.has(setting)) {
             throw new ConsoleSettingsError('CONFIRMATION_REQUIRED', 'Only Task progress settings can be saved directly. Use propose for other settings.');
           }

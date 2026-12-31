@@ -4,7 +4,7 @@
 // Twin Local Console — vanilla JS SPA.
 import { inferRelayEnvFromUrl, portalUrlFromStatus, portalBotUrlFromStatus, updatePortalLink, wireExternalLink } from './external-links.js';
 import { mountSettingsNavigation, previewDefaultBadge, configurationNote, updateConfigurationNote, setSettingState, setSettingOverview, conversationSettingState, settingsHash, SETTING_LABELS, SETTINGS_ENTRIES } from './settings-navigation.js';
-import { createSettingsPresetsSection } from './settings-presets.js';
+import { createSecurityModePreview, createSecurityModeSection } from './security-mode.js';
 import { h, fmtTs, findScrollParent, formatRelative, truncate, renderMarkdown, renderMarkdownNodes, sortConversationRows, conversationTitle, setSanitizedHtml, parseSvgNode } from './presentation.js';
 import { rawEvent, raiMetadata, isRaiAuxiliaryEvent, raiFooterChip, deliveryFooterChip, openRaiAudit } from './rai-metadata.js';
 import { openModal, confirmDialog, promptDialog } from './dialogs.js';
@@ -2332,23 +2332,23 @@ async function renderUsers() {
       h('button', { class: 'secondary', id: 'users-refresh', type: 'button' }, 'Refresh')),
   );
   const configHost = h('section', { class: 'card users-config', 'aria-labelledby': 'users-settings-heading' },
-    h('h2', { id: 'users-settings-heading' }, 'Settings'),
+    h('h2', { id: 'users-settings-heading' }, 'Access & risk'),
     h('div', { class: 'users-loading', role: 'status' }, 'Loading configuration…'),
   );
   const listHost = h('section', { class: 'users-list', 'aria-labelledby': 'global-users-heading' },
     h('div', { class: 'users-list-heading' },
       h('div', {},
-        h('h2', { id: 'global-users-heading' }, 'Users and bots'),
-        h('p', { class: 'muted small' },
-          'Stable AAD identities observed by this Twin instance. Teams MRI is the latest observed conversation/tenant-scoped member identifier; it is not used for authentication or authorization.')),
+        h('h2', { id: 'global-users-heading' }, 'Users and bots')),
       h('span', { class: 'status-pill muted', id: 'users-count' }, '—'),
     ),
     h('div', { class: 'users-loading', role: 'status' }, 'Loading users…'),
   );
-  const externalHost = h('section', { class: 'card users-config', 'aria-label': 'External callers AI credit usage' });
-  const accountHost = h('section', { class: 'card users-config', 'aria-label': 'Copilot account balance' });
+  const accountHost = h('div', { class: 'users-credits-col', 'aria-label': 'Copilot account balance' });
+  const externalHost = h('div', { class: 'users-credits-col', 'aria-label': 'External callers AI credit usage' });
+  const creditsCard = h('section', { class: 'card users-config users-credits-card', 'aria-label': 'AI credits' },
+    h('div', { class: 'users-credits-grid' }, accountHost, externalHost));
   const toolHost = h('section', { class: 'card users-config', 'aria-label': 'External tool mode' });
-  page.append(accountHost, configHost, externalHost, toolHost, listHost);
+  page.append(creditsCard, configHost, toolHost, listHost);
   main.appendChild(page);
 
   const refresh = async () => {
@@ -2500,22 +2500,34 @@ async function loadExternalToolMode(host, user) {
       } catch (error) { showToast(`Tool settings save failed: ${error.message}`, { error: true }); }
       finally { save.disabled = false; }
     };
-    host.replaceChildren(h('h2', {}, user ? 'Identity tool access' : 'External tools'),
-      h('p', { class: 'muted' }, user
-        ? `Only this identity changes. Global default: ${inheritedName}. People and bots have independent settings. An override replaces the default, not admission or resource authorization.`
-        : 'Default for non-owner people and bots without an override. While enabled, new calls use the saved rules. Already-started tools retain their grants.'),
-      ...(!user ? [
-        h('label', { class: 'tool-permission-label' }, enabled, h('span', {}, 'Enable caller-based tool permissions')),
-        h('p', { id: 'external-tools-feature-help', class: 'small muted' },
-          'On by default. While off, saved rules are inactive. A switch change restarts active conversation workers and can interrupt current work. Session history stays intact.'),
-        h('p', { id: 'external-tools-steering-warning', class: 'tool-permission-warning' },
-          'Participants with equal effective tool permissions keep the selected Open or Guarded steering rules, including inherited All, None or identical Custom tool sets. Different effective permissions queue separately. Guarded participant selection, sequential input and deferred notifications retain their own rules.'),
-      ] : !state.enabled ? [h('p', { class: 'tool-permission-warning' },
-        'The permission feature is off. These saved rules are inactive. Enable the global switch under External tools to apply them.')] : []),
-      policyFields,
-      h('div', { class: 'users-toolbar tool-permission-controls' }, save),
-      h('p', { id: `external-tools-save-help${scope}`, class: 'small muted' },
-        'A template replaces the draft tool selection. Save applies it; changes are not saved automatically.'));
+    if (user) {
+      host.replaceChildren(
+        h('h2', {}, 'Identity tool access'),
+        h('p', { class: 'muted small' }, `Overrides global default (${inheritedName}) for this identity only.`),
+        ...(!state.enabled ? [h('p', { class: 'tool-permission-warning' },
+          'Caller-based tool permissions are off globally. Enable them below to apply per-identity rules.')] : []),
+        policyFields,
+        h('div', { class: 'users-toolbar tool-permission-controls' }, save),
+      );
+    } else {
+      const activeTemplateName = presets.find(preset => preset.id === externalToolPresetId(config))?.name || 'Custom';
+      const globalDetails = h('details', { class: 'users-tools-details' },
+        h('summary', { class: 'users-tools-summary' },
+          h('span', { class: 'users-tools-summary-left' },
+            h('strong', {}, 'External tools (advanced)'),
+            h('span', { class: 'status-pill muted' }, state.enabled ? activeTemplateName : 'Off')),
+          h('a', {
+            href: '#/settings?section=security',
+            class: 'small',
+            id: 'external-tools-security-mode-link',
+            onclick: e => e.stopPropagation(),
+          }, 'Manage in Security Mode →')),
+        h('div', { class: 'users-tools-body' },
+          h('label', { class: 'tool-permission-label' }, enabled, h('span', {}, 'Enable caller-based tool permissions')),
+          policyFields,
+          h('div', { class: 'users-toolbar tool-permission-controls' }, save)));
+      host.replaceChildren(globalDetails);
+    }
     const loadCatalog = async () => {
       catalogRequested = true;
       toolsLoaded = false;
@@ -7551,12 +7563,14 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
     }
     connectorsNotice.replaceChildren(...notices);
   }
+  const mcpSandboxLocked = Boolean(mcpSource?.sandboxLocked);
+  const mcpControlsLocked = settingsLocked || mcpSandboxLocked;
   const connectorsCbId = `mcp-copilot-connectors-${isTest ? 't' : 'p'}`;
   const connectorsCb = h('input', {
     type: 'checkbox',
     id: connectorsCbId,
     ...(effectiveConnectors(connectorsDraft) ? { checked: '' } : {}),
-    ...(settingsLocked ? { disabled: '' } : {}),
+    ...(mcpControlsLocked ? { disabled: '' } : {}),
   });
   connectorsCb.addEventListener('change', () => {
     connectorsDraft = connectorsCb.checked;
@@ -7695,11 +7709,17 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
     const dirty = isMcpDirty();
     const empty = [...mcpSelected].some(id => mcpTools.get(id)?.size === 0);
     if (empty) mcpDirtyDot.textContent = 'Select at least one tool or turn off the server.';
-    if (mcpSaveBtn) mcpSaveBtn.disabled = !dirty || mcpSaving || empty;
-    if (mcpSaveRestartBtn) mcpSaveRestartBtn.disabled = (mcpInitialKey === null && !isConnectorsDirty()) || mcpSaving || empty;
-    mcpBody.querySelectorAll('input').forEach(input => { input.disabled = settingsLocked || mcpSaving; });
-    connectorsCb.disabled = settingsLocked || mcpSaving;
+    if (mcpSaveBtn) mcpSaveBtn.disabled = mcpSandboxLocked || !dirty || mcpSaving || empty;
+    if (mcpSaveRestartBtn) mcpSaveRestartBtn.disabled = mcpSandboxLocked || (mcpInitialKey === null && !isConnectorsDirty()) || mcpSaving || empty;
+    mcpBody.querySelectorAll('input').forEach(input => { input.disabled = mcpControlsLocked || mcpSaving; });
+    connectorsCb.disabled = mcpControlsLocked || mcpSaving;
   }
+
+  const mcpSandboxNotice = mcpSandboxLocked
+    ? h('p', { class: 'tool-permission-warning small', id: 'conv-mcp-sandbox-lock-notice' },
+        'WorkIQ and Copilot Connectors are locked off while OS Sandbox is active. ',
+        h('a', { href: '#/settings?section=security' }, 'Manage in Security Mode →'))
+    : null;
 
   const mcpBlock = makeConfigSection({
     key: 'mcp',
@@ -7707,12 +7727,13 @@ async function renderChatPage(convId, branchId, dayKey, occurrenceId) {
     dirtyDot: mcpDirtyDot,
     defaultOpen: false,
     children: [
+      ...(mcpSandboxNotice ? [mcpSandboxNotice] : []),
       h('p', { class: 'small muted' }, 'Choose MCP tools. Existing sessions get changes after a restart.'),
       mcpBody,
       h('div', { class: 'allowlist-checkboxes', style: 'margin-top:6px' }, connectorsRow),
       connectorsNotice,
     ],
-    footer: settingsLocked ? null : h('div', { class: 'config-section-footer' }, mcpSaveBtn, mcpSaveRestartBtn),
+    footer: mcpControlsLocked ? null : h('div', { class: 'config-section-footer' }, mcpSaveBtn, mcpSaveRestartBtn),
   });
   registerUnsavedForm(mcpBlock, isMcpDirty);
 
@@ -8925,7 +8946,6 @@ const SESSION_CONFIG_GROUPS = [
     { key: 'excludedTools', kind: 'list' },
   ] },
   { title: 'Scope & discovery', fields: [
-    { key: 'enableConfigDiscovery', kind: 'bool' },
     { key: 'skillDirectories', kind: 'list' },
     { key: 'instructionDirectories', kind: 'list' },
     { key: 'disabledSkills', kind: 'list' },
@@ -9480,8 +9500,8 @@ function buildAgentsShell(monaco, renderSourceMarkdown) {
       ),
       h('div', { class: 'fm-note muted' }, 'Neither interactive nor autopilot expands tool permissions or skips required approvals; permissions stay governed by ExternalToolPolicy and the worker permission handler.'),
       h('div', { class: 'fm-section-title' }, 'session config'),
+      h('div', { class: 'fm-note muted' }, 'Bundled runtime defaults now live in config/main-defaults.json; agents/main/default.md only carries displayName and the System Prompt. Manage Config Discovery in Settings → Security.'),
       h('table', { class: 'fm-enum' },
-        h('tr', {}, h('td', { class: 'mono' }, 'enableConfigDiscovery'), h('td', { class: 'muted' }, 'bool (default false) — opt in to inherit ambient ~/.copilot/ MCPs, plugins, skills, and workspace .mcp.json / .vscode/mcp.json / .github/ configs (required for GitHub Copilot Connectors; avoid on untrusted workspaces)')),
         h('tr', {}, h('td', { class: 'mono' }, 'reasoningEffort'),       h('td', { class: 'muted' }, 'model-dependent — live values shown in Main session settings')),
         h('tr', {}, h('td', { class: 'mono' }, 'contextTier'),          h('td', { class: 'muted' }, 'model-dependent — live tiers and prompt limits shown in Main session settings')),
         h('tr', {}, h('td', { class: 'mono' }, 'configDir'),            h('td', { class: 'muted' }, 'advanced — relocates Copilot config/state dir')),
@@ -11799,8 +11819,6 @@ function buildThemeCard() {
   return card;
 }
 
-let pendingPresetBanner = null;
-
 async function renderSettings() {
   settingsNavigation?.dispose();
   settingsNavigation = null;
@@ -11914,15 +11932,11 @@ async function renderSettings() {
     });
     form.panel.open = true;
     runtime.appendChild(form.details);
-    const advanced = h('a', { href: '#/agents', class: 'small' }, 'Advanced session settings in System Prompt');
+    const advanced = h('a', { href: '#/agents', class: 'small' }, 'Advanced prompt & session overrides');
     advanced.addEventListener('click', () => { pendingSessionConfigOpen = true; });
     runtime.appendChild(advanced);
     page.appendChild(runtime);
     void form.load('default');
-
-    const access = settingsCard('Access, tools & credits', 'Permissions and usage', false, 'access');
-    access.appendChild(h('a', { href: '#/users' }, 'Open access & credits'));
-    page.appendChild(access);
   }
 
   // --- BOT IDENTITY CARD ----------------------------------------------
@@ -12273,14 +12287,22 @@ async function renderSettings() {
     page.appendChild(card);
     (async () => {
       try {
-        const config = await get('/api/twin/workiq/config');
+        const [config, sm] = await Promise.all([
+          get('/api/twin/workiq/config'),
+          get('/api/twin/security-mode').catch(() => null),
+        ]);
+        const sandboxLocked = sm?.sandboxActive === true;
         let enabled = config.enabled;
         let savedConfirmed = false;
-        const toggle = h('input', { type: 'checkbox', id: 'workiq-default-enabled' });
+        const toggle = h('input', {
+          type: 'checkbox',
+          id: 'workiq-default-enabled',
+          ...(sandboxLocked && !enabled ? { disabled: '' } : {}),
+        });
         toggle.checked = enabled;
-        const showWorkIqState = () => setSettingsValue(card, enabled ? 'On' : 'Off', {
+        const showWorkIqState = () => setSettingsValue(card, sandboxLocked ? 'Locked Off' : (enabled ? 'On' : 'Off'), {
           ...(savedConfirmed ? { saved: { kind: 'explicit', value: enabled ? 'On' : 'Off' }, source: { kind: 'bot' } } : {}),
-          effective: { kind: 'resolved', value: enabled ? 'On' : 'Off', detail: 'Newly created conversations only; existing conversations are unchanged' },
+          effective: { kind: 'resolved', value: sandboxLocked ? 'Locked Off' : (enabled ? 'On' : 'Off'), detail: sandboxLocked ? 'Locked off while OS Sandbox is active' : 'Newly created conversations only; existing conversations are unchanged' },
           running: { kind: 'not-checked', detail: 'Loaded WorkIQ tools in existing sessions were not queried' },
         });
         showWorkIqState();
@@ -12296,12 +12318,16 @@ async function renderSettings() {
             showToast(`Failed to save WorkIQ default: ${err.message}`, { error: true });
           } finally {
             toggle.checked = enabled;
-            toggle.disabled = false;
+            toggle.disabled = sandboxLocked && !enabled;
           }
         });
-        const workiqChildren = [
-          h('label', { for: 'workiq-default-enabled' }, toggle, ' Turn on WorkIQ by default for new conversations'),
-        ];
+        const workiqChildren = [];
+        if (sandboxLocked) {
+          workiqChildren.push(h('p', { class: 'tool-permission-warning small', id: 'workiq-sandbox-lock-notice' },
+            'Locked off while OS Sandbox is active. ',
+            h('a', { href: '#/settings?setting=security-mode' }, 'Change in Security Mode →')));
+        }
+        workiqChildren.push(h('label', { for: 'workiq-default-enabled' }, toggle, ' Turn on WorkIQ by default for new conversations'));
         if (config.externalSource) {
           const src = config.externalSource;
           const label = src.source === 'plugin'
@@ -13696,28 +13722,27 @@ async function renderSettings() {
     page.appendChild(ac);
   }
 
-  const initialBanner = pendingPresetBanner;
-  pendingPresetBanner = null;
+  const securityPreview = status.cfgLoaded ? createSecurityModePreview({ get }) : null;
   const presetsPanel = status.cfgLoaded
-    ? createSettingsPresetsSection({
+    ? createSecurityModeSection({
         get,
         post,
         showToast,
-        initialBanner,
-        onApplied: async (_result, banner) => {
-          pendingPresetBanner = banner ?? null;
+        onApplied: async () => {
           await renderSettings();
         },
       })
     : null;
 
   if (presetsPanel) {
+    page.appendChild(presetsPanel.element);
     let presetRefreshTimer = null;
     page.addEventListener('settings-overview-change', () => {
       if (presetRefreshTimer) clearTimeout(presetRefreshTimer);
       presetRefreshTimer = setTimeout(() => {
         presetRefreshTimer = null;
         void presetsPanel.refresh();
+        void securityPreview?.refresh();
       }, 180);
     });
   }
@@ -13725,7 +13750,7 @@ async function renderSettings() {
   main.appendChild(page);
   settingsNavigation = mountSettingsNavigation(page, window.location, window.history, {
     headerAction: createOnboardNewBotButton({ id: 'settings-header-onboard-new-bot', className: 'settings-header-action' }),
-    presetsSection: presetsPanel?.element || null,
+    securityPreview: securityPreview?.element || null,
   });
 }
 

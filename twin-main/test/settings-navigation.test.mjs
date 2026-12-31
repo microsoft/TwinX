@@ -132,7 +132,7 @@ class FakeElement {
 
 test('ESSENTIAL_SETTINGS, aliases, and combined search cover consolidated conversation-tools cleanly', () => {
   const essentialKeys = ESSENTIAL_SETTINGS.map(([k]) => k);
-  assert.deepEqual(essentialKeys, ['model', 'agent-mode', 'message-checks', 'bot', 'updates']);
+  assert.deepEqual(essentialKeys, ['security-mode', 'model', 'agent-mode', 'bot', 'updates']);
   for (const key of essentialKeys) {
     assert.ok(Object.hasOwn(SETTINGS_ENTRIES, key), `Essential setting '${key}' must exist in SETTINGS_ENTRIES`);
   }

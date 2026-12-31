@@ -173,6 +173,23 @@ export const botStyles = `
 .bot-workspace .list-title { min-height:53px; justify-content:space-between; margin-bottom:19px }
 .list-title h2 { font-size:35px }
 .list-title h2 small { margin-left:7px; font-size:20px; letter-spacing:0; vertical-align:3px }
+.bots-refresh-status {
+  display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px 12px;
+  margin-bottom:14px; padding:8px 12px; border-radius:var(--ctl-r-sm); font-size:13.5px; line-height:1.35;
+  background:color-mix(in srgb,var(--amber) 9%,var(--paper));
+  border:1px solid color-mix(in srgb,var(--amber) 34%,var(--line));
+  color:var(--amber);
+}
+.bots-refresh-status[data-kind=auth] {
+  background:color-mix(in srgb,var(--red) 9%,var(--paper));
+  border-color:color-mix(in srgb,var(--red) 36%,var(--line));
+  color:var(--red);
+}
+.bots-refresh-status button {
+  padding:3px 10px; min-height:28px; font:560 13px/1.2 var(--ui); border-radius:6px;
+  background:var(--paper); color:inherit; border:1px solid currentColor; cursor:pointer;
+}
+.bots-refresh-status button:hover { background:var(--quiet) }
 .list-tools-owner { min-height:42px; margin-bottom:16px; justify-content:space-between; flex-wrap:wrap }
 .bot-workspace .bot-filters { gap:5px; flex-wrap:wrap }
 .owner-ui .bot-filters button {

@@ -1570,6 +1570,8 @@ export function renderBotsList(opts: {
   /** Pre-rendered "recent notes" ticker, shown at the top of the home page. */
   tickerHtml?: string;
   presenceNotificationsGloballyEnabled?: boolean;
+  /** Disable client-side status auto-refresh (e.g., on synthetic preview routes). */
+  disableAutoRefresh?: boolean;
 }): string {
   const { session, myBots, myBotsConnections, canCreate: canCreateBot, isAdmin: admin, role, latestAgentVersion = null, latestPreviewVersion = null, flash, tickerHtml } = opts;
 
@@ -1590,7 +1592,7 @@ export function renderBotsList(opts: {
       const updHtml = updateActionCell(conn, latestAgentVersion, b.botAppId, session.csrfToken, latestPreviewVersion);
       const hasUpdateBtn = updHtml.includes('data-update-form');
       const cardVer = hasUpdateBtn ? updHtml : (conn?.agentVersion ? verText : '');
-      return html`<article class="bot-card" data-roster-item="${state}" data-created="${b.createdAt}" data-search="${esc(b.displayName + ' ' + (conn?.machineName ?? ''))}">
+      return html`<article class="bot-card" data-bot-id="${esc(b.botAppId)}" data-bot-name="${esc(b.displayName)}" data-roster-item="${state}" data-created="${b.createdAt}" data-search="${esc(b.displayName + ' ' + (conn?.machineName ?? ''))}">
         <div class="bot-card-head">
           ${ownerIcon(b)}
           <div class="bot-card-meta">
@@ -1612,11 +1614,12 @@ export function renderBotsList(opts: {
         </div>
       </article>`;
     }).join('');
-    myCard = html`<div class="bot-list" data-view="list">
+    myCard = html`<div class="bot-list" data-view="list"${opts.disableAutoRefresh ? '' : ' data-bots-refresh-url="/portal/api/bots"'}>
         <div class="list-title"><h2>Your bots <small>${myBots.length}</small></h2>${createBtn}</div>
+        <div class="bots-refresh-status" data-bots-refresh-status role="status" aria-live="polite" hidden></div>
         <div class="list-tools-owner"><div class="bot-filters" role="group" aria-label="Local agent status">
           ${filters.map(([key, label]) => html`<button type="button" data-status-filter="${key}" aria-pressed="${!key}">
-            <span class="agent-state ${key}">${label}</span>${myBots.filter(b => !key || ownerState(myBotsConnections?.[b.botAppId]) === key).length}
+            <span class="agent-state ${key}">${label}</span><span data-filter-count>${myBots.filter(b => !key || ownerState(myBotsConnections?.[b.botAppId]) === key).length}</span>
           </button>`).join('')}
         </div><div class="list-controls-right">${botSearch()}<div class="view-switch" role="group" aria-label="View mode">
           <button type="button" data-bots-view="list" aria-pressed="true" title="List view">${glyph('list')}<span>List</span></button>
@@ -1636,7 +1639,7 @@ export function renderBotsList(opts: {
           <tbody>
             ${myBots.map((b) => {
               const conn = myBotsConnections?.[b.botAppId];
-              return html`<tr data-agent-version="${esc(conn?.agentVersion ?? '')}" data-roster-item="${ownerState(conn)}" data-created="${b.createdAt}" data-search="${esc(b.displayName + ' ' + (conn?.machineName ?? ''))}">
+              return html`<tr data-agent-version="${esc(conn?.agentVersion ?? '')}" data-bot-id="${esc(b.botAppId)}" data-bot-name="${esc(b.displayName)}" data-roster-item="${ownerState(conn)}" data-created="${b.createdAt}" data-search="${esc(b.displayName + ' ' + (conn?.machineName ?? ''))}">
               <td><div class="bot-name">${ownerIcon(b)}<a href="/portal/bots/${esc(b.botAppId)}">${esc(b.displayName)}</a></div></td>
               <td>${availabilityHtml(b)}</td>
               <td>${agentLabel(conn, true)}${conn?.machineName ? `<div class="cell-sub"><span class="sr-only">${hostingMachineIcon(conn.connected)}</span>${esc(conn.machineName)}</div>` : ''}</td>

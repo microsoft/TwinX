@@ -554,6 +554,35 @@ export function buildPortalRouter(deps: PortalDeps): Router {
   // Cloud Portal cookies and embedded Teams writes must prove same-origin.
   // Auth routes above retain their own OIDC/logout/grant checks.
   router.use(auth.requireCsrf);
+  router.get('/api/bots', (req, res) => {
+    const session = (req as express.Request & { session?: PortalSession }).session!;
+    const rawOffset = req.query.offset;
+    const offset = rawOffset === undefined ? 0 : Number(rawOffset);
+    if (!Number.isInteger(offset) || offset < 0) {
+      res.status(400).json({ error: 'INVALID_OFFSET' });
+      return;
+    }
+    const rows = (repo.listByOwnerOid ? repo.listByOwnerOid(session.oid) : [])
+      .slice()
+      .sort((a, b) => a.botAppId.localeCompare(b.botAppId));
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      bots: rows.slice(offset, offset + 100).map((bot) => {
+        const connection = getConnectionInfo(bot.botAppId);
+        return {
+          botAppId: bot.botAppId,
+          displayName: bot.displayName,
+          online: connection.connected,
+          connectedSince: connection.connected ? connection.connectedSince ?? null : null,
+          lastSeenAt: connection.lastSeenAt ?? null,
+          createdAt: bot.createdAt,
+          agentVersion: connection.agentVersion ?? null,
+          machineName: connection.machineName ?? null,
+        };
+      }),
+      nextOffset: offset + 100 < rows.length ? offset + 100 : null,
+    });
+  });
   if (deps.botEvents) {
     const botEvents = deps.botEvents;
     router.get('/api/events', (req, res) => {
@@ -1371,6 +1400,7 @@ export function buildPortalRouter(deps: PortalDeps): Router {
       showNetwork: peerEnabled && res.locals.peerOptIn,
       isAdmin: false,
       role: 'viewer',
+      disableAutoRefresh: true,
     }));
   });
 

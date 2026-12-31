@@ -182,6 +182,342 @@ sort?.addEventListener('click', () => {
     cardsWrap.append(...cards);
   }
 });
+(function initBotsAutoRefresh() {
+  const refreshUrl = listEl?.dataset.botsRefreshUrl;
+  if (!refreshUrl || typeof fetch !== 'function') return;
+  const statusEl = listEl.querySelector('[data-bots-refresh-status]');
+  const BASE_POLL_MS = 15000;
+  const IDLE_POLL_MS = 30000;
+  const MAX_BACKOFF_MS = 120000;
+  const FETCH_TIMEOUT_MS = 10000;
+  const FOCUS_DEBOUNCE_MS = 250;
+  const FOCUS_MIN_GAP_MS = 3000;
+  const MAX_PAGES = 10;
+  const IDLE_STREAK_THRESHOLD = 2;
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  const PATH_RIGHT = 'M9 6l6 6-6 6';
+  let pollTimer = null;
+  let focusTimer = null;
+  let activeController = null;
+  let abortedByHide = false;
+  let inFlight = false;
+  let stopped = false;
+  let consecutiveErrors = 0;
+  let unchangedStreak = 0;
+  let lastAttemptAt = Date.now();
+
+  function makeGlyph(pathD) {
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('class', 'glyph');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '1.75');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    const path = document.createElementNS(SVG_NS, 'path');
+    path.setAttribute('d', pathD);
+    svg.appendChild(path);
+    return svg;
+  }
+
+  function humanizeAge(ms) {
+    if (ms < 60000) return Math.round(ms / 1000) + 's';
+    if (ms < 3600000) return Math.round(ms / 60000) + 'm';
+    if (ms < 86400000) return Math.round(ms / 3600000) + 'h';
+    return Math.round(ms / 86400000) + 'd';
+  }
+
+  function resolveState(bot) {
+    if (bot.online) return 'online';
+    return typeof bot.lastSeenAt === 'number' && Number.isFinite(bot.lastSeenAt) && bot.lastSeenAt > 0 ? 'offline' : 'new';
+  }
+
+  function formatStateLabel(state, connectedSince, nowMs) {
+    const base = state === 'new' ? 'Not connected' : state === 'online' ? 'Online' : 'Offline';
+    if (state === 'online' && typeof connectedSince === 'number' && Number.isFinite(connectedSince) && connectedSince > 0) {
+      return base + ' \u00b7 ' + humanizeAge(Math.max(0, nowMs - connectedSince));
+    }
+    return base;
+  }
+
+  function clearTimers() {
+    if (pollTimer !== null) { clearTimeout(pollTimer); pollTimer = null; }
+    if (focusTimer !== null) { clearTimeout(focusTimer); focusTimer = null; }
+  }
+
+  function abortInFlight(forHide) {
+    if (!activeController) return;
+    if (forHide) abortedByHide = true;
+    try { activeController.abort(); } catch { /* ignore */ }
+  }
+
+  function setStatusBanner(kind) {
+    if (!statusEl) return;
+    if (!kind) {
+      statusEl.hidden = true;
+      statusEl.removeAttribute('data-kind');
+      statusEl.replaceChildren();
+      return;
+    }
+    statusEl.hidden = false;
+    statusEl.dataset.kind = kind;
+    const msg = document.createElement('span');
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    if (kind === 'auth') {
+      msg.textContent = 'Session expired \u2014 automatic status refresh paused.';
+      btn.textContent = 'Reload page';
+      btn.addEventListener('click', () => window.location.reload());
+    } else {
+      msg.textContent = 'Connection status may be out of date \u2014 retrying automatically.';
+      btn.textContent = 'Retry now';
+      btn.addEventListener('click', () => { void pollNow(); });
+    }
+    statusEl.replaceChildren(msg, btn);
+  }
+
+  function patchCard(card, bot, state, labelText) {
+    const prevState = card.dataset.rosterItem || '';
+    const displayName = card.dataset.botName || bot.displayName || '';
+    const nextSearch = displayName + ' ' + (bot.machineName || '');
+    const changed = prevState !== state || card.dataset.search !== nextSearch;
+    card.dataset.rosterItem = state;
+    card.dataset.search = nextSearch;
+    const badge = card.querySelector('.bot-card-sub .agent-state');
+    if (badge) {
+      badge.className = 'agent-state ' + state;
+      badge.textContent = labelText;
+    }
+    const action = card.querySelector('.bot-card-action');
+    if (action) {
+      action.className = 'bot-card-action ' + state;
+      action.removeAttribute('target');
+      action.removeAttribute('rel');
+      if (state === 'online') {
+        action.setAttribute('href', '/portal/bots/' + encodeURIComponent(bot.botAppId));
+        action.replaceChildren(document.createTextNode('Bot details '), makeGlyph(PATH_RIGHT));
+      } else {
+        action.setAttribute('href', '/portal/bots/' + encodeURIComponent(bot.botAppId) + '#connection-setup');
+        action.replaceChildren(document.createTextNode(state === 'offline' ? 'Setup guide ' : 'Finish setup '), makeGlyph(PATH_RIGHT));
+      }
+    }
+    return changed;
+  }
+
+  function patchRow(row, bot, state, labelText) {
+    const prevState = row.dataset.rosterItem || '';
+    const displayName = row.dataset.botName || bot.displayName || '';
+    const nextSearch = displayName + ' ' + (bot.machineName || '');
+    const changed = prevState !== state || row.dataset.search !== nextSearch;
+    row.dataset.rosterItem = state;
+    row.dataset.search = nextSearch;
+    const agentCell = row.children && row.children[2];
+    if (agentCell) {
+      const badge = agentCell.querySelector('.agent-state');
+      if (badge) {
+        badge.className = 'agent-state ' + state;
+        badge.textContent = labelText;
+      }
+      const existingSub = agentCell.querySelector('.cell-sub');
+      if (bot.machineName) {
+        const sub = existingSub || document.createElement('div');
+        sub.className = 'cell-sub';
+        const sr = document.createElement('span');
+        sr.className = 'sr-only';
+        const icon = document.createElement('span');
+        const hostLabel = state === 'online' ? 'Hosting machine' : 'Last reported hosting machine';
+        icon.setAttribute('role', 'img');
+        icon.setAttribute('aria-label', hostLabel);
+        icon.setAttribute('title', hostLabel);
+        icon.textContent = '\uD83D\uDDA5\uFE0F';
+        sr.appendChild(icon);
+        sub.replaceChildren(sr, document.createTextNode(bot.machineName));
+        if (!existingSub) agentCell.appendChild(sub);
+      } else if (existingSub) {
+        existingSub.remove();
+      }
+    }
+    const actionsWrap = row.querySelector('.actions');
+    if (actionsWrap) {
+      const existingSetup = actionsWrap.querySelector('.setup-link');
+      if (state === 'online') {
+        if (existingSetup) existingSetup.remove();
+      } else {
+        const action = existingSetup || document.createElement('a');
+        action.className = 'setup-link';
+        action.setAttribute('href', '/portal/bots/' + encodeURIComponent(bot.botAppId) + '#connection-setup');
+        action.removeAttribute('target');
+        action.removeAttribute('rel');
+        action.setAttribute('aria-label', 'Setup guide for ' + displayName);
+        action.removeAttribute('title');
+        action.replaceChildren(document.createTextNode(state === 'offline' ? 'Setup guide ' : 'Set up '), makeGlyph(PATH_RIGHT));
+        if (!existingSetup) {
+          actionsWrap.prepend(action);
+        }
+      }
+    }
+    return changed;
+  }
+
+  function updateFilterCounts() {
+    const primaryItems = [...ui.querySelectorAll('.owner-bots tbody [data-roster-item]')];
+    const items = primaryItems.length ? primaryItems : [...ui.querySelectorAll('.bot-cards [data-roster-item]')];
+    const counts = { '': items.length, online: 0, offline: 0, new: 0 };
+    for (const item of items) {
+      const s = item.dataset.rosterItem;
+      if (s === 'online' || s === 'offline' || s === 'new') counts[s]++;
+    }
+    filters.forEach(btn => {
+      const key = btn.dataset.statusFilter || '';
+      const countEl = btn.querySelector('[data-filter-count]');
+      if (countEl && key in counts) countEl.textContent = String(counts[key]);
+    });
+  }
+
+  function applySnapshot(bots) {
+    const nowMs = Date.now();
+    const cardsById = new Map();
+    const rowsById = new Map();
+    ui.querySelectorAll('.bot-cards [data-bot-id]').forEach(el => cardsById.set(el.dataset.botId, el));
+    ui.querySelectorAll('.owner-bots tbody [data-bot-id]').forEach(el => rowsById.set(el.dataset.botId, el));
+    let anyChanged = false;
+    for (const bot of bots) {
+      if (!bot || typeof bot.botAppId !== 'string') continue;
+      const card = cardsById.get(bot.botAppId);
+      const row = rowsById.get(bot.botAppId);
+      if (!card && !row) continue;
+      const state = resolveState(bot);
+      const labelText = formatStateLabel(state, bot.connectedSince, nowMs);
+      if (card && patchCard(card, bot, state, labelText)) anyChanged = true;
+      if (row && patchRow(row, bot, state, labelText)) anyChanged = true;
+    }
+    updateFilterCounts();
+    filter();
+    return anyChanged;
+  }
+
+  function nextDelayMs() {
+    if (consecutiveErrors > 0) {
+      return Math.min(MAX_BACKOFF_MS, BASE_POLL_MS * Math.pow(2, consecutiveErrors));
+    }
+    return unchangedStreak >= IDLE_STREAK_THRESHOLD ? IDLE_POLL_MS : BASE_POLL_MS;
+  }
+
+  function scheduleNext(overrideDelayMs) {
+    if (stopped || document.hidden || inFlight) return;
+    if (pollTimer !== null) clearTimeout(pollTimer);
+    const delay = typeof overrideDelayMs === 'number' ? Math.max(0, overrideDelayMs) : nextDelayMs();
+    pollTimer = setTimeout(() => {
+      pollTimer = null;
+      void pollNow();
+    }, delay);
+  }
+
+  async function fetchAllBots() {
+    const all = [];
+    let offset = 0;
+    for (let page = 0; page < MAX_PAGES; page++) {
+      const url = offset > 0 ? refreshUrl + '?offset=' + offset : refreshUrl;
+      const controller = typeof AbortController === 'function' ? new AbortController() : null;
+      activeController = controller;
+      const reqTimer = controller ? setTimeout(() => { try { controller.abort(); } catch { /* ignore */ } }, FETCH_TIMEOUT_MS) : null;
+      let data;
+      try {
+        const res = await fetch(url, {
+          credentials: 'same-origin',
+          cache: 'no-store',
+          headers: { Accept: 'application/json' },
+          ...(controller ? { signal: controller.signal } : {}),
+        });
+        if (res.status === 401 || res.status === 403) {
+          const err = new Error('AUTH_EXPIRED');
+          err.status = res.status;
+          throw err;
+        }
+        if (!res.ok) {
+          const err = new Error('HTTP_' + res.status);
+          err.status = res.status;
+          throw err;
+        }
+        data = await res.json();
+      } finally {
+        if (reqTimer !== null) clearTimeout(reqTimer);
+        if (activeController === controller) activeController = null;
+      }
+      if (!data || !Array.isArray(data.bots)) {
+        throw new Error('INVALID_PAYLOAD');
+      }
+      all.push(...data.bots);
+      if (typeof data.nextOffset === 'number' && data.nextOffset > offset) {
+        offset = data.nextOffset;
+      } else {
+        break;
+      }
+    }
+    return all;
+  }
+
+  async function pollNow() {
+    if (inFlight || stopped) return;
+    if (pollTimer !== null) { clearTimeout(pollTimer); pollTimer = null; }
+    inFlight = true;
+    abortedByHide = false;
+    try {
+      const bots = await fetchAllBots();
+      const anyChanged = applySnapshot(bots);
+      consecutiveErrors = 0;
+      unchangedStreak = anyChanged ? 0 : unchangedStreak + 1;
+      lastAttemptAt = Date.now();
+      setStatusBanner(null);
+    } catch (err) {
+      if (abortedByHide) return;
+      lastAttemptAt = Date.now();
+      if (err && (err.status === 401 || err.status === 403)) {
+        stopped = true;
+        clearTimers();
+        setStatusBanner('auth');
+        return;
+      }
+      consecutiveErrors++;
+      unchangedStreak = 0;
+      setStatusBanner('stale');
+    } finally {
+      inFlight = false;
+      abortedByHide = false;
+      if (!stopped && !document.hidden) scheduleNext();
+    }
+  }
+
+  function requestFocusRefresh() {
+    if (stopped || document.hidden) return;
+    if (focusTimer !== null) clearTimeout(focusTimer);
+    focusTimer = setTimeout(() => {
+      focusTimer = null;
+      if (stopped || document.hidden || inFlight) return;
+      const elapsed = Date.now() - lastAttemptAt;
+      const minGap = consecutiveErrors > 0 ? nextDelayMs() : FOCUS_MIN_GAP_MS;
+      if (elapsed < minGap) {
+        if (pollTimer === null) scheduleNext(minGap - elapsed);
+        return;
+      }
+      void pollNow();
+    }, FOCUS_DEBOUNCE_MS);
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      clearTimers();
+      abortInFlight(true);
+    } else {
+      requestFocusRefresh();
+    }
+  });
+  window.addEventListener('focus', requestFocusRefresh);
+  window.addEventListener('pagehide', () => { clearTimers(); abortInFlight(true); });
+  if (!document.hidden) scheduleNext();
+})();
 function previewRegistration() {
   const form = document.getElementById('autoForm');
   const name = form.elements.displayName;

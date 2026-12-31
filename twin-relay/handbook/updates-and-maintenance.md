@@ -76,15 +76,16 @@ Twin replies only while its computer is on and running Twin.
 
 ## Manage your bot's identity and Portal settings
 
-- In **Console > Settings > Connection & identity > Bot identity & Portal**, you can edit this bot's display name and icon directly using **Emoji presets** or **Upload image**.
-- Saving updates Console, Azure Bot Service and the Relay immediately; Teams displays the new name or icon after you download and upload the updated Teams app package (`.zip`).
-- Microsoft Teams clients cache bot names on message headers and existing 1:1 chats, so the old name can persist for 24+ hours after uploading the updated `.zip`. To refresh sooner, check Teams Web, clear the Teams desktop cache, or remove and re-add the app.
-- If your Relay hasn't been updated to support Console editing yet, Console falls back to **Manage this bot in Portal** so you can edit there.
+- In **Console > Settings > Connection & identity > Bot identity & Portal**, edit this bot's display name and icon using **Emoji presets** or **Upload image**.
+- Saving updates Console, Azure Bot Service and the Relay immediately; Teams updates after you re-upload the `.zip`.
+- Teams caches bot names in message headers and 1:1 chats for 24+ hours. To refresh sooner, check Teams Web, clear the desktop cache, or re-add the app.
+- Older Relays fall back to **Manage this bot in Portal**.
 - Capability cards stay in the Portal (**Manage this bot in Portal** / **Edit this bot's capability card**).
-- In the Portal, you can enable or disable a bot you own. Disabling stops it receiving messages; it doesn't delete data or remove the bot from Teams.
-- The Portal's online, unknown or offline status is separate from the enabled setting, and neither starts Twin on your computer.
-- The local Console runs on `127.0.0.1` on the machine running your Client. The Portal cannot open it remotely or wake the computer.
-- After updating a bot's display name, icons or manifest, download and upload the latest Teams app package (`.zip`) in Teams by following [Add to Teams](./add-to-teams.md).
+- Disabling a bot in the Portal pauses incoming messages without deleting data or removing it from Teams.
+- Portal online/offline status is separate from the enabled setting, and neither starts Twin on your computer.
+- The Portal **Bots** page auto-refreshes connection status while visible (pausing when hidden). On error, last-known status stays visible with a stale notice; on session expiry, refresh pauses until reload.
+- The local Console runs on `127.0.0.1` on your machine; the Portal cannot open it remotely or wake the computer.
+- After changing a bot's name, icons or manifest, re-upload the updated `.zip` in Teams ([Add to Teams](./add-to-teams.md)).
 
 For first-time setup, see [Get started](./get-started.md).
 

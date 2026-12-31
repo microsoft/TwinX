@@ -292,13 +292,38 @@ test('local admin gate defaults off and fresh getter bypasses worker cache; old 
   }, first.getCached().revision), /must be enabled or disabled/);
 });
 
-test('new admin settings persist the default false gate', async (t) => {
+test('new admin settings persist the default true gate (local and Table)', async (t) => {
   const { dir, settingsPath } = await local(t);
   const store = AdminSettingsStore.local(settingsPath);
   await store.init(async () => false);
-  assert.equal(await store.readPresenceNotificationsEnabled(), false);
+  assert.equal(await store.readPresenceNotificationsEnabled(), true);
   const raw = JSON.parse(await readFile(join(dir, 'admin-settings.json'), 'utf8'));
-  assert.equal(raw.presenceNotificationsEnabled, false);
+  assert.equal(raw.presenceNotificationsEnabled, true);
+
+  let created = null;
+  let manifestHead = null;
+  const table = {
+    getEntity: async (partition) => {
+      if (partition === 'manifestTemplates') {
+        if (!manifestHead) throw Object.assign(new Error('not found'), { statusCode: 404 });
+        return { ...manifestHead };
+      }
+      if (!created) throw Object.assign(new Error('not found'), { statusCode: 404 });
+      return { ...created };
+    },
+    createEntity: async (entity) => {
+      if (entity.partitionKey === 'manifestTemplates') {
+        if (entity.rowKey === 'active') manifestHead = { ...entity, etag: 'm1' };
+        return { etag: 'm1' };
+      }
+      created = { ...entity, etag: 'e1' };
+      return { etag: 'e1' };
+    },
+  };
+  const tableStore = new AdminSettingsStore({ table });
+  await tableStore.init(async () => false);
+  assert.equal(created.presenceNotificationsEnabled, true);
+  assert.equal(await tableStore.readPresenceNotificationsEnabled(), true);
 });
 
 test('Table admin gate defaults false on legacy rows and preserves existing ETag semantics', async () => {

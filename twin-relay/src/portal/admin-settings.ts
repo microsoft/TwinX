@@ -518,7 +518,7 @@ export class AdminSettingsStore {
       const initial: AdminSettingsInput = {
         botOfflineAutoReply: defaultBotOfflineAutoReply(),
         teamsManifestTemplate: defaultTeamsManifestTemplate(),
-        presenceNotificationsEnabled: false,
+        presenceNotificationsEnabled: true,
         peerMessagesEnabled: false,
         peerTeamsMessageIdEnabled: false,
         connectorFallbackEnabled: false,
@@ -729,7 +729,7 @@ export class AdminSettingsStore {
     const next: CompleteSettingsInput = {
       ...normalizeInput(input),
       teamsManifestTemplate: normalizeTeamsManifestTemplate(input.teamsManifestTemplate ?? defaultTeamsManifestTemplate()),
-      presenceNotificationsEnabled: input.presenceNotificationsEnabled ?? false,
+      presenceNotificationsEnabled: input.presenceNotificationsEnabled ?? true,
       peerMessagesEnabled: input.peerMessagesEnabled ?? false,
       peerTeamsMessageIdEnabled: input.peerTeamsMessageIdEnabled ?? false,
       creatorSelfEnrollmentEnabled: input.creatorSelfEnrollmentEnabled ?? (process.env.TWIN_CREATOR_SELF_ENROLLMENT_ENABLED === 'true'),

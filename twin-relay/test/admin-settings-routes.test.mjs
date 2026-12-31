@@ -612,21 +612,24 @@ test('global presence gate is admin-only, preserves preferences and older API pa
   const presenceChanges = [];
   const { base, bot, adminSettings } = await makeServer(t, { presenceChanges });
   const current = await settings(base);
-  assert.equal(current.presenceNotificationsEnabled, false);
-  const enabled = { ...current, presenceNotificationsEnabled: true };
-  assert.equal((await postSettings(base, enabled, portalCookie(USER))).status, 403);
-  assert.equal((await postSettings(base, enabled, portalCookie(ADMIN, 'no-csrf'))).status, 403);
-  assert.equal((await postSettings(base, { ...enabled, presenceNotificationsEnabled: 'invalid' })).status, 400);
+  assert.equal(current.presenceNotificationsEnabled, true);
+  const disabledInput = { ...current, presenceNotificationsEnabled: false };
+  assert.equal((await postSettings(base, disabledInput, portalCookie(USER))).status, 403);
+  assert.equal((await postSettings(base, disabledInput, portalCookie(ADMIN, 'no-csrf'))).status, 403);
+  assert.equal((await postSettings(base, { ...disabledInput, presenceNotificationsEnabled: 'invalid' })).status, 400);
   assert.deepEqual(presenceChanges, []);
-  const response = await postSettings(base, enabled);
+  const response = await postSettings(base, disabledInput);
   assert.equal(response.status, 200);
-  assert.equal((await response.json()).presenceNotificationsEnabled, true);
-  assert.equal((await postSettings(base, enabled)).status, 412);
+  assert.equal((await response.json()).presenceNotificationsEnabled, false);
+  assert.equal((await postSettings(base, disabledInput)).status, 412);
   const olderPayload = await settings(base);
   delete olderPayload.presenceNotificationsEnabled;
   assert.equal((await postSettings(base, olderPayload)).status, 200);
-  assert.equal(await adminSettings.readPresenceNotificationsEnabled(), true);
+  assert.equal(await adminSettings.readPresenceNotificationsEnabled(), false);
   assert.deepEqual(presenceChanges, ['global']);
+  const reenabled = await postSettings(base, { ...await settings(base), presenceNotificationsEnabled: true });
+  assert.equal(reenabled.status, 200);
+  assert.equal((await reenabled.json()).presenceNotificationsEnabled, true);
   assert.equal((await postPresence(base, USER)).status, 302);
   const ownerPage = () => fetch(`${base}/portal/bots/bot`, { headers: { cookie: portalCookie(USER) } }).then((r) => r.text());
   assert.match(await ownerPage(), /data-presence-disabled hidden/);
@@ -644,7 +647,7 @@ test('global presence gate is admin-only, preserves preferences and older API pa
   assert.equal(await adminSettings.readPresenceNotificationsEnabled(), false);
   assert.match(await ownerPage(), /data-presence-disabled>Disabled by administrator/);
   assert.match(await ownerPage(), /data-presence-toggle checked disabled/);
-  assert.deepEqual(presenceChanges, ['global', 'bot', 'global']);
+  assert.deepEqual(presenceChanges, ['global', 'global', 'bot', 'global']);
 });
 
 function postSettings(base, body, cookie = portalCookie(ADMIN), extraHeaders = {}) {
@@ -671,7 +674,7 @@ test('retention changes are admin-only, revision guarded and independent of noti
   }
   assert.deepEqual(retentionChanges, []);
   assert.equal((await postSettings(base, body)).status, 200);
-  assert.equal(await adminSettings.readPresenceNotificationsEnabled(), false);
+  assert.equal(await adminSettings.readPresenceNotificationsEnabled(), true);
   assert.deepEqual(await adminSettings.readPresenceRetention(), policy);
   assert.equal((await postSettings(base, body)).status, 412);
   assert.equal((await postSettings(base, await settings(base))).status, 200);

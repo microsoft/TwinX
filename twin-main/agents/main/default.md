@@ -1,30 +1,5 @@
 ---
 displayName: Default Twin
-model: gpt-6.1-sol
-contextTier: long_context
-workspaceDir: "~/TwinX"
-# Sub-agent allowlist now lives per-conversation in the database (see
-# conversations.allowed_sub_agents_json, migration v7). Edit it on the
-# chat detail page → Context tab. Net-new chats default to "all enabled".
-# Copilot built-in tools (read, write, edit, bash, fetch, search, …) are
-# all enabled by default. Use `availableTools` to restrict to an allowlist,
-# or `excludedTools` to deny specific tools. Letting the model judge each
-# call — no pre-allowlist.
-# availableTools: []
-# excludedTools: []
-# Off by default: do not silently load ambient ~/.copilot/ MCP servers/plugins
-# or workspace .mcp.json / .github/ configs unless the owner explicitly opts in
-# (via Console > System Prompt > Default Twin > Main session settings or here).
-enableConfigDiscovery: false
-# interactive = default step-by-step agent loop in TwinX. Tool permissions stay
-# governed by ExternalToolPolicy and the worker permission handler (see
-# worker.ts). Owners can switch to autopilot, plan, or shell via Console
-# settings or by editing this frontmatter.
-agentMode: interactive
-# Expose the Copilot CLI's native manage_schedule tool so the agent can
-# self-register short reminders (e.g. "remind me in 2 minutes"). Defaults
-# to true; override per-runtime on the agents page or set false here.
-manageScheduleEnabled: true
 ---
 
 <!-- default-persona:start -->

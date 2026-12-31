@@ -1636,6 +1636,67 @@ export class ConversationsRepo {
     return next;
   }
 
+  snapshotTopLevelBuiltinMcp(): Array<{ id: string; rawJson: string | null }> {
+    return this.db.prepare(
+      `SELECT id, enabled_builtin_mcp_json as rawJson FROM conversations`,
+    ).all() as Array<{ id: string; rawJson: string | null }>;
+  }
+
+  restoreTopLevelBuiltinMcp(snapshot: ReadonlyArray<{ id: string; rawJson: string | null }>): void {
+    this.db.transaction(() => {
+      const stmt = this.db.prepare(`UPDATE conversations SET enabled_builtin_mcp_json = ? WHERE id = ?`);
+      for (const entry of snapshot) {
+        stmt.run(entry.rawJson, entry.id);
+      }
+    })();
+  }
+
+  /** Synchronize WorkIQ enablement across existing top-level conversation scopes:
+   *  - `'all'`: enable `'workiq'` on every top-level chat and channel.
+   *  - `'shared-on'`: enable `'workiq'` on all non-Owner-1:1 chats/channels while
+   *    leaving Owner 1:1 untouched (preserving explicit Owner 1:1 opt-in/opt-out).
+   *  - `'shared-off'`: disable `'workiq'` on all non-Owner-1:1 chats/channels while
+   *    leaving Owner 1:1 untouched.
+   *  - `'none'`: disable `'workiq'` on every top-level chat and channel, including
+   *    Owner 1:1. */
+  syncGlobalWorkiq(mode: 'all' | 'shared-on' | 'shared-off' | 'none'): number {
+    let updated = 0;
+    this.db.transaction(() => {
+      const topLevel = this.listTopLevel();
+      const stmt = this.db.prepare(`UPDATE conversations SET enabled_builtin_mcp_json = ? WHERE id = ?`);
+      for (const row of topLevel) {
+        const current = row.enabledBuiltinMcp ?? [];
+        const hasWorkiq = current.includes('workiq');
+        if (mode === 'all') {
+          if (!hasWorkiq) {
+            const next = [...new Set([...current, 'workiq'])];
+            stmt.run(JSON.stringify(next), row.id);
+            updated++;
+          }
+        } else if (mode === 'shared-on') {
+          if (this.isOwnerPersonalScope(row.id)) continue;
+          if (!hasWorkiq) {
+            const next = [...new Set([...current, 'workiq'])];
+            stmt.run(JSON.stringify(next), row.id);
+            updated++;
+          }
+        } else if (mode === 'shared-off') {
+          if (this.isOwnerPersonalScope(row.id)) continue;
+          if (hasWorkiq) {
+            const next = current.filter((id) => id !== 'workiq');
+            stmt.run(JSON.stringify(next), row.id);
+            updated++;
+          }
+        } else if (hasWorkiq || row.enabledBuiltinMcp === null) {
+          const next = current.filter((id) => id !== 'workiq');
+          stmt.run(JSON.stringify(next), row.id);
+          updated++;
+        }
+      }
+    })();
+    return updated;
+  }
+
   setEnabledBuiltinMcp(
     conversationId: string, ids: string[] | null | undefined, tools?: Record<string, string[]> | null,
   ): void {

@@ -5,6 +5,7 @@
 // Pure-DOM rendering via presentation.js aligned with Fluent 2 tokens in styles-base.css.
 
 import { h } from './presentation.js';
+import { createOnboardingSecurityModePicker } from './security-mode.js';
 
 /**
  * Return true only when real inbound Teams user message activity has been
@@ -394,13 +395,48 @@ export function renderOnboardingScreen({
   card.appendChild(checklistHost);
   paintChecklist();
 
+  let submitBtn = null;
+  let fileInput = null;
+  const syncActionGates = () => {
+    const ready = securityPicker.isReady();
+    if (!connecting) {
+      list.querySelectorAll('button').forEach((button) => {
+        button.disabled = !ready;
+        button.title = ready ? '' : 'Confirm the Security Mode acknowledgement above first';
+      });
+    }
+    if (submitBtn && fileInput) {
+      submitBtn.disabled = !fileInput.files?.length || !ready;
+      submitBtn.title = ready ? '' : 'Confirm the Security Mode acknowledgement above first';
+    }
+  };
+  const securityPicker = createOnboardingSecurityModePicker({ onChange: syncActionGates });
+  card.appendChild(securityPicker.element);
+
+  const waitForUiMounted = async (initialStatus) => {
+    if (initialStatus?.uiMounted) return;
+    const deadline = Date.now() + 8000;
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      try {
+        const next = await get('/api/status');
+        if (next?.uiMounted || next?.lastConnectError) return;
+      } catch { /* retry until runtime finishes mounting */ }
+    }
+  };
+
   const setConnectButtonsDisabled = (disabled) => {
-    list.querySelectorAll('button').forEach((button) => { button.disabled = disabled; });
+    const ready = securityPicker.isReady();
+    list.querySelectorAll('button').forEach((button) => { button.disabled = disabled || !ready; });
     refreshBtn.disabled = disabled;
   };
 
   const connect = async (bot, btn) => {
     if (connecting) return;
+    if (!securityPicker.isReady()) {
+      showToast('Confirm the Security Mode acknowledgement above before connecting.', { error: true });
+      return;
+    }
     connecting = true;
     setConnectButtonsDisabled(true);
     btn.textContent = 'Connecting…';
@@ -408,10 +444,15 @@ export function renderOnboardingScreen({
       const res = await fetch(withBase('/api/cloud-onboard'), {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'accept': 'application/json' },
-        body: JSON.stringify({ botAppId: bot.botAppId, relayBaseUrl: bot.relayBaseUrl }),
+        body: JSON.stringify({
+          botAppId: bot.botAppId,
+          relayBaseUrl: bot.relayBaseUrl,
+          ...securityPicker.getSelection(),
+        }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      await waitForUiMounted(data.status);
       setUnconfiguredChrome(false);
       updatePortalLink(document.getElementById('portal-external-link'), data.status);
       await applyInstanceLabel(data.status);
@@ -441,23 +482,31 @@ export function renderOnboardingScreen({
     'Select the ', h('code', {}, 'twin-bundle.zip'),
     ' you downloaded from your ', portalLabel,
     ' to connect this local agent to your bot.'));
-  const fileInput = h('input', {
+  fileInput = h('input', {
     type: 'file',
     accept: '.zip,application/zip',
     id: 'settings-bundle-input',
     'aria-label': 'Select twin-bundle.zip file',
   });
-  const submitBtn = h('button', { type: 'button', class: 'primary', disabled: true }, 'Import bundle');
+  submitBtn = h('button', { type: 'button', class: 'primary', disabled: true }, 'Import bundle');
   fileInput.addEventListener('change', () => {
-    submitBtn.disabled = !fileInput.files?.length;
+    syncActionGates();
   });
   submitBtn.addEventListener('click', async () => {
     if (!fileInput.files?.[0]) return;
+    if (!securityPicker.isReady()) {
+      showToast('Confirm the Security Mode acknowledgement above before importing.', { error: true });
+      return;
+    }
     submitBtn.disabled = true;
     submitBtn.textContent = 'Importing…';
     try {
       const fd = new FormData();
       fd.append('bundle', fileInput.files[0]);
+      const sel = securityPicker.getSelection();
+      fd.append('securityMode', sel.securityMode);
+      if (sel.acknowledgeMessageChecksCost) fd.append('acknowledgeMessageChecksCost', 'true');
+      if (sel.acknowledgeAllUpRisk) fd.append('acknowledgeAllUpRisk', 'true');
       const res = await fetch(withBase('/api/onboard'), {
         method: 'POST',
         headers: { 'accept': 'application/json' },
@@ -465,6 +514,7 @@ export function renderOnboardingScreen({
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      await waitForUiMounted(data.status);
       setUnconfiguredChrome(false);
       updatePortalLink(document.getElementById('portal-external-link'), data.status);
       await applyInstanceLabel(data.status);
@@ -474,6 +524,7 @@ export function renderOnboardingScreen({
       submitBtn.disabled = false;
       submitBtn.textContent = 'Import bundle';
       showToast(`onboard failed: ${err.message}`, { error: true });
+      syncActionGates();
     }
   });
   zipBody.appendChild(h('div', { class: 'form-row' }, fileInput, submitBtn));
@@ -574,7 +625,7 @@ export function renderOnboardingScreen({
     zipDetails.open = false;
     for (const bot of data.bots) {
       const created = bot.createdAt ? new Date(bot.createdAt).toLocaleDateString() : null;
-      const btn = h('button', { type: 'button', class: 'primary' }, 'Connect');
+      const btn = h('button', { type: 'button', class: 'primary', disabled: !securityPicker.isReady() }, 'Connect');
       btn.addEventListener('click', () => connect(bot, btn));
       list.appendChild(h('div', { class: 'cloud-onboard-row' },
         h('div', {},
@@ -587,6 +638,7 @@ export function renderOnboardingScreen({
         btn));
     }
     refreshBtn.disabled = false;
+    syncActionGates();
   };
 
   refreshBtn.addEventListener('click', () => {

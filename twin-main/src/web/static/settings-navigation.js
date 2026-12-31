@@ -21,15 +21,17 @@ export const SETTING_LABELS = Object.freeze({
 });
 
 export const SETTINGS_GROUPS = [
+  { id: 'security', title: 'Security', description: 'Choose your Security Mode, customize default guardrails, and manage per-space exceptions.',
+    blocks: [[null, ['security-mode']], ['Guardrails & tools', ['message-checks', 'workiq']]] },
   { id: 'runtime', title: 'Model & agent', description: 'Choose the model and how Twin works.',
     blocks: [['Model and behavior', ['model', 'agent-mode']]] },
   { id: 'appearance', title: 'Appearance', description: 'Choose colors for this Console.',
     blocks: [[null, ['theme']]] },
   { id: 'messages', title: 'Messages & replies', description: 'Handle incoming messages and choose what appears in replies.',
-    blocks: [['Replies', ['message-checks', 'suggestions', 'editing', 'progress', 'trackers']],
+    blocks: [['Replies', ['suggestions', 'editing', 'progress', 'trackers']],
       ['Incoming messages', ['processing', 'receipts', 'personal-threads', 'working-hours']]] },
-  { id: 'tools', title: 'Tools & collaboration', description: 'Choose tools, manage access and work with other Twins.',
-    blocks: [['Tools', ['access', 'workiq', 'local-history']], ['Collaboration', ['peer']],
+  { id: 'tools', title: 'Tools & collaboration', description: 'Manage local history and work with other Twins.',
+    blocks: [['Tools', ['local-history']], ['Collaboration', ['peer']],
       ['Experimental', ['peer-v2']]] },
   { id: 'connection', title: 'Connection & identity', description: 'Check sign-in and manage this bot in Portal.',
     blocks: [[null, ['status', 'bot']]] },
@@ -40,6 +42,7 @@ export const SETTINGS_GROUPS = [
 ];
 
 const SETTING_PRESENTATION = {
+  'security-mode': ['Security Mode', 'Choose Sandbox, Recommended, All-Up, or customize default guardrails inline.', 'primary'],
   theme: ['Theme', 'Choose Light or Dark and a custom accent for this Console.'],
   model: ['Main model', 'Change the AI model, context tier, thinking effort and working directory.', 'primary'],
   'agent-mode': ['Agent mode', 'Choose Autopilot or Interactive, or use the agent default.', 'primary'],
@@ -56,7 +59,6 @@ const SETTING_PRESENTATION = {
   trackers: [SETTING_LABELS.taskProgress, 'Choose progress displays and visibility separately for the main agent and native Copilot sub-agents.'],
   peer: ['Twin Peer Network', 'Find and work with peer bots. Saving can interrupt affected replies.'],
   'peer-v2': ['Channel Peer collaboration 2.0', 'Choose the experimental channel collaboration workflow.', 'experimental'],
-  access: ['Access, tools & credits', 'Choose callers to manage their permissions and usage.'],
   bot: ['Bot identity & Portal', 'Edit this bot’s name, persona or avatar, or open its Portal management pages.'],
   status: ['Connection and sign-in', 'Check relay, sign-in, quota and readiness information.', 'primary'],
   'machine-bots': ['Bots on this machine', 'See every bot in this folder, open its Console, or start, stop and restart it.', 'primary'],
@@ -66,25 +68,27 @@ const SETTING_PRESENTATION = {
   'idle-workers': ['Idle conversation workers', 'Automatically unload idle workers from RAM while keeping session history resumable.'],
 };
 export const ESSENTIAL_SETTINGS = Object.freeze([
+  ['security-mode', 'Choose Security Mode and default guardrails'],
   ['model', 'Change the AI model and working directory'],
   ['agent-mode', 'Choose Autopilot or Interactive'],
-  ['message-checks', 'Review replies before they are sent'],
   ['bot', 'Edit bot name, avatar or Portal settings'],
   ['updates', 'Check version, release channel and automatic updates'],
 ]);
 const ESSENTIAL_SETTING_KEYS = new Set(ESSENTIAL_SETTINGS.map(([key]) => key));
 const SETTING_ALIASES = Object.freeze({
+  security: 'security-mode',
   'main-tracker': 'trackers',
   'conversation-tools': 'workiq',
 });
-const SECTION_ICONS = { overview: 'overview', runtime: 'chip', appearance: 'sun', messages: 'chat', tools: 'wrench',
+const SECTION_ICONS = { overview: 'overview', security: 'shield-check', runtime: 'chip', appearance: 'sun', messages: 'chat', tools: 'wrench',
   connection: 'plug', machine: 'layers', maintenance: 'refresh' };
 const SETTING_ICONS = {
+  'security-mode': 'shield-check',
   theme: 'sun',
   model: 'chip', 'agent-mode': 'route',
   'message-checks': 'shield-check', suggestions: 'lightbulb', editing: 'pencil', progress: 'activity',
   processing: 'queue', receipts: 'smile', 'personal-threads': 'thread', 'working-hours': 'clock',
-  access: 'key', workiq: 'briefcase', 'local-history': 'chat', trackers: 'list-check',
+  workiq: 'briefcase', 'local-history': 'chat', trackers: 'list-check',
   peer: 'network', 'peer-v2': 'network',
   status: 'signal', bot: 'bot',
   'machine-bots': 'bot', 'machine-health': 'signal',
@@ -121,10 +125,11 @@ const ICON_PATHS = {
 };
 
 export const SETTINGS_ENTRIES = {
+  'security-mode': { group: 'security', title: 'Security Mode', aliases: 'security mode sandbox recommended all-up custom egress config discovery workiq external tools 安全 模式 沙盒 推荐 自定义', scope: 'bot', applies: { when: ['reload-worker'], detail: 'Applies atomically when idle and refreshes idle sessions.' }, stateful: false },
   theme: { group: 'appearance', title: 'Theme', aliases: 'appearance colors accent dark light 主题 颜色 配色 深色 浅色', scope: 'bot', applies: { when: ['live'], detail: 'Applies immediately to this bot’s Console across browsers.' }, stateful: false },
   model: { group: 'runtime', title: 'Model & runtime', aliases: 'model context tier reasoning effort workspace 模型 上下文 思考 工作目录', scope: 'bot', applies: { when: ['new-worker', 'restart-copilot'], detail: 'Main sessions only. Interrupted work is not replayed.' } },
   'agent-mode': { group: 'runtime', title: 'Agent mode', aliases: 'autopilot interactive 自主 交互', scope: 'bot', applies: { when: ['new-worker', 'restart-copilot'], detail: 'Main sessions only; existing workers retain their loaded mode until reloaded.' } },
-  'message-checks': { group: 'messages', title: SETTING_LABELS.review, aliases: 'AI outbound check outgoing text message checks reviewer RAI ledger fork daily activity summary audit post-hoc experimental 审核 审查 模型 活动 摘要 事后 审计 实验', scope: 'bot', applies: { when: ['live', 'new-worker'], detail: 'Review policy is read for eligible checks, including existing marked sessions. Old unmarked sessions and verified owner 1:1 delivery remain exempt. See processing/cost approval below.' } },
+  'message-checks': { group: 'security', title: SETTING_LABELS.review, aliases: 'AI outbound check outgoing text message checks reviewer RAI ledger fork daily activity summary audit post-hoc experimental 审核 审查 模型 活动 摘要 事后 审计 实验', scope: 'bot', applies: { when: ['live', 'new-worker'], detail: 'Review policy is read for eligible checks, including existing marked sessions. Old unmarked sessions and verified owner 1:1 delivery remain exempt. See processing/cost approval below.' } },
   processing: { group: 'messages', title: SETTING_LABELS.processing, aliases: 'steering sequential queue 消息 顺序 队列', scope: 'bot', applies: { when: ['next-message'], detail: 'Per chat / channel delegates to each conversation; other modes override them. An active turn is not restarted.' } },
   editing: { group: 'messages', title: 'Editing earlier replies', aliases: 'message editing 编辑 修改', scope: 'bot', applies: { when: ['new-worker', 'reload-worker'], detail: 'Editing guidance is captured when the worker is created. Saving does not update existing workers or edit earlier messages.' } },
   suggestions: { group: 'messages', title: 'Suggested replies', aliases: 'suggested actions 推荐 建议 回复', scope: 'bot', applies: { when: ['next-turn'], detail: 'New replies in this bot’s conversations.' } },
@@ -132,7 +137,7 @@ export const SETTINGS_ENTRIES = {
   receipts: { group: 'messages', title: 'Receipt reactions', aliases: 'reaction ack emoji 表情 确认', scope: 'bot', applies: { when: ['next-message'], detail: 'New inbound messages in the selected chat/channel types; receipt does not mean model processing is complete.' } },
   'personal-threads': { group: 'messages', title: 'Owner 1:1 message threads', aliases: 'personal owner threading query 私聊 线程 分支', scope: 'bot', applies: { when: ['next-message'], detail: 'New top-level owner 1:1 messages only; existing sessions and follow-up threads are unchanged.' } },
   'working-hours': { group: 'messages', title: 'Working hours', aliases: 'working hours quiet hours schedule window 24/7 allowlist 工作时段 响应时间 免打扰', scope: 'bot', applies: { when: ['live'], detail: 'Applies immediately to inbound and outbound delivery for non-allowlisted senders; owner-only.' } },
-  workiq: { group: 'tools', title: 'WorkIQ default', aliases: 'WorkIQ default MCP work iq conversation tools skills agents plugins channel 工具 技能 会话 频道 默认', scope: 'bot', applies: { when: ['new-conversation'], detail: 'Existing conversations are unchanged. New threads inherit their chat or channel settings.' } },
+  workiq: { group: 'security', title: 'WorkIQ default', aliases: 'WorkIQ default MCP work iq conversation tools skills agents plugins channel 工具 技能 会话 频道 默认', scope: 'bot', applies: { when: ['new-conversation'], detail: 'Existing conversations are unchanged. New threads inherit their chat or channel settings.' } },
   trackers: { group: 'messages', title: SETTING_LABELS.taskProgress, aliases: 'main agent tracking tracker Main-agent task cards Sub-agent tracking Copilot native task progress work record visibility public private owner everyone 主代理 子代理 任务 跟踪 进度 工作记录 公开 私有 仅自己', scope: 'bot', applies: { when: ['next-turn', 'next-card'], detail: 'Main agent choices apply to the next turn; Default is On in Preview and Off in Stable. Each tracker has an independent Only you / Everyone choice for new cards. Native Copilot tracking is bot-wide.' } },
   peer: { group: 'tools', title: 'Twin Peer Network', aliases: 'peer 机器人 协作', scope: 'bot', applies: { when: ['reload-worker'], detail: 'Saving refreshes affected workers and can interrupt their turns. Relay reception/eligibility remain separate.' } },
   'peer-v2': { group: 'tools', title: 'Channel Peer collaboration', aliases: 'peer 2.0 PoC 频道 协作', scope: 'bot', applies: { when: ['restart-twin', 'new-worker'], detail: 'Channel Peer sessions only. Restart Twin, not only Copilot; fresh channel sessions are required for native management.' } },
@@ -144,7 +149,6 @@ export const SETTINGS_ENTRIES = {
   updates: { group: 'maintenance', title: 'Updates & maintenance', aliases: 'actions update stable preview restart reset teams zip package manifest sideload 更新 渠道 预览 重启 上传 更新包', scope: 'bot', applies: { when: ['scheduled'], detail: 'Save choices before use. The installed launcher is shared: other bots use an installed update on their next launch, without being restarted now.' } },
   inactivity: { group: 'maintenance', title: 'Inactive conversations', aliases: 'auto disable idle 停用 闲置', scope: 'bot', applies: { when: ['scheduled'], detail: 'Inactive chats/channels are checked at startup and hourly. Disabling the policy does not re-enable conversations.' } },
   'idle-workers': { group: 'maintenance', title: 'Idle conversation workers', aliases: 'evict unload ram worker idle thread 回收 卸载 内存 闲置', scope: 'bot', applies: { when: ['live', 'scheduled'], detail: 'Checked every 5 minutes. Unloads idle workers to free RAM without disabling channels or losing session history; turning this off stops future evictions immediately.' } },
-  access: { group: 'tools', title: 'Access, tools & credits', aliases: 'users permissions quota balance 用户 权限 额度 工具', scope: 'caller', applies: { when: ['external-action'], detail: 'Choose a caller in Access & credits to manage policy and view usage; this is not a session capability inventory.' }, stateful: false },
 };
 
 export const CONFIGURATION_SCOPES = Object.freeze({
@@ -485,7 +489,7 @@ export function mountSettingsNavigation(page, location = window.location, histor
     h('p', { class: 'settings-snap-label' }, settingsIcon('signal'), 'Connection and sign-in'), statusList,
     h('a', { class: 'settings-snap-link', href: settingsHash({ setting: 'status' }) }, 'Open diagnostics')));
   const keySettings = h('dl', { class: 'settings-snap-list' }), keyValues = new Map();
-  for (const [key, label] of [['message-checks', 'AI reply review'], ['processing', 'New messages during a reply'],
+  for (const [key, label] of [['processing', 'New messages during a reply'],
     ['local-history', 'Local chat history'], ['updates', 'Automatic updates'],
     ['inactivity', 'Inactive conversations']]) {
     if (!cards.some(card => card.dataset.setting === key)) continue;
@@ -495,11 +499,11 @@ export function mountSettingsNavigation(page, location = window.location, histor
       settingsIcon(SETTING_ICONS[key]), label)), value));
   }
   const overview = h('section', { class: 'settings-overview', 'aria-label': 'Settings overview' },
+    options?.securityPreview || options?.presetsSection || null,
     h('section', { class: 'settings-snapshot', 'aria-labelledby': 'settings-overview-title' },
       h('div', { class: 'settings-snapshot-head' },
         h('h2', { id: 'settings-overview-title', tabindex: '-1' }, 'Current configuration'), version),
       snapshotGrid, keySettings),
-    options?.presetsSection || null,
     h('h2', {}, 'Essential settings'),
     h('p', { class: 'settings-overview-intro' }, 'The settings most owners configure first. Each opens its existing controls.'),
     tasks, moreSettings);

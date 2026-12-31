@@ -168,6 +168,17 @@ import { agentCapabilities, hasCapability, isSelfUpdateDisabled, SELF_UPDATE_DIS
 import type { RelayClient as InnerRelayClient } from './relay/client.js';
 import { registerWebRoutes, mountStaticUi } from './web/server.js';
 import { ConsoleSettings } from './console-settings.js';
+import { SecurityModeService } from './security-mode-service.js';
+import {
+  RECOMMENDED_LIMITED_TOOLS,
+  SANDBOX_MODE_OVERRIDE,
+  SecurityModeIdSchema,
+  type SecurityModeId,
+} from './security-mode.js';
+import {
+  patchLocalOverridesSandbox,
+  patchLocalOverridesWorkiqDefault,
+} from './config.js';
 import { incomingTeamsTeamId } from './conversation-context.js';
 import { TeamsCommands, parseTeamsCommand } from './teams-commands.js';
 import {
@@ -229,6 +240,7 @@ interface OrchestratorBundle {
   activityReceipts: ActivityReceipts;
   inactiveConversations: InactiveConversations;
   commands: TeamsCommands;
+  securityMode: SecurityModeService;
   db: ReturnType<typeof openDb>;
   conversations: ConversationsRepo;
   sessions: SessionsRepo;
@@ -743,10 +755,81 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
     botAppId: opts.botAppId,
   };
 
-  async function rehomeOnboard(cfg: AgentConfig, icon?: Buffer | null): Promise<void> {
+  interface OnboardSecuritySelection {
+    modeId: SecurityModeId;
+    acknowledgeMessageChecksCost?: boolean;
+    acknowledgeAllUpRisk?: boolean;
+  }
+
+  function parseBooleanFlag(value: unknown): boolean {
+    return value === true || value === 'true' || value === '1';
+  }
+
+  async function parseOnboardSecuritySelection(
+    raw: { securityMode?: unknown; acknowledgeMessageChecksCost?: unknown; acknowledgeAllUpRisk?: unknown },
+  ): Promise<OnboardSecuritySelection | undefined> {
+    if (raw.securityMode === undefined || raw.securityMode === null || raw.securityMode === '') {
+      return undefined;
+    }
+    const parsed = SecurityModeIdSchema.safeParse(raw.securityMode);
+    if (!parsed.success) {
+      throw new Error(`Invalid securityMode "${String(raw.securityMode)}". Expected sandbox, recommended, or all-up.`);
+    }
+    const modeId = parsed.data;
+    const acknowledgeAllUpRisk = parseBooleanFlag(raw.acknowledgeAllUpRisk);
+    const acknowledgeMessageChecksCost = parseBooleanFlag(raw.acknowledgeMessageChecksCost);
+    if (modeId === 'all-up' && !acknowledgeAllUpRisk) {
+      throw new Error('Confirm All-Up risk (shell tools & disabled AI reply check in shared spaces) before connecting.');
+    }
+    return { modeId, acknowledgeMessageChecksCost, acknowledgeAllUpRisk };
+  }
+
+  async function seedFreshOnboardSecurityFiles(
+    targetPaths: ConfigPaths,
+    selection?: OnboardSecuritySelection,
+  ): Promise<void> {
+    if (existsSync(targetPaths.configPath) || existsSync(targetPaths.dbPath)) return;
+    await fs.mkdir(targetPaths.dataDir, { recursive: true });
+    const modeId: SecurityModeId = selection?.modeId ?? 'sandbox';
+    if (!existsSync(targetPaths.overridesPath)) {
+      const defaultOrConsentedRai = selection?.acknowledgeMessageChecksCost
+        ? { mode: 'on' as const, retryRejectedOutput: true, costConsent: 'fork-authorization-retry-v1' as const }
+        : { mode: 'on' as const, retryRejectedOutput: true, defaultedFromSecurityMode: true as const };
+      if (modeId === 'sandbox') {
+        await patchLocalOverridesSandbox(targetPaths, () => structuredClone(SANDBOX_MODE_OVERRIDE));
+        await patchLocalOverridesWorkiqDefault(targetPaths, false);
+        await patchLocalOverridesMessageChecks(targetPaths, defaultOrConsentedRai);
+      } else if (modeId === 'recommended') {
+        await patchLocalOverridesSandbox(targetPaths, () => ({ enabled: false }));
+        await patchLocalOverridesWorkiqDefault(targetPaths, false);
+        await patchLocalOverridesMessageChecks(targetPaths, defaultOrConsentedRai);
+      } else {
+        await patchLocalOverridesSandbox(targetPaths, () => ({ enabled: false }));
+        await patchLocalOverridesWorkiqDefault(targetPaths, true);
+        await patchLocalOverridesMessageChecks(targetPaths, { mode: 'off' });
+      }
+    }
+    const extPath = joinPath(targetPaths.dataDir, 'external-tool-policy.json');
+    if (!existsSync(extPath)) {
+      if (modeId === 'sandbox') {
+        new ExternalToolPolicy(extPath).set('none', undefined, true);
+      } else if (modeId === 'recommended') {
+        new ExternalToolPolicy(extPath).set('custom', [...RECOMMENDED_LIMITED_TOOLS], true);
+      } else {
+        new ExternalToolPolicy(extPath).set('all', undefined, true);
+      }
+    }
+  }
+
+  async function rehomeOnboard(
+    cfg: AgentConfig,
+    icon?: Buffer | null,
+    selection?: OnboardSecuritySelection,
+  ): Promise<void> {
     const root = opts.rootDir ?? opts.paths.dataDir;
     const newPaths = resolveConfigPaths(joinPath(root, cfg.botAppId));
     await acquireBotLock(newPaths.dataDir, cfg.botAppId, opts.force);
+    await seedFreshOnboardSecurityFiles(newPaths, selection);
     await writeBundle(newPaths, { config: cfg, icon });
     opts.paths = newPaths;
     state.botIconPath = newPaths.botIconPath;
@@ -1268,7 +1351,7 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
   // Shared by the zip upload and the cloud picker: both end up with the same
   // bundle bytes, so they must take the identical import path.
   class OnboardConflict extends Error {}
-  const applyBundleBuffer = async (buffer: Buffer): Promise<void> => {
+  const applyBundleBuffer = async (buffer: Buffer, selection?: OnboardSecuritySelection): Promise<void> => {
     const bundle = await readBundle(buffer);
     const cfg = bundle.config;
     if (state.cfg && state.cfg.botAppId !== cfg.botAppId) {
@@ -1280,8 +1363,9 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
     const wasUnconfigured = !state.cfg;
     if (!state.cfg && opts.rootDir) {
       // Onboarding boot: relocate into <root>/<botAppId> (acquires the lock).
-      await rehomeOnboard(cfg, bundle.icon);
+      await rehomeOnboard(cfg, bundle.icon, selection);
     } else {
+      await seedFreshOnboardSecurityFiles(opts.paths, selection);
       await writeBundle(opts.paths, bundle);
       if (state.cfg) Object.assign(state.cfg, cfg);
       else state.cfg = cfg;
@@ -1315,7 +1399,8 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
         else res.status(400).send('missing bundle');
         return;
       }
-      await applyBundleBuffer(req.file.buffer);
+      const selection = await parseOnboardSecuritySelection((req.body ?? {}) as Record<string, unknown>);
+      await applyBundleBuffer(req.file.buffer, selection);
       if (respondJson) res.json({ ok: true, status: snapshot(state, opts.port) });
       else res.redirect(303, '/');
     } catch (err) {
@@ -1383,7 +1468,13 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
   });
 
   app.post('/api/cloud-onboard', express.json(), async (req: Request, res: Response) => {
-    const body = (req.body ?? {}) as { botAppId?: unknown; relayBaseUrl?: unknown };
+    const body = (req.body ?? {}) as {
+      botAppId?: unknown;
+      relayBaseUrl?: unknown;
+      securityMode?: unknown;
+      acknowledgeMessageChecksCost?: unknown;
+      acknowledgeAllUpRisk?: unknown;
+    };
     const botAppId = typeof body.botAppId === 'string' ? body.botAppId.trim() : '';
     const relayBaseUrl = typeof body.relayBaseUrl === 'string' ? body.relayBaseUrl.trim() : '';
     if (!botAppId || !relayBaseUrl) {
@@ -1391,8 +1482,9 @@ export async function startServer(opts: ServerOptions): Promise<ServerHandle> {
       return;
     }
     try {
+      const selection = await parseOnboardSecuritySelection(body);
       const buffer = await downloadBundle(relayBaseUrl, botAppId);
-      await applyBundleBuffer(buffer);
+      await applyBundleBuffer(buffer, selection);
       await bootstrapShortcutsOnce();
       const shortcuts = shortcutStatus({ displayName: state.cfg?.displayName ?? botAppId });
       res.json({ ok: true, shortcuts, status: snapshot(state, opts.port) });
@@ -2695,6 +2787,7 @@ async function copyBotDir(srcDir: string, targetDir: string): Promise<AgentConfi
 
 async function buildOrchestratorBundle(state: RuntimeState, opts: ServerOptions): Promise<OrchestratorBundle> {
   const cfg = state.cfg!;
+  const isNewDb = !existsSync(opts.paths.dbPath);
   const db = openDb(opts.paths.dbPath);
   const migration = migrateDb(db);
   if (migration.applied.length > 0) {
@@ -2799,7 +2892,7 @@ async function buildOrchestratorBundle(state: RuntimeState, opts: ServerOptions)
   const messageChecks = new MessageChecks(events, (await readLocalOverrides(opts.paths, true))?.messageChecks ?? {},
     undefined, async config => {
       await patchLocalOverridesMessageChecks(opts.paths, config);
-      raiDailyDigest.onConfigChange(config);
+      raiDailyDigest.onConfigChange(config ?? { mode: 'off' });
     },
     usage => orchestrator.recordTurnCredits(usage),
     undefined,
@@ -2809,6 +2902,21 @@ async function buildOrchestratorBundle(state: RuntimeState, opts: ServerOptions)
   resolveLocalHistoryEnabled(historyOverride, preview);
   const progressOverrides = await readLocalOverrides(opts.paths, true);
   const sandboxOverride = validateSandboxOverride(progressOverrides?.sandbox);
+  if (isNewDb && sandboxOverride?.enabled === false) {
+    const curDefault = mainOverrides.getAll('default');
+    if (curDefault.enableConfigDiscovery === undefined) {
+      mainOverrides.replaceAll('default', { ...curDefault, enableConfigDiscovery: true });
+    }
+  }
+  const externalToolPolicy = new ExternalToolPolicy(joinPath(opts.paths.dataDir, 'external-tool-policy.json'));
+  const securityMode = new SecurityModeService({
+    paths: opts.paths,
+    conversations,
+    mainOverrides,
+    externalToolPolicy,
+    messageChecks,
+    initialSandbox: sandboxOverride,
+  });
   const resolvedDefaultSandbox = resolveSandboxPolicy(sandboxOverride, { dataDir: opts.paths.dataDir });
   if (resolvedDefaultSandbox) {
     blog.info('copilot sandbox override configured', {
@@ -2895,7 +3003,7 @@ async function buildOrchestratorBundle(state: RuntimeState, opts: ServerOptions)
     peerInvitations,
     hydrateMembers: (conversationId) => roster.refresh(conversationId, 'teams'),
     hydrateChannelMetadata: (conversationId, trigger) => channelMetadata.refresh(conversationId, trigger),
-    externalToolPolicy: new ExternalToolPolicy(joinPath(opts.paths.dataDir, 'external-tool-policy.json')),
+    externalToolPolicy,
     riskProtection,
     workingHoursQueue,
     workingHours,
@@ -3037,12 +3145,40 @@ async function buildOrchestratorBundle(state: RuntimeState, opts: ServerOptions)
     botDisplayName: () => state.cfg?.displayName ?? 'Twin',
   });
   orchestrator.setDiagnosticSourceResolver(id => commands.diagnosticSource(id));
+  securityMode.setRuntimeHooks({
+    hasBusyOrQueuedWorkers: () =>
+      orchestrator.hasBusyOrQueuedWorkers()
+      || testChatRegistry.hasRunningTurns(),
+    runWhileIdle: (action, onBusy) =>
+      orchestrator.runWhileIdleForToolGate(
+        () => testChatRegistry.runWhileIdle(action, onBusy),
+        onBusy,
+      ),
+    setExternalToolMode: (mode, tools, enabled) =>
+      orchestrator.setExternalToolMode(mode, tools, enabled ?? true, { underRuntimeLock: true }),
+    configureMessageChecks: (config, ack, mcOpts) => orchestrator.configureMessageChecks(config, ack, false, mcOpts),
+    onSandboxChanged: (nextSandbox) => {
+      orchestrator.setSandboxOverride(nextSandbox);
+      testChatRegistry.setSandboxOverride(nextSandbox);
+    },
+    reloadIdleWorkers: () => orchestrator.detachIdleWorkersUnderGlobalLock(),
+    reloadIdleTestChats: () => testChatRegistry.detachIdleTestChatsUnderGlobalLock(),
+    disposeCopilotClientOnSandboxFlip: () => disposeCopilotClient(false),
+  });
+  void getOrCreateCopilotClient()
+    .then((client) => securityMode.refreshHostReadiness(client))
+    .catch((err) => {
+      blog.debug('initial sandbox host readiness probe skipped', {
+        err: err instanceof Error ? err.message : String(err),
+      });
+    });
 
   return {
     inactiveConversations,
     commands,
+    securityMode,
     activityReceipts: new ActivityReceipts(db, cfg.botAppId),
-    resolveSandbox: (conversationId: string) => resolveSandboxPolicy(sandboxOverride, {
+    resolveSandbox: (conversationId: string) => resolveSandboxPolicy(securityMode.getSandboxOverride(), {
       conversationId,
       scopeId: conversations.configScopeId(conversationId),
       dataDir: opts.paths.dataDir,
@@ -3081,6 +3217,7 @@ async function mountTwinUi(app: Express, opts: ServerOptions, state: RuntimeStat
     botAppId: cfg.botAppId, paths: opts.paths, conversations: bundle.conversations,
     runtime: bundle.orchestrator, inactiveConversations: bundle.inactiveConversations,
     mainOverrides: bundle.mainOverrides,
+    securityModeService: bundle.securityMode,
     onWorkingHoursChanged: () => { void bundle.workingHoursScanner?.triggerScan('config-change'); },
     autoUpdate: {
       isDisabled: isSelfUpdateDisabled,
@@ -3109,6 +3246,7 @@ async function mountTwinUi(app: Express, opts: ServerOptions, state: RuntimeStat
   bundle.testChatRegistry.setConsoleSettings(consoleSettings);
   registerWebRoutes(app, {
     consoleSettings,
+    securityModeService: bundle.securityMode,
     inactiveConversations: bundle.inactiveConversations,
     commands: bundle.commands,
     port: opts.port,

@@ -27,9 +27,10 @@ import { isKnownReactionType, RANDOM_EMOJI, REACTION_CATALOG } from './agent/rea
 import type { InactiveConversations } from './inactive-conversations.js';
 import { isChannelThread, type ConversationsRepo, type MessageProcessingMode, type SteeringProfile } from './repo/conversations.js';
 import type { MainAgentOverridesRepo } from './repo/main-agent-overrides.js';
+import type { SecurityModeService } from './security-mode-service.js';
 
 export const ConsoleSettingSchema = z.enum([
-  'workiq-default', 'suggested-actions',
+  'security-mode', 'workiq-default', 'suggested-actions',
   'message-editing', 'copilot-subagent-tracker', 'main-agent-tracker',
   'message-processing', 'monologue-filter', 'reaction-ack', 'inactive-conversations', 'peer-v2', 'local-history',
   'builtin-mcp', 'conv-message-processing', 'conv-enabled',
@@ -143,6 +144,8 @@ interface SettingsRuntime {
 }
 
 const activation = {
+  'security-mode': { when: 'immediate', restartRequired: false,
+    detail: 'Read-only from Teams commands. Shows active Security Mode (sandbox, recommended, all-up, or custom) and OS Sandbox lock state; change Security Mode in Local Console → Settings → Security.' },
   'workiq-default': { when: 'new-conversations', restartRequired: false,
     detail: 'WorkIQ is off by default for new chats and channels unless explicitly enabled.' },
   'suggested-actions': { when: 'next-turn', restartRequired: false,
@@ -186,6 +189,7 @@ const activation = {
 } satisfies Record<Setting, { when: string; restartRequired: boolean; detail: string }>;
 
 const modeSchemas: Partial<Record<Setting, z.ZodType>> = {
+  'security-mode': z.enum(['sandbox', 'recommended', 'all-up', 'custom']),
   'suggested-actions': suggestedActionsModes,
   'copilot-subagent-tracker': copilotTrackerModes,
   'message-processing': MessageProcessingSettingModes,
@@ -196,6 +200,7 @@ const modeSchemas: Partial<Record<Setting, z.ZodType>> = {
   'reaction-ack': ReactionAckSettingModes,
 };
 const valueSyntax = {
+  'security-mode': 'read-only (sandbox|recommended|all-up|custom — manage in Local Console)',
   'workiq-default': 'true|false',
   'suggested-actions': suggestedActionsModes.options.join('|'),
   'message-editing': 'true|false',
@@ -243,6 +248,7 @@ export class ConsoleSettings {
     runtime: SettingsRuntime;
     inactiveConversations: Pick<InactiveConversations, 'getConfig' | 'setConfig'>;
     mainOverrides?: Pick<MainAgentOverridesRepo, 'getAll' | 'withClientDefaults' | 'replaceAll'>;
+    securityModeService?: SecurityModeService;
     onWorkingHoursChanged?: () => void;
     autoUpdate?: AutoUpdateSettingsHooks;
   }) {}
@@ -362,6 +368,12 @@ export class ConsoleSettings {
   }
 
   chatChange({ conversationId, ...input }: { setting: Setting; conversationId?: string }, origin: SettingsChatOrigin) {
+    if (input.setting === 'security-mode') {
+      throw new ConsoleSettingsError(
+        'READ_ONLY',
+        'Security Mode is read-only from Teams commands. Change it in Local Console → Settings → Security.',
+      );
+    }
     const query = this.chatQuery({ setting: input.setting, conversationId }, origin);
     const change = ConsoleUpdateSchema.parse({ ...input, ...query });
     this.validateChange(change, true);
@@ -377,6 +389,21 @@ export class ConsoleSettings {
     let stored: Record<string, unknown> | null;
     let active: Record<string, unknown> | undefined;
     switch (query.setting) {
+      case 'security-mode': {
+        const svc = this.options.securityModeService;
+        if (!svc) throw new ConsoleSettingsError('SETTINGS_UNAVAILABLE', 'Security Mode status is unavailable.');
+        const status = svc.getStatus();
+        configured = {
+          mode: status.currentMode,
+          sandboxActive: status.sandboxActive,
+          hostReadiness: status.hostReadiness.state,
+          externalTools: status.effectiveExternalTools,
+          aiReplyCheck: status.effectiveAiReplyCheck,
+          sharedWorkiq: status.currentDraft.sharedWorkiq,
+        };
+        stored = saved?.sandbox !== undefined ? { sandboxEnabled: saved.sandbox?.enabled !== false } : null;
+        break;
+      }
       case 'workiq-default':
         configured = { enabled: this.options.conversations.getAutoEnabledBuiltinMcp().includes('workiq') };
         stored = saved?.autoEnabledBuiltinMcp ? { enabled: saved.autoEnabledBuiltinMcp.includes('workiq') } : null;
@@ -516,7 +543,10 @@ export class ConsoleSettings {
     const project = (value: Record<string, unknown> | null) => value && Object.fromEntries(
       Object.entries(value).filter(([key, entry]) => {
         switch (key) {
-          case 'enabled': case 'eligible': return typeof entry === 'boolean';
+          case 'enabled': case 'eligible':
+          case 'sandboxActive': case 'sandboxEnabled': case 'sharedWorkiq': return typeof entry === 'boolean';
+          case 'hostReadiness': case 'externalTools': case 'aiReplyCheck':
+            return typeof entry === 'string' && entry.length > 0 && entry.length <= 32;
           case 'mode': return modeSchemas[query.setting]?.safeParse(entry).success === true;
           case 'steeringProfile': return SteeringProfileSettingValues.safeParse(entry).success;
           case 'servers': return z.array(z.string().min(1).max(64)).safeParse(entry).success;
@@ -550,6 +580,7 @@ export class ConsoleSettings {
       const { paths, runtime } = this.options;
       switch (change.setting) {
         case 'workiq-default': {
+          this.options.securityModeService?.assertBotCapabilityAllowed('workiq', change.enabled);
           const ids = await patchLocalOverridesWorkiqDefault(paths, change.enabled, beforeWrite);
           this.options.conversations.setAutoEnabledBuiltinMcp(ids);
           break;
@@ -617,6 +648,9 @@ export class ConsoleSettings {
           runtime.setLocalHistoryEnabled(change.enabled ?? undefined);
           break;
         case 'builtin-mcp':
+          if (change.servers.includes('workiq')) {
+            this.options.securityModeService?.assertSpaceCapabilityAllowed(before.scope.id!, 'workiq', true);
+          }
           beforeWrite();
           this.options.conversations.setEnabledBuiltinMcp(before.scope.id!, change.servers);
           break;

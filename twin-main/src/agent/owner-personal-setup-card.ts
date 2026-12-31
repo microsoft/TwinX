@@ -102,10 +102,11 @@ export function listEligibleOwnerPersonalSetupOptions(input: {
   workiqEnabled: boolean;
   copilotConnectorsEnabled: boolean;
   effectiveAgentMode?: string;
+  sandboxActive?: boolean;
 }): OwnerPersonalSetupOptionKey[] {
   const eligible: OwnerPersonalSetupOptionKey[] = [];
-  if (!input.workiqEnabled) eligible.push('workiq');
-  if (!input.copilotConnectorsEnabled) eligible.push('copilotConnectors');
+  if (!input.sandboxActive && !input.workiqEnabled) eligible.push('workiq');
+  if (!input.sandboxActive && !input.copilotConnectorsEnabled) eligible.push('copilotConnectors');
   if (input.effectiveAgentMode === 'interactive') eligible.push('autopilot');
   return eligible;
 }
@@ -128,6 +129,7 @@ export interface BuildOwnerPersonalSetupCardInput {
   botAppId: string;
   shownOptions: OwnerPersonalSetupOptionKey[];
   configDiscoveryEnabled: boolean;
+  sandboxActive?: boolean;
   agentMode?: string;
   consoleBaseUrl?: string;
   lang?: 'en' | 'zh-CN';
@@ -136,7 +138,7 @@ export interface BuildOwnerPersonalSetupCardInput {
 export function buildOwnerPersonalSetupCard(input: BuildOwnerPersonalSetupCardInput): Record<string, unknown> {
   const shown = new Set<OwnerPersonalSetupOptionKey>(input.shownOptions);
   const convUrl = consoleRouteUrl(input.consoleBaseUrl, `#/conversations/${encodeURIComponent(input.scopeId)}`);
-  const agentsUrl = consoleRouteUrl(input.consoleBaseUrl, '#/agents/main/default');
+  const securityUrl = consoleRouteUrl(input.consoleBaseUrl, '#/settings?section=security');
 
   const body: Record<string, unknown>[] = [
     {
@@ -214,9 +216,9 @@ export function buildOwnerPersonalSetupCard(input: BuildOwnerPersonalSetupCardIn
     if (!input.configDiscoveryEnabled) {
       optionItems.push({
         type: 'TextBlock',
-        text: agentsUrl
-          ? `⚠️ Requires Local Config Discovery (bot-wide): Connectors stay inactive until you turn on Config discovery in your local Console ([Agents settings](${agentsUrl})).`
-          : '⚠️ Requires Local Config Discovery (bot-wide): Connectors stay inactive until you turn on Config discovery in your local Console.',
+        text: securityUrl
+          ? `⚠️ Requires Local Config Discovery (bot-wide): Connectors stay inactive until you turn on Config Discovery in your local Console ([Security settings](${securityUrl})).`
+          : '⚠️ Requires Local Config Discovery (bot-wide): Connectors stay inactive until you turn on Config Discovery in your local Console (Settings → Security).',
         size: 'Small',
         color: 'Attention',
         wrap: true,
@@ -266,11 +268,24 @@ export function buildOwnerPersonalSetupCard(input: BuildOwnerPersonalSetupCardIn
     });
   }
 
+  if (input.sandboxActive) {
+    body.push({
+      type: 'TextBlock',
+      text: securityUrl
+        ? `OS Sandbox is active — WorkIQ and Copilot Connectors are locked off. Switch to Recommended in [Security settings](${securityUrl}) to enable them.`
+        : 'OS Sandbox is active — WorkIQ and Copilot Connectors are locked off. Switch to Recommended in Console → Settings → Security to enable them.',
+      size: 'Small',
+      isSubtle: true,
+      wrap: true,
+      spacing: 'Small',
+    });
+  }
+
   body.push({
     type: 'TextBlock',
-    text: convUrl && agentsUrl
-      ? `All toggles above apply to this 1:1 chat only. Manage per-chat settings ([This 1:1 chat](${convUrl})) or bot-wide defaults such as Local Config Discovery ([Agents settings](${agentsUrl})) in your local Console.`
-      : 'All toggles above apply to this 1:1 chat only. Manage per-chat settings or bot-wide defaults (such as Local Config Discovery) in your local Console.',
+    text: convUrl && securityUrl
+      ? `All toggles above apply to this 1:1 chat only. Manage per-chat settings ([This 1:1 chat](${convUrl})) or bot-wide Security Mode ([Security settings](${securityUrl})) in your local Console.`
+      : 'All toggles above apply to this 1:1 chat only. Manage per-chat settings or bot-wide Security Mode in your local Console.',
     size: 'Small',
     isSubtle: true,
     wrap: true,
@@ -300,7 +315,7 @@ export function buildOwnerPersonalSetupCard(input: BuildOwnerPersonalSetupCardIn
     },
   ];
 
-  const openUrl = convUrl ?? agentsUrl;
+  const openUrl = convUrl ?? securityUrl;
   if (openUrl) {
     actions.push({
       type: 'Action.OpenUrl',
@@ -332,14 +347,16 @@ export interface BuildOwnerPersonalSetupResolvedCardInput {
 
 export function buildOwnerPersonalSetupResolvedCard(input: BuildOwnerPersonalSetupResolvedCardInput): Record<string, unknown> {
   const convUrl = consoleRouteUrl(input.consoleBaseUrl, `#/conversations/${encodeURIComponent(input.scopeId)}`);
-  const agentsUrl = consoleRouteUrl(input.consoleBaseUrl, '#/agents/main/default');
+  const securityUrl = consoleRouteUrl(input.consoleBaseUrl, '#/settings?section=security');
   const hasApplied = input.decision === 'applied' && input.appliedSummary.length > 0;
   const heading = hasApplied
     ? '✅ 1:1 chat settings updated'
     : '✅ Defaults kept for your 1:1 chat';
   const detail = hasApplied
     ? `Applied:\n${input.appliedSummary.map(item => `- ${item}`).join('\n')}`
-    : 'No settings were changed. You can adjust settings for this 1:1 chat anytime in your local Console.';
+    : input.appliedSummary.length > 0
+      ? `No settings were enabled:\n${input.appliedSummary.map(item => `- ${item}`).join('\n')}`
+      : 'No settings were changed. You can adjust settings for this 1:1 chat anytime in your local Console.';
 
   const body: Record<string, unknown>[] = [
     { type: 'TextBlock', text: heading, weight: 'Bolder', size: 'Medium', wrap: true },
@@ -349,9 +366,9 @@ export function buildOwnerPersonalSetupResolvedCard(input: BuildOwnerPersonalSet
   if (hasApplied && input.connectorsNeedsConfigDiscovery) {
     body.push({
       type: 'TextBlock',
-      text: agentsUrl
-        ? `⚠️ Local Config Discovery is currently off (bot-wide). GitHub Copilot Connectors will stay inactive until you enable Config discovery in your local Console ([Agents settings](${agentsUrl})).`
-        : '⚠️ Local Config Discovery is currently off (bot-wide). GitHub Copilot Connectors will stay inactive until you enable Config discovery in your local Console.',
+      text: securityUrl
+        ? `⚠️ Local Config Discovery is currently off (bot-wide). GitHub Copilot Connectors will stay inactive until you enable Config Discovery in your local Console ([Security settings](${securityUrl})).`
+        : '⚠️ Local Config Discovery is currently off (bot-wide). GitHub Copilot Connectors will stay inactive until you enable Config Discovery in your local Console.',
       size: 'Small',
       color: 'Attention',
       wrap: true,
@@ -375,7 +392,7 @@ export function buildOwnerPersonalSetupResolvedCard(input: BuildOwnerPersonalSet
     });
   }
 
-  const openUrl = input.connectorsNeedsConfigDiscovery ? (agentsUrl ?? convUrl) : (convUrl ?? agentsUrl);
+  const openUrl = input.connectorsNeedsConfigDiscovery ? (securityUrl ?? convUrl) : (convUrl ?? securityUrl);
   const actions: Record<string, unknown>[] = openUrl
     ? [{ type: 'Action.OpenUrl', title: 'Open Console', url: openUrl }]
     : [];
@@ -459,6 +476,7 @@ export interface OwnerPersonalSetupHost {
     }) => Promise<{ messageId?: string; error?: { code?: string; message?: string } }>;
   };
   isConfigDiscoveryEnabled: () => boolean;
+  isSandboxActive?: (scopeId: string) => boolean;
   getDefaultAgentMode?: () => string | undefined;
   resolveConsoleBaseUrl: () => string | undefined;
   reloadIdlePersonalWorker: (
@@ -572,10 +590,12 @@ export class OwnerPersonalSetupCoordinator {
       }
 
       const effectiveAgentMode = latestConv.agentMode ?? this.host.getDefaultAgentMode?.();
+      const sandboxActive = this.host.isSandboxActive?.(scopeId) === true;
       const shownOptions = listEligibleOwnerPersonalSetupOptions({
         workiqEnabled: (latestConv.enabledBuiltinMcp ?? []).includes('workiq'),
         copilotConnectorsEnabled: this.isConnectorsEffectivelyEnabled(latestConv),
         effectiveAgentMode,
+        sandboxActive,
       });
       if (shownOptions.length === 0) {
         this.host.conversations.setOwnerPersonalSetupState(scopeId, 'not_required');
@@ -601,6 +621,7 @@ export class OwnerPersonalSetupCoordinator {
         botAppId: ownerIdentity.botAppId,
         shownOptions,
         configDiscoveryEnabled: this.host.isConfigDiscoveryEnabled(),
+        sandboxActive,
         agentMode: effectiveAgentMode,
         consoleBaseUrl: this.host.resolveConsoleBaseUrl(),
         lang: 'en',
@@ -796,17 +817,27 @@ export class OwnerPersonalSetupCoordinator {
       // operation === 'apply': mutate ONLY explicitly checked 1:1-scoped options that were shown on this card.
       const shown = new Set<OwnerPersonalSetupOptionKey>(matchedCard.shownOptions);
       const applied: string[] = [];
+      const blockedBySandbox: string[] = [];
+      const sandboxActive = this.host.isSandboxActive?.(actualScopeId) === true;
       let connectorsApplied = false;
       let agentModeApplied = false;
 
       if (shown.has('workiq') && isToggleChecked(parsed.enableWorkiq)) {
-        this.host.conversations.setConversationWorkiqEnabled(actualScopeId, true);
-        applied.push('WorkIQ MCP: enabled for this 1:1 chat');
+        if (sandboxActive) {
+          blockedBySandbox.push('WorkIQ MCP: not enabled (locked off while OS Sandbox is active)');
+        } else {
+          this.host.conversations.setConversationWorkiqEnabled(actualScopeId, true);
+          applied.push('WorkIQ MCP: enabled for this 1:1 chat');
+        }
       }
       if (shown.has('copilotConnectors') && isToggleChecked(parsed.enableCopilotConnectors)) {
-        this.host.conversations.setCopilotConnectorsEnabled(actualScopeId, true);
-        applied.push('GitHub Copilot Connectors: enabled for this 1:1 chat');
-        connectorsApplied = true;
+        if (sandboxActive) {
+          blockedBySandbox.push('GitHub Copilot Connectors: not enabled (locked off while OS Sandbox is active)');
+        } else {
+          this.host.conversations.setCopilotConnectorsEnabled(actualScopeId, true);
+          applied.push('GitHub Copilot Connectors: enabled for this 1:1 chat');
+          connectorsApplied = true;
+        }
       }
       if (shown.has('autopilot') && isToggleChecked(parsed.enableAutopilot)) {
         this.host.conversations.setAgentMode(actualScopeId, 'autopilot');
@@ -819,7 +850,7 @@ export class OwnerPersonalSetupCoordinator {
           ...cardState,
           decidedAt: nowMs,
           decision: 'ignored',
-          appliedSummary: [],
+          appliedSummary: blockedBySandbox,
           workerReload: 'not_needed',
         };
         this.host.conversations.setOwnerPersonalSetupState(
@@ -830,14 +861,15 @@ export class OwnerPersonalSetupCoordinator {
         const resolvedCard = buildOwnerPersonalSetupResolvedCard({
           scopeId: actualScopeId,
           decision: 'ignored',
-          appliedSummary: [],
+          appliedSummary: blockedBySandbox,
           consoleBaseUrl: this.host.resolveConsoleBaseUrl(),
           lang: matchedCard.lang,
         });
         await updateCardsInPlace(resolvedCard);
-        log.info('owner submitted 1:1 setup card with no options selected', { scopeId: actualScopeId });
-        return { ok: true, decision: 'ignored', applied: [], workerReload: 'not_needed' };
+        log.info('owner submitted 1:1 setup card with no options applied', { scopeId: actualScopeId, blockedBySandbox });
+        return { ok: true, decision: 'ignored', applied: blockedBySandbox, workerReload: 'not_needed' };
       }
+      applied.push(...blockedBySandbox);
 
       const connectorsNeedsConfigDiscovery = connectorsApplied && !this.host.isConfigDiscoveryEnabled();
       let workerReload: OwnerPersonalSetupWorkerReload = 'not_loaded';

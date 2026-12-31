@@ -5177,9 +5177,11 @@ export class ConversationWorker {
         cfg.mcp = { servers: Object.fromEntries(activeEntries) };
       }
     }
+    const sandboxLocked = this.opts.sandbox?.config.enabled === true;
     const disabledMcpServers = [...new Set([
       ...(this.opts.disabledMcpServers ?? []),
       ...this.fallbackDisabledBuiltinMcp,
+      ...(sandboxLocked || cfg.enableConfigDiscovery === false ? ['browser-use', 'computer-use'] : []),
     ])];
     if (disabledMcpServers.length > 0) {
       cfg.mcp = { ...cfg.mcp, disabledServers: disabledMcpServers };

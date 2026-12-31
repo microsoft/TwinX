@@ -730,6 +730,29 @@ export async function readLocalOverrides(paths: ConfigPaths, strict = false): Pr
   }
 }
 
+export async function patchLocalOverridesSandbox(
+  paths: ConfigPaths,
+  updater: (existing: SandboxOverride | undefined) => SandboxOverride | undefined,
+  beforeWrite?: () => void,
+): Promise<SandboxOverride | undefined> {
+  let savedSandbox: SandboxOverride | undefined;
+  await updateConsoleOverrides(paths, existing => {
+    const next = updater(existing.sandbox);
+    if (next === undefined) {
+      savedSandbox = undefined;
+      delete existing.sandbox;
+      return {};
+    }
+    savedSandbox = next;
+    return { sandbox: next };
+  }, beforeWrite);
+  log.info('[config] sandbox override patched', {
+    path: paths.overridesPath,
+    enabled: savedSandbox?.enabled !== false,
+  });
+  return savedSandbox;
+}
+
 export async function patchLocalOverridesWorkiqDefault(
   paths: ConfigPaths,
   enabled: boolean,
@@ -1077,12 +1100,18 @@ export function resolveEffectiveSteeringProfile(
 
 export async function patchLocalOverridesMessageChecks(
   paths: ConfigPaths,
-  messageChecks: StoredMessageCheckConfig,
+  messageChecks: StoredMessageCheckConfig | undefined,
 ): Promise<void> {
   const existing = (await readLocalOverrides(paths, true)) ?? {};
   await fs.mkdir(paths.dataDir, { recursive: true });
-  await fs.writeFile(paths.overridesPath, JSON.stringify({ ...existing, messageChecks }, null, 2) + '\n', 'utf8');
-  log.info('[config] local-overrides messageChecks saved', { path: paths.overridesPath });
+  const next: LocalOverrides = { ...existing };
+  if (!messageChecks || Object.keys(messageChecks).length === 0) {
+    delete next.messageChecks;
+  } else {
+    next.messageChecks = messageChecks;
+  }
+  await fs.writeFile(paths.overridesPath, JSON.stringify(next, null, 2) + '\n', 'utf8');
+  log.info('[config] local-overrides messageChecks saved', { path: paths.overridesPath, cleared: !next.messageChecks });
 }
 
 export async function patchLocalOverridesMessageProcessing(

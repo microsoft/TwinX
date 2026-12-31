@@ -217,6 +217,16 @@ export interface SandboxHostProbeClient {
   };
 }
 
+export type SandboxHostReadinessState = 'verified' | 'pending' | 'partial' | 'unavailable';
+
+export interface SandboxHostReadiness {
+  state: SandboxHostReadinessState;
+  supported: boolean | null;
+  reason?: string;
+  missingCapabilities: Array<{ name: string; reason?: string }>;
+  probedAt: number | null;
+}
+
 function collectMissingCapabilities(
   config: SandboxConfig,
   support: SandboxHostSupport,
@@ -236,6 +246,69 @@ function collectMissingCapabilities(
   check('denied_paths', Boolean(fs?.deniedPaths?.length));
   check('filesystem_enumeration', true);
   return missing;
+}
+
+/**
+ * Probe host OS sandbox readiness without starting a session.
+ * Distinguishes `verified`, `partial`, and `unavailable` (`pending` before first probe).
+ */
+export async function probeSandboxHostReadiness(
+  client: SandboxHostProbeClient | null | undefined,
+  config?: SandboxConfig,
+): Promise<SandboxHostReadiness> {
+  const probedAt = Date.now();
+  const getHostSupport = client?.rpc?.sandbox?.getHostSupport;
+  if (typeof getHostSupport !== 'function') {
+    return {
+      state: 'unavailable',
+      supported: null,
+      reason: 'Copilot runtime does not expose sandbox host support checks.',
+      missingCapabilities: [],
+      probedAt,
+    };
+  }
+  try {
+    const support = await getHostSupport();
+    if (!support.supported) {
+      return {
+        state: 'unavailable',
+        supported: false,
+        reason: support.reason || 'Host does not support the Copilot command sandbox.',
+        missingCapabilities: [],
+        probedAt,
+      };
+    }
+    const probeConfig: SandboxConfig = config ?? {
+      enabled: true,
+      sandboxMcpServers: true,
+      allowBypass: false,
+      userPolicy: { network: { allowOutbound: false, allowLocalNetwork: false } },
+    };
+    const missing = collectMissingCapabilities(probeConfig, support);
+    if (missing.length > 0) {
+      return {
+        state: 'partial',
+        supported: true,
+        reason: `Missing capabilities: ${missing.map(m => m.name).join(', ')}`,
+        missingCapabilities: missing,
+        probedAt,
+      };
+    }
+    return {
+      state: 'verified',
+      supported: true,
+      missingCapabilities: [],
+      probedAt,
+    };
+  } catch (err) {
+    return {
+      state: 'unavailable',
+      supported: null,
+      reason: err instanceof Error ? err.message : String(err),
+      missingCapabilities: [],
+      probedAt,
+    };
+  }
 }
 
 /**

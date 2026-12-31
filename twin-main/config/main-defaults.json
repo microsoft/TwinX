@@ -1,0 +1,8 @@
+{
+  "model": "gpt-6.1-sol",
+  "contextTier": "long_context",
+  "workspaceDir": "~/TwinX",
+  "enableConfigDiscovery": false,
+  "agentMode": "interactive",
+  "manageScheduleEnabled": true
+}

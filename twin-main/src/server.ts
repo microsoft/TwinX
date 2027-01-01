@@ -3155,7 +3155,7 @@ async function buildOrchestratorBundle(state: RuntimeState, opts: ServerOptions)
         onBusy,
       ),
     setExternalToolMode: (mode, tools, enabled) =>
-      orchestrator.setExternalToolMode(mode, tools, enabled ?? true, { underRuntimeLock: true }),
+      orchestrator.setExternalToolMode(mode, tools, enabled ?? true, { underRuntimeLock: true, skipWorkerRestart: true }),
     configureMessageChecks: (config, ack, mcOpts) => orchestrator.configureMessageChecks(config, ack, false, mcOpts),
     onSandboxChanged: (nextSandbox) => {
       orchestrator.setSandboxOverride(nextSandbox);

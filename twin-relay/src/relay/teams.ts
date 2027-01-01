@@ -30,7 +30,7 @@ import { enrichInboundActivity, type AttachmentToken, type EnrichResult } from '
 import { configureIdentityProvider, type IdentityResolver } from './identity-provider.js';
 import { installConnectorFallback } from './connector-fallback.js';
 import { state, persistRef, getBotBuffer, getBotState, BUFFER_TTL_MS } from './state.js';
-import { notifyOfflineIfMessage } from './offline-notice.js';
+import { invalidateOfflineNoticeOnLoss, notifyOfflineIfMessage } from './offline-notice.js';
 import { handleTeamsCommand } from './commands.js';
 import { channelThread } from './targeted.js';
 import { bufferActivity, deliverActivity } from './activity-delivery.js';
@@ -208,13 +208,14 @@ export async function handleInboundTurn(
   options: {
     getLayer: () => TeamsLayer;
     offlineNotice?: boolean;
+    reconnectGraceMs?: number;
     isTargeted?: boolean;
     rawEnvelope?: unknown;
     getOfflineAutoReply?: () => Promise<string>;
     onAuthenticatedInbound?: (bot: BotRecord, conversationId: string) => Promise<void>;
   },
 ): Promise<void> {
-  const { getLayer, offlineNotice = true, getOfflineAutoReply, onAuthenticatedInbound } = options;
+  const { getLayer, offlineNotice = true, reconnectGraceMs, getOfflineAutoReply, onAuthenticatedInbound } = options;
   const adapter = layer.adapters.get(aud);
   if (!adapter) throw new Error('Inbound Adapter is not registered.');
   const activity = ctx.activity;
@@ -399,7 +400,14 @@ export async function handleInboundTurn(
   // fire-and-forget; notifyOfflineIfMessage self-gates to user messages and
   // dedups per (bot, conversation).
   if (offlineNotice && delivery === 'buffered') {
-    void notifyOfflineIfMessage(getLayer, repo, aud, activity, getOfflineAutoReply);
+    void notifyOfflineIfMessage(
+      getLayer,
+      repo,
+      aud,
+      activity,
+      getOfflineAutoReply,
+      reconnectGraceMs !== undefined ? { graceMs: reconnectGraceMs } : undefined,
+    );
   }
 }
 
@@ -551,7 +559,10 @@ function forwardActivityToLaptop(
   if (existing && existing.expiresAt > receivedAt) {
     return existing.socketId && botState.socket?.id === existing.socketId ? 'ws' : 'buffered';
   }
-  if (existing) buf.delete(deliveryId);
+  if (existing) {
+    buf.delete(deliveryId);
+    if (existing.offlineBuffered) invalidateOfflineNoticeOnLoss(routedBotAppId, existing.activity, deliveryId);
+  }
   let delivery: 'ws' | 'buffered';
   if (botState.socket && deliverActivity(routedBotAppId, botState.socket, deliveryId, item)) {
     delivery = 'ws';
@@ -566,7 +577,7 @@ function forwardActivityToLaptop(
       img: attachmentToken ? 1 : 0,
     });
   } else {
-    item.notifyOffline = false;
+    item.offlineBuffered = true;
     bufferActivity(routedBotAppId, deliveryId, item);
     delivery = 'buffered';
     log.info('[activity] buffered', {

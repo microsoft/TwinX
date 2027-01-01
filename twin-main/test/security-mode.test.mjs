@@ -843,3 +843,33 @@ test('12. MessageChecks defaultedFromSecurityMode persists without fabricating c
   assert.equal(status.defaultedFromSecurityMode, true);
   assert.equal(status.requiresAuthorizationConsent, undefined);
 });
+
+test('13. SecurityModeService.applyMode computes returned status after runWhileIdle releases locks', async (t) => {
+  const h = makeHarness(t, { initialSandbox: structuredClone(SANDBOX_MODE_OVERRIDE), noRuntime: true });
+  await h.service.initializeFreshOnboard();
+  let lockHeld = false;
+  h.service.setRuntimeHooks({
+    hasBusyOrQueuedWorkers: () => lockHeld,
+    runWhileIdle: async (action) => {
+      lockHeld = true;
+      try {
+        return await action();
+      } finally {
+        lockHeld = false;
+      }
+    },
+    setExternalToolMode: async (mode, tools, enabled) => {
+      h.externalToolPolicy.set(mode, tools, enabled ?? true);
+      return { restartedWorkers: 0 };
+    },
+    configureMessageChecks: async (cfg, ack, mcOpts) => h.messageChecks.configure(cfg, ack, false, mcOpts),
+    onSandboxChanged: () => {},
+    reloadIdleWorkers: async () => ({ reloaded: 0 }),
+  });
+
+  const res = await h.service.applyMode({ modeId: 'recommended' });
+  assert.equal(res.modeId, 'recommended');
+  assert.equal(res.status.hasBusyOrQueuedWorkers, false, 'returned status must reflect post-lock idle state');
+  const noop = await h.service.applyMode({ modeId: 'recommended' });
+  assert.equal(noop.status.hasBusyOrQueuedWorkers, false);
+});

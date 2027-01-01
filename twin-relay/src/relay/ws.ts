@@ -21,7 +21,7 @@
 
 import type { Namespace, Socket } from 'socket.io';
 import { deliverActivity } from './activity-delivery.js';
-import { notifyOfflineIfMessage } from './offline-notice.js';
+import { invalidateOfflineNoticeOnLoss, notifyOfflineIfMessage, pruneOfflineNotices } from './offline-notice.js';
 import type { TeamsLayer } from './teams.js';
 import { state, getBotState, getBotBuffer, parseReportedMachineName, type BotProfileSyncPayload } from './state.js';
 import { resolveTeamsIcon } from '../portal/bot-icon.js';
@@ -69,6 +69,8 @@ export interface MountWsOptions {
   readTeamsManifestTemplate?: () => Promise<string>;
   wamOidcEnabled?: boolean;
   wamSessions?: WamSessions;
+  /** Test seam; offline-notice grace period after disconnect (defaults to RECONNECT_GRACE_MS). */
+  reconnectGraceMs?: number;
   onConnectionChanged?: (botAppId: string, connected: boolean, connectionId?: string, baseline?: PresenceStateRow) => void | Promise<void>;
   connections?: PresenceConnections;
   peerService?: PeerRelayService;
@@ -246,6 +248,7 @@ export function mountTwinNamespace(ns: Namespace, opts: MountWsOptions): void {
     botState.socket = socket;
     botState.connectedSince = Date.now();
     botState.lastConnectedAt = botState.connectedSince;
+    botState.disconnectedAt = null;
     botState.ownerOid = oid;
     botState.ownerUpn = upn;
     botState.lastSeenAt = Date.now();
@@ -715,12 +718,27 @@ export function mountTwinNamespace(ns: Namespace, opts: MountWsOptions): void {
       if (s && s.socket?.id === socket.id) {
         s.socket = null;
         s.connectedSince = null;
-        if (reason !== 'server namespace disconnect' && reason !== 'server shutting down') {
+        const transientDisconnect = reason !== 'server namespace disconnect' && reason !== 'server shutting down';
+        s.disconnectedAt = transientDisconnect ? Date.now() : null;
+        if (transientDisconnect) {
+          const disconnectedAt = s.disconnectedAt!;
+          const retained: BufferedActivity[] = [];
           for (const item of getBotBuffer(bot.botAppId).values()) {
-            if (item.socketId !== socket.id || !item.notifyOffline || item.expiresAt <= Date.now()) continue;
+            if (item.socketId !== socket.id || item.expiresAt <= disconnectedAt) continue;
+            item.offlineBuffered = true;
+            if (item.notifyOffline) retained.push(item);
+          }
+          for (const item of retained) {
             const current = opts.repo.getByBotAppId(bot.botAppId);
             if (!current || current.ownerOid !== item.ownerOid || !effectiveBotEnabled(current)) break;
-            void notifyOfflineIfMessage(opts.getLayer, opts.repo, bot.botAppId, item.activity, opts.getOfflineAutoReply);
+            void notifyOfflineIfMessage(
+              opts.getLayer,
+              opts.repo,
+              bot.botAppId,
+              item.activity,
+              opts.getOfflineAutoReply,
+              opts.reconnectGraceMs !== undefined ? { graceMs: opts.reconnectGraceMs } : undefined,
+            );
           }
         }
         void checkpoint(s.lastSeenAt ?? s.lastConnectedAt ?? Date.now(), Date.now());
@@ -770,6 +788,7 @@ export function drainBufferTo(socket: Socket, botAppId: string): { drained: numb
   for (const [id, item] of buf) {
     if (item.expiresAt <= now) {
       buf.delete(id);
+      if (item.offlineBuffered) invalidateOfflineNoticeOnLoss(botAppId, item.activity, id);
       expired++;
       continue;
     }
@@ -783,14 +802,16 @@ export function drainBufferTo(socket: Socket, botAppId: string): { drained: numb
 
 export function sweepBuffer(now: number = Date.now()): number {
   let swept = 0;
-  for (const [, buf] of state.buffer) {
+  for (const [botAppId, buf] of state.buffer) {
     for (const [id, item] of buf) {
       if (item.expiresAt <= now) {
         buf.delete(id);
+        if (item.offlineBuffered) invalidateOfflineNoticeOnLoss(botAppId, item.activity, id);
         swept++;
       }
     }
   }
+  pruneOfflineNotices(now);
   return swept;
 }
 

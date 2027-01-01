@@ -491,10 +491,12 @@ export class RelayClient extends EventEmitter {
       else {
         this.startRetryWindow();
         const now = this.currentTime();
+        let recoveredFromWake = false;
         if (this.lastWakeAt !== null) {
           const sinceWakeMs = now - this.lastWakeAt;
           this.lastWakeAt = null;
           if (sinceWakeMs >= 0 && sinceWakeMs <= WAKE_DISCONNECT_WINDOW_MS) {
+            recoveredFromWake = true;
             // Defer out of socket.io-client's Manager.onclose() so resetSocketBackoff()
             // + socket.connect() cannot run before Manager.onclose()'s trailing
             // `if (this._reconnection && !this.skipReconnect) this.reconnect()`, which
@@ -505,6 +507,9 @@ export class RelayClient extends EventEmitter {
               }
             });
           }
+        }
+        if (!recoveredFromWake && reason !== 'io client disconnect' && this.isKnownTokenExpiredOrNearExpiry(now)) {
+          this.refreshExpiredTokenOnDisconnect(reason);
         }
         this.wakeReconnectWaiters();
       }
@@ -876,6 +881,27 @@ export class RelayClient extends EventEmitter {
 
   private isTokenExpiredOrNearExpiry(now: number): boolean {
     return this.tokenExpiresAt === null || now >= this.tokenExpiresAt - PROACTIVE_TOKEN_REFRESH_BUFFER_MS;
+  }
+
+  private isKnownTokenExpiredOrNearExpiry(now: number): boolean {
+    return this.tokenExpiresAt !== null && now >= this.tokenExpiresAt - PROACTIVE_TOKEN_REFRESH_BUFFER_MS;
+  }
+
+  private refreshExpiredTokenOnDisconnect(reason: string): void {
+    if (this.intentionalShutdown || !this.socket || this.connected || this.stopIfRetryWindowExpired()) return;
+    const socket = this.socket;
+    if (this.authRetryTimer) {
+      clearTimeout(this.authRetryTimer);
+      this.authRetryTimer = null;
+    }
+    log.info('[relay] proactive token refresh on disconnect', {
+      reason,
+      refreshing: this.refreshingSocket === socket,
+    });
+    this.resetSocketBackoff(socket);
+    if (this.refreshingSocket === socket) return;
+    this.opts.pkce.invalidateRejectedToken?.();
+    void this.refreshTokenForNextAttempt();
   }
 
   private resetSocketBackoff(socket: Socket): void {

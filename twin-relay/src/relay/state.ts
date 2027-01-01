@@ -37,6 +37,8 @@ export interface BotState {
   socket: Socket | null;
   connectedSince: number | null;
   lastConnectedAt?: number | null;
+  /** Timestamp of the most recent WS disconnect in this Relay process (null while connected or never connected since boot). */
+  disconnectedAt?: number | null;
   ownerOid: string | null;
   ownerUpn: string | null;
   /** twin-main version reported on the WS handshake (null if not reported). */
@@ -108,7 +110,7 @@ export async function initializeRefs(): Promise<LoadedRefs> {
 export function getBotState(botAppId: string): BotState {
   let s = state.bots.get(botAppId);
   if (!s) {
-    s = { socket: null, connectedSince: null, ownerOid: null, ownerUpn: null, agentVersion: null, machineName: null, caps: [], lastSeenAt: null };
+    s = { socket: null, connectedSince: null, disconnectedAt: null, ownerOid: null, ownerUpn: null, agentVersion: null, machineName: null, caps: [], lastSeenAt: null };
     state.bots.set(botAppId, s);
   }
   return s;

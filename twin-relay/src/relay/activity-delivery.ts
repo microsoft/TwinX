@@ -3,6 +3,7 @@
 
 import type { Socket } from 'socket.io';
 import { log } from '../shared/log.js';
+import { invalidateOfflineNoticeOnLoss, reconcileOfflineNoticeOnDelivery } from './offline-notice.js';
 import { getBotBuffer, getBotState, MAX_BUFFERED_ACTIVITIES } from './state.js';
 import type { ActivityPayload, BufferedActivity } from './types.js';
 
@@ -10,7 +11,11 @@ export function bufferActivity(botAppId: string, deliveryId: string, item: Buffe
   const buf = getBotBuffer(botAppId);
   if (buf.size >= MAX_BUFFERED_ACTIVITIES) {
     const oldest = buf.keys().next().value;
-    if (oldest !== undefined) buf.delete(oldest);
+    if (oldest !== undefined) {
+      const evicted = buf.get(oldest);
+      buf.delete(oldest);
+      if (evicted?.offlineBuffered) invalidateOfflineNoticeOnLoss(botAppId, evicted.activity, oldest);
+    }
     log.warn('[activity] buffer full; evicted oldest', { bot: botAppId, limit: MAX_BUFFERED_ACTIVITIES });
   }
   buf.set(deliveryId, item);
@@ -32,6 +37,7 @@ export function deliverActivity(botAppId: string, socket: Socket, deliveryId: st
     socket.emit('activity', payload);
     const buf = getBotBuffer(botAppId);
     if (buf.get(deliveryId) === item) buf.delete(deliveryId);
+    if (item.offlineBuffered) void reconcileOfflineNoticeOnDelivery(botAppId, item.activity, deliveryId);
     return true;
   }
   if (!getBotBuffer(botAppId).has(deliveryId)) bufferActivity(botAppId, deliveryId, item);
@@ -48,7 +54,9 @@ function receipt(botAppId: string, deliveryId: string, socketId: string, referen
     const buf = getBotBuffer(botAppId);
     const item = buf.get(deliveryId);
     if (!item || item !== reference.deref() || item.socketId !== socketId || getBotState(botAppId).socket?.id !== socketId) return;
-    if (!err && result?.ok === true) buf.delete(deliveryId);
-    else log.warn('[activity] retained for reconnect', { bot: botAppId, reason: err ? 'timeout' : 'not_admitted' });
+    if (!err && result?.ok === true) {
+      buf.delete(deliveryId);
+      if (item.offlineBuffered) void reconcileOfflineNoticeOnDelivery(botAppId, item.activity, deliveryId);
+    } else log.warn('[activity] retained for reconnect', { bot: botAppId, reason: err ? 'timeout' : 'not_admitted' });
   };
 }

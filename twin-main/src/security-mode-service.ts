@@ -250,10 +250,9 @@ export class SecurityModeService {
       if ('modeId' in parsed) {
         if (before.matchedModeId === parsed.modeId) {
           return {
-            ok: true as const,
-            modeId: parsed.modeId,
+            noop: true as const,
+            responseModeId: parsed.modeId,
             reloadedWorkers: 0,
-            status: before,
           };
         }
         const option = before.modes.find((m) => m.id === parsed.modeId)!;
@@ -468,18 +467,22 @@ export class SecurityModeService {
         }
       }
 
-      const nextStatus = this.getStatus();
       return {
-        ok: true as const,
-        modeId: nextStatus.matchedModeId ?? responseModeId,
+        noop: false as const,
+        responseModeId,
         reloadedWorkers: reloadRes.reloaded,
-        status: nextStatus,
       };
     };
 
-    if (this.runtime) {
-      return this.runtime.runWhileIdle(run, () => new SecurityModeBusyError());
-    }
-    return run();
+    const applied = this.runtime
+      ? await this.runtime.runWhileIdle(run, () => new SecurityModeBusyError())
+      : await run();
+    const nextStatus = this.getStatus();
+    return {
+      ok: true as const,
+      modeId: applied.noop ? applied.responseModeId : (nextStatus.matchedModeId ?? applied.responseModeId),
+      reloadedWorkers: applied.reloadedWorkers,
+      status: nextStatus,
+    };
   }
 }

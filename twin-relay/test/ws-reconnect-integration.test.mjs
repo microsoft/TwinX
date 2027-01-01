@@ -12,6 +12,7 @@ import { Activity } from '@microsoft/agents-activity';
 
 import { drainBufferTo, mountTwinNamespace, sweepBuffer } from '../dist/relay/ws.js';
 import { handleInboundTurn } from '../dist/relay/teams.js';
+import { _resetOfflineNoticeCooldown, formatOfflineNoticeDelivered } from '../dist/relay/offline-notice.js';
 import { refCacheKey } from '../dist/relay/refs-store.js';
 import { BUFFER_TTL_MS, MAX_BUFFERED_ACTIVITIES, getBotBuffer, state } from '../dist/relay/state.js';
 
@@ -35,10 +36,11 @@ async function waitFor(predicate, timeoutMs = 1_500) {
   assert.fail('condition was not met before timeout');
 }
 
-async function harness() {
+async function harness({ reconnectGraceMs } = {}) {
   const row = {
     botAppId: BOT,
     ownerOid: OWNER,
+    displayName: 'Test Twin',
     status: 'active',
     adminEnabled: null,
   };
@@ -48,8 +50,19 @@ async function harness() {
   };
   const http = createServer();
   const notices = [];
+  const updates = [];
   const adapter = { continueConversation: async (_bot, _ref, send) =>
-    send({ sendActivity: async msg => { notices.push(msg.text); return { id: 'notice' }; } }) };
+    send({
+      sendActivity: async msg => {
+        const id = `notice-${notices.length + 1}`;
+        notices.push(msg.text);
+        return { id };
+      },
+      updateActivity: async msg => {
+        updates.push({ id: msg.id, text: msg.text });
+        return { id: msg.id };
+      },
+    }) };
   const layer = { adapters: new Map([[BOT, adapter]]), authConfig: { tenantId: 'tenant' } };
   const io = runInNewContext(socketStartup, { SocketIOServer: Server, httpServer: http });
   mountTwinNamespace(io.of('/twin'), {
@@ -57,6 +70,7 @@ async function harness() {
     audience: 'resource',
     requiredScope: 'twin.connect',
     joseVerifier: async () => claims(),
+    ...(reconnectGraceMs !== undefined ? { reconnectGraceMs } : {}),
     getLayer: () => layer,
     repo,
   });
@@ -66,13 +80,14 @@ async function harness() {
   return {
     row,
     notices,
-    inbound(id, offlineNotice = false) {
+    updates,
+    inbound(id, offlineNotice = false, convId = 'chat') {
       const activity = Activity.fromObject({ id, type: 'message', text: 'hello', channelId: 'msteams',
         serviceUrl: 'https://example.test', from: { id: 'user' }, recipient: { id: `28:${BOT}` },
-        conversation: { id: 'chat', tenantId: 'tenant', conversationType: 'personal' } });
-      state.conversationRefs.set(refCacheKey(BOT, 'chat'), activity.getConversationReference());
+        conversation: { id: convId, tenantId: 'tenant', conversationType: 'personal' } });
+      state.conversationRefs.set(refCacheKey(BOT, convId), activity.getConversationReference());
       return handleInboundTurn({ activity, turnState: new Map() }, BOT, layer, repo,
-        { getLayer: () => layer, offlineNotice });
+        { getLayer: () => layer, offlineNotice, ...(reconnectGraceMs !== undefined ? { reconnectGraceMs } : {}) });
     },
     url: url.slice(0, -'/twin'.length),
     connect(auth = {}) {
@@ -96,6 +111,7 @@ async function harness() {
 }
 
 test.beforeEach(() => {
+  _resetOfflineNoticeCooldown();
   state.bots.clear();
   state.buffer.clear();
   state.conversationRefs.clear();
@@ -132,7 +148,8 @@ test('actual Main and Relay negotiate receipts; lost ACK does not repeat admissi
 });
 
 test('ping timeout during live and drained activity: replay unconfirmed only, notify and clear on ACK', async t => {
-  const h = await harness();
+  // Use 0ms grace here to exercise immediate un-ACKed disconnect notice + dedup without waiting 15s.
+  const h = await harness({ reconnectGraceMs: 0 });
   t.after(() => h.close());
   const client = h.connect(ackAuth);
   const received = [];
@@ -153,15 +170,18 @@ test('ping timeout during live and drained activity: replay unconfirmed only, no
   first.conn.onClose('ping timeout');
   await waitFor(() => received.length === 3 && h.notices.length === 1);
   assert.equal(buf.size, 1);
+  assert.equal(h.updates.length, 0, 'reconnecting without ACK must not mark offline notice delivered');
   const second = state.bots.get(BOT).socket;
   assert.equal(drainBufferTo(second, BOT).drained, 0);
   second.conn.onClose('ping timeout');
-  await waitFor(() => received.length === 4 && !buf.size);
+  await waitFor(() => received.length === 4 && !buf.size && h.updates.length === 1);
   assert.deepEqual(received.map(a => a.id), ['confirmed', 'stalled', 'stalled', 'stalled']);
   assert.deepEqual(received[1], received[2]);
   assert.deepEqual(received[2], received[3]);
   assert.equal(other.size, 1);
   assert.equal(h.notices.length, 1);
+  assert.equal(h.updates[0].id, 'notice-1');
+  assert.equal(h.updates[0].text, formatOfflineNoticeDelivered('Test Twin'));
 });
 
 test('ACK timeout waits for matching store; legacy sockets retain one-way live and offline delivery', async t => {
@@ -217,3 +237,154 @@ test('activity queue bounds and expiry are per bot and do not renew on reconnect
   assert.equal(last.id, 'new');
   assert.equal(sweepBuffer(last.receivedAt + BUFFER_TTL_MS), MAX_BUFFERED_ACTIVITIES);
 });
+
+test('brief reconnect within grace window suppresses offline notices for buffered and un-ACKed messages', async (t) => {
+  const h = await harness({ reconnectGraceMs: 400 });
+  t.after(() => h.close());
+
+  const client = h.connect(ackAuth);
+  const received = [];
+  client.on('activity', (a, ack) => {
+    received.push(a.id);
+    if (a.id === 'in-flight' && received.filter((id) => id === 'in-flight').length === 1) return;
+    ack({ ok: true });
+  });
+  await waitFor(() => client.connected);
+
+  await h.inbound('in-flight', true);
+  await waitFor(() => received.includes('in-flight'));
+  const first = state.bots.get(BOT).socket;
+  first.conn.onClose('ping timeout');
+  await waitFor(() => !state.bots.get(BOT).socket);
+  await h.inbound('while-reconnecting', true);
+
+  await waitFor(() => getBotBuffer(BOT).size === 0 && received.includes('while-reconnecting'));
+  await new Promise((resolve) => setTimeout(resolve, 450));
+  assert.equal(h.notices.length, 0, 'no offline notice should be posted for a brief reconnect');
+  assert.equal(h.updates.length, 0);
+});
+
+test('offline notice reconciles only after all burst messages ACK, works for legacy drain, and ignores expired messages', async (t) => {
+  // 1. Burst with activity-ack-v1: reconnect alone and partial ACK must not reconcile; final ACK does.
+  {
+    const h = await harness({ reconnectGraceMs: 80 });
+    t.after(() => h.close());
+    const initial = h.connect(ackAuth);
+    await waitFor(() => initial.connected);
+    initial.close();
+    await waitFor(() => !state.bots.get(BOT).socket);
+
+    await h.inbound('burst-1', true);
+    await h.inbound('burst-2', true);
+    assert.equal(h.notices.length, 0, 'deferred during grace window');
+    await waitFor(() => h.notices.length === 1);
+
+    const pendingAcks = new Map();
+    const client = h.connect(ackAuth);
+    client.on('activity', (a, ack) => pendingAcks.set(a.id, ack));
+    await waitFor(() => pendingAcks.size === 2);
+    assert.equal(h.updates.length, 0, 'reconnect alone must not update notice before ACK');
+
+    pendingAcks.get('burst-1')({ ok: true });
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    assert.equal(h.updates.length, 0, 'partial burst ACK must not update notice');
+
+    pendingAcks.get('burst-2')({ ok: true });
+    await waitFor(() => h.updates.length === 1);
+    assert.equal(h.updates[0].id, 'notice-1');
+    assert.equal(h.updates[0].text, formatOfflineNoticeDelivered('Test Twin'));
+    client.close();
+    await waitFor(() => !state.bots.get(BOT).socket);
+  }
+
+  // 2. Legacy client (no activity-ack-v1): notice reconciles on reconnect drain.
+  {
+    _resetOfflineNoticeCooldown();
+    state.bots.clear();
+    state.buffer.clear();
+    state.conversationRefs.clear();
+    const h = await harness({ reconnectGraceMs: 0 });
+    t.after(() => h.close());
+    await h.inbound('legacy-1', true);
+    await h.inbound('legacy-2', true);
+    await waitFor(() => h.notices.length === 1);
+
+    const legacy = h.connect();
+    const drained = [];
+    legacy.on('activity', (a) => drained.push(a.id));
+    await waitFor(() => drained.length === 2 && h.updates.length === 1);
+    assert.deepEqual(drained, ['legacy-1', 'legacy-2']);
+    assert.equal(h.updates[0].id, 'notice-1');
+    legacy.close();
+    await waitFor(() => !state.bots.get(BOT).socket);
+  }
+
+  // 3. Expired buffered message must NOT trigger delivered update — even if a fresh online message arrives later.
+  {
+    _resetOfflineNoticeCooldown();
+    state.bots.clear();
+    state.buffer.clear();
+    state.conversationRefs.clear();
+    const h = await harness({ reconnectGraceMs: 0 });
+    t.after(() => h.close());
+    await h.inbound('will-expire', true);
+    await waitFor(() => h.notices.length === 1);
+
+    for (const item of getBotBuffer(BOT).values()) item.expiresAt = Date.now() - 1;
+
+    const client = h.connect(ackAuth);
+    const received = [];
+    client.on('activity', (a, ack) => { received.push(a.id); ack({ ok: true }); });
+    await waitFor(() => client.connected && getBotBuffer(BOT).size === 0);
+    assert.deepEqual(received, [], 'expired message must not be delivered');
+
+    await h.inbound('fresh-online', true);
+    await waitFor(() => received.includes('fresh-online') && getBotBuffer(BOT).size === 0);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    assert.equal(h.updates.length, 0, 'expired offline notice must never be updated to delivered');
+  }
+});
+
+for (const mode of ['activity-ack-v1', 'legacy']) {
+  test(`256-cap eviction keeps affected notice unchanged after remaining delivery (${mode}) without blocking later batches`, async (t) => {
+    const h = await harness({ reconnectGraceMs: 0 });
+    t.after(() => h.close());
+
+    await h.inbound('msg-A', true, 'chat');
+    await waitFor(() => h.notices.length === 1);
+    await h.inbound('msg-B', true, 'chat');
+
+    for (let i = 0; i < MAX_BUFFERED_ACTIVITIES - 1; i++) {
+      await h.inbound(`other-${i}`, false, 'other-chat');
+    }
+    assert.equal(getBotBuffer(BOT).size, MAX_BUFFERED_ACTIVITIES);
+    assert.equal([...getBotBuffer(BOT).values()].some((item) => item.id === 'msg-A'), false, 'msg-A evicted');
+    assert.equal([...getBotBuffer(BOT).values()].some((item) => item.id === 'msg-B'), true, 'msg-B retained');
+
+    const received = [];
+    const client = h.connect(mode === 'activity-ack-v1' ? ackAuth : {});
+    client.on('activity', (a, ack) => {
+      received.push(a.id);
+      if (typeof ack === 'function') ack({ ok: true });
+    });
+    await waitFor(() => received.includes('msg-B') && getBotBuffer(BOT).size === 0, 5_000);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    assert.equal(received.includes('msg-A'), false, 'evicted msg-A was never emitted');
+    assert.equal(h.updates.length, 0, 'notice-1 must remain unchanged when msg-A was evicted');
+
+    client.close();
+    await waitFor(() => !state.bots.get(BOT).socket);
+    await h.inbound('msg-C', true, 'chat');
+    await waitFor(() => h.notices.length === 2);
+
+    const received2 = [];
+    const client2 = h.connect(mode === 'activity-ack-v1' ? ackAuth : {});
+    client2.on('activity', (a, ack) => {
+      received2.push(a.id);
+      if (typeof ack === 'function') ack({ ok: true });
+    });
+    await waitFor(() => received2.includes('msg-C') && h.updates.length === 1, 5_000);
+    assert.equal(h.updates[0].id, 'notice-2', 'only the later independent batch notice is updated');
+    assert.equal(h.updates[0].text, formatOfflineNoticeDelivered('Test Twin'));
+  });
+}

@@ -649,3 +649,135 @@ test('late or unmatched sendResult logs messageId and errCode without leaking me
   assert.ok(!serialized.includes('SECRET_BODY_SHOULD_NOT_LOG'));
   assert.ok(!serialized.includes('PRIVATE_ERROR_DETAIL_PII'));
 });
+
+test('non-wake disconnect proactively refreshes known expired or near-expiry token without INVALID_TOKEN backoff', async (t) => {
+  const startNow = Date.parse('2026-12-31T12:20:00.000Z');
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: startNow });
+  t.mock.method(Math, 'random', () => 0);
+
+  let invalidated = 0;
+  let calls = 0;
+  const pkce = {
+    invalidateRejectedToken() { invalidated++; },
+    async ensureToken() {
+      calls++;
+      return {
+        accessToken: `token-${calls}`,
+        expiresAt: Date.now() + 60 * 60_000, // 1h validity
+      };
+    },
+  };
+  const client = new RelayClient({
+    relayUrl: 'http://127.0.0.1:1',
+    botAppId: 'proactive-bot',
+    pkce,
+    onSocketReady: (s) => s.disconnect(),
+  });
+  client.machineName = Promise.resolve('fixture-machine');
+  t.after(() => client.shutdown());
+  await client.connect();
+  const socket = client.socket;
+  const connect = t.mock.method(socket, 'connect', () => socket);
+
+  socket.emitReserved('connect');
+  assert.equal(calls, 1);
+
+  // 1. Fresh token (30m remaining > 2m buffer) -> ordinary disconnect does NOT proactively refresh.
+  t.mock.timers.setTime(startNow + 30 * 60_000);
+  socket.emitReserved('disconnect', 'transport close');
+  await flush();
+  assert.equal(calls, 1, 'fresh token must not trigger proactive refresh');
+  assert.equal(invalidated, 0);
+  assert.equal(connect.mock.callCount(), 0);
+
+  // Reconnect with same fresh token, then advance to within 2m buffer (58m30s elapsed -> 90s left).
+  socket.emitReserved('connect');
+  t.mock.timers.setTime(startNow + 58 * 60_000 + 30_000);
+  socket.io._reconnecting = true;
+  socket.emitReserved('disconnect', 'ping timeout');
+  await flush();
+  assert.equal(calls, 2, 'near-expiry token refreshes immediately on non-wake disconnect');
+  assert.equal(invalidated, 1);
+  assert.equal(socket.io._reconnecting, false);
+  assert.equal(socket.auth.token, 'token-2');
+  assert.equal(connect.mock.callCount(), 1);
+
+  // 2. Expired token (past 1h) on ordinary transport close -> refreshes immediately too.
+  socket.emitReserved('connect');
+  t.mock.timers.setTime(Date.now() + 90 * 60_000);
+  socket.emitReserved('disconnect', 'transport close');
+  await flush();
+  assert.equal(calls, 3, 'expired token refreshes immediately on non-wake disconnect');
+  assert.equal(invalidated, 2);
+  assert.equal(socket.auth.token, 'token-3');
+  assert.equal(connect.mock.callCount(), 2);
+
+  // 3. Client-initiated disconnect does NOT proactively reconnect.
+  socket.emitReserved('connect');
+  t.mock.timers.setTime(Date.now() + 90 * 60_000);
+  socket.emitReserved('disconnect', 'io client disconnect');
+  await flush();
+  assert.equal(calls, 3, 'io client disconnect must not auto-refresh or reconnect');
+  assert.equal(connect.mock.callCount(), 2);
+});
+
+test('real WebSocket: non-wake transport drop with known-expired token reconnects with fresh token on first attempt', { timeout: 15000 }, async (t) => {
+  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  await once(server, 'listening');
+  let peer;
+  const tokens = [];
+  server.on('connection', (ws) => {
+    peer = ws;
+    ws.send('0' + JSON.stringify({ sid: 'fixture', upgrades: [], pingInterval: 60000, pingTimeout: 60000 }));
+    ws.on('message', (data) => {
+      const message = data.toString();
+      if (!message.startsWith('40/twin,')) return;
+      const auth = JSON.parse(message.slice('40/twin,'.length));
+      tokens.push(auth.token);
+      if (auth.token === 'expired-initial') {
+        ws.send(tokens.length === 1 ? '40/twin,{"sid":"s1"}' : '44/twin,{"message":"INVALID_TOKEN"}');
+      } else {
+        ws.send('40/twin,{"sid":"s2"}');
+      }
+    });
+  });
+
+  let clock = Date.parse('2026-12-31T12:20:00.000Z');
+  let calls = 0;
+  let invalidated = 0;
+  const client = new RelayClient({
+    relayUrl: `http://127.0.0.1:${server.address().port}`,
+    botAppId: 'proactive-ws-bot',
+    now: () => clock,
+    pkce: {
+      invalidateRejectedToken() { invalidated++; },
+      async ensureToken() {
+        calls++;
+        return calls === 1
+          ? { accessToken: 'expired-initial', expiresAt: clock + 60 * 60_000 }
+          : { accessToken: 'fresh-proactive', expiresAt: clock + 60 * 60_000 };
+      },
+    },
+  });
+  client.machineName = Promise.resolve('fixture-machine');
+  t.after(async () => {
+    client.shutdown();
+    for (const ws of server.clients) ws.terminate();
+    await new Promise((resolve) => server.close(resolve));
+  });
+
+  const initial = once(client, 'connected');
+  await client.connect();
+  await initial;
+
+  // Advance clock 90 minutes past token expiry, then drop the transport (non-wake disconnect).
+  clock += 90 * 60_000;
+  const recovered = once(client, 'connected');
+  peer.terminate();
+  await recovered;
+
+  assert.equal(client.isConnected(), true);
+  assert.equal(calls, 2);
+  assert.equal(invalidated, 1);
+  assert.deepEqual(tokens, ['expired-initial', 'fresh-proactive'], 'must never send expired token after disconnect');
+});

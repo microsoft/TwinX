@@ -1294,10 +1294,11 @@ export class Orchestrator {
     mode: ExternalToolMode,
     tools: string[] | undefined,
     enabled: boolean,
+    opts?: { skipWorkerRestart?: boolean },
   ): Promise<{ restartedWorkers: number }> {
     const policy = this.opts.externalToolPolicy;
     if (!policy) throw new Error('External tool policy is unavailable.');
-    if (enabled === policy.enabled()) {
+    if (opts?.skipWorkerRestart || enabled === policy.enabled()) {
       policy.set(mode, tools, enabled);
       return { restartedWorkers: 0 };
     }
@@ -1318,12 +1319,12 @@ export class Orchestrator {
     mode: ExternalToolMode,
     tools: string[] | undefined,
     enabled: boolean,
-    opts?: { underRuntimeLock?: boolean },
+    opts?: { underRuntimeLock?: boolean; skipWorkerRestart?: boolean },
   ): Promise<{ restartedWorkers: number }> {
     if (!this.opts.externalToolPolicy) throw new Error('External tool policy is unavailable.');
     if (opts?.underRuntimeLock) {
       this.lifecycle.assertAllLocked();
-      return this.applyExternalToolModeLocked(mode, tools, enabled);
+      return this.applyExternalToolModeLocked(mode, tools, enabled, opts);
     }
     return this.withRuntimeRestart(() => this.applyExternalToolModeLocked(mode, tools, enabled));
   }
@@ -4561,9 +4562,9 @@ export class Orchestrator {
 
   /** Detach all loaded idle workers while already holding the global maintenance lock. */
   async detachIdleWorkersUnderGlobalLock(): Promise<{ reloaded: number }> {
+    this.lifecycle.assertAllLocked();
     let reloaded = 0;
     for (const [convId, entry] of [...this.workers.entries()]) {
-      if (isPersonalTaskConversationId(convId)) continue;
       try {
         await this.drainAndDetachWorker(convId, entry, { allowRpcTimeout: true });
       } catch (err) {

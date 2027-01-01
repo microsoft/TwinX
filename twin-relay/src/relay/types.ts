@@ -75,6 +75,8 @@ export interface BufferedActivity {
   storeId?: string;
   socketId?: string;
   notifyOffline?: boolean;
+  /** True when buffered while offline or retained un-ACKed across a disconnect. */
+  offlineBuffered?: boolean;
   workspaceWikiPublicSource?: true;
   id: string;
   activity: unknown;

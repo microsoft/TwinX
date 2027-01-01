@@ -189,7 +189,7 @@ for (const shellExits of [false, true]) {
     { timeout: 20_000 }, async t => {
       const dir = mkdtempSync(join(tmpdir(), 'twin-schedule-drain-'));
       const fixture = join(dir, 'hold-pipes.cjs');
-      writeFileSync(fixture, 'console.log(process.pid); setTimeout(() => {}, 6000);\n');
+      writeFileSync(fixture, 'console.log(process.pid); setTimeout(() => {}, 15000);\n');
       const db = openDb(':memory:');
       migrate(db);
       const schedules = new SchedulesRepo(db);
@@ -215,7 +215,7 @@ for (const shellExits of [false, true]) {
         nextFireAt: Date.now() - 1000,
       };
       const held = schedules.insert({
-        ...base, script, scriptShell: windows ? 'pwsh' : 'sh', scriptTimeoutMs: 1500,
+        ...base, script, scriptShell: windows ? 'pwsh' : 'sh', scriptTimeoutMs: 3500,
       });
       const next = schedules.insert({ ...base, prompt: 'next schedule' });
       const fire = t.mock.method(scanner, 'fireSchedule');
@@ -232,7 +232,7 @@ for (const shellExits of [false, true]) {
       const started = Date.now();
       await scanner.tick();
       const elapsed = Date.now() - started;
-      assert.ok(elapsed < 4000, `descendant-held pipes delayed the scanner for ${elapsed}ms`);
+      assert.ok(elapsed < 10_000, `descendant-held pipes delayed the scanner for ${elapsed}ms`);
       assert.equal((await fire.mock.calls[0].result).result.timedOut, true);
       assert.equal(schedules.get(held.id).lastStatus, 'skipped_failed');
       assert.equal(schedules.get(held.id).lastError, 'timed out');

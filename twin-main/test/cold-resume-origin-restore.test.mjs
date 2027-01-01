@@ -463,7 +463,14 @@ test('session initialization timeout log includes stageDurations breakdown acros
   const logEntries = captureWorkerLogs(worker);
 
   const warmPromise = worker.warmUp(session.sessionId).catch((err) => err);
-  await Promise.all([deadlineScheduled, enteredOriginRead]);
+  const earlyExit = Symbol('earlyExit');
+  const raceResult = await Promise.race([
+    Promise.all([deadlineScheduled, enteredOriginRead]),
+    warmPromise.then((err) => ({ earlyExit, err })),
+  ]);
+  if (raceResult && typeof raceResult === 'object' && raceResult.earlyExit === earlyExit) {
+    throw new Error(`warmUp settled before entering caller origin history: ${raceResult.err?.message ?? raceResult.err}`);
+  }
   now += 47_655;
   scheduledDeadline();
 
